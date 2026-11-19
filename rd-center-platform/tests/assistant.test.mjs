@@ -391,6 +391,89 @@ test('核对需求新旧修订及明确影响关系，批准后沿用提案分�
   } finally { await running.app.close(); }
 });
 
+test('测试经办人从已确认修订核对原文、编辑用例并保持适用版本的引用', async () => {
+  const quote = '可从任一需求定位对应版本';
+  const seed = () => {
+    const records = seedRecords();
+    const revision = records.find(record => record.id === 'REV-017-2');
+    const id = 'REV-TEST-DRAFT';
+    records.push({ ...revision, id, frozen: false, data: { ...revision.data, entityId: id, versionLabel: 'R1', currentStatus: 'STATUS-DRAFT' } });
+    return records;
+  };
+  let calls = 0;
+  const run = async ({ assistantId, input }) => {
+    calls++;
+    assert.equal(assistantId, 'test-design');
+    assert.equal(input.requirement.id, 'REQ-017');
+    assert.equal(input.revision.id, 'REV-017-2');
+    assert.ok(input.revision.acceptanceCriteria.includes(quote));
+    return { value: { cases: [
+      { title: '从需求定位版本', quote, steps: '打开需求并查看关联版本', expected: '能查看对应版本编号' },
+      { title: '检查修订依据', quote: '保留修订依据', steps: '打开历史修订', expected: '显示有关修订的依据' },
+      { title: '未约定场景', quote: '打开审批成本预测', steps: '触发预测', expected: '显示金额' },
+    ] }, runtime: { framework: 'CoreMind', model: 'deepseek-flash', sessionId: 'test-design-fixture' } };
+  };
+  const running = await start(':memory:', { seed, testDesignRuntimeOptions: { run } });
+  try {
+    const member = running.client(), manager = running.client(), viewer = running.client();
+    await login(member, 'member'); await login(manager, 'manager'); await login(viewer, 'viewer');
+    assert.deepEqual((await member('/state')).body.testDesignRevisionIds, ['REV-017-2']);
+    assert.deepEqual((await viewer('/state')).body.testDesignRevisionIds, []);
+    assert.equal((await member('/records/REV-017-2')).body.record.canEdit, false);
+    const request = { capabilityId: 'test.design', contextId: 'REV-017-2', message: '拟订测试用例' };
+    assert.equal((await viewer('/assistant/chat', request)).status, 403);
+    assert.equal((await member('/assistant/chat', { ...request, contextId: 'REV-TEST-DRAFT' })).status, 409);
+    assert.equal(calls, 0);
+    const count = running.app.store.records().filter(record => record.type === 'TestCase').length;
+    const result = await member('/assistant/chat', request);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    const { id: threadId, messages } = result.body.thread;
+    const { testDesign, proposal, references, runtime } = messages.at(-1);
+    assert.equal(runtime.sessionId, 'test-design-fixture');
+    assert.deepEqual(testDesign.cases.map(item => item.quote), [quote, '保留修订依据']);
+    assert.deepEqual(references.map(item => item.id), ['REQ-017', 'REV-017-2']);
+    assert.equal(running.app.store.records().filter(record => record.type === 'TestCase').length, count);
+    const confirmPath = `/assistant/proposals/${proposal.id}/confirm`;
+    const edited = { id: testDesign.cases[0].id, title: '在需求详情核对版本', steps: '打开需求详情\n点击版本关联', expected: '版本页显示适用的版本编号' };
+    assert.equal((await member(confirmPath, { threadId, cases: [] })).status, 400);
+    assert.equal((await member(confirmPath, { threadId, cases: [{ ...edited, id: 'CASE-017-1' }] })).status, 400);
+    const saved = await member(confirmPath, { threadId,
+      cases: [{ ...edited, quote: '伪造的条件', coversRequirement: ['REV-TEST-DRAFT'] }] });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.deepEqual(saved.body.recordIds, [edited.id]);
+    assert.deepEqual((await member(confirmPath, { threadId, cases: [edited] })).body.recordIds, [edited.id]);
+    const record = (await member(`/records/${edited.id}`)).body.record;
+    assert.equal(record.type, 'TestCase');
+    assert.equal(record.data.nameZh, edited.title);
+    assert.match(record.data.testCaseKey, /^TC-[0-9A-F]{12}$/u);
+    assert.equal(record.data.description, `验收条件原文\n${quote}\n\n操作步骤\n${edited.steps}\n\n预期结果\n${edited.expected}`);
+    assert.equal(record.data.ownedBy, 'PERSON-CHEN');
+    assert.deepEqual(record.data.coversRequirement, ['REV-017-2']);
+    assert.deepEqual(record.data.tracesRequirement, ['REQ-017']);
+    assert.equal(running.app.store.records().filter(record => record.type === 'TestCase').length, count + 1);
+
+    const requirement = (await manager('/records/REQ-017')).body.record;
+    const change = await manager('/records/REQ-017/actions/requirement.change', {
+      version: requirement.version, requestId: 'test-design-change',
+      input: { acceptanceCriteria: '通过修订编号查阅历史附件。', reason: '调整新版本的验收范围。' },
+    });
+    assert.equal(change.status, 200, JSON.stringify(change.body));
+    const changeId = change.body.details.createdId;
+    const changeRecord = (await manager(`/records/${changeId}`)).body.record;
+    const approval = await manager(`/records/${changeId}/actions/change.approve`, {
+      version: changeRecord.version, requestId: 'test-design-change-approval', input: { reason: '已核对变更范围。' },
+    });
+    assert.equal(approval.status, 200, JSON.stringify(approval.body));
+    const cases = running.app.store.records().filter(record => record.type === 'TestCase');
+    const updated = cases.find(item => item.data.supersedes?.includes(edited.id));
+    assert.deepEqual(updated.data.coversRequirement, [approval.body.details.revisionId]);
+    assert.equal(updated.data.description, `操作步骤\n${edited.steps}\n\n预期结果\n${edited.expected}`);
+    assert.equal(cases.find(item => item.id === edited.id).data.description, record.data.description);
+    const legacy = cases.find(item => item.id === 'CASE-017-1');
+    assert.equal(cases.find(item => item.data.supersedes?.includes(legacy.id)).data.description, legacy.data.description);
+  } finally { await running.app.close(); }
+});
+
 test('助手拒绝只读角色写入、跨账号提案和跨范围项目，变更或删除上下文使提案失效', async () => {
   const running = await start();
   try {

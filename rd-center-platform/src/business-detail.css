@@ -11,3 +11,4 @@
   [data-business-section="worklogs"] .bd-table td:nth-child(2){white-space:nowrap}
   [data-business-section="worklogs"] .bd-record-id{display:none}
 }
+.bd-current-coverage td{background:var(--primary-tint)}.bd-coverage-link{margin-right:12px}

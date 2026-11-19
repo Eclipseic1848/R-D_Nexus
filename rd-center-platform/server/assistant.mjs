@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
 import { projectExecutionCapability } from './project-execution.mjs';
 import { changeImpactCapability } from './requirement-change-impact.mjs';
+import { testDesignCapability } from './test-design.mjs';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
 
 const definitions = [
@@ -22,7 +23,8 @@ const text = (value, label, required = true, maximum = 6000) => {
 const reference = record => ({ id: record.id, name: name(record), type: record.type });
 export function assistantCapabilities(user) {
   if (user.role === 'viewer') return definitions.filter(item => item.readOnly);
-  return user.role === 'manager' ? [...definitions, projectExecutionCapability, changeImpactCapability] : definitions;
+  return [...definitions, testDesignCapability,
+    ...(user.role === 'manager' ? [projectExecutionCapability, changeImpactCapability] : [])];
 }
 
 const dailyTaskStatuses = new Set(['待处理', '已安排', '进行中', '待返工', '已阻塞', '受阻', '待验收', '已完成']);
