@@ -38,7 +38,7 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
   const value = records.find(r => r.type === 'ValueCalculation');
   const scoped = { ...state, versionPlanningRequirementIds: ['REQ-017'], projectPlanningRequirementIds: ['REQ-017'],
     dailyTaskIds: ['TASK-031'], testDesignRevisionIds: ['REV-017-2'], inspectionRectificationFindingIds: [finding.id],
-    costCheckContextIds: ['PRJ-A'], valueMeasurementIds: [value.id] };
+    costCheckContextIds: ['PRJ-A'], valueMeasurementIds: [value.id], staffingTaskIds: ['TASK-031'] };
   const pool = render('D02', { state: scoped });
   assert.match(pool, /分析需求/);
   assert.match(pool, /整理需求草稿/);
@@ -50,7 +50,7 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
     ['D04/projects', 'PRJ-A', '核对项目风险'], ['D04/projects', 'PRJ-A', '核对投入成本'],
     ['D03/versions', 'VER-012', '检查发布准备'], ['D05/test-design', 'REV-017-2', '拟订测试用例'],
     ['D05/inspections', finding.id, '拟订整改与复验'], ['D04/deliverables', delivery.id, '核对交付验收'],
-    ['work/tasks', 'TASK-031', '整理日报'], ['D09/value', value.id, '测算研发价值'],
+    ['work/tasks', 'TASK-031', '整理日报'], ['D09/value', value.id, '测算研发价值'], ['D04/tasks', 'TASK-031', '匹配人员与排期'],
   ]) {
     const html = render(route, { state: scoped });
     const row = html.split(`data-record-id="${id}"`)[1]?.split('</tr>')[0];
@@ -58,4 +58,9 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
   }
   assert.doesNotMatch(render('work/tasks', { state }), /data-record-id=|data-create-type=/);
   assert.doesNotMatch(render('D09/value', { state }), /测算研发价值/);
+  for (const route of ['D01/allocations', 'work/allocations']) {
+    assert.match(render(route, { state: scoped }), /匹配人员与排期/);
+    assert.doesNotMatch(render(route, { state: { ...state, user: { role: 'viewer' } } }), /匹配人员与排期/);
+  }
+  assert.doesNotMatch(render('D01/capabilities', { state: scoped }), /匹配人员与排期/);
 });

@@ -46,6 +46,21 @@ test('业务信息可打开来源记录，名称只显示一次', () => {
   assert.deepEqual(opened, [source.id]);
 });
 
+test('任务与正式工作安排相互回查，日期显示包含结束当日', () => {
+  const records = seed();
+  const task = records.find(record => record.id === 'TASK-031');
+  const allocation = { id: 'ALLOC-SCHEDULE', type: 'WorkAllocation', data: {
+    nameZh: '联调人员安排', workAssignee: 'PERSON-CHEN', workFor: task.id,
+    effectiveFrom: '2026-12-07', effectiveTo: '2026-12-08', effortValue: 6, effortUnit: 'person-hour',
+  } };
+  records.push(allocation);
+  assert.match(render(task, records), /aria-label="工作安排"[\s\S]*联调人员安排[\s\S]*6 人时/u);
+  const html = render(allocation, records);
+  assert.match(html, /<dt>结束日期<\/dt><dd><span>2026-12-07<\/span>/u);
+  assert.ok(html.includes(task.data.nameZh));
+  assert.match(render({ ...task, type: 'DeploymentActivity' }, records), /aria-label="工作安排"[\s\S]*联调人员安排/u);
+});
+
 test('需求、修订和测试用例可回查同一条验收条件，普通用例保留原描述', () => {
   const records = seed();
   const source = id => records.find(item => item.id === id);

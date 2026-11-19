@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { ArrowRight, ArrowUpRight, FileText, LockKeyhole, Pencil, Plus } from 'lucide-react';
-import { dateText, isA, titleOf } from './api';
+import { dateText, isA, previousCalendarDate, titleOf } from './api';
 import './business-detail.css';
 
 const values = value => value == null || value === '' ? [] : Array.isArray(value) ? value : [value];
@@ -96,10 +96,14 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     add('plans', '测试计划', plans, ['testScope', 'plannedEnvironment', 'ownedBy', 'status'], 'TestPlan', { targetsVersion: [record.id], planRequirement: revisions.length === 1 ? [revisions[0].id] : undefined });
     add('baselines', '配置基线', ofType('Baseline').filter(item => pointsTo(item, 'baselineFor', record.id)), ['versionLabel', 'baselineContains', 'status'], 'Baseline', { baselineFor: [record.id] });
     add('modules', '组成模块', linked(record, 'usesModule'), ['ownedBy', 'status']);
-  } else if (record.type === 'Task') {
-    const logs = ofType('WorkLog').filter(item => pointsTo(item, 'workFor', record.id))
-      .sort((a, b) => (b.data.reportedDate || '').localeCompare(a.data.reportedDate || ''));
-    add('worklogs', '日报与工时', logs, Object.keys(worklogColumns));
+  } else if (isA(catalog, record.type, 'Task')) {
+    const allocations = ofType('WorkAllocation').filter(item => pointsTo(item, 'workFor', record.id));
+    if (allocations.length) add('allocations', '工作安排', allocations, ['workAssignee', 'effectiveFrom', 'effectiveTo', 'effortValue', 'status']);
+    if (record.type === 'Task') {
+      const logs = ofType('WorkLog').filter(item => pointsTo(item, 'workFor', record.id))
+        .sort((a, b) => (b.data.reportedDate || '').localeCompare(a.data.reportedDate || ''));
+      add('worklogs', '日报与工时', logs, Object.keys(worklogColumns));
+    }
   } else if (record.type === 'RequirementRevision') {
     const cases = ofType('TestCase').filter(item => pointsTo(item, 'coversRequirement', record.id));
     add('cases', '验收用例', cases, acceptanceColumns(cases, []), 'TestCase', { coversRequirement: [record.id], tracesRequirement: values(record.data.revisionOfRequirement) });
@@ -120,13 +124,15 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     if (reviews.length) add('cost-checks', '投入成本核对', reviews, ['reportedDate', 'ownedBy', 'status']);
   }
-  const preferredFields = [...(businessFields[kind] || ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'actualStart', 'actualEnd', 'versionLabel', 'revisionId']),
+  const preferredFields = [...(record.type === 'WorkAllocation' ? ['workAssignee', 'workFor', 'effectiveFrom', 'effectiveTo', 'effortValue', 'currentStatus', 'supportedBy']
+    : businessFields[kind] || ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'actualStart', 'actualEnd', 'versionLabel', 'revisionId']),
     ...(linked(record, 'sourcedFrom').length ? ['sourcedFrom'] : [])];
   const excluded = new Set(['entityId', 'nameZh', 'nameEn', 'description', 'acceptanceCriteria', 'isSynthetic']);
   if (record.type === 'Task') {
     excluded.add('effortValue');
     excluded.add('effortUnit');
   }
+  if (record.type === 'WorkAllocation') excluded.add('effortUnit');
   const fields = [...new Set([...preferredFields, ...(kind === 'other' ? Object.keys(record.data).filter(key => !catalog.relations[key]) : [])])].filter(key => !excluded.has(key) && catalog.schema?.$defs?.[record.type]?.properties[key] && (preferredFields.includes(key) || record.data[key] != null));
   const direct = [];
   const outgoing = Object.entries(record.data).filter(([key]) => catalog.relations[key] && !['currentStatus', 'ownedBy', 'sourcedFrom'].includes(key));
@@ -161,6 +167,7 @@ function actionInitialInput(action, record, records) {
 }
 
 const columnLabels = { status: '状态', versionLabel: '版本', acceptanceCriteria: '验收条件', coveredCriterion: '验收条件原文', priorityRank: '优先级', ownedBy: '负责人', plannedEnd: '计划完成', taskInProject: '承接项目', revisionOfRequirement: '所属需求', targetsVersion: '适用版本', plansFor: '拟纳入版本', coversRequirement: '覆盖修订', testCaseKey: '用例编号', versionOf: '所属产品', baselineContains: '冻结范围', hasArtifact: '成果', resolvedBy: '整改任务', sourcedFrom: '业务来源' };
+const allocationLabels = { workAssignee: '安排人员', workFor: '任务', effectiveFrom: '开始日期', effectiveTo: '结束日期', effortValue: '计划投入', supportedBy: '安排依据' };
 
 function AcceptanceFocus({ id }) {
   useEffect(() => {
@@ -175,13 +182,17 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
   if (!available(record)) return <div className="bd-empty">此记录已归档或不再可见。</div>;
   const model = buildBusinessDetail(record, records, catalog, user);
   const stateOf = item => typeof status === 'function' ? status(item) : model.byId.get(item.data.currentStatus)?.data.nameZh || '草稿';
-  const fieldName = key => columnLabels[key] || catalog.attributes[key]?.name || catalog.relations[key]?.name || key;
+  const fieldName = (key, type = record.type) => (type === 'WorkAllocation' && allocationLabels[key]) || columnLabels[key] || catalog.attributes[key]?.name || catalog.relations[key]?.name || key;
   const badge = item => <span className={`bd-status ${/失败|阻塞|受阻|驳回|退回|失效/.test(stateOf(item)) ? 'bd-status-warn' : /完成|通过|确认|批准|发布|验收/.test(stateOf(item)) ? 'bd-status-done' : ''}`}>{stateOf(item)}</span>;
   const objectLink = item => <button type="button" className="bd-object-link" onClick={() => open(item.id)}>{titleOf(item)}<ArrowUpRight size={12} aria-hidden="true" /></button>;
   const value = (key, item) => {
     if (key === 'status' || key === 'currentStatus') return badge(item);
     const raw = item.data[key];
     if (raw == null || raw === '' || Array.isArray(raw) && !raw.length) return <span className="bd-unset">未填写</span>;
+    if (item.type === 'WorkAllocation') {
+      if (key === 'effectiveTo') return <span>{previousCalendarDate(raw)}</span>;
+      if (key === 'effortValue') return <span>{effortText(item.data)}</span>;
+    }
     if (catalog.relations[key]) {
       const linked = values(raw).map(id => model.byId.get(id)).filter(Boolean);
       return linked.length ? <div className="bd-reference-values">{linked.map(target => <span key={target.id}>{objectLink(target)}</span>)}</div> : <span className="bd-unset">暂无可见记录</span>;
@@ -201,7 +212,8 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
     ...caseRequirements.map(item => ({ item, label: '查看需求中的覆盖记录' })),
   ];
   const shown = new Set([...model.sections.flatMap(section => section.rows), ...model.rectification.flatMap(([, items]) => items)].map(item => item.id));
-  const extraRelations = model.kind === 'other' && !['Task', 'RequirementRevision', 'InspectionFinding'].includes(record.type) ? model.direct : model.direct.filter(item => !shown.has(item.record.id) && !model.fields.some(key => pointsTo(record, key, item.record.id)));
+  const showAllRelations = model.kind === 'other' && !isA(catalog, record.type, 'Task') && !['RequirementRevision', 'InspectionFinding', 'WorkAllocation'].includes(record.type);
+  const extraRelations = showAllRelations ? model.direct : model.direct.filter(item => !shown.has(item.record.id) && !model.fields.some(key => pointsTo(record, key, item.record.id)));
   return <div className="business-detail" data-business-detail={model.kind}>
     {focusId && <AcceptanceFocus id={focusId} />}
     <div className={`bd-top ${visibleActions.length ? 'bd-top-with-actions' : ''}`}>
@@ -247,7 +259,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
           <div className="bd-field"><dt>预计投入</dt><dd>{effortText(record.data) || '未估算'}</dd></div>
           <div className="bd-field"><dt>已确认实际工时</dt><dd>{effortText({ effortValue: confirmedHours, effortUnit: 'person-hour' })}</dd></div>
         </dl>}
-        {section.rows.length ? <div className="bd-table-wrap"><table className="bd-table" aria-label={section.title}><thead><tr><th scope="col">{isWorklogs ? '日报' : '名称'}</th>{section.columns.map(key => <th scope="col" key={key}>{isWorklogs ? worklogColumns[key] : fieldName(key)}</th>)}{hasEdit && <th scope="col" className="bd-row-operation">操作</th>}</tr></thead><tbody>{section.rows.map(item => {
+        {section.rows.length ? <div className="bd-table-wrap"><table className="bd-table" aria-label={section.title}><thead><tr><th scope="col">{isWorklogs ? '日报' : '名称'}</th>{section.columns.map(key => <th scope="col" key={key}>{isWorklogs ? worklogColumns[key] : fieldName(key, section.rows[0].type)}</th>)}{hasEdit && <th scope="col" className="bd-row-operation">操作</th>}</tr></thead><tbody>{section.rows.map(item => {
           const quote = section.id === 'cases' ? caseDesign(item.data.description)?.quote : undefined;
           const rowId = quote ? acceptanceAnchor(item.id) : undefined;
           const focused = rowId && rowId === focusId;

@@ -11,6 +11,12 @@ export function newRequestId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+export function previousCalendarDate(value) {
+  const date = new Date(value);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
+
 export function download(name, content, type = 'application/json;charset=utf-8') {
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([content], { type })); link.download = name; link.click();
