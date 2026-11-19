@@ -25,7 +25,9 @@ function fixture() {
   validateAll(records); return records;
 }
 async function start(filename, seed = fixture, initialPassword = fixturePassword) {
-  const app = createApp({ filename, seed, initialPassword });
+  return listen(createApp({ filename, seed, initialPassword }));
+}
+async function listen(app) {
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${app.server.address().port}`;
   function client() {
@@ -43,6 +45,96 @@ async function login(client, username, password = fixturePassword) {
   const response = await client('/api/login', 'POST', { username, password });
   assert.equal(response.status, 200); assert.match(response.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/); return response.body.user;
 }
+
+test('正式空库只开通指定管理员，个人开户后记录来源随业务办理和导入保存', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'rd-work-database-'));
+  const filename = join(directory, 'work.sqlite');
+  const initialAdmin = { username: 'lin.admin', name: '林芮' };
+  let running;
+  try {
+    assert.throws(() => createApp({ filename, initialAdmin, initialPassword: '' }), /首次启动请设置/);
+    running = await listen(createApp({ filename, initialAdmin, initialPassword: fixturePassword }));
+    const admin = running.client(), manager = running.client(), member = running.client();
+    await login(admin, initialAdmin.username);
+    const initial = (await admin('/api/state')).body;
+    assert.equal(initial.workDatabase, true);
+    assert.deepEqual(initial.records.filter(item => !['DataSource', 'SourceRecord'].includes(item.type)).map(item => item.type), ['ControlledConcept', 'Person']);
+    assert.deepEqual((await admin('/api/accounts')).body.accounts.map(account => account.username), [initialAdmin.username]);
+    assert.equal((await admin('/api/login', 'POST', { username: 'manager', password: fixturePassword })).status, 401);
+    const create = async (client, type, data) => {
+      const response = await client('/api/records', 'POST', { type, data });
+      assert.equal(response.status, 201, JSON.stringify(response.body));
+      return response.body.record;
+    };
+    const get = async (client, id) => {
+      const response = await client(`/api/records/${id}`);
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      return response.body.record;
+    };
+    const openAccount = async (name, username, role) => {
+      const person = await create(admin, 'Person', { nameZh: name });
+      const input = { username, name, role, personId: person.id, password: fixturePassword };
+      assert.equal((await admin('/api/accounts', 'POST', input)).status, 201);
+      return person;
+    };
+    const managerPerson = await openAccount('梁悦', 'liang.manager', 'manager');
+    const memberPerson = await openAccount('许宁', 'xu.engineer', 'member');
+    assert.equal((await admin('/api/accounts', 'POST', {
+      username: 'xu.backup', name: '许宁', role: 'member', personId: memberPerson.id, password: fixturePassword,
+    })).status, 409);
+    assert.equal((await admin('/api/accounts', 'POST', { username: 'xu.engineer', personId: managerPerson.id })).status, 409);
+    assert.equal((await login(manager, 'liang.manager')).personId, managerPerson.id);
+    assert.equal((await login(member, 'xu.engineer')).personId, memberPerson.id);
+    assert.equal((await member('/api/accounts')).status, 403);
+    const project = await create(manager, 'Project', { nameZh: '研发样机资料归档' });
+    const task = await create(manager, 'Task', { nameZh: '整理样机接线表', taskInProject: project.id, ownedBy: memberPerson.id });
+    assert.equal(task.data.isSynthetic, false);
+    const origin = await get(member, task.data.sourcedFrom[0]);
+    assert.equal(origin.data.sourceKey, task.id);
+    assert.equal(origin.data.nameZh, '页面登记');
+    assert.match(origin.data.description, /liang\.manager/);
+    assert.equal((await admin(`/api/records/${origin.id}`, 'PUT', { version: origin.version, data: { ...origin.data, nameZh: '修改来源' } })).status, 403);
+    assert.equal((await member(`/api/records/${task.id}`, 'PUT', {
+      version: task.version, data: { ...task.data, nameZh: '归档样机接线表', sourcedFrom: [], isSynthetic: true },
+    })).status, 200);
+    const beforeStart = await get(member, task.id);
+    assert.deepEqual(beforeStart.data.sourcedFrom, [origin.id]);
+    assert.equal(beforeStart.data.isSynthetic, false);
+    const started = await member(`/api/records/${task.id}/actions/task.start`, 'POST', {
+      version: beforeStart.version, requestId: 'work-db-start-task', input: {},
+    });
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    const state = (await manager('/api/state')).body;
+    const transition = state.records.find(item => item.type === 'StateRecord' && item.data.stateOf === task.id);
+    const transitionOrigin = await get(manager, transition.data.sourcedFrom[0]);
+    assert.equal(transitionOrigin.data.nameZh, '业务办理');
+    assert.match(transitionOrigin.data.description, /xu\.engineer/);
+    const restricted = await create(admin, 'Document', { nameZh: '受限附件', securityLevel: 'restricted' });
+    assert.equal((await member(`/api/records/${restricted.data.sourcedFrom[0]}`)).status, 404);
+    const data = { entityId: 'DOC-ARCHIVE-001', nameZh: '历史接线清单' };
+    const imported = { sourceName: '试验设备历史台账.json', records: [{ id: data.entityId, type: 'Document', data }] };
+    const preview = await admin('/api/import/preview', 'POST', imported);
+    assert.equal(preview.body.valid, true, JSON.stringify(preview.body));
+    assert.equal((await admin('/api/import', 'POST', { ...imported, records: preview.body.records })).body.added, 1);
+    const repeated = (await admin('/api/import', 'POST', imported)).body;
+    assert.equal(repeated.added, 0);
+    assert.equal(repeated.duplicates, 1);
+    const stored = await get(admin, data.entityId);
+    const importedOrigin = await get(admin, stored.data.sourcedFrom[0]);
+    assert.equal(stored.data.isSynthetic, false);
+    assert.equal(importedOrigin.data.sourceFile, imported.sourceName);
+    assert.equal((await admin('/api/import', 'POST', { ...imported, records: [row('Document', 'DOC-SAMPLE-001')] })).status, 422);
+    await running.app.close();
+    running = undefined;
+    running = await listen(createApp({ filename }));
+    const returning = running.client();
+    await login(returning, 'xu.engineer');
+    assert.deepEqual((await get(returning, task.id)).data.sourcedFrom, [origin.id]);
+  } finally {
+    if (running) await running.app.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test('空库生成首次登录密码，重启后仍使用原密码', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'rd-platform-initial-'));

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createApp } from '../server/index.mjs';
+import { seedRecords } from '../server/seed.mjs';
 
 const fixturePassword = randomBytes(18).toString('base64url');
 const rawFile = Buffer.from('5 人时，400 元/人时', 'utf8');
@@ -55,7 +56,7 @@ async function login(base, username) {
 }
 
 test('HTTP确认需求、重试、回看依据和原对话，并保护权限与版本', async t => {
-  const app = createApp({ filename: ':memory:', initialPassword: fixturePassword });
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: fixturePassword });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   t.after(() => app.close());
   const base = `http://127.0.0.1:${app.server.address().port}`;

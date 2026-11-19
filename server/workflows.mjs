@@ -1,6 +1,7 @@
 import { catalog, isA } from './catalog.mjs';
 import { nextCalendarDate, shanghaiDate as today, validCalendarDate } from './time.mjs';
 import { testCaseDescriptionForRevision } from './test-design.mjs';
+import { isRegisteredRecordSource } from './provenance.ts';
 
 const manage = ['manager'];
 const work = ['admin', 'manager', 'member'];
@@ -22,6 +23,8 @@ const assert = (condition, message) => { if (!condition) throw Object.assign(new
 const active = records => records.filter(record => !record.archived);
 const get = (records, id) => records.find(record => record.id === id && !record.archived);
 const typed = (records, type) => active(records).filter(record => isA(record.type, type));
+const hasEvidence = (record, records) => [...list(record.data.supportedBy), ...list(record.data.sourcedFrom)]
+  .some(id => !isRegisteredRecordSource(records.find(item => item.id === id)));
 const status = (record, records) => name(get(records, record?.data.currentStatus)) || '草稿';
 const done = (record, records) => ['已完成', '已关闭', '已验收', '已确认', '已结项', '已通过', '通过'].includes(status(record, records));
 const now = () => new Date().toISOString();
@@ -264,7 +267,7 @@ define('requirement.submit', '提交需求评审', 'Requirement,RequirementRevis
 }, work);
 define('requirement.approve', '批准需求修订', 'RequirementRevision', '待评审|草稿', '已批准', [approval], 'R01,R17', context => {
   assert(context.record.data.acceptanceCriteria?.trim(), '验收条件不能为空');
-  assert(list(context.record.data.supportedBy).length || list(context.record.data.sourcedFrom).length, '请先补充需求来源或评审证据');
+  assert(hasEvidence(context.record, context.records), '请先补充需求来源或评审证据');
   simpleApproval(context); context.record.frozen = true;
   const requirement = requireRecord(context.records, context.record.data.revisionOfRequirement, 'Requirement');
   transition(context.records, requirement, '已批准', context.user, [context.record.id]);
@@ -513,7 +516,7 @@ define('leave.approve', '批准请假', 'LeaveRequest', '待审批', '已批准'
   simpleApproval(context);
 });
 define('people.review', '复核人员评价与任命', 'CapabilityAssessment,PerformanceAssessment,CultureAssessment,CareerEvent,Employment,RoleAssignment,CompensationRecord,AttendanceSummary', '草稿|待复核|待确认', '已确认', [approval], 'R17', context => {
-  assert(list(context.record.data.supportedBy).length || list(context.record.data.sourcedFrom).length, '评价或任命必须有可核对的依据'); simpleApproval(context); context.record.frozen = true;
+  assert(hasEvidence(context.record, context.records), '评价或任命必须有可核对的依据'); simpleApproval(context); context.record.frozen = true;
 });
 define('training.complete', '登记培训完成', 'TrainingActivity', '草稿|进行中|已安排', '已完成', [note], '', context => { saveEvidence(context); context.record.data.actualEnd = today(); });
 
@@ -626,7 +629,7 @@ define('ticket.close', '登记客户确认并关闭工单', 'ExternalWorkOrder',
 define('finance.confirm', '核对并确认金额记录', 'Budget,CostRecord', '草稿|待核对|待确认', '已确认', [approval], 'R09', context => {
   const data = context.record.data;
   assert(data.currency && data.inPeriod && data.taxBasis && data.accountingBasis, '请补齐币种、期间、税口径与核算口径');
-  assert(list(data.supportedBy).length || list(data.sourcedFrom).length, '请补充预算依据或实际费用凭证');
+  assert(hasEvidence(context.record, context.records), '请补充预算依据或实际费用凭证');
   data.confirmedBy = [requireRecord(context.records, context.user.personId, 'Person').id]; data.confirmedDate = today(); simpleApproval(context); context.record.frozen = true;
 });
 define('cost.allocate', '确认公共成本分摊', 'CostRecord', '已确认', '保持当前状态', [ref('targetId', '受益项目', 'Project'), f('amount', '本次分摊金额', 'number'), approval], 'R09', context => {
@@ -705,7 +708,7 @@ define('application.prepare', '提交成果申报材料审核', 'ApplicationCase
   assert(materials.length, '申报材料不能为空');
   const roles = typed(context.records, 'RoleAssignment').filter(item => item.data.assignmentScope === context.record.id || item.data.assignmentScope === context.record.data.applicationSubject);
   assert(roles.length && roles.every(item => item.data.assignmentAgent && item.data.assignmentRole), '请先登记申请人、作者或权利人等角色及依据');
-  assert(roles.some(item => list(item.data.supportedBy).length || list(item.data.sourcedFrom).length), '申报主体或权属角色缺少证明依据');
+  assert(roles.some(item => hasEvidence(item, context.records)), '申报主体或权属角色缺少证明依据');
   context.record.data.supportedBy = [...new Set([...list(context.record.data.supportedBy), ...materials.map(item => item.id)])]; saveEvidence(context);
 }, work);
 define('application.approve', '批准申报材料', 'ApplicationCase', '待审核', '待提交', [approval], 'R17,R18,R19', context => {

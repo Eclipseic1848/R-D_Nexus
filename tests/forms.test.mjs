@@ -20,6 +20,9 @@ test('全部160类档案与全部流程表单可渲染，关系和必填输入�
     assert.ok(html.includes(`保存${formProfiles[type]?.label || catalog.classes[type].name}`), `${type}缺少对应业务保存入口`);
     for (const field of catalog.schema.$defs[type].required.filter(key => !['entityId', 'isSynthetic', 'currentStatus'].includes(key))) assert.ok(html.includes(`name="${field}"`), `${type}缺少必填${field}`);
   }
+  const sourceProps = { catalog, records, initialType: 'Requirement', initialData: { sourcedFrom: ['SRC-RD-001'] }, save() {} };
+  assert.match(renderToString(createElement(RecordForm, sourceProps)), /name="sourcedFrom"/u);
+  assert.doesNotMatch(renderToString(createElement(RecordForm, { ...sourceProps, workDatabase: true })), /name="sourcedFrom"/u);
   const dateTime = renderToString(createElement(Field, {
     name: 'recordedAt', spec: catalog.schema.$defs.WorkLog.properties.recordedAt, value: '2026-11-17T16:05:06.007Z',
     definition: { name: '登记时间' }, records, catalog, onChange() {},

@@ -36,7 +36,7 @@ export function Field({ name, spec = {}, definition, relation, value, onChange, 
   </Container>;
 }
 
-export function RecordForm({ catalog, records, record, initialType, initialData, lockType = false, save, busy }) {
+export function RecordForm({ catalog, records, record, initialType, initialData, lockType = false, workDatabase, save, busy }) {
   const [type, setType] = useState(record?.type || initialType || 'Requirement');
   const [data, setData] = useState(() => record ? { ...record.data } : { nameZh: '', ...formProfiles[initialType || 'Requirement']?.defaults, ...initialData });
   const [showAll, setShowAll] = useState(false);
@@ -48,7 +48,7 @@ export function RecordForm({ catalog, records, record, initialType, initialData,
       if (valueField === 'effortValue' && hasValue(data[unitField])) required.add(valueField);
     }
   }
-  const slots = Object.keys(schema.properties).filter(k => !hidden.has(k));
+  const slots = Object.keys(schema.properties).filter(k => !hidden.has(k) && !(workDatabase && k === 'sourcedFrom'));
   const profile = formProfiles[type] || { label: catalog.classes[type].name, fields: ['nameZh', ...slots.filter(key => !catalog.effectiveSlots.Entity?.includes(key)), 'ownedBy', 'description'], labels: {} };
   const visible = [...new Set([...profile.fields, ...required, ...Object.keys(initialData || {})])].filter(k => slots.includes(k));
   const sections = (profile.sections || [{ id: 'business', label: `${profile.label}信息`, fields: profile.fields }]).map(item => ({ ...item, fields: item.fields.filter(k => visible.includes(k)) }));

@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { shanghaiDateTime } from './time.mjs';
+import { workDatabaseBootstrap } from './work-database.ts';
 
 export const accounts = [
   ['admin', '系统管理员', 'admin', 'PERSON-ADMIN'],
@@ -19,10 +20,10 @@ function displayAudit(entry) {
   return { ...entry, detail: detail ?? entry.detail };
 }
 
-export function openStore(filename, seed, initialPassword = process.env.RD_CENTER_INITIAL_PASSWORD) {
+export function openStore(filename, seed, initialPassword = process.env.RD_CENTER_INITIAL_PASSWORD, initialAdmin) {
   if (filename !== ':memory:') mkdirSync(dirname(filename), { recursive: true });
   const db = new DatabaseSync(filename);
-  db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+  db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY, json TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS users(username TEXT PRIMARY KEY,name TEXT,role TEXT,personId TEXT,salt TEXT,hash TEXT,active INTEGER NOT NULL DEFAULT 1,expiresAt INTEGER);
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,username TEXT REFERENCES users(username),expires INTEGER);
@@ -39,30 +40,44 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
   if (!columns.includes('expiresAt')) db.exec('ALTER TABLE users ADD COLUMN expiresAt INTEGER');
   const write = db.prepare('INSERT INTO records(id,json) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json');
   function transaction(fn) { db.exec('BEGIN IMMEDIATE'); try { const result = fn(); db.exec('COMMIT'); return result; } catch (e) { db.exec('ROLLBACK'); throw e; } }
-  if (!db.prepare('SELECT COUNT(*) AS count FROM records').get().count) transaction(() => seed().forEach(record => write.run(record.id, JSON.stringify(record))));
   const hasUsers = db.prepare('SELECT 1 FROM users LIMIT 1');
-  if (!hasUsers.get()) transaction(() => {
-    if (hasUsers.get()) return;
-    let password = initialPassword;
-    if (!password) {
-      password = randomBytes(24).toString('base64url');
-      if (filename !== ':memory:') {
-        const passwordFile = `${filename}.initial-password.txt`;
-        try { writeFileSync(passwordFile, `${password}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 }); }
-        catch (error) {
-          if (error.code !== 'EEXIST') throw error;
-          // 上次建库未完成时，沿用已交付给操作者的密码。
-          password = readFileSync(passwordFile, 'utf8').trim();
+  const insert = db.prepare('INSERT INTO users(username,name,role,personId,salt,hash) VALUES(?,?,?,?,?,?)');
+  function insertUser(username, name, role, personId, password) {
+    const salt = randomBytes(16).toString('hex');
+    insert.run(username, name, role, personId, salt, scryptSync(password, salt, 64).toString('hex'));
+  }
+  try {
+    transaction(() => {
+      if (!seed) {
+        if (hasUsers.get()) return;
+        const first = workDatabaseBootstrap(initialAdmin, initialPassword);
+        first.records.forEach(record => write.run(record.id, JSON.stringify(record)));
+        const { id, name, role, personId } = first.user;
+        insertUser(id, name, role, personId, first.password);
+        return;
+      }
+      if (!db.prepare('SELECT 1 FROM records LIMIT 1').get()) seed().forEach(record => write.run(record.id, JSON.stringify(record)));
+      if (hasUsers.get()) return;
+      let password = initialPassword;
+      if (!password) {
+        password = randomBytes(24).toString('base64url');
+        if (filename !== ':memory:') {
+          const passwordFile = `${filename}.initial-password.txt`;
+          try { writeFileSync(passwordFile, `${password}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 }); }
+          catch (error) {
+            if (error.code !== 'EEXIST') throw error;
+            // 上次建库未完成时，沿用已交付给操作者的密码。
+            password = readFileSync(passwordFile, 'utf8').trim();
+          }
         }
       }
-    }
-    if (typeof password !== 'string' || password.length < 10 || password.length > 200) throw new Error('初始密码须为10至200个字符');
-    const insert = db.prepare('INSERT INTO users(username,name,role,personId,salt,hash) VALUES(?,?,?,?,?,?)');
-    for (const [username, name, role, personId] of accounts) {
-      const salt = randomBytes(16).toString('hex');
-      insert.run(username, name, role, personId, salt, scryptSync(password, salt, 64).toString('hex'));
-    }
-  });
+      if (typeof password !== 'string' || password.length < 10 || password.length > 200) throw new Error('初始密码须为10至200个字符');
+      for (const account of accounts) insertUser(...account, password);
+    });
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   return {
     db, transaction,
     records: () => db.prepare('SELECT json FROM records ORDER BY rowid').all().map(r => JSON.parse(r.json)),
