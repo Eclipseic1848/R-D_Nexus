@@ -27,10 +27,13 @@
 | 项目计划助手 | 从有确认评估或认可修订的需求详情点“拟订项目计划”。读取范围、验收条件和投入依据，补问交期等条件，生成可编辑的任务、依赖和里程碑，由项目经理确认保存。任务关联原需求及适用修订或产品版本。 |
 | 产品能力与版本规划助手 | 从已确认需求详情点“规划产品版本”。以对照版本的发布材料、测试和经办人核对结论逐项确定能力及缺口。产品经理确认拟纳入版本和本版范围，需求和目标版本都可回查规划。研发先拟任务和估工，正式纳入后由项目经理保存和分派。 |
 | 日报与工时助手 | 员工从本人任务点“整理日报”，填工作日期、工时、进展和阻塞。核对或修改正文后保存并提交，经理从待办确认。任务详情可查看原日报、预计投入和已确认实际工时。 |
+| 项目执行与风险助手 | 项目经理从项目详情点“核对项目风险”，选择一条延期或受阻任务，回查任务、对应日报与项目里程碑。确认跟进措施、责任人和完成期限后，负责人从待办继续办理。 |
 
 产品版本规划已在隔离数据库用真实 DeepSeek 完成浏览器验收。核对案例为 V1.2 支持 PDF、缺 Excel、邮件发送待核实。PDF 和 Excel 结论可下载发布说明核对。确认 V1.3 补齐 Excel 后，从需求与 V1.3 可查到同一份规划。通过已有动作将需求正式纳入 V1.3 后，保存了批准前拟订的项目任务。验收见 [Issue #3](https://github.com/Eclipseic1848/R-D_Nexus/issues/3)。
 
 日报与工时已在隔离数据库用真实 DeepSeek 完成浏览器验收。员工从「修复跨版本证据筛选」整理、修改、保存并提交 2.5 人时，经理从待办确认。任务详情可打开原日报，对照预计 32 小时和已确认实际 2.5 人时。验收见 [Issue #4](https://github.com/Eclipseic1848/R-D_Nexus/issues/4)。
+
+项目执行与风险已在隔离数据库用真实 DeepSeek 完成浏览器验收。经理分别核对两条任务，核对历史与日报对应各自任务。经理逐一打开「完成历史修订回归验证」的原任务、日报和里程碑，修改措施、负责人及期限并确认。跟进任务可从项目和负责人的待办回查。验收见 [Issue #5](https://github.com/Eclipseic1848/R-D_Nexus/issues/5)。
 
 迁移验收已用真实 DeepSeek 在隔离数据库走通需求分析、恢复会话、确认入池、发布知识和 Skill、第二会话引用与加载、确认项目计划、任务与里程碑回查及重复确认返回同一回执。F 盘另做了真实模型调用验证和桌面、390px 浏览器检查。迁移时校验了 25,505 个非活动文件的 SHA-256，活动库通过 SQLite 一致性备份迁移并逐表核对，包括业务记录、附件、对话和登录会话。
 
@@ -42,9 +45,9 @@
 
 ## 当前状态、待决事项和下一步
 
-需求分析、知识与 Skill、项目计划、产品版本规划、日报与工时已有隔离环境验收。此前用户说明没有现成知识库或可查询的业务系统，冷启动以现场提交的需求、资料和经办人输入为依据。真实业务试运行和生产部署各需对应的验收。
+需求分析、知识与 Skill、项目计划、产品版本规划、日报与工时、项目执行与风险已有隔离环境验收。此前用户说明没有现成知识库或可查询的业务系统，冷启动以现场提交的需求、资料和经办人输入为依据。真实业务试运行和生产部署各需对应的验收。
 
-按 [建设路线图](https://github.com/Eclipseic1848/R-D_Nexus/issues/2) 继续处理 [项目执行与风险助手](https://github.com/Eclipseic1848/R-D_Nexus/issues/5)。项目经理从延期或受阻任务回查日报及里程碑，核对责任人与措施并继续跟进。遇到会改变建设范围的分歧时，每次只问一个具体问题。
+按 [建设路线图](https://github.com/Eclipseic1848/R-D_Nexus/issues/2) 继续处理 [协同待办助手](https://github.com/Eclipseic1848/R-D_Nexus/issues/6)。从不同岗位的待办进入原业务记录，完成操作后核对列表更新。遇到会改变建设范围的分歧时，每次只问一个具体问题。
 
 ## 总体路线图和版本计划
 
@@ -71,6 +74,7 @@
 | 项目计划及其需求、修订、任务、里程碑关联 | `src/ProjectPlanning.jsx`、`server/project-planning.mjs`、`server/project-planning-workspace.mjs` |
 | 产品能力核对、版本范围及确认结果 | `src/ProductVersionPlanning.jsx`、`server/product-version-planning.mjs` |
 | 日报整理、记录回查及工时对照 | `src/AssistantWorkspace.jsx`、`src/BusinessDetail.jsx`、`server/assistant.mjs`、`server/workflows.mjs` |
+| 项目风险核对与跟进 | `src/AssistantWorkspace.jsx`、`server/project-execution.mjs`、`server/workflows.mjs` |
 | CoreMind 配置、端到端会话与工具授权 | `server/coremind-runtime.mjs`、`tests/requirement-analysis.test.mjs` |
 | 业务接口、权限、持久化、校验与动作 | `server/index.mjs`、`server/store.mjs`、`server/catalog.mjs`、`server/data/`、`server/validate.mjs`、`server/workflows.mjs` |
 | 预览与备份 | `vite.config.mjs`、`scripts/start-preview.ps1`、`scripts/check-preview.ps1`、`scripts/backup.mjs` |
