@@ -40,6 +40,17 @@ test('工作助手显示业务任务入口和历史，不展示内部运行说�
   assert.doesNotMatch(html, /模型待接入|工作流模式|保存前再次校验/);
 });
 
+test('需求草稿可选关联项目，项目任务编排固定在当前项目', () => {
+  const draft = render(AssistantWorkspace, { focusedCapability: 'requirement.draft' });
+  assert.match(draft, /新需求草稿/);
+  assert.match(draft, /关联项目/);
+  const project = render(AssistantWorkspace, { contextId: 'PRJ-A', focusedCapability: 'project.tasks' });
+  assert.match(project, /新任务编排/);
+  assert.match(project, /当前项目/);
+  assert.match(project, /PRJ-A/);
+  assert.doesNotMatch(draft + project, /新日报|办理事项/);
+});
+
 test('上下文按继承类型、当前权限与存续状态过滤，默认能力对应业务对象', () => {
   const input = [...records, { ...record('PRJ-A'), id: 'ARCHIVED', archived: true }, { ...record('PRJ-A'), id: 'DENIED', canEdit: false }, { ...record('PRJ-A'), id: 'DELETED', deleted: true }];
   const contexts = assistantContexts(capability('project.tasks'), input, catalog);

@@ -201,6 +201,68 @@ test('投入成本按同范围确认的工时核算，保存时重新核对并�
   } finally { await running.app.close(); }
 });
 
+test('价值测算复算不入库，保存校验依据版本并沿原流程确认归因', async () => {
+  const calculationId = 'VALUE-SERVER-MEASURE', actualId = 'VALUE-SERVER-ACTUAL';
+  const base = { priceFor: 'PRJ-A', scopeKey: '视觉标注/十月', unitCode: 'box', currency: 'CNY', taxBasis: '不含税' };
+  const seed = () => [...fixture(),
+    row('TimePeriod', 'VALUE-SERVER-PERIOD', { periodStart: '2026-10-01', periodEnd: '2026-11-01' }),
+    row('EvaluationRule', 'VALUE-SERVER-RULE', { versionLabel: 'R1' }),
+    row('PriceRecord', 'VALUE-SERVER-BASE', { ...base, unitPrice: 0.20, revisionId: 'P1' }),
+    row('PriceRecord', actualId, { ...base, unitPrice: 0.15, revisionId: 'P2' }),
+    row('Product', 'VALUE-SERVER-PRODUCT'),
+    row('ProductVersion', 'VALUE-SERVER-VERSION', { versionOf: 'VALUE-SERVER-PRODUCT' }),
+    row('VersionUsageRecord', 'VALUE-SERVER-USED', { usageFor: 'PRJ-A', usedVersion: 'VALUE-SERVER-VERSION', reportedDate: '2026-10-20' }),
+    row('VersionUsageRecord', 'VALUE-SERVER-SPARE', { usageFor: 'PRJ-A', usedVersion: 'VALUE-SERVER-VERSION', reportedDate: '2026-10-27' }),
+    row('ValueCalculation', calculationId, { calculationFor: 'PRJ-A', calculationRule: 'VALUE-SERVER-RULE',
+      calculationInput: ['VALUE-SERVER-BASE', actualId], currency: 'CNY', scopeKey: base.scopeKey, costCategory: '人工',
+      baselinePrice: 'VALUE-SERVER-BASE', actualPrice: actualId, inPeriod: 'VALUE-SERVER-PERIOD',
+      inputBindings: '{}', calculationStatus: '待测算', currentStatus: 'STATUS-DRAFT' }),
+  ];
+  const running = await start(':memory:', seed);
+  try {
+    const manager = running.client(), viewer = running.client();
+    await login(manager, 'manager'); await login(viewer, 'viewer');
+    assert.ok((await manager('/api/state')).body.valueMeasurementIds.includes(calculationId));
+    assert.ok(!(await viewer('/api/state')).body.valueMeasurementIds.includes(calculationId));
+    const endpoint = `/api/records/${calculationId}/value-measurement`;
+    const { body: source } = await manager(endpoint);
+    assert.equal(source.rule.versionLabel, 'R1');
+    assert.deepEqual(source.usages.map(item => item.id), ['VALUE-SERVER-USED', 'VALUE-SERVER-SPARE']);
+    const calculate = { method: '价格差法', quantity: 10_000, actualQuantity: 10_000, quantityUnit: 'box',
+      incrementalCost: 40, evidence: '同批次标注范围及质量口径一致，增量投入按 40 元计。' };
+    const preview = async (actionId, input) => {
+      const result = await manager(`${endpoint}/preview`, 'POST', { actionId, input });
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      return result.body;
+    };
+    const save = (actionId, input, version, previewToken) => manager(`/api/records/${calculationId}/actions/${actionId}`, 'POST',
+      { version, requestId: `value-server-${actionId}`, input, previewToken });
+    const initial = await preview('value.calculate', calculate);
+    assert.equal(initial.calculation.calculatedSaving, 460);
+    assert.equal((await manager(endpoint)).body.calculation, null);
+    const { record: price } = (await manager(`/api/records/${actualId}`)).body;
+    const revised = await manager(`/api/records/${actualId}`, 'PUT', { version: price.version, data: { ...price.data, unitPrice: 0.16 } });
+    assert.equal(revised.status, 200, JSON.stringify(revised.body));
+    assert.equal((await save('value.calculate', calculate, source.record.version, initial.previewToken)).status, 409);
+    const current = await preview('value.calculate', calculate);
+    assert.equal(current.calculation.calculatedSaving, 360);
+    const saved = await save('value.calculate', calculate, source.record.version, current.previewToken);
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const confirm = { share: 0.8, usageId: 'VALUE-SERVER-USED', reason: '实际交付版本用于本项目，并核对业务贡献归因。' };
+    const estimated = await preview('value.confirm', confirm);
+    assert.equal(estimated.claim.amount, 288);
+    assert.deepEqual((await manager(endpoint)).body.claims, []);
+    const approved = await save('value.confirm', confirm, saved.body.record.version, estimated.previewToken);
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    assert.equal(approved.body.record.frozen, true);
+    const checked = (await manager(endpoint)).body;
+    assert.deepEqual(checked.confirmedUsageIds, ['VALUE-SERVER-USED']);
+    assert.equal(checked.claims[0].amount, 288);
+    assert.equal(checked.calculation.actualUnitPrice, 0.16);
+    assert.ok((await save('value.confirm', confirm, saved.body.record.version, estimated.previewToken)).body.replayed);
+  } finally { await running.app.close(); }
+});
+
 test('空库生成首次登录密码，重启后仍使用原密码', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'rd-platform-initial-'));
   const filename = join(directory, 'workspace.sqlite');
