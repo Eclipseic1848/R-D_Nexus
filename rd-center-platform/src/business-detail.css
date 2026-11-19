@@ -2,3 +2,12 @@
 @media(min-width:1500px){.bd-top-with-actions{grid-template-columns:minmax(0,1fr) 320px}.bd-fields{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:1100px){.bd-top-with-actions{grid-template-columns:minmax(0,1fr)}.bd-actions .bd-action-list{display:grid;grid-template-columns:1fr 1fr;column-gap:24px;max-height:none}.bd-actions .bd-action:nth-last-child(2){border-bottom:0}.bd-top{gap:0}}
 @media(max-width:700px){.bd-section{border-radius:6px;margin-bottom:15px}.bd-section-heading{padding:16px;gap:12px;align-items:flex-start}.bd-section-heading h2{font-size:13px}.bd-section-heading p{font-size:10px;margin-top:4px}.bd-subtle-button{padding:6px 7px;font-size:10px;gap:4px}.bd-subtle-button>svg{width:13px}.bd-fields{padding:18px 16px;gap:17px 16px}.bd-field dd{font-size:11px}.bd-field dt{font-size:10px;margin-bottom:5px}.bd-object-link{font-size:11px}.bd-readonly{font-size:9px}.bd-actions .bd-section-heading{padding:16px}.bd-actions .bd-action-list{padding:0 16px;grid-template-columns:1fr}.bd-actions .bd-action:nth-last-child(2){border-bottom:1px solid var(--border-soft)}.bd-action-button{font-size:11px}.bd-table{min-width:610px}.bd-table th:first-child,.bd-table td:first-child{padding-left:16px}.bd-table th:last-child,.bd-table td:last-child{padding-right:16px}.bd-table th,.bd-table td{padding:12px}.bd-name-cell{min-width:165px}.bd-direct-list{padding:0 16px}.bd-direct-list>div{grid-template-columns:90px minmax(0,1fr) auto;gap:10px;padding:13px 0}.bd-relation-name{font-size:10px}.bd-direct-list .bd-object-link{font-size:11px}.bd-empty{padding:20px 16px;font-size:10px}}
+.bd-worklog-summary{grid-template-columns:repeat(3,minmax(0,1fr));font-variant-numeric:tabular-nums}
+@media(max-width:700px){
+  [data-business-section="worklogs"] .bd-table,[data-business-section="worklogs"] .bd-name-cell,[data-business-section="worklogs"] .bd-reference-values{min-width:0}
+  [data-business-section="worklogs"] .bd-table :is(th,td){padding-inline:7px}
+  [data-business-section="worklogs"] .bd-table :is(th,td):first-child{padding-left:12px}
+  [data-business-section="worklogs"] .bd-table :is(th,td):last-child{padding-right:12px}
+  [data-business-section="worklogs"] .bd-table td:nth-child(2){white-space:nowrap}
+  [data-business-section="worklogs"] .bd-record-id{display:none}
+}

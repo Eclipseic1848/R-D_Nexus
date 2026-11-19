@@ -63,11 +63,18 @@ test('日报字段规范化且拒绝越界工时和无效日期，需求允许�
   const fields = { effortValue: '2.5', reportedDate: '2026-11-11' };
   const request = prepareAssistantRequest(capability('daily.compose'), 'TASK-031', '完成文档整理', fields, records, catalog);
   assert.equal(request.fields.effortValue, 2.5); assert.equal(fields.effortValue, '2.5');
+  assert.equal(request.compose, true);
   for (const effortValue of ['0', '-1', '25', 'NaN']) assert.throws(() => prepareAssistantRequest(capability('daily.compose'), 'TASK-031', '工作内容', { effortValue }, records, catalog));
   assert.throws(() => prepareAssistantRequest(capability('daily.compose'), 'TASK-031', '工作内容', { effortValue: 2, reportedDate: '2026-02-30' }, records, catalog), /有效日期/);
   const requirement = prepareAssistantRequest(capability('requirement.draft'), '', '明确需求', { acceptanceCriteria: '可核对关联链路' }, records, catalog);
   assert.equal(requirement.contextId, undefined);
-  assert.throws(() => prepareAssistantRequest(capability('daily.compose'), 'TASK-031', '', fields, records, catalog), /填写工作内容/);
+  assert.throws(() => prepareAssistantRequest(capability('daily.compose'), 'TASK-031', '', fields, records, catalog), /填写工作进展或遇到的阻塞/);
+  const fillable = { ...capability('daily.compose'), contextIds: ['TASK-032'] };
+  assert.deepEqual(assistantContexts(fillable, records, catalog).map(item => item.id), ['TASK-032']);
+  assert.deepEqual(prepareAssistantRequest(fillable, 'TASK-032', '', { ...fields, blockers: ' 等联调环境 ' }, records, catalog), {
+    capabilityId: 'daily.compose', contextId: 'TASK-032', compose: true, message: '',
+    fields: { effortValue: 2.5, reportedDate: '2026-11-11', blockers: '等联调环境' },
+  });
 });
 
 test('工作助手对话和默认日报日期使用上海时间，手动日期优先', t => {
@@ -124,6 +131,12 @@ test('调整方案还原明确业务字段，不依赖自然语言推断或丢�
   assert.equal(restored.message, '原始需求内容'); assert.deepEqual(restored.fields, { nameZh: '验证链路', acceptanceCriteria: '关联均可追踪' });
   const daily = reply('daily.compose', 'TASK-031', '整理证据', { effortValue: 3, reportedDate: '2026-11-11' }).proposal;
   assert.deepEqual(proposalAdjustment(daily).fields, { effortValue: 3, reportedDate: '2026-11-11' });
+  const composed = { ...daily, original: { progress: '修复筛选', blockers: '等联调环境' } };
+  assert.deepEqual(proposalAdjustment(composed), { capabilityId: 'daily.compose', contextId: 'TASK-031',
+    message: '修复筛选', fields: { effortValue: 3, reportedDate: '2026-11-11', blockers: '等联调环境' } });
+  const html = render(AssistantProposal, { proposal: composed });
+  assert.match(html, /<textarea aria-label="日报正文"[^>]*>整理证据<\/textarea>/);
+  assert.match(html, /<button type="submit" form="worklog-/);
 });
 
 test('消息展示业务结果和资料引用，历史处理步骤收录在记录中', () => {

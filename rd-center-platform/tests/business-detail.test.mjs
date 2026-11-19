@@ -42,6 +42,47 @@ test('需求任务预填合法关系，多项目时不擅自选择承接项目',
   assert.deepEqual(businessInitialData(catalog, 'Task', { taskInProject: ['PRJ-A'], addressesRequirement: 'REQ-017', inventedProject: 'PRJ-A' }), { taskInProject: 'PRJ-A', addressesRequirement: ['REQ-017'] });
 });
 
+test('任务详情对照计划和已确认人时，并可打开每条相关日报', () => {
+  const records = seed();
+  const task = records.find(record => record.id === 'TASK-032');
+  const template = records.find(record => record.id === 'LOG-CHEN-1110');
+  const log = (id, title, status, effortValue, effortUnit, reportedDate, workFor = task.id) => ({
+    ...template, id, frozen: status === 'STATUS-CONFIRMED',
+    data: { ...template.data, entityId: id, nameZh: title, workFor, currentStatus: status, effortValue, effortUnit, reportedDate },
+  });
+  const confirmed = log('LOG-032-A', '已核对接口工时', 'STATUS-CONFIRMED', 2.5, 'person-hour', '2026-11-12');
+  const legacy = log('LOG-032-B', '已核对联调工时', 'STATUS-CONFIRMED', 3, 'hour', '2026-11-13');
+  const days = log('LOG-032-C', '历史调研投入', 'STATUS-CONFIRMED', 1, 'person-day', '2026-11-11');
+  const draft = log('LOG-032-D', '联调改进日报草稿', 'STATUS-DRAFT', 7, 'person-hour', '2026-11-16');
+  const submitted = log('LOG-032-E', '待确认排查日报', 'STATUS-SUBMITTED', 8, 'person-hour', '2026-11-15');
+  const archived = log('LOG-032-F', '已归档日报', 'STATUS-CONFIRMED', 9, 'person-hour', '2026-11-14');
+  const deleted = log('LOG-032-G', '已删除日报', 'STATUS-CONFIRMED', 10, 'person-hour', '2026-11-14');
+  const unrelated = log('LOG-033-A', '另一任务日报', 'STATUS-CONFIRMED', 11, 'person-hour', '2026-11-14', 'TASK-033');
+  records.push(confirmed, legacy, days, draft, submitted, { ...archived, archived: true }, { ...deleted, deleted: true }, unrelated);
+  const section = buildBusinessDetail(task, records, catalog, user).sections.find(item => item.id === 'worklogs');
+  assert.deepEqual(section.rows.map(item => item.id), [draft.id, submitted.id, legacy.id, confirmed.id, days.id]);
+  const html = render(task, records);
+  assert.match(html, /预计开始<\/dt><dd>2026-11-11<\/dd>/u);
+  assert.match(html, /预计投入<\/dt><dd>32 小时<\/dd>/u);
+  assert.match(html, /已确认实际工时<\/dt><dd>5\.5 人时<\/dd>/u);
+  for (const value of ['工作日期', '填报人', '实际投入', '已提交', '陈昱', '2.5 人时', '1 人日']) assert.ok(html.includes(value));
+  for (const item of [archived, deleted, unrelated]) assert.ok(!html.includes(item.data.nameZh));
+
+  const clicked = [];
+  const tree = BusinessDetail({ record: task, records, catalog, user, open: id => clicked.push(id) });
+  findInTree(tree, node => node.type === 'button' && node.props?.children?.[0] === confirmed.data.nameZh).props.onClick();
+  assert.deepEqual(clicked, [confirmed.id]);
+  assert.equal(html.split(confirmed.data.nameZh).length - 1, 1);
+
+  const withPlan = effortUnit => ({ ...task, data: { ...task.data, effortValue: 8, effortUnit } });
+  assert.match(render(withPlan('person-hour'), records), /预计投入<\/dt><dd>8 人时<\/dd>/u);
+  assert.match(render(withPlan('person-day'), records), /预计投入<\/dt><dd>8 人日<\/dd>/u);
+  assert.match(render(withPlan('day'), records), /预计投入<\/dt><dd>8 day<\/dd>/u);
+  const empty = render(task, records.filter(item => item.type !== 'WorkLog'));
+  assert.match(empty, /已确认实际工时<\/dt><dd>0 人时<\/dd>/u);
+  assert.match(empty, /尚无日报/u);
+});
+
 test('项目、产品和版本详情的新建关联使用真实本体字段', () => {
   const records = seed();
   const project = buildBusinessDetail(records.find(record => record.id === 'PRJ-A'), records, catalog, user);
@@ -97,22 +138,26 @@ test('全量业务类型详情可渲染，包含禁用动作原因和有序业�
   assert.match(html, /data-action="version.review" disabled/);
 });
 
+function findInTree(node, predicate) {
+  if (!node || typeof node !== 'object') return undefined;
+  if (predicate(node)) return node;
+  for (const child of [node.props?.children].flat(Infinity)) {
+    const result = findInTree(child, predicate);
+    if (result) return result;
+  }
+}
+
 test('新增关联和办理按钮传递业务对象及预填上下文', () => {
   const records = seed(); const calls = [];
-  const find = (node, predicate) => {
-    if (!node || typeof node !== 'object') return undefined;
-    if (predicate(node)) return node;
-    for (const child of [node.props?.children].flat(Infinity)) { const result = find(child, predicate); if (result) return result; }
-  };
   const product = records.find(record => record.id === 'PRODUCT-RD');
   const base = { records, catalog, user, open() {}, edit() {}, create: (...args) => calls.push(args), runAction: (...args) => calls.push(args) };
   const tree = BusinessDetail({ ...base, record: product });
-  find(tree, node => node.props?.['data-create-related'] === 'ProductVersion').props.onClick();
+  findInTree(tree, node => node.props?.['data-create-related'] === 'ProductVersion').props.onClick();
   assert.equal(calls[0][0], 'ProductVersion'); assert.equal(calls[0][1].versionOf, product.id);
   const testCase = records.find(record => record.id === 'CASE-017-2');
   const action = { id: 'test.execute', label: '登记测试执行', enabled: true, roles: ['manager'], fields: ['planId', 'versionId', 'environmentId'].map(key => ({ key, type: 'reference' })) };
   const testTree = BusinessDetail({ ...base, record: testCase, actions: [action] });
-  find(testTree, node => node.props?.['data-action'] === 'test.execute').props.onClick();
+  findInTree(testTree, node => node.props?.['data-action'] === 'test.execute').props.onClick();
   assert.equal(calls[1][0], action);
   assert.deepEqual(calls[1][1], { planId: 'PLAN-017', versionId: 'VER-012', environmentId: 'ENV-UAT' });
 });

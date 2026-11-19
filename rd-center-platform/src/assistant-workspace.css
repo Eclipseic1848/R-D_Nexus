@@ -105,6 +105,7 @@
 .aw-field input,.aw-field textarea,.aw-field select{width:100%;border:1px solid var(--border);border-radius:5px;background:#fff;color:var(--ink);padding:7px 9px;font-size:14px;line-height:1.7;min-height:32px;outline-offset:2px}
 .aw-field textarea{resize:vertical;min-height:55px;max-height:160px}
 .aw-message-input{display:block}
+.aw-message-input+.aw-message-input{margin-top:10px}
 .aw-message-input>span{display:block;font-size:11px;color:var(--muted);margin-bottom:6px}
 .aw-message-input textarea{display:block;width:100%;min-height:70px;max-height:190px;resize:vertical;border:1px solid var(--border);border-radius:6px;background:#fff;padding:11px 12px;font-size:14px;line-height:1.8;color:var(--ink);outline-offset:2px}
 .aw-workspace input::placeholder,.aw-workspace textarea::placeholder{color:var(--ink);font-size:14px}

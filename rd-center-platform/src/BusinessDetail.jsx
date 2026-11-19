@@ -7,6 +7,11 @@ const pointsTo = (record, key, id) => values(record?.data?.[key]).includes(id);
 const available = record => record && !record.archived && !record.deleted && !record.deletedAt;
 const unique = records => [...new Map(records.filter(Boolean).map(record => [record.id, record])).values()];
 const editable = (record, user) => available(record) && record.canEdit === true && !record.frozen && user?.role !== 'viewer';
+const effortUnits = new Map([['hour', '小时'], ['person-hour', '人时'], ['person-day', '人日']]);
+const effortNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 12 });
+const effortText = ({ effortValue, effortUnit }) => effortValue == null ? ''
+  : [effortNumber.format(effortValue), effortUnits.get(effortUnit) || effortUnit].filter(Boolean).join(' ');
+const worklogColumns = { reportedDate: '工作日期', workAssignee: '填报人', effortValue: '实际投入', status: '状态' };
 const businessFields = {
   requirement: ['ownedBy', 'priorityRank', 'requestedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'parentRequirement'],
   project: ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'actualStart', 'actualEnd', 'hasCustomer', 'supportsProduct', 'forOpportunity', 'participatedBy'],
@@ -81,9 +86,17 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     add('plans', '测试计划', plans, ['testScope', 'plannedEnvironment', 'ownedBy', 'status'], 'TestPlan', { targetsVersion: [record.id], planRequirement: revisions.length === 1 ? [revisions[0].id] : undefined });
     add('baselines', '配置基线', ofType('Baseline').filter(item => pointsTo(item, 'baselineFor', record.id)), ['versionLabel', 'baselineContains', 'status'], 'Baseline', { baselineFor: [record.id] });
     add('modules', '组成模块', linked(record, 'usesModule'), ['ownedBy', 'status']);
+  } else if (record.type === 'Task') {
+    const logs = ofType('WorkLog').filter(item => pointsTo(item, 'workFor', record.id))
+      .sort((a, b) => (b.data.reportedDate || '').localeCompare(a.data.reportedDate || ''));
+    add('worklogs', '日报与工时', logs, Object.keys(worklogColumns));
   }
   const preferredFields = businessFields[kind] || ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'actualStart', 'actualEnd', 'versionLabel', 'revisionId'];
   const excluded = new Set(['entityId', 'nameZh', 'nameEn', 'description', 'acceptanceCriteria', 'isSynthetic']);
+  if (record.type === 'Task') {
+    excluded.add('effortValue');
+    excluded.add('effortUnit');
+  }
   const fields = [...new Set([...preferredFields, ...(kind === 'other' ? Object.keys(record.data).filter(key => !catalog.relations[key]) : [])])].filter(key => !excluded.has(key) && catalog.schema?.$defs?.[record.type]?.properties[key] && (preferredFields.includes(key) || record.data[key] != null));
   const direct = [];
   const outgoing = Object.entries(record.data).filter(([key]) => catalog.relations[key] && !['currentStatus', 'ownedBy'].includes(key));
@@ -140,7 +153,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
   const visibleActions = actions.filter(action => !action.roles || action.roles.includes(user?.role));
   const title = { requirement: '需求信息', project: '项目信息', product: '产品信息', version: '版本信息', other: '业务信息' }[model.kind];
   const shown = new Set(model.sections.flatMap(section => section.rows.map(item => item.id)));
-  const extraRelations = model.kind === 'other' ? model.direct : model.direct.filter(item => !shown.has(item.record.id) && !model.fields.some(key => pointsTo(record, key, item.record.id)));
+  const extraRelations = model.kind === 'other' && record.type !== 'Task' ? model.direct : model.direct.filter(item => !shown.has(item.record.id) && !model.fields.some(key => pointsTo(record, key, item.record.id)));
   return <div className="business-detail" data-business-detail={model.kind}>
     <div className={`bd-top ${visibleActions.length ? 'bd-top-with-actions' : ''}`}>
       <section className="bd-section bd-overview" aria-label={title}>
@@ -156,10 +169,21 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
     {children}
     {model.sections.map(section => {
       const allowCreate = model.canEdit && section.createType && catalog.classes[section.createType];
-      const hasEdit = section.rows.some(item => editable(item, user));
+      const isWorklogs = section.id === 'worklogs';
+      const hasEdit = !isWorklogs && section.rows.some(item => editable(item, user));
+      const confirmedHours = isWorklogs ? section.rows.reduce((total, item) => {
+        const { effortValue, effortUnit } = item.data;
+        return stateOf(item) === '已确认' && ['hour', 'person-hour'].includes(effortUnit) && Number.isFinite(effortValue)
+          ? total + effortValue : total;
+      }, 0) : 0;
       return <section className="bd-section" key={section.id} data-business-section={section.id} aria-label={section.title}>
         <div className="bd-section-heading"><div><h2>{section.title}<span className="bd-list-count">{section.rows.length}</span></h2>{section.description && <p>{section.description}</p>}</div>{allowCreate && <button type="button" className="bd-subtle-button" data-create-related={section.createType} onClick={() => create(section.createType, section.initialData)}><Plus size={15} />新增{catalog.classes[section.createType].name}</button>}</div>
-        {section.rows.length ? <div className="bd-table-wrap"><table className="bd-table" aria-label={section.title}><thead><tr><th scope="col">名称</th>{section.columns.map(key => <th scope="col" key={key}>{fieldName(key)}</th>)}{hasEdit && <th scope="col" className="bd-row-operation">操作</th>}</tr></thead><tbody>{section.rows.map(item => <tr key={item.id}><td className="bd-name-cell">{objectLink(item)}<span className="bd-record-id">{item.id}{item.frozen && <LockKeyhole size={10} aria-label="内容已冻结" />}</span></td>{section.columns.map(key => <td key={key}>{value(key, item)}</td>)}{hasEdit && <td className="bd-row-operation">{editable(item, user) && <button type="button" className="bd-edit-row" onClick={() => edit(item)} aria-label={`编辑${titleOf(item)}`}><Pencil size={13} />编辑</button>}</td>}</tr>)}</tbody></table></div> : <div className="bd-empty"><FileText size={19} aria-hidden="true" /><span>尚无{section.title}记录</span></div>}
+        {isWorklogs && <dl className="bd-fields bd-worklog-summary">
+          <div className="bd-field"><dt>预计开始</dt><dd>{record.data.plannedStart || '未安排'}</dd></div>
+          <div className="bd-field"><dt>预计投入</dt><dd>{effortText(record.data) || '未估算'}</dd></div>
+          <div className="bd-field"><dt>已确认实际工时</dt><dd>{effortText({ effortValue: confirmedHours, effortUnit: 'person-hour' })}</dd></div>
+        </dl>}
+        {section.rows.length ? <div className="bd-table-wrap"><table className="bd-table" aria-label={section.title}><thead><tr><th scope="col">{isWorklogs ? '日报' : '名称'}</th>{section.columns.map(key => <th scope="col" key={key}>{isWorklogs ? worklogColumns[key] : fieldName(key)}</th>)}{hasEdit && <th scope="col" className="bd-row-operation">操作</th>}</tr></thead><tbody>{section.rows.map(item => <tr key={item.id}><td className="bd-name-cell">{objectLink(item)}<span className="bd-record-id">{item.id}{item.frozen && <LockKeyhole size={10} aria-label="内容已冻结" />}</span></td>{section.columns.map(key => <td key={key}>{isWorklogs && key === 'effortValue' ? effortText(item.data) || value(key, item) : value(key, item)}</td>)}{hasEdit && <td className="bd-row-operation">{editable(item, user) && <button type="button" className="bd-edit-row" onClick={() => edit(item)} aria-label={`编辑${titleOf(item)}`}><Pencil size={13} />编辑</button>}</td>}</tr>)}</tbody></table></div> : <div className="bd-empty"><FileText size={19} aria-hidden="true" /><span>{isWorklogs ? '尚无日报' : `尚无${section.title}记录`}</span></div>}
       </section>;
     })}
     {(extraRelations.length > 0 || model.kind === 'other') && <section className="bd-section" aria-label="直接关联记录"><div className="bd-section-heading"><h2>{model.kind === 'other' ? '直接关联记录' : '其他业务关联'}</h2></div>{extraRelations.length ? <div className="bd-direct-list">{extraRelations.map(item => <div key={item.key}><span className="bd-relation-name">{item.direction === '被关联' && <small>被关联 · </small>}{item.relation}</span><div>{objectLink(item.record)}<span className="bd-direct-type">{catalog.classes[item.record.type]?.name}</span></div>{editable(item.record, user) && <button type="button" className="bd-edit-row" onClick={() => edit(item.record)} aria-label={`编辑${titleOf(item.record)}`}><Pencil size={13} />编辑</button>}</div>)}</div> : <div className="bd-empty"><FileText size={19} aria-hidden="true" /><span>尚无直接关联记录。</span></div>}</section>}
