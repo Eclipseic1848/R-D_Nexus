@@ -8,7 +8,7 @@ import { validateAll } from './validate.mjs';
 import { seedRecords } from './seed.mjs';
 import { workflowCatalog, getActions, runAction } from './workflows.mjs';
 import { openStore } from './store.mjs';
-import { assistantCapabilities, assistantReply, visibleThread } from './assistant.mjs';
+import { assistantCapabilities, assistantReply, composeDailyReply, dailyTaskIds, visibleThread } from './assistant.mjs';
 import { createAnalysisWorkspace } from './analysis-workspace.mjs';
 import { prepareAnalysisConfirmation } from './analysis-confirmation.mjs';
 import { createAnalysisLearning } from './analysis-learning.mjs';
@@ -155,7 +155,7 @@ async function bodyOf(req) {
   try { const data = JSON.parse(Buffer.concat(chunks).toString('utf8')); if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(); return data; } catch { fail(400, '提交内容无法识别，请刷新页面后重试'); }
 }
 
-export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), seed = seedRecords, initialPassword } = {}) {
+export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), seed = seedRecords, initialPassword, dailyRuntimeOptions } = {}) {
   const store = openStore(filename, seed, initialPassword);
   const attempts = new Map();
   function learningAccess(user, recordId, write) {
@@ -313,19 +313,23 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
       }
       if (route === '/api/assistant' && req.method === 'GET') {
         const records = store.records();
-        return send(200, { mode: 'workflow', capabilities: assistantCapabilities(user), threads: store.threads(user.id).map(thread => visibleThread(thread, records, user, canRead)) });
+        return send(200, { mode: 'workflow', capabilities: assistantCapabilities(user), dailyTaskIds: dailyTaskIds(user, records, canWrite), threads: store.threads(user.id).map(thread => visibleThread(thread, records, user, canRead)) });
       }
       if (route === '/api/assistant/chat' && req.method === 'POST') {
         const input = await bodyOf(req), records = store.records();
-        const thread = input.threadId ? store.thread(user.id, input.threadId) : { id: randomUUID(), title: '', messages: [], createdAt: date() };
+        let thread = input.threadId ? store.thread(user.id, input.threadId) : { id: randomUUID(), title: '', messages: [], createdAt: date() };
         if (!thread || (thread.kind && thread.kind !== 'workflow')) fail(404, '对话不存在或无访问权限');
-        const reply = assistantReply({ records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, canRead, canWrite });
-        if (!thread.title) thread.title = input.message.trim().split(/\r?\n/)[0].slice(0, 48);
+        const args = { records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, canRead, canWrite };
+        const daily = input.capabilityId === 'daily.compose' && input.compose === true ? await composeDailyReply(args, dailyRuntimeOptions) : null;
+        const reply = daily?.reply ?? assistantReply(args);
+        const original = daily?.originalContent ?? input.message.trim();
+        if (daily && input.threadId) thread = store.thread(user.id, input.threadId);
+        if (!thread.title) thread.title = daily ? reply.proposal.operations[0].data.nameZh : original.split(/\r?\n/)[0].slice(0, 48);
         thread.capabilityId = input.capabilityId; thread.contextId = input.contextId || null; thread.updatedAt = date();
         if (reply.proposal) reply.proposal.personId = user.personId;
-        thread.messages.push({ id: randomUUID(), role: 'user', content: input.message.trim(), createdAt: date(), steps: [], references: [] }, { ...reply, createdAt: date() });
-        store.transaction(() => { store.saveThread(user.id, thread); store.audit(user.id, 'assistant.chat', input.contextId || '', '成功', `工作流查询与草稿：${input.capabilityId}`); });
-        return send(200, { thread: visibleThread(thread, records, user, canRead) });
+        thread.messages.push({ id: randomUUID(), role: 'user', content: original, createdAt: date(), steps: [], references: daily ? reply.references : [] }, { ...reply, createdAt: date() });
+        store.transaction(() => { store.saveThread(user.id, thread); store.audit(user.id, 'assistant.chat', input.contextId || '', '成功', daily ? '整理日报正文' : `工作流查询与草稿：${input.capabilityId}`); });
+        return send(200, { thread: visibleThread(thread, daily ? store.records() : records, user, canRead) });
       }
       const assistantAction = /^\/api\/assistant\/proposals\/([a-f0-9-]+)\/(confirm|cancel)$/.exec(route);
       if (assistantAction && req.method === 'POST') {
@@ -354,7 +358,10 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
           if (current.deleted || current.archived || current.version !== condition.version) fail(409, `关联记录「${current.data.nameZh || current.id}」已变更，请重新整理草稿`);
         }
         if (proposal.contextId && !canWrite(user, recordOf(records, proposal.contextId, user), records)) fail(403, '当前对象的办理权限已变化');
+        const edited = proposal.original && Object.hasOwn(input, 'description');
+        if (edited && (typeof input.description !== 'string' || !input.description.trim() || input.description.length > 6000)) fail(400, '日报正文须为1至6000个字符');
         const result = store.transaction(() => {
+          if (edited) proposal.operations[0].data.description = input.description.trim();
           const after = [...records], created = [];
           for (const operation of proposal.operations) {
             if (operation.kind !== 'create') fail(403, '助手只允许创建已确认的业务草稿');
@@ -399,7 +406,7 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
         const all = store.records(), records = visibleRecords(user, all), ids = new Set(records.map(r => r.id));
         const pending = records.filter(r => !r.deleted && !r.archived && !r.frozen && /待|阻塞|已提交|风险|退回/.test(all.find(s => s.id === r.data.currentStatus)?.data.nameZh || '') && (user.role !== 'member' || r.data.ownedBy === user.personId || r.data.workAssignee === user.personId));
         const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type) && (user.role === 'admin' || (!governanceRecords.has(type) && !sensitiveRecords.has(type))));
-        return send(200, { records, user, createTypes, versionPlanningRequirementIds: planning.eligibleRequirementIds(records),
+        return send(200, { records, user, createTypes, versionPlanningRequirementIds: planning.eligibleRequirementIds(records), dailyTaskIds: dailyTaskIds(user, all, canWrite),
           audit: store.audits().filter(a => user.role === 'admin' || a.actor === user.id || ids.has(a.subject)),
           notifications: pending.map(r => ({ id: r.id, title: r.data.nameZh, status: all.find(s => s.id === r.data.currentStatus)?.data.nameZh })), workflowCatalog });
       }

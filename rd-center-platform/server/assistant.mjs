@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
-import { shanghaiDate } from './time.mjs';
+import { shanghaiDate, validCalendarDate } from './time.mjs';
 
 const definitions = [
   { id: 'requirement.draft', label: '整理需求草稿', description: '整理客户需求与验收条件。', contextTypes: ['Project'], optionalContext: true, fields: [{ key: 'nameZh', label: '需求名称（留空使用描述首行）', type: 'text', required: false }, { key: 'acceptanceCriteria', label: '验收条件', type: 'textarea', required: true }] },
   { id: 'project.tasks', label: '编排项目任务', description: '为项目批量建立任务草稿。', contextTypes: ['Project'], fields: [{ key: 'taskTitles', label: '任务名称，每行一项', type: 'textarea', required: true }] },
-  { id: 'daily.compose', label: '整理工作日报', description: '按任务填写工作内容和实际投入。', contextTypes: ['Task'], fields: [{ key: 'effortValue', label: '实际投入工时', type: 'number', required: true }, { key: 'reportedDate', label: '工作日期（留空使用今天）', type: 'date', required: false }] },
+  { id: 'daily.compose', label: '日报与工时助手', description: '记录任务进展、阻塞和实际工时，整理成日报。', contextTypes: ['Task'], fields: [{ key: 'effortValue', label: '实际投入工时', type: 'number', required: true }, { key: 'reportedDate', label: '工作日期', type: 'date', required: true }] },
   { id: 'version.check', label: '核对版本进展', description: '查看版本的需求、测试、缺陷与任务。', contextTypes: ['ProductVersion'], fields: [], readOnly: true },
   { id: 'requirement.impact', label: '查看需求关联', description: '查看需求及修订的两层关联。', contextTypes: ['Requirement', 'RequirementRevision'], fields: [], readOnly: true },
 ];
@@ -19,6 +19,40 @@ const text = (value, label, required = true, maximum = 6000) => {
 };
 const reference = record => ({ id: record.id, name: name(record), type: record.type });
 export const assistantCapabilities = user => definitions.filter(item => item.readOnly || user.role !== 'viewer');
+
+const dailyTaskStatuses = new Set(['待处理', '已安排', '进行中', '待返工', '已阻塞', '受阻', '待验收', '已完成']);
+export function dailyTaskIds(user, records, canWrite) {
+  const statusIds = new Set(records.filter(record => record.type === 'ControlledConcept' && dailyTaskStatuses.has(record.data.nameZh)).map(record => record.id));
+  return records.filter(record => !record.archived && !record.deleted && !record.frozen && isA(record.type, 'Task')
+    && record.data.ownedBy === user.personId && statusIds.has(record.data.currentStatus) && canWrite(user, record, records))
+    .map(record => record.id);
+}
+
+const dailyContent = ({ progress, blockers }) => [progress && `工作进展\n${progress}`, blockers && `遇到的阻塞\n${blockers}`].filter(Boolean).join('\n\n');
+
+export async function composeDailyReply(args, { run } = {}) {
+  const { records, user, contextId, message, fields, canWrite } = args;
+  if (!dailyTaskIds(user, records, canWrite).includes(contextId)) error(403, '请从本人负责的任务中选择填报对象');
+  const original = { progress: text(message, '工作进展', false), blockers: text(fields?.blockers, '遇到的阻塞', false) };
+  if (!original.progress && !original.blockers) error(400, '请填写工作进展或遇到的阻塞');
+  if (!validCalendarDate(fields?.reportedDate)) error(400, '请填写有效的工作日期');
+  const reply = assistantReply({ ...args, message: original.progress || original.blockers });
+  const execute = run ?? (await import('./coremind-runtime.mjs')).runCoreMindJson;
+  const { value, runtime } = await execute({
+    assistantId: 'daily-worklog', sessionId: reply.id,
+    systemPrompt: '根据员工原始填报整理可直接使用的中文工作日报。只输出带 progress 和 blockers 字段的 JSON 对象，两个字段均为不含标题的正文字符串。保留任务实际完成情况、待办与阻塞细节，日期、工时和其他业务事实按原文表述。原文未填写的字段返回空字符串，正文总长度不超过 5800 字。',
+    input: original,
+  });
+  const progress = original.progress && (typeof value?.progress === 'string' ? value.progress.trim() : '');
+  const blockers = original.blockers && (typeof value?.blockers === 'string' ? value.blockers.trim() : '');
+  const description = dailyContent({ progress, blockers });
+  if ((original.progress && !progress) || (original.blockers && !blockers) || description.length > 6000) error(502, '日报正文未整理完成，请重新整理');
+  reply.proposal.operations[0].data.description = description;
+  reply.proposal.original = original;
+  reply.runtime = runtime;
+  reply.steps = [{ label: '已整理日报正文', status: 'completed' }, { label: '待核对日报内容', status: 'pending' }];
+  return { reply, originalContent: dailyContent(original) };
+}
 
 export function assistantReply({ records, user, capabilityId, contextId, message, fields = {}, canRead, canWrite }) {
   const capability = definitions.find(item => item.id === capabilityId);
@@ -48,8 +82,9 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     summary = `${lines.length} 项任务草稿`;
     content = `已为「${name(context)}」整理 ${lines.length} 项任务草稿。`;
   } else if (capabilityId === 'daily.compose') {
-    const effort = Number(fields.effortValue);
-    if (fields.effortValue === '' || fields.effortValue == null || !Number.isFinite(effort) || effort <= 0 || effort > 24) error(400, '实际投入须为大于0且不超过24的小时数');
+    const inputEffort = fields.effortValue;
+    const effort = typeof inputEffort === 'number' || typeof inputEffort === 'string' ? Number(inputEffort) : NaN;
+    if (!Number.isFinite(effort) || effort <= 0 || effort > 24) error(400, '实际投入须为大于0且不超过24的小时数');
     const reportedDate = fields.reportedDate || shanghaiDate();
     if (typeof reportedDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(reportedDate) || !Number.isFinite(Date.parse(`${reportedDate}T00:00:00Z`)) || new Date(`${reportedDate}T00:00:00Z`).toISOString().slice(0, 10) !== reportedDate) error(400, '工作日期无效');
     operations = [draft('WorkLog', { nameZh: `${reportedDate} · ${name(context)}`, description: messageText, workAssignee: user.personId, workFor: context.id, effortValue: effort, effortUnit: 'person-hour', reportedDate })];

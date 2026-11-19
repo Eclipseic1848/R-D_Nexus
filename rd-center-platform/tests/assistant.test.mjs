@@ -5,10 +5,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { createApp } from '../server/index.mjs';
+import { seedRecords } from '../server/seed.mjs';
 
 const fixturePassword = randomBytes(18).toString('base64url');
-async function start(filename = ':memory:') {
-  const app = createApp({ filename, initialPassword: fixturePassword });
+async function start(filename = ':memory:', options = {}) {
+  const app = createApp({ filename, initialPassword: fixturePassword, ...options });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const client = () => {
@@ -88,6 +89,103 @@ test('项目任务与日报提案写入真实合法对象，查询只返回授�
       assert.equal(answer.status, 200); assert.ok(answer.body.thread.messages.at(-1).references.length); assert.equal(proposalOf(answer), undefined);
     }
     assert.equal(running.app.store.records().length, count);
+  } finally { await running.app.close(); }
+});
+
+test('员工为本人已完成的任务补填日报，核对正文后保存并由项目经理确认', async () => {
+  const taskId = 'TASK-031', activeId = 'TASK-DAILY-ACTIVE', draftId = 'TASK-DAILY-DRAFT', frozenId = 'TASK-DAILY-FROZEN';
+  const seed = () => {
+    const records = seedRecords();
+    const task = records.find(record => record.id === taskId);
+    const assigned = { ownedBy: 'PERSON-CHEN', taskInProject: 'PRJ-A' };
+    records.push(
+      { ...task, id: activeId, data: { ...assigned, entityId: activeId, nameZh: '版本联调', currentStatus: 'STATUS-ACTIVE' } },
+      { ...task, id: draftId, data: { ...assigned, entityId: draftId, nameZh: '筛选条件优化草稿', currentStatus: 'STATUS-DRAFT' } },
+      { ...task, id: frozenId, frozen: true, data: { ...assigned, entityId: frozenId, nameZh: '排期已冻结的任务', currentStatus: 'STATUS-ACTIVE' } },
+    );
+    return records;
+  };
+  const original = { progress: '已联调筛选条件，尚未验证导出字段。', blockers: '缺少跨项目只读账号。' };
+  let calls = 0;
+  const run = async ({ input, assistantId }) => {
+    assert.equal(assistantId, 'daily-worklog');
+    calls++;
+    if (input.blockers === '等待接口授权。') return { value: { progress: '该项测试通过。', blockers: '接口授权待开通。' } };
+    if (!input.progress) return { value: {} };
+    assert.deepEqual(input, original);
+    return {
+      runtime: { framework: 'CoreMind', model: 'deepseek-flash', runId: 'daily-test-run' },
+      value: { progress: '筛选条件已完成联调，导出字段待验证。', blockers: '跨项目验证缺少只读账号。', effortValue: 24, reportedDate: '2030-01-01', workAssignee: 'PERSON-MANAGER' },
+    };
+  };
+  const running = await start(':memory:', { seed, dailyRuntimeOptions: { run } });
+  try {
+    const member = running.client(), manager = running.client();
+    await login(member, 'member'); await login(manager, 'manager');
+    for (const path of ['/assistant', '/state']) {
+      const ids = (await member(path)).body.dailyTaskIds;
+      assert.ok(ids.includes(taskId));
+      assert.ok(ids.includes(activeId));
+      assert.ok(!ids.includes(draftId));
+      assert.ok(!ids.includes(frozenId));
+      assert.ok(!(await manager(path)).body.dailyTaskIds.includes(taskId));
+    }
+    const submittedTask = await member(`/records/${activeId}/actions/task.complete`, {
+      version: 1, requestId: 'daily-task-awaiting-acceptance', input: { evidence: '已提交版本联调记录。' },
+    });
+    assert.equal(submittedTask.status, 200, JSON.stringify(submittedTask.body));
+    assert.ok((await member('/assistant')).body.dailyTaskIds.includes(activeId));
+    const draft = { capabilityId: 'daily.compose', compose: true, contextId: taskId, message: original.progress,
+      fields: { blockers: original.blockers, effortValue: 3.5, reportedDate: '2026-11-13' } };
+    const logCount = running.app.store.records().filter(record => record.type === 'WorkLog').length;
+    assert.equal((await manager('/assistant/chat', draft)).status, 403);
+    assert.equal((await member('/assistant/chat', { ...draft, contextId: draftId })).status, 403);
+    assert.equal((await member('/assistant/chat', { ...draft, fields: { ...draft.fields, reportedDate: '' } })).status, 400);
+    assert.equal((await member('/assistant/chat', { ...draft, fields: { ...draft.fields, effortValue: 25 } })).status, 400);
+    assert.equal((await member('/assistant/chat', { ...draft, fields: { ...draft.fields, effortValue: true } })).status, 400);
+    assert.equal(calls, 0);
+    assert.equal((await member('/assistant/chat', { ...draft, message: '' })).status, 502);
+    assert.equal((await member('/assistant')).body.threads.length, 0);
+    const response = await member('/assistant/chat', draft);
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    const proposal = proposalOf(response);
+    assert.deepEqual(proposal.original, original);
+    assert.equal(response.body.thread.messages.at(-1).runtime.runId, 'daily-test-run');
+    const data = proposal.operations[0].data;
+    assert.equal(data.description, '工作进展\n筛选条件已完成联调，导出字段待验证。\n\n遇到的阻塞\n跨项目验证缺少只读账号。');
+    assert.equal(data.effortValue, 3.5);
+    assert.equal(data.reportedDate, '2026-11-13');
+    assert.equal(data.workFor, taskId);
+    assert.equal(data.workAssignee, 'PERSON-CHEN');
+    assert.equal(running.app.store.records().filter(record => record.type === 'WorkLog').length, logCount);
+    const confirmPath = `/assistant/proposals/${proposal.id}/confirm`;
+    const threadId = response.body.thread.id;
+    assert.equal((await member(confirmPath, { threadId, description: [] })).status, 400);
+    const description = '已完成筛选条件联调。导出字段待验证，计划申请跨项目只读账号。';
+    const saved = await member(confirmPath, { threadId, description, effortValue: 7, reportedDate: '2026-11-14' });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.equal(proposalOf(saved).operations[0].data.description, description);
+    assert.deepEqual(proposalOf(saved).original, original);
+    const [id] = saved.body.recordIds;
+    const getLog = async client => (await client(`/records/${id}`)).body.record;
+    const log = await getLog(member);
+    assert.equal(log.data.description, description);
+    assert.equal(log.data.effortValue, 3.5);
+    assert.equal(log.data.reportedDate, '2026-11-13');
+    assert.equal(log.data.workFor, taskId);
+    assert.equal((await member(`/records/${id}/actions/worklog.submit`, { version: log.version, requestId: 'daily-test-submit', input: {} })).status, 200);
+    const submitted = await getLog(manager);
+    const approval = await manager(`/records/${id}/actions/worklog.confirm`, { version: submitted.version, requestId: 'daily-test-confirm', input: { reason: '核对联调内容和实际工时。' } });
+    assert.equal(approval.status, 200, JSON.stringify(approval.body));
+    const approved = await getLog(manager);
+    assert.equal(approved.data.currentStatus, 'STATUS-CONFIRMED');
+    assert.equal(approved.frozen, true);
+    assert.equal((await member(`/records/${taskId}`)).body.record.data.currentStatus, 'STATUS-DONE');
+    const blockerOnly = await member('/assistant/chat', { ...draft, message: '', threadId,
+      fields: { ...draft.fields, blockers: '等待接口授权。' } });
+    assert.equal(blockerOnly.status, 200);
+    assert.equal(proposalOf(blockerOnly).operations[0].data.description, '遇到的阻塞\n接口授权待开通。');
+    assert.equal(blockerOnly.body.thread.messages.find(message => message.proposal?.id === proposal.id).proposal.status, 'applied');
   } finally { await running.app.close(); }
 });
 
