@@ -10,7 +10,7 @@
 
 ## 当前主工程与启动
 
-- 主工程目录为 `F:\new branch\R&D_Nexus\rd-center-platform`。从 E 盘 Demo 迁入全部工程，Git 根目录为 `F:\new branch\R&D_Nexus`，远程是 [私有 GitHub 仓库](https://github.com/Eclipseic1848/R-D_Nexus)。维护以 F 盘为准。E 盘原 Demo 是迁移留档。CoreMind 独立源码仓库属于另一工程，平台通过固定版本依赖集成。
+- 主工程和 Git 根目录均为 `F:\new branch\R&D_Nexus`。源码、启动脚本和开发命令都从仓库根目录使用，远程是 [私有 GitHub 仓库](https://github.com/Eclipseic1848/R-D_Nexus)。维护以 F 盘为准。E 盘原 Demo 是迁移留档。CoreMind 独立源码仓库属于另一工程，平台通过固定版本依赖集成。
 - 本机热更新入口 [http://127.0.0.1:4187/](http://127.0.0.1:4187/)；可从 [分析需求](http://127.0.0.1:4187/#analysis) 直接进入。4187 是 Vite 前端，`/api` 请求转发到 4188 的 Node 业务服务。4188 同时提供构建后的页面作为备用入口。
 - 日常启动双击 `启动研发中心平台.cmd`。脚本复用已有服务，4188 使用 Node 监听代码改动。通过 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/check-preview.ps1` 核对页面、会话接口与重复启动复用。跨盘切换以后必须同时确认两个监听进程实际运行的工程位置。
 - 实测环境是 Windows、Node.js 22.22.1、React 19.2、Vite 6.4.2 和 Node 内置 SQLite。`package.json` 当前为 `0.0.0`，CoreMind 固定 `coremind-ai@1.4.0`。真实模型为 DeepSeek `deepseek-flash`。现有本机加密配置由启动脚本读取，命令行启动时从服务端进程环境变量 `DEEPSEEK_API_KEY` 读取。

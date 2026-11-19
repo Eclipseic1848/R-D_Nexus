@@ -1,6 +1,6 @@
 # Prototype Instructions
 
-接续本项目先读 [handoff.md](handoff.md)。
+接续本项目先读 [handoff.md](handoff.md)。工程直接位于仓库根目录，启动、构建与测试均从根目录执行。
 
 ## 硬性开发与验收规则
 

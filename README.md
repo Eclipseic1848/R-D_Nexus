@@ -51,7 +51,7 @@
 | 下一项 | [质量巡检整改](../../issues/10) |
 | 后续扩展 | 交付验收及研发经营分析 |
 
-[本机启动和开发说明](rd-center-platform/README.md) · [建设 Issue](../../issues)
+[本机启动和开发说明](docs/开发与运行.md) · [建设 Issue](../../issues)
 
 ## English
 
@@ -71,4 +71,4 @@ The business ontology links records and their evidence across workflows. The pla
 
 The project planning assistant turns confirmed requirements into reviewable tasks and milestones. Product managers can check existing capabilities, agree on the scope of a target release, and trace that decision from the requirement or the release. Engineers can draft tasks before approval and assign them once the requirement is formally included in the release.
 
-[Local setup and development](rd-center-platform/README.md) · [Issues](../../issues)
+[Local setup and development](docs/开发与运行.md) · [Issues](../../issues)
