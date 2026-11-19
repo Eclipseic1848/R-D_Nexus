@@ -32,6 +32,20 @@ test('需求详情通过具体修订关联验收用例，归档记录不进入�
   assert.ok(!html.includes('<h1'));
 });
 
+test('业务信息可打开来源记录，名称只显示一次', () => {
+  const records = seed();
+  const source = records.find(item => item.id === 'SRC-RD-001');
+  const requirement = records.find(item => item.id === 'REQ-017');
+  requirement.data.sourcedFrom = [source.id];
+  const html = render(requirement, records);
+  assert.match(html, /<dt>业务来源<\/dt>/u);
+  assert.equal(html.split(source.data.nameZh).length - 1, 1);
+  const opened = [];
+  const tree = BusinessDetail({ record: requirement, records, catalog, user, open: id => opened.push(id) });
+  findInTree(tree, node => node.type === 'button' && node.props?.children?.[0] === source.data.nameZh).props.onClick();
+  assert.deepEqual(opened, [source.id]);
+});
+
 test('需求、修订和测试用例可回查同一条验收条件，普通用例保留原描述', () => {
   const records = seed();
   const source = id => records.find(item => item.id === id);

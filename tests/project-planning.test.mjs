@@ -98,7 +98,7 @@ test('确认拒绝循环依赖、未授权负责人和无法成立的计划日�
 });
 
 test('HTTP 确认写入修改后的计划，与需求修订关联并保存可重试的回执', async t => {
-  const app = createApp({ filename: ':memory:' });
+  const app = createApp({ filename: ':memory:', seed: seedRecords });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   t.after(() => app.close());
   const base = `http://127.0.0.1:${app.server.address().port}`;

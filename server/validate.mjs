@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import { catalog, isA } from './catalog.mjs';
+import { isRegisteredSourceCatalog } from './provenance.ts';
 import { nextCalendarDate, validCalendarDate } from './time.mjs';
 
 const values = (row, key) => row[key] == null ? [] : Array.isArray(row[key]) ? row[key] : [row[key]];
@@ -149,7 +150,7 @@ export function validateAll(records) {
       } else warn('C12', record, 'acceptedQuantity', '缺少可比较的批次数量或单位，验收数量上限待核对。');
     }
     if (has(row, 'cidr') && !validNetwork(row.cidr)) reject('C13', 'cidr', '网络段格式无效或包含主机地址，请填写规范CIDR网络段。');
-    if (row.isSynthetic !== true && !values(row, 'sourcedFrom').length) {
+    if (row.isSynthetic !== true && !values(row, 'sourcedFrom').length && !isRegisteredSourceCatalog(record)) {
       if (row.isSynthetic === false) reject('C14', 'sourcedFrom', '非合成记录必须关联来源记录。');
       warn('C14', record, 'sourcedFrom', '来源与合成标记未明确，来源待核对。');
     }

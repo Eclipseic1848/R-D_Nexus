@@ -87,7 +87,7 @@ function OntologyPage({ catalog, state, records, open, create }) {
   </>;
 }
 
-function AccountsPanel({ state, records, refresh, notify }) {
+function AccountsPanel({ state, records, catalog, create, refresh, notify }) {
   const roles = { admin: '系统管理员', manager: '研发经理', member: '研发工程师', viewer: '管理层访客' };
   const initial = () => ({ username: '', name: '', role: 'member', personId: '', password: '', active: true, expiresAt: '' });
   const [accounts, setAccounts] = useState([]);
@@ -103,6 +103,11 @@ function AccountsPanel({ state, records, refresh, notify }) {
     return () => { active = false; };
   }, []);
   const change = (field, value) => setForm(current => ({ ...current, [field]: value }));
+  const people = records.filter(record => isA(catalog, record.type, 'Person')
+    && (editing || !state.workDatabase || !accounts.some(account => account.personId === record.id)));
+  const createPerson = () => create('Person', { nameZh: form.name }, person => {
+    setForm(current => ({ ...current, personId: person.id, name: titleOf(person) }));
+  });
   const edit = account => {
     const local = account.expiresAt ? shanghaiDateTime(account.expiresAt) : '';
     setForm({ username: account.username || account.id, name: account.name, role: account.role, personId: account.personId, password: '', active: account.active, expiresAt: local });
@@ -137,7 +142,7 @@ function AccountsPanel({ state, records, refresh, notify }) {
       <label className="field"><span>账号</span><input value={form.username} disabled={editing || busy} required minLength={3} maxLength={40} pattern={"[a-zA-Z0-9_.\\-]{3,40}"} autoComplete="username" onChange={event => change('username', event.target.value)} /><small>3至40位字母、数字、点、横线或下划线</small></label>
       <label className="field"><span>姓名</span><input value={form.name} disabled={busy} required maxLength={80} onChange={event => change('name', event.target.value)} /></label>
       <label className="field"><span>角色</span><select value={form.role} disabled={busy || editing && form.username === state.user.id} onChange={event => change('role', event.target.value)}>{Object.entries(roles).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-      <label className="field"><span>关联人员档案</span><select value={form.personId} required disabled={busy} onChange={event => change('personId', event.target.value)}><option value="">选择人员</option>{records.filter(record => record.type === 'Person').map(record => <option key={record.id} value={record.id}>{titleOf(record)} · {record.id}</option>)}</select></label>
+      <div className="field"><label htmlFor="account-person">关联人员档案</label><select id="account-person" value={form.personId} required disabled={busy || editing && state.workDatabase} onChange={event => change('personId', event.target.value)}><option value="">选择人员</option>{people.map(record => <option key={record.id} value={record.id}>{titleOf(record)} · {record.id}</option>)}</select>{!editing && <div><button type="button" className="text-button" disabled={busy} onClick={createPerson}><Plus size={14} />新建人员</button></div>}</div>
       {!editing && <label className="field"><span>初始密码</span><input type="password" value={form.password} disabled={busy} required minLength={10} maxLength={200} autoComplete="new-password" onChange={event => change('password', event.target.value)} /><small>10至200个字符</small></label>}
       <label className="field"><span>授权截止时间</span><input type="datetime-local" step="any" value={form.expiresAt} disabled={busy || editing && form.username === state.user.id} onChange={event => change('expiresAt', event.target.value)} /><small>留空表示长期有效</small></label>
       <div className="button-row"><button className="primary" type="submit" disabled={busy}>{busy ? '正在保存…' : editing ? '保存授权' : '创建账户'}</button>{editing && <button type="button" disabled={busy} onClick={() => { setEditing(false); setForm(initial()); setError(''); }}>取消编辑</button>}</div>
@@ -170,7 +175,7 @@ function DataPage({ catalog, state, refresh, notify, navigate }) {
       try { parsed = JSON.parse(text); } catch { throw new Error('JSON格式无法解析，请检查引号、逗号与括号。'); }
       const rows = Array.isArray(parsed) ? parsed : parsed?.records;
       if (!Array.isArray(rows)) throw new Error('文件须包含 records 数组，或直接提供记录数组。');
-      const result = await api('/import/preview', { records: rows });
+      const result = await api('/import/preview', { records: rows, sourceName: filename || '粘贴导入' });
       setPreview(result); setImportErrors(null); setPage(1);
       const invalidIds = new Set(result.errors.map(item => item.id).filter(Boolean));
       setSelected(new Set(result.records.filter(record => !invalidIds.has(record.id)).map(record => record.id)));
@@ -180,7 +185,7 @@ function DataPage({ catalog, state, refresh, notify, navigate }) {
     const chosen = preview.records.filter(record => selected.has(record.id));
     setBusy(true); setError(''); setImportErrors(null);
     try {
-      const result = await api('/import', { records: chosen });
+      const result = await api('/import', { records: chosen, sourceName: filename || '粘贴导入' });
       setSubmitted(result); setPreview(null); setSelected(new Set());
       await refresh(); notify(result.message || `已导入 ${result.added} 条记录`);
     } catch (failure) {

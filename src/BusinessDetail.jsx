@@ -115,7 +115,8 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
       ['关闭复核证据', closing],
     ].filter(([, items]) => items.length);
   }
-  const preferredFields = businessFields[kind] || ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'actualStart', 'actualEnd', 'versionLabel', 'revisionId'];
+  const preferredFields = [...(businessFields[kind] || ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'actualStart', 'actualEnd', 'versionLabel', 'revisionId']),
+    ...(linked(record, 'sourcedFrom').length ? ['sourcedFrom'] : [])];
   const excluded = new Set(['entityId', 'nameZh', 'nameEn', 'description', 'acceptanceCriteria', 'isSynthetic']);
   if (record.type === 'Task') {
     excluded.add('effortValue');
@@ -123,7 +124,7 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
   }
   const fields = [...new Set([...preferredFields, ...(kind === 'other' ? Object.keys(record.data).filter(key => !catalog.relations[key]) : [])])].filter(key => !excluded.has(key) && catalog.schema?.$defs?.[record.type]?.properties[key] && (preferredFields.includes(key) || record.data[key] != null));
   const direct = [];
-  const outgoing = Object.entries(record.data).filter(([key]) => catalog.relations[key] && !['currentStatus', 'ownedBy'].includes(key));
+  const outgoing = Object.entries(record.data).filter(([key]) => catalog.relations[key] && !['currentStatus', 'ownedBy', 'sourcedFrom'].includes(key));
   for (const [key, ids] of outgoing) for (const id of values(ids)) {
     const target = byId.get(id);
     if (target && target.id !== record.id) direct.push({ key: `out:${key}:${id}`, relation: catalog.relations[key].name, direction: '关联至', record: target });
@@ -154,7 +155,7 @@ function actionInitialInput(action, record, records) {
   return Object.fromEntries(Object.entries(result).filter(([key, id]) => action.fields?.some(field => field.key === key) && active.some(item => item.id === id)));
 }
 
-const columnLabels = { status: '状态', versionLabel: '版本', acceptanceCriteria: '验收条件', coveredCriterion: '验收条件原文', priorityRank: '优先级', ownedBy: '负责人', plannedEnd: '计划完成', taskInProject: '承接项目', revisionOfRequirement: '所属需求', targetsVersion: '适用版本', plansFor: '拟纳入版本', coversRequirement: '覆盖修订', testCaseKey: '用例编号', versionOf: '所属产品', baselineContains: '冻结范围', hasArtifact: '成果', resolvedBy: '整改任务' };
+const columnLabels = { status: '状态', versionLabel: '版本', acceptanceCriteria: '验收条件', coveredCriterion: '验收条件原文', priorityRank: '优先级', ownedBy: '负责人', plannedEnd: '计划完成', taskInProject: '承接项目', revisionOfRequirement: '所属需求', targetsVersion: '适用版本', plansFor: '拟纳入版本', coversRequirement: '覆盖修订', testCaseKey: '用例编号', versionOf: '所属产品', baselineContains: '冻结范围', hasArtifact: '成果', resolvedBy: '整改任务', sourcedFrom: '业务来源' };
 
 function AcceptanceFocus({ id }) {
   useEffect(() => {

@@ -20,6 +20,8 @@ import { inspectionRectificationCapability, inspectionRectificationFindingIds, p
 import { deliveryCheckCapability, deliveryCheckCandidates, reviewDelivery } from './delivery-check.ts';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
 import { shanghaiDate, shanghaiDateTime } from './time.mjs';
+import { accountUsernamePattern } from './work-database.ts';
+import { isBuiltInSourceChannel, isRegisteredRecordSource, recordDataForImportComparison, registerRecordSources } from './provenance.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const systemRecords = new Set(['ActionExecution', 'AuditRecord', 'StateRecord', 'Approval', 'Decision']);
@@ -36,6 +38,11 @@ export function canRead(user, record, records = [], visited = new Set()) {
   if (!record) return false;
   if (user.role === 'admin') return true;
   if (sensitiveRecords.has(record.type)) return false;
+  if (isRegisteredRecordSource(record)) {
+    if (visited.has(record.id)) return false;
+    visited.add(record.id);
+    return canRead(user, records.find(target => target.id === record.data.sourceKey), records, visited);
+  }
   if (isProductVersionPlan(record) && !visited.has(record.id)) {
     visited.add(record.id);
     const sources = ['aboutEntity', 'plansFor', 'supportedBy'].flatMap(key => values(record.data[key]));
@@ -76,6 +83,7 @@ function projectScope(record, records, visited = new Set()) {
 export function canWrite(user, record, records) {
   if (user.expiresAt && Date.parse(user.expiresAt) <= Date.now()) return false;
   if (!canRead(user, record, records) || user.role === 'viewer') return false;
+  if (isRegisteredRecordSource(record) || isBuiltInSourceChannel(record)) return false;
   if (user.role === 'admin') return true;
   if (governanceRecords.has(record.type)) return false;
   const projects = projectScope(record, records).map(id => records.find(r => r.id === id));
@@ -160,8 +168,9 @@ async function bodyOf(req) {
   try { const data = JSON.parse(Buffer.concat(chunks).toString('utf8')); if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(); return data; } catch { fail(400, '提交内容无法识别，请刷新页面后重试'); }
 }
 
-export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), seed = seedRecords, initialPassword, dailyRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions } = {}) {
-  const store = openStore(filename, seed, initialPassword);
+export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, dailyRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions } = {}) {
+  const workDatabase = !seed;
+  const store = openStore(filename, seed, initialPassword, initialAdmin);
   const selectFiles = store.db.prepare('SELECT id,recordId,name,mediaType,size,sha256,createdAt,createdBy FROM files WHERE recordId=?');
   const filesForRecord = id => selectFiles.all(id);
   const attempts = new Map();
@@ -175,11 +184,12 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
     canPublishRecord: (user, id) => learningAccess(user, id, true),
   });
   const analysisWorkspace = createAnalysisWorkspace(store, learning);
-  function commit(before, after, user, action, ids, requestId, message) {
+  function commit(before, after, user, action, ids, requestId, message, importFile) {
     const account = store.accounts().find(item => item.username === user.id);
     if (!account?.active || account.role !== user.role || account.personId !== user.personId || (account.expiresAt && Date.parse(account.expiresAt) <= Date.now())) fail(401, '当前授权已失效，请重新登录');
     const executionId = addActionAudit(after, user, action, ids, requestId, message);
-    const updated = withVersions(before, after);
+    const sourced = workDatabase ? registerRecordSources(before, after, { user, action, requestId, importFile }) : after;
+    const updated = withVersions(before, sourced);
     validateAll(updated);
     store.save(updated);
     store.audit(user.id, action, ids[0] || '', '成功', message);
@@ -431,8 +441,9 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
         if (req.method === 'GET') return send(200, { accounts: store.accounts() });
         if (req.method === 'POST') {
           const input = await bodyOf(req);
-          if (typeof input.username !== 'string' || !/^[a-zA-Z0-9_.-]{3,40}$/.test(input.username)) fail(400, '账号须为3至40位字母、数字、点、横线或下划线');
-          const existing = store.accounts().find(account => account.username === input.username);
+          if (typeof input.username !== 'string' || !accountUsernamePattern.test(input.username)) fail(400, '账号须为3至40位字母、数字、点、横线或下划线');
+          const accounts = store.accounts();
+          const existing = accounts.find(account => account.username === input.username);
           if (existing && input.password !== undefined) fail(400, '此入口不修改已有账号密码');
           const next = { ...existing, ...input, active: input.active ?? existing?.active ?? true };
           if (typeof next.name !== 'string' || !next.name.trim() || next.name.length > 80) fail(400, '请输入有效姓名');
@@ -440,6 +451,8 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
           if (typeof next.active !== 'boolean') fail(400, '请选择启用或停用');
           const before = store.records();
           if (!before.some(r => r.id === next.personId && isA(r.type, 'Person') && !r.archived && !r.deleted)) fail(400, '账号必须关联有效人员档案');
+          if (workDatabase && existing && next.personId !== existing.personId) fail(409, '账号沿用原人员档案，请为另一位人员开通个人账号');
+          if (workDatabase && accounts.some(account => account.personId === next.personId && account.username !== next.username)) fail(409, '该人员已有账号，请在账号列表维护');
           if (!existing && (typeof next.password !== 'string' || next.password.length < 10 || next.password.length > 200)) fail(400, '新账号密码须为10至200个字符');
           if (next.expiresAt != null && next.expiresAt !== '' && (!/^\d{4}-\d{2}-\d{2}T.+(?:Z|[+-]\d{2}:\d{2})$/.test(next.expiresAt) || !Number.isFinite(Date.parse(next.expiresAt)))) fail(400, '请选择有效的授权到期时间');
           const expiresAt = next.expiresAt ? Date.parse(next.expiresAt) : null;
@@ -456,7 +469,7 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
         const live = all.filter(record => !record.deleted);
         const notifications = records.filter(record => record.canEdit).map(record => inboxItem(record, live, user)).filter(Boolean);
         const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type) && (user.role === 'admin' || (!governanceRecords.has(type) && !sensitiveRecords.has(type))));
-        return send(200, { records, user, createTypes, versionPlanningRequirementIds: planning.eligibleRequirementIds(records), dailyTaskIds: dailyTaskIds(user, all, canWrite),
+        return send(200, { records, user, workDatabase, createTypes, versionPlanningRequirementIds: planning.eligibleRequirementIds(records), dailyTaskIds: dailyTaskIds(user, all, canWrite),
           testDesignRevisionIds: testDesignRevisionIds(user, all, canRead, canWrite),
           inspectionRectificationFindingIds: inspectionRectificationFindingIds(user, all, canRead, canWrite),
           audit: store.audits().filter(a => user.role === 'admin' || a.actor === user.id || ids.has(a.subject)),
@@ -471,24 +484,34 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
         if (user.role !== 'admin') fail(403, '仅数据管理员可以导入');
         const input = await bodyOf(req);
         if (!Array.isArray(input.records) || input.records.length > 10000) fail(400, '请按导入模板填写记录，单次最多导入10,000条');
+        const sourceName = input.sourceName ?? '手工提交 JSON';
+        if (workDatabase && (typeof sourceName !== 'string' || !sourceName.trim() || sourceName.length > 240 || /[\r\n\x00]/.test(sourceName))) fail(400, '请填写有效的导入来源名称');
+        const requestId = randomUUID();
         const before = store.records(), existing = new Map(before.map(r => [r.id, r]));
         const added = [], duplicates = [], errors = [], seen = new Set();
+        const importContent = data => canonical(workDatabase ? recordDataForImportComparison(data, existing) : data);
         for (const [index, item] of input.records.entries()) {
-          if (!item || typeof item.id !== 'string' || !item.type || !item.data) { errors.push({ row: index + 1, error: '缺少记录编号、业务类型或内容' }); continue; }
+          if (!item || typeof item.id !== 'string' || typeof item.type !== 'string' || !Object.hasOwn(catalog.classes, item.type) || !item.data || typeof item.data !== 'object' || Array.isArray(item.data)) { errors.push({ row: index + 1, error: '缺少记录编号、业务类型或内容' }); continue; }
           if (seen.has(item.id)) { errors.push({ row: index + 1, id: item.id, error: '导入文件内编号重复' }); continue; } seen.add(item.id);
           const old = existing.get(item.id);
           if (old?.deleted) { errors.push({ row: index + 1, id: item.id, error: '记录已删除，请在回收站恢复原记录' }); continue; }
-          if (old) { if (old.type === item.type && canonical(old.data) === canonical(item.data)) duplicates.push(item.id); else errors.push({ row: index + 1, id: item.id, error: '编号已存在且内容冲突，请在对象档案办理更正' }); continue; }
+          if (workDatabase && item.data.isSynthetic != null && item.data.isSynthetic !== false) { errors.push({ row: index + 1, id: item.id, error: '请选择真实业务记录导入' }); continue; }
+          if (old) { if (old.type === item.type && importContent(old.data) === importContent(item.data)) duplicates.push(item.id); else errors.push({ row: index + 1, id: item.id, error: '编号已存在且内容冲突，请在对象档案办理更正' }); continue; }
           const importedState = before.find(r => r.id === item.data.currentStatus);
           if (systemRecords.has(item.type) || item.frozen || item.archived || item.deleted || item.deletedAt || item.deletedBy || (item.data.currentStatus && importedState?.data.nameZh !== '草稿')) { errors.push({ row: index + 1, id: item.id, error: '请选择草稿记录导入，审批等已办记录请在对应业务中查询' }); continue; }
-          added.push(record(item.type, item.id, item.data));
+          added.push(record(item.type, item.id, workDatabase ? { ...item.data, isSynthetic: item.data.isSynthetic } : item.data));
         }
-        try { const combined = [...before, ...added]; validateAll(combined); for (const addedRecord of added) checkReferences(addedRecord.data, combined, user); } catch (error) { errors.push({ id: error.recordId, field: error.field, error: error.message }); }
+        try {
+          const rows = [...before, ...added];
+          const combined = workDatabase ? registerRecordSources(before, rows, { user, action: 'import', requestId, importFile: sourceName }) : rows;
+          validateAll(combined);
+          for (const addedRecord of added) checkReferences(addedRecord.data, combined, user);
+        } catch (error) { errors.push({ id: error.recordId, field: error.field, error: error.message }); }
         const summary = { added: added.length, duplicates: duplicates.length, rejected: errors.length, errors, records: added, valid: errors.length === 0 };
         if (route.endsWith('/preview')) return send(200, summary);
         if (errors.length) fail(422, `导入未完成：${errors[0].error}`, errors);
         if (!added.length) return send(200, { ...summary, message: '没有新增记录，重复记录已跳过' });
-        const result = store.transaction(() => commit(before, [...before, ...added], user, 'import', added.map(r => r.id), randomUUID(), `导入${added.length}条记录`));
+        const result = store.transaction(() => commit(before, [...before, ...added], user, 'import', added.map(r => r.id), requestId, `导入${added.length}条记录`, sourceName));
         return send(200, { ...summary, ...result });
       }
       if (route === '/api/records' && req.method === 'POST') {
@@ -533,8 +556,9 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
           if (!input.data || Array.isArray(input.data)) fail(400, '缺少对象内容');
           if (input.data.entityId !== id) fail(400, '统一标识不可修改');
           if (input.data.currentStatus !== target.data.currentStatus) fail(403, '状态只能通过业务动作变更');
-          if (user.role !== 'admin' && (input.data.securityLevel !== target.data.securityLevel || input.data.isSynthetic !== target.data.isSynthetic)) fail(403, '不能修改数据访问级别或来源性质');
-          const next = { ...target, data: input.data };
+          if (user.role !== 'admin' && (input.data.securityLevel !== target.data.securityLevel || (!workDatabase && input.data.isSynthetic !== target.data.isSynthetic))) fail(403, '不能修改数据访问级别或来源性质');
+          const data = workDatabase ? { ...input.data, isSynthetic: target.data.isSynthetic, sourcedFrom: target.data.sourcedFrom } : input.data;
+          const next = { ...target, data };
           if (!canWrite(user, next, before)) fail(403, '不能把记录转移到未获授权的对象范围');
           checkReferences(next.data, before, user);
           const result = store.transaction(() => commit(before, before.map(r => r.id === id ? next : r), user, 'record.update', [id], randomUUID(), `更新${target.data.nameZh || id}`));
@@ -542,6 +566,7 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
         }
         if (section === 'archive' && req.method === 'POST') {
           checkVersion(target, input.version); editable(target, user, before);
+          if (workDatabase && store.accounts().some(account => account.personId === id)) fail(409, '该人员仍关联登录账号，请保留人员身份和办理历史');
           const referencing = before.filter(r => !r.deleted && !r.archived && r.id !== id && !systemRecords.has(r.type) && Object.entries(r.data).some(([k, v]) => catalog.relations[k] && values(v).includes(id)));
           if (referencing.length) fail(409, `仍有${referencing.length}条有效记录引用此对象，请先处理关联`);
           const result = store.transaction(() => commit(before, before.map(r => r.id === id ? { ...r, archived: true } : r), user, 'record.archive', [id], randomUUID(), `归档${target.data.nameZh || id}`));
@@ -625,7 +650,9 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const app = createApp();
+  const app = process.argv.includes('--work')
+    ? createApp({ initialAdmin: { username: process.env.RD_CENTER_ADMIN_USERNAME, name: process.env.RD_CENTER_ADMIN_NAME } })
+    : createApp({ seed: seedRecords });
   app.server.listen(4188, '127.0.0.1', () => console.log('研发管理服务：http://127.0.0.1:4188'));
   app.server.on('error', error => { console.error(error.message); app.store.close(); process.exitCode = 1; });
   let closing = false;

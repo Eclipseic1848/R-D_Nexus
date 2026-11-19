@@ -9,7 +9,7 @@ import { seedRecords } from '../server/seed.mjs';
 
 const fixturePassword = randomBytes(18).toString('base64url');
 async function start(filename = ':memory:', options = {}) {
-  const app = createApp({ filename, initialPassword: fixturePassword, ...options });
+  const app = createApp({ filename, seed: seedRecords, initialPassword: fixturePassword, ...options });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const client = () => {
