@@ -113,6 +113,8 @@ export function App() {
       available: record?.type === 'ProductVersion' && !record.archived },
     { path: 'assistant/inspection-rectification/', capability: 'inspection.rectify', title: '质量巡检整改助手', back: '返回巡检发现', label: '拟订整改与复验', icon: ShieldCheck,
       available: state.inspectionRectificationFindingIds?.includes(record?.id) },
+    { path: 'assistant/delivery-check/', capability: 'delivery.check', title: '交付验收与合同义务助手', back: '返回交付批次', label: '核对交付验收', icon: ClipboardCheck,
+      available: record?.type === 'DeliveryBatch' && !record.archived },
   ];
   const focusedAssistant = detailAssistants.find(item => route.startsWith(item.path));
   const assistantContextId = route.startsWith('assistant/') ? route.slice((focusedAssistant?.path || 'assistant/').length) : null;
@@ -162,7 +164,10 @@ export function App() {
   {tab === '办理操作' && <section className="panel content-panel"><h2>可办理操作</h2><div className="operation-grid">{actions.map(a => <div key={a.id}><ShieldCheck size={21} /><h3>{a.label}</h3>{a.enabled === false ? <small>{a.reason}</small> : a.description && a.description !== a.label && <p>{a.description}</p>}<button className="primary" disabled={busy || a.enabled === false} onClick={() => runAction(a)}>开始办理<ArrowRight size={15} /></button></div>)}</div>{!actions.length && <Empty text="暂无可办理事项" />}{record.canEdit && !record.frozen && <div className="archive-area"><div><b>归档当前对象</b><p>归档后从业务列表移除。</p></div><button className="danger-button" onClick={() => openModal({ kind: 'archive', record })}>归档对象</button></div>}</section>}
   </>}
   {route.split('/')[0] === 'assistant' && <AssistantWorkspace key={route} catalog={catalog} records={visible} user={state.user} contextId={assistantContextId} focusedCapability={focusedCapability}
-    testDesignRevisionIds={state.testDesignRevisionIds} inspectionRectificationFindingIds={state.inspectionRectificationFindingIds} open={open} refresh={refresh} notify={setToast} />}
+    testDesignRevisionIds={state.testDesignRevisionIds} inspectionRectificationFindingIds={state.inspectionRectificationFindingIds}
+    addDeliveryReceipt={focusedCapability === 'delivery.check' && state.createTypes.includes('Document')
+      ? () => openModal({ kind: 'edit', initialType: 'Document', initialData: { aboutEntity: [assistantContextId] }, lockType: true }) : undefined}
+    open={open} refresh={refresh} notify={setToast} />}
   <PlatformPages route={route.split('/')[0] === 'assistant' ? '' : route} catalog={catalog} state={state} records={visible} navigate={navigate} open={open} create={create} refresh={refresh} notify={setToast} status={status} />
   {route.startsWith('record/') && !record && <Empty text="对象不存在或当前账号无访问权限" />}
   <footer className="workspace-footer"><span><i className="online-dot" />已连接 · {records.length} 项可见记录</span><span>华苏科技 · 研发中心管理平台</span></footer></main></div>

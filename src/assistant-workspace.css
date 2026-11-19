@@ -211,6 +211,11 @@
 .aw-execution-follow-up{padding:12px 14px}
 .aw-execution-follow-up fieldset{padding:0;border:0;min-width:0}
 .aw-execution-follow-up .aw-capability-fields{grid-template-columns:repeat(2,minmax(0,1fr));margin:0}
+.aw-delivery-inputs{grid-template-columns:repeat(2,minmax(0,1fr));margin:0;padding:0;border:0;min-width:0}
+.aw-delivery-inputs .aw-release-references>a{text-decoration:none}
+.aw-delivery-inputs .aw-release-references>a:hover{text-decoration:underline}
+.aw-delivery-check .aw-release-grid dd{white-space:pre-wrap}
+@media(max-width:570px){.aw-delivery-inputs{grid-template-columns:minmax(0,1fr)}}
 .aw-change-revisions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--border)}
 .aw-change-revisions article{padding:11px 13px;min-width:0}
 .aw-change-revisions article+article{border-left:1px solid var(--border)}

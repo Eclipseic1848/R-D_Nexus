@@ -580,9 +580,18 @@ define('contract.activate', '登记签约生效', 'Contract', '草稿|待签约'
   assert(typed(context.records, 'ContractObligation').some(item => item.data.obligationOf === context.record.id), '请先登记合同义务与范围');
   saveEvidence(context, '签约依据'); context.record.frozen = true;
 });
+const fulfillsObligation = (deliverable, obligationId) => has(deliverable, 'deliverableOf', obligationId) || has(deliverable, 'aboutEntity', obligationId);
+export function deliveryObligations(records, deliverable) {
+  return typed(records, 'ContractObligation').filter(item => fulfillsObligation(deliverable, item.id));
+}
+export function formalDeliveryAcceptance(records, batch) {
+  const acceptances = typed(records, 'AcceptanceRecord').filter(item => item.frozen && item.data.acceptanceOf === batch.id
+    && item.data.resultCode === 'Pass' && approvedById(records, item.data.acceptanceDecision, batch, '交付验收'));
+  return { acceptances, quantity: acceptances.reduce((sum, item) => sum + item.data.acceptedQuantity, 0) };
+}
 define('contract.reconcile', '核对阶段交付总量', 'ContractObligation', '', '已对齐', [ref('deliverableId', '合同交付项', 'Deliverable'), approval], 'R06,R08', context => {
   const deliverable = requireRecord(context.records, context.input.deliverableId, 'Deliverable');
-  assert(has(deliverable, 'deliverableOf', context.record.id) || has(deliverable, 'aboutEntity', context.record.id), '交付项尚未与该合同义务关联');
+  assert(fulfillsObligation(deliverable, context.record.id), '交付项尚未与该合同义务关联');
   const batches = typed(context.records, 'DeliveryBatch').filter(item => item.data.batchOf === deliverable.id);
   assert(batches.length && batches.every(item => item.data.unitCode === context.record.data.unitCode), '阶段范围缺失或计量单位不一致');
   const unique = new Map(batches.map(item => [item.data.scopeKey, item]));
@@ -597,9 +606,9 @@ define('delivery.submit', '提交交付批次', 'DeliveryBatch', '草稿|已退�
 }, work);
 define('delivery.accept', '确认交付验收数量', 'DeliveryBatch', '待验收|部分通过', '保持当前状态', [f('quantity', '本次新增通过数量', 'number'), f('scopeKey', '本次独立验收范围编号'), approval], 'R07,R08,R17', context => {
   const quantity = number(context.input.quantity, '通过数量'); assert(quantity > 0, '新增通过数量须大于0');
-  const accepted = typed(context.records, 'AcceptanceRecord').filter(item => item.frozen && item.data.acceptanceOf === context.record.id && item.data.resultCode === 'Pass' && approvedById(context.records, item.data.acceptanceDecision, context.record, '交付验收'));
-  assert(!accepted.some(item => item.data.acceptanceScopeKey === context.input.scopeKey), '该验收范围已确认，重复确认不能增加数量');
-  const total = accepted.reduce((sum, item) => sum + item.data.acceptedQuantity, 0) + quantity;
+  const accepted = formalDeliveryAcceptance(context.records, context.record);
+  assert(!accepted.acceptances.some(item => item.data.acceptanceScopeKey === context.input.scopeKey), '该验收范围已确认，重复确认不能增加数量');
+  const total = accepted.quantity + quantity;
   assert(total <= context.record.data.quantity, '累计通过量不能超过该批次提交量');
   const evidence = saveEvidence(context, '交付验收依据');
   const conclusion = decision(context.records, context.record, '交付验收', context.user, context.input.reason, [evidence.id]);
