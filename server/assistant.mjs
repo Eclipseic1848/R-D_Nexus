@@ -5,7 +5,7 @@ import { changeImpactCapability } from './requirement-change-impact.mjs';
 import { testDesignCapability } from './test-design.mjs';
 import { versionReleaseCheck } from './workflows.mjs';
 import { inspectionRectificationCapability } from './inspection-rectification.mjs';
-import { deliveryCheckCapability } from './delivery-check.mjs';
+import { deliveryCheckCapability } from './delivery-check.ts';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
 
 const definitions = [

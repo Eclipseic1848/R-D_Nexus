@@ -4,7 +4,7 @@
 
 ## 任务与目标
 
-为研发中心建设可实际操作的管理平台，用真实的业务操作验证本体价值，支撑高层决定后续建设方向。优先需求管理，其次项目与产品，再到按任务填写的日报与工时。第一条主线从客户原话和附件开始，让销售、产品、研发把范围、验收标准、能否承接和投入估算说清楚。另一位经办人打开已确认的需求，要能按原有证据继续办理。
+为研发中心建设正式业务系统，首批面向公司内网多人试点。优先需求管理，其次项目与产品，再到按任务填写的日报与工时。第一条主线从客户原话和附件开始，让销售、产品、研发把范围、验收标准、能否承接和投入估算说清楚。另一位经办人打开已确认的需求，要能按原有证据继续办理。
 
 本体统一需求、修订、产品版本、任务、用例、工时、成本和证据的含义、标识与关系。界面承载日常增删改查和业务办理。普通表单和智能体共用受角色、业务范围和状态约束的服务。用户提供的架构包含智能体运行、知识、记忆、Skill、工具和业务数据。知识与 Skill 通过人员核对后发布，模型生成的提案经授权人确认后入库。日常业务页面使用对应业务名称和办理入口。禁止防御性开发和防御性文案，按实际用户的业务流程开发、展示和验收。平台日期和时间按 Asia/Shanghai 办理，日常界面使用常规日期和时间格式。详见 [硬性开发与验收规则](AGENTS.md#硬性开发与验收规则)。
 
@@ -14,6 +14,7 @@
 - 本机热更新入口 [http://127.0.0.1:4187/](http://127.0.0.1:4187/)；可从 [分析需求](http://127.0.0.1:4187/#analysis) 直接进入。4187 是 Vite 前端，`/api` 请求转发到 4188 的 Node 业务服务。4188 同时提供构建后的页面作为备用入口。
 - 日常启动双击 `启动研发中心平台.cmd`。脚本复用已有服务，4188 使用 Node 监听代码改动。通过 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/check-preview.ps1` 核对页面、会话接口与重复启动复用。跨盘切换以后必须同时确认两个监听进程实际运行的工程位置。
 - 实测环境是 Windows、Node.js 22.22.1、React 19.2、Vite 6.4.2 和 Node 内置 SQLite。`package.json` 当前为 `0.0.0`，CoreMind 固定 `coremind-ai@1.4.0`。真实模型为 DeepSeek `deepseek-flash`。现有本机加密配置由启动脚本读取，命令行启动时从服务端进程环境变量 `DEEPSEEK_API_KEY` 读取。
+- TypeScript 已用于交付验收服务及组件。结果类型由服务端定义，前端以 `import type` 引用。`npm run build` 先执行 `npm run typecheck`。后续随各项业务迭代迁移。
 - 工作库为 `data/workspace.sqlite`。CoreMind 持久会话与经批准的 Skill 快照在 `%USERPROFILE%\.rd-center-preview\coremind`。工程迁移已经切换为 F 盘运行，原浏览器登录会话经过实测可续。
 
 ## 已完成与验收证据
@@ -53,6 +54,8 @@
 
 交付验收与合同义务已在隔离数据库完成浏览器验收。经办人提交批次后，从关联文档上传并选用客户签收原件，可回查适用合同条款并下载原件。按原流程确认 3 项后，检查显示正式通过 3 项、剩余 5 项，可打开正式验收记录。验收见 [Issue #11](https://github.com/Eclipseic1848/R-D_Nexus/issues/11)。
 
+TypeScript 迁移后用新的隔离库复验同一经理路径，合同条款可回查，部分验收通过 3 项、剩余 5 项，下载文件与上传原件逐字节一致。严格类型检查、构建、127 项自动化测试和 4187 本机热更新检查通过。见 [Issue #31](https://github.com/Eclipseic1848/R-D_Nexus/issues/31)。
+
 迁移验收已用真实 DeepSeek 在隔离数据库走通需求分析、恢复会话、确认入池、发布知识和 Skill、第二会话引用与加载、确认项目计划、任务与里程碑回查及重复确认返回同一回执。F 盘另做了真实模型调用验证和桌面、390px 浏览器检查。迁移时校验了 25,505 个非活动文件的 SHA-256，活动库通过 SQLite 一致性备份迁移并逐表核对，包括业务记录、附件、对话和登录会话。
 
 
@@ -65,7 +68,7 @@
 
 已完成的助手和协同待办均有隔离环境验收。此前用户说明没有现成知识库或可查询的业务系统，冷启动以现场提交的需求、资料和经办人输入为依据。真实业务试运行和生产部署各需对应的验收。
 
-按 [建设路线图](https://github.com/Eclipseic1848/R-D_Nexus/issues/2) 继续处理 [投入成本核对助手](https://github.com/Eclipseic1848/R-D_Nexus/issues/12)。按同一需求或项目核对预算、费率版本和实际工时，并可回查计算原记录。遇到会改变建设范围的分歧时，每次只问一个具体问题。
+按 [建设路线图](https://github.com/Eclipseic1848/R-D_Nexus/issues/2) 准备内网试点。先交付[正式库初始化、个人账号开通和真实记录来源](https://github.com/Eclipseic1848/R-D_Nexus/issues/32)，再完成[内网部署、备份恢复和按岗位验收](https://github.com/Eclipseic1848/R-D_Nexus/issues/33)。[投入成本核对助手](https://github.com/Eclipseic1848/R-D_Nexus/issues/12) 保留在业务计划中，依据同一需求或项目核对预算、费率版本和实际工时。遇到会改变建设范围的分歧时，每次只问一个具体问题。
 
 ## 总体路线图和版本计划
 
@@ -97,7 +100,7 @@
 | 测试用例拟订、确认和验收覆盖回查 | `src/AssistantWorkspace.jsx`、`src/BusinessDetail.jsx`、`server/test-design.mjs` |
 | 发布检查和原评审规则 | `src/VersionReleaseChecklist.jsx`、`server/assistant.mjs`、`server/workflows.mjs` |
 | 巡检发现、整改与复验、验收关闭 | `src/InspectionRectification.jsx`、`src/BusinessDetail.jsx`、`server/inspection-rectification.mjs`、`server/workflows.mjs` |
-| 交付批次、合同条款与签收核对 | `src/DeliveryAcceptance.jsx`、`server/delivery-check.mjs`、`server/workflows.mjs` |
+| 交付批次、合同条款与签收核对 | `src/DeliveryAcceptance.tsx`、`server/delivery-check.ts`、`server/workflows.mjs` |
 | CoreMind 配置、端到端会话与工具授权 | `server/coremind-runtime.mjs`、`tests/requirement-analysis.test.mjs` |
 | 业务接口、权限、持久化、校验与动作 | `server/index.mjs`、`server/store.mjs`、`server/catalog.mjs`、`server/data/`、`server/validate.mjs`、`server/workflows.mjs` |
 | 预览与备份 | `vite.config.mjs`、`scripts/start-preview.ps1`、`scripts/check-preview.ps1`、`scripts/backup.mjs` |

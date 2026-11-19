@@ -17,7 +17,7 @@ import { prepareProjectFollowUp, projectExecutionCandidates, projectExecutionCap
 import { changeImpactCapability, prepareChangeFollowUp, reviewRequirementChange } from './requirement-change-impact.mjs';
 import { generateTestDesign, prepareTestDesign, testDesignCapability, testDesignRevisionIds } from './test-design.mjs';
 import { inspectionRectificationCapability, inspectionRectificationFindingIds, prepareInspectionRectification, reviewInspectionRectification } from './inspection-rectification.mjs';
-import { deliveryCheckCapability, deliveryCheckCandidates, reviewDelivery } from './delivery-check.mjs';
+import { deliveryCheckCapability, deliveryCheckCandidates, reviewDelivery } from './delivery-check.ts';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
 import { shanghaiDate, shanghaiDateTime } from './time.mjs';
 

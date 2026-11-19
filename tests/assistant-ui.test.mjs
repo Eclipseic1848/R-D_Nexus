@@ -11,7 +11,7 @@ import { reviewProjectExecution } from '../server/project-execution.mjs';
 import { reviewRequirementChange } from '../server/requirement-change-impact.mjs';
 import { generateTestDesign } from '../server/test-design.mjs';
 import { reviewInspectionRectification } from '../server/inspection-rectification.mjs';
-import { reviewDelivery } from '../server/delivery-check.mjs';
+import { reviewDelivery } from '../server/delivery-check.ts';
 import { runAction } from '../server/workflows.mjs';
 
 const built = await build({ entryPoints: ['src/AssistantWorkspace.jsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react'], loader: { '.css': 'empty' } });

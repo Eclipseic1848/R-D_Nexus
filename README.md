@@ -4,14 +4,13 @@
 
 **把客户原话变成可确认的需求，让研发协作有据可查。**
 
-[![状态：原型已验证](https://img.shields.io/badge/status-Prototype%20validated-d97706)](#原型已验证的流程)
 [![CoreMind：已接入](https://img.shields.io/badge/CoreMind-Integrated-2563eb)](#路线图)
-[![流程：人工确认](https://img.shields.io/badge/workflow-Human%20review-2f855a)](#原型已验证的流程)
+[![流程：人工确认](https://img.shields.io/badge/workflow-Human%20review-2f855a)](#已验证的业务流程)
 [![文档：中文和英文](https://img.shields.io/badge/docs-%E4%B8%AD%E6%96%87%20%7C%20English-7c3aed)](#english)
 
 需求分析 · 多轮追问 · 证据溯源 · 人工确认 · 会话续办
 
-[项目简介](#项目简介) · [原型流程](#原型已验证的流程) · [设计方向](#设计方向) · [路线图](#路线图) · [CoreMind](https://github.com/Eclipseic1848/CoreMind) · [English](#english)
+[项目简介](#项目简介) · [业务流程](#已验证的业务流程) · [设计方向](#设计方向) · [路线图](#路线图) · [CoreMind](https://github.com/Eclipseic1848/CoreMind) · [English](#english)
 
 </div>
 
@@ -21,9 +20,9 @@
 
 业务助手帮助员工读材料、补问缺失信息、拟订方案和估算投入。员工可以查看原文与计算依据，修改结果，再把确认后的内容保存为正式业务记录。
 
-> **当前阶段**已用 CoreMind 和真实模型验证需求分析、人工确认入池、知识与 Skill 复用、项目计划、产品能力与版本规划、日报与工时、项目执行与风险、需求变更影响、测试设计和巡检整改。
+首批面向公司内网多人试点。需求分析、人工确认入池、知识与 Skill 复用、项目计划、产品能力与版本规划、日报与工时、项目执行与风险、需求变更影响、测试设计和巡检整改已在隔离环境用 CoreMind 和真实模型验证。
 
-## 原型已验证的流程
+## 已验证的业务流程
 
 1. **分析需求**。输入客户原话或上传资料，通过多轮对话拆分需求，明确范围与验收条件，评估已有产品能力、承接条件及人员、工时和成本。
 2. **核对和确认**。逐项查看附件原文、文档位置和估算依据。业务人员可调整分析结果、补充人工计算依据，再确认保存到需求池。
@@ -50,7 +49,9 @@
 | 已验证 | [版本发布检查](../../issues/9)。从版本查看原发布规则判定的缺项，回查证据并继续评审 |
 | 已验证 | [质量巡检整改](../../issues/10)。从巡检发现安排整改与复验，责任人提交证据，经理验收并复核关闭 |
 | 已验证 | [交付验收与合同义务](../../issues/11)。从批次核对合同条款、客户签收原件和正式验收量 |
-| 下一项 | [投入成本核对](../../issues/12) |
+| 工程基础 | [TypeScript 基线](../../issues/31)。交付验收前后端共用核对结果类型，构建先检查类型 |
+| 试点准备 | [内网工作库与个人账号](../../issues/32)、[部署与备份恢复](../../issues/33) |
+| 后续业务 | [投入成本核对](../../issues/12) |
 | 后续扩展 | 研发价值及研发经营分析 |
 
 [本机启动和开发说明](docs/开发与运行.md) · [建设 Issue](../../issues)
@@ -61,7 +62,7 @@
 
 It links requirements, projects, product versions, tests, and delivery records so that teams can work from the same agreed scope and supporting evidence. Assistants help users interpret requests, review documents, and prepare estimates. Staff review the evidence, revise the results, and confirm what should be recorded.
 
-### Validated prototype workflow
+### Validated workflow
 
 1. **Analyze a request.** Enter the customer's wording or attach supporting documents. Refine the scope, acceptance criteria, feasibility, staffing, effort, and cost over multiple turns.
 2. **Review and confirm.** Inspect source excerpts and estimation assumptions, edit the proposed results, and save the confirmed items to the requirements backlog.
