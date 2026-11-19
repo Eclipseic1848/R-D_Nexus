@@ -56,7 +56,7 @@ test('发送前校验必填、业务范围和逐行任务，失败不改写输�
   assert.throws(() => prepareAssistantRequest(capability('project.tasks'), '', '本周', fields, records, catalog), /选择.*业务对象/);
   assert.throws(() => prepareAssistantRequest(capability('project.tasks'), 'REQ-017', '本周', fields, records, catalog), /重新选择/);
   assert.equal(prepareAssistantRequest(capability('project.tasks'), 'PRJ-A', '', fields, records, catalog).message, '编排项目任务');
-  assert.equal(prepareAssistantRequest(capability('version.check'), 'VER-012', '', {}, records, catalog).message, '核对版本进展');
+  assert.equal(prepareAssistantRequest(capability('version.check'), 'VER-012', '', {}, records, catalog).message, '检查发布准备');
   assert.equal(prepareAssistantRequest(capability('requirement.impact'), 'REQ-017', '', {}, records, catalog).message, '查看需求关联');
   assert.throws(() => prepareAssistantRequest(capability('project.tasks'), 'PRJ-A', '本周', { taskTitles: '1. 核对需求\n- 核对需求' }, records, catalog), /重复/);
   assert.throws(() => prepareAssistantRequest(capability('requirement.draft'), '', '建立需求', {}, records, catalog), /验收条件/);
@@ -154,6 +154,38 @@ test('消息展示业务结果和资料引用，历史处理步骤收录在记�
   const plain = render(AssistantMessage, { message: { id: 'USER-1', role: 'user', content: '<script>未经处理的输入</script>' }, proposalHandlers: {} });
   assert.ok(plain.includes('&lt;script&gt;')); assert.ok(!plain.includes('<script>'));
   assert.ok(!plain.includes('实际处理步骤'));
+});
+
+test('发布清单显示缺项并可打开证据和原评审入口，对不可打开的缺陷保留检查结论', () => {
+  const result = reply('version.check', 'VER-012', '检查发布准备', {});
+  const release = result.versionRelease;
+  const defect = release.defects[0];
+  const openIds = [];
+  const open = id => openIds.push(id);
+  const html = render(AssistantMessage, { message: result, releaseOnly: true, open, proposalHandlers: {} });
+  for (const text of ['发布检查清单', '发布材料有缺项', '发布缺项', '基线与需求', '测试与验证',
+    '缺陷与变更', '发布评审与批准', '返回版本办理发布评审', defect.title]) assert.ok(html.includes(text), text);
+  assert.doesNotMatch(html, /业务资料引用|data-confirm-proposal/u);
+  const tree = AssistantMessage({ message: result, catalog, records, open, user, releaseOnly: true, proposalHandlers: {} });
+  const view = find(tree, node => node.props?.release === release);
+  const checklist = view.type(view.props);
+  find(checklist, node => node.type === 'button' && node.props.children[0] === defect.title).props.onClick();
+  find(checklist, node => node.type === 'button' && node.props.children[0] === '返回版本办理发布评审').props.onClick();
+  assert.deepEqual(openIds, [defect.id, 'VER-012']);
+
+  const hidden = assistantReply({ records, user, capabilityId: 'version.check', contextId: 'VER-012',
+    message: '检查发布准备', fields: {}, canWrite: () => true, canRead: (_, item) => item.id !== defect.id });
+  const hiddenHtml = render(AssistantMessage, { message: hidden, releaseOnly: true, proposalHandlers: {} });
+  assert.match(hiddenHtml, /存在阻塞缺陷/u);
+  assert.ok(!hiddenHtml.includes(defect.title));
+  const testItem = release.tests[0];
+  const outcomes = { ...result, versionRelease: { ...release, tests: [
+    { ...testItem, result: { ...testItem.result, resultCode: 'FAIL' }, passed: false },
+    { ...testItem, revisionId: 'ANOTHER', result: { ...testItem.result, resultCode: 'Blocked' }, passed: false },
+    { ...testItem, revisionId: 'THIRD', result: null, passed: false },
+  ] } };
+  const outcomeHtml = render(AssistantMessage, { message: outcomes, releaseOnly: true, proposalHandlers: {} });
+  for (const text of ['验证未通过', '验证受阻', '暂无有效验证结果']) assert.ok(outcomeHtml.includes(text), text);
 });
 
 test('大量引用默认折叠以优先显示正文，少量引用可直接核对', () => {

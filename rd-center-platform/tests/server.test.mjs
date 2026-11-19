@@ -259,6 +259,24 @@ test('真实账号经理可完成主需求发布链，共用产品的其他项�
     assert.equal(releaseTodo.actionLabel, '补齐发布材料');
     assert.equal(releaseTodo.actionEnabled, false);
     assert.ok(releaseTodo.actionReason);
+    let threadId;
+    const checkRelease = async () => {
+      const response = await client('/api/assistant/chat', 'POST', {
+        capabilityId: 'version.check', contextId: 'VER-012', message: '检查发布准备', ...(threadId ? { threadId } : {}),
+      });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      threadId = response.body.thread.id;
+      return response.body.thread.messages.at(-1);
+    };
+    const initial = await checkRelease();
+    assert.equal(initial.proposal, undefined);
+    assert.equal(initial.versionRelease.ready, false);
+    assert.deepEqual(initial.versionRelease.issues.map(({ code, sourceIds }) => [code, sourceIds]), [
+      ['baseline', ['BASELINE-012']], ['testResult', ['CASE-017-2', 'PLAN-017']],
+      ['defects', ['DEFECT-017']], ['report', ['DOC-012-2', 'PLAN-017']],
+    ]);
+    assert.equal(initial.versionRelease.actions.find(item => item.id === 'version.review').reason, releaseTodo.actionReason);
+    assert.ok(initial.versionRelease.issues.every(issue => issue.sourceIds.every(id => initial.references.some(item => item.id === id))));
     let sequence = 0;
     const action = async (id, actionId, input) => {
       const record = (await client(`/api/records/${id}`)).body.record;
@@ -273,10 +291,32 @@ test('真实账号经理可完成主需求发布链，共用产品的其他项�
     await action('CASE-017-1', 'test.execute', { planId: 'PLAN-017', versionId: 'VER-012', environmentId: 'ENV-UAT', resultCode: 'Pass', evidence: '需求与证据检索验证通过' });
     const regression = await action('CASE-017-2', 'test.execute', { planId: 'PLAN-017', versionId: 'VER-012', environmentId: 'ENV-UAT', resultCode: 'Pass', evidence: '跨版本历史证据筛选回归通过' });
     await action('DEFECT-017', 'defect.close', { resultId: regression.details.resultId, evidence: '复核目标用例回归结果与原缺陷一致' });
-    await action('PLAN-017', 'test.report', { evidence: '冻结当前计划范围及全部有效测试结果' });
+    const testReport = await action('PLAN-017', 'test.report', { evidence: '冻结当前计划范围及全部有效测试结果' });
     await action('REQ-017', 'requirement.accept', { versionId: 'VER-012', reason: '需求验收条件逐项满足' });
+    const ready = (await checkRelease()).versionRelease;
+    assert.equal(ready.ready, true);
+    assert.deepEqual(ready.issues, []);
+    assert.equal(ready.baseline.id, 'BASELINE-012');
+    assert.equal(ready.plan.id, 'PLAN-017');
+    assert.ok(ready.revisions.some(item => item.id === 'REV-017-2'));
+    assert.equal(ready.report.id, testReport.details.reportId);
+    assert.equal(ready.report.status, '已冻结');
+    assert.ok(ready.tests.every(item => item.passed && item.result && item.execution));
+    assert.ok(ready.tests.every(item => item.result.status !== '草稿' && item.execution.status !== '草稿'));
+    assert.equal(ready.tests.find(item => item.case.id === 'CASE-017-2').result.id, regression.details.resultId);
     await action('VER-012', 'version.review', { reason: '发布基线、测试报告与缺陷记录已复核' });
+    const reviewed = (await checkRelease()).versionRelease;
+    assert.equal(reviewed.review.applicable, true);
+    assert.ok(reviewed.review.decision && reviewed.review.activity);
+    assert.equal(reviewed.review.decision.status, '已冻结');
+    assert.equal(reviewed.review.activity.status, '已冻结');
+    assert.equal(reviewed.approval.applicable, false);
+    assert.equal(reviewed.actions.find(item => item.id === 'version.approve').enabled, true);
     await action('VER-012', 'version.approve', { reason: '批准当前版本和确定证据范围' });
+    const approved = (await checkRelease()).versionRelease;
+    assert.equal(approved.approval.applicable, true);
+    assert.ok(approved.approval.decision && approved.approval.activity);
+    assert.equal(approved.actions.find(item => item.id === 'version.release').enabled, true);
     await action('VER-012', 'version.release', { outcome: '成功', evidence: '核对办理回执和发布验证结果' });
     const finalState = (await client('/api/state')).body;
     const version = finalState.records.find(record => record.id === 'VER-012');
@@ -287,7 +327,9 @@ test('真实账号经理可完成主需求发布链，共用产品的其他项�
     assert.equal((await client('/api/records/PRJ-C', 'PUT', { version: foreign.version, data: { ...foreign.data, description: '跨范围修改' } })).status, 403);
     const change = await action('REQ-017', 'requirement.change', { acceptanceCriteria: '跨版本检索在一秒内完成，并保留完整证据定位', reason: '增加可量化性能验收要求' });
     assert.ok(change.details.createdId);
-    assert.equal((await client(`/api/records/${change.details.createdId}`)).body.record.type, 'ChangeRequest');
+    const updated = (await checkRelease()).versionRelease;
+    assert.deepEqual(updated.changes.map(item => item.id), [change.details.createdId]);
+    assert.ok(updated.issues.find(issue => issue.code === 'changes').sourceIds.includes(change.details.createdId));
   } finally { await running.app.close(); }
 });
 

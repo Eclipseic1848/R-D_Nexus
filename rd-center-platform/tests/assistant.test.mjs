@@ -93,6 +93,34 @@ test('项目任务与日报提案写入真实合法对象，查询只返回授�
   } finally { await running.app.close(); }
 });
 
+test('版本检查保留审批结论并隐藏无权查看的阻塞记录', async () => {
+  const hidden = new Set(['CASE-017-2', 'DEFECT-017']);
+  const seed = () => {
+    const records = seedRecords();
+    for (const record of records.filter(item => hidden.has(item.id))) {
+      Object.assign(record.data, { nameZh: '受限验证材料', securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN' });
+    }
+    return records;
+  };
+  const running = await start(':memory:', { seed });
+  try {
+    const viewer = running.client(); await login(viewer, 'viewer');
+    const reply = await viewer('/assistant/chat', { capabilityId: 'version.check', contextId: 'VER-012', message: '检查发布准备' });
+    assert.equal(reply.status, 200);
+    const message = reply.body.thread.messages.at(-1);
+    const release = message.versionRelease;
+    assert.equal(release.ready, false);
+    assert.equal(release.checks.defects, true);
+    assert.deepEqual(release.defects, []);
+    assert.deepEqual(release.issues.find(issue => issue.code === 'testResult'), {
+      code: 'testResult', label: '缺少有效测试证据', sourceIds: ['PLAN-017'],
+    });
+    assert.equal(release.actions.some(action => action.applicable || action.enabled), false);
+    for (const id of hidden) assert.ok(!JSON.stringify(message).includes(id));
+    assert.ok(!JSON.stringify(message).includes('受限验证材料'));
+  } finally { await running.app.close(); }
+});
+
 test('员工为本人已完成的任务补填日报，核对正文后保存并由项目经理确认', async () => {
   const taskId = 'TASK-031', activeId = 'TASK-DAILY-ACTIVE', draftId = 'TASK-DAILY-DRAFT', frozenId = 'TASK-DAILY-FROZEN';
   const seed = () => {

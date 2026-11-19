@@ -43,7 +43,7 @@ export function App() {
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(''), 4500); return () => clearTimeout(timer); }, [toast]);
   const navigate = id => { location.hash = encodeURIComponent(id); };
   const allRecords = state?.records || [], records = useMemo(() => allRecords.filter(r => !r.deleted), [state?.records]), byId = useMemo(() => Object.fromEntries(records.map(r => [r.id, r])), [records]);
-  const status = r => byId[r?.data.currentStatus] ? titleOf(byId[r.data.currentStatus]) : '草稿';
+  const status = r => byId[r?.data.currentStatus] ? titleOf(byId[r.data.currentStatus]) : r?.frozen ? '已冻结' : '草稿';
   const edges = useMemo(() => catalog ? edgesOf(records, catalog) : [], [records, catalog]);
   const [, recordId, recordFocus] = route.split('/');
   const record = route.startsWith('record/') ? byId[recordId] : null;
@@ -107,6 +107,8 @@ export function App() {
       available: record?.type === 'ChangeRequest' && record.canEdit && state.user.role === 'manager' },
     { path: 'assistant/test-design/', capability: 'test.design', title: '测试设计助手', back: '返回需求修订', label: '拟订测试用例', icon: ClipboardCheck,
       available: state.testDesignRevisionIds?.includes(record?.id) },
+    { path: 'assistant/release-readiness/', capability: 'version.check', title: '版本发布检查助手', back: '返回产品版本', label: '检查发布准备', icon: ClipboardCheck,
+      available: record?.type === 'ProductVersion' && !record.archived },
   ];
   const focusedAssistant = detailAssistants.find(item => route.startsWith(item.path));
   const assistantContextId = route.startsWith('assistant/') ? route.slice((focusedAssistant?.path || 'assistant/').length) : null;

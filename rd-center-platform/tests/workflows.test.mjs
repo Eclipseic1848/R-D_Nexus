@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { seedRecords } from '../server/seed.mjs';
 import { validateAll } from '../server/validate.mjs';
-import { workflowCatalog, getActions, runAction } from '../server/workflows.mjs';
+import { workflowCatalog, getActions, runAction, versionReleaseCheck } from '../server/workflows.mjs';
 
 const manager = { id: 'manager', name: '周经理', role: 'manager', personId: 'PERSON-ZHOU' };
 const member = { id: 'member', name: '陈工', role: 'member', personId: 'PERSON-CHEN' };
@@ -221,6 +221,12 @@ test('评审后同编号内容变化使原审批依据失效', () => {
   records = act(records, 'VER-012', 'version.review', { reason: '审核当时的完整证据。' }).records;
   record(records, 'PLAN-017').data.testScope += '新增范围';
   assert.throws(() => runAction(records, 'VER-012', 'version.approve', { reason: '继续批准' }, manager), /已变化/);
+  const { versionRelease, references } = versionReleaseCheck(record(records, 'VER-012'), records, manager, (user, item) => !!item, () => true);
+  assert.equal(versionRelease.ready, true);
+  assert.equal(versionRelease.review.applicable, false);
+  const missingReview = versionRelease.issues.find(item => item.code === 'version.approve');
+  assert.ok(missingReview.sourceIds.includes(versionRelease.review.decision.id));
+  assert.ok(references.some(item => item.id === versionRelease.review.activity.id));
 });
 
 test('正式成本分摊冻结并以分币对平，不能超额或降低已确认金额', () => {

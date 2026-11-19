@@ -240,3 +240,12 @@
 .aw-test-quote dt{font-size:12px;color:var(--muted)}
 .aw-test-quote dd{margin:4px 0 0;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
 .aw-test-case fieldset{padding:0;border:0;min-width:0;margin:0}
+.aw-release-ready,.aw-release-missing{padding:3px 7px;border-radius:4px;font-size:12px;line-height:1.5}
+.aw-release-ready{color:var(--success-ink);background:var(--success-soft)}
+.aw-release-missing{color:#805b1b;background:#fff7e8}
+.aw-release-grid{margin:5px 0 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 12px}
+.aw-release-grid dt{margin-bottom:3px;font-size:12px;color:var(--muted)}
+.aw-release-grid dd{margin:0;font-size:13px;overflow-wrap:anywhere}
+.aw-release-reference,.aw-release-references{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 7px}
+.aw-release-action{margin-top:11px;display:flex;flex-wrap:wrap;align-items:baseline;gap:5px 9px}
+@media(max-width:570px){.aw-release-grid{grid-template-columns:minmax(0,1fr)}}
