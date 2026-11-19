@@ -2,13 +2,20 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ChatSession, CoreMindRuntime, parseAndValidate } from 'coremind-ai';
 
 const version = '1.4.0';
 export const coreMindModel = 'deepseek-flash';
 // 此 Windows 环境的 AppData 不允许 CoreMind 会话所需的同卷硬链接。
-const stateRoot = process.platform === 'win32' ? resolve(homedir(), '.rd-center-preview', 'coremind')
+const previewStateRoot = process.platform === 'win32' ? resolve(homedir(), '.rd-center-preview', 'coremind')
   : resolve(process.env.XDG_STATE_HOME || resolve(homedir(), '.local', 'state'), 'rd-center-preview', 'coremind');
+const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
+function stateRoot() {
+  return process.argv.includes('--work')
+    ? resolve(repositoryRoot, process.env.RD_NEXUS_DATA_DIR || 'data', 'coremind')
+    : previewStateRoot;
+}
 const hash = value => createHash('sha256').update(value, 'utf8').digest('hex');
 
 function runError(status, message, cause) {
@@ -67,7 +74,7 @@ function parsedReply(turn, assistantId) {
 
 export async function runCoreMindJson({
   assistantId, sessionId, systemPrompt, input, skills = [], tools = [],
-}, { apiKey = process.env.DEEPSEEK_API_KEY, baseUrl, dataRoot = stateRoot } = {}) {
+}, { apiKey = process.env.DEEPSEEK_API_KEY, baseUrl, dataRoot = stateRoot() } = {}) {
   if (!apiKey?.trim() && !baseUrl) throw runError(503, '助手服务暂不可用，请联系管理员。', new Error('DeepSeek API 密钥未配置'));
   const id = hash(`${assistantId}\0${sessionId || randomUUID()}`).slice(0, 32);
   const workspace = resolve(dataRoot, id);
