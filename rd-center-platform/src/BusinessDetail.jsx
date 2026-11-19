@@ -44,6 +44,7 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
   const kind = isA(catalog, record.type, 'Requirement') ? 'requirement' : isA(catalog, record.type, 'Project') ? 'project' : record.type === 'ProductVersion' ? 'version' : isA(catalog, record.type, 'Product') ? 'product' : 'other';
   const actor = byId.has(user?.personId) ? user.personId : undefined;
   const sections = [];
+  let rectification = [];
   const add = (id, title, rows, columns, type, data, description) => sections.push({ id, title, rows: unique(rows), columns, createType: type, initialData: type ? businessInitialData(catalog, type, { ownedBy: actor, ...data }) : undefined, description });
   const versionRequirements = versions => {
     const ids = new Set(versions.map(item => item.id));
@@ -102,6 +103,17 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
   } else if (record.type === 'RequirementRevision') {
     const cases = ofType('TestCase').filter(item => pointsTo(item, 'coversRequirement', record.id));
     add('cases', '验收用例', cases, acceptanceColumns(cases, []), 'TestCase', { coversRequirement: [record.id], tracesRequirement: values(record.data.revisionOfRequirement) });
+  } else if (record.type === 'InspectionFinding') {
+    const tasks = linked(record, 'resolvedBy').filter(item => isA(catalog, item.type, 'Task'));
+    const evidence = linked(record, 'supportedBy');
+    const closing = evidence.filter(item => pointsTo(item, 'aboutEntity', record.id) && titleOf(item).startsWith('复核问题关闭 · '));
+    rectification = [
+      ['原巡检', linked(record, 'foundDuring')],
+      ['原巡检证据', evidence.filter(item => !closing.includes(item))],
+      ['整改任务', tasks],
+      ['整改与复验证据', unique(tasks.flatMap(task => linked(task, 'produces')))],
+      ['关闭复核证据', closing],
+    ].filter(([, items]) => items.length);
   }
   const preferredFields = businessFields[kind] || ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'actualStart', 'actualEnd', 'versionLabel', 'revisionId'];
   const excluded = new Set(['entityId', 'nameZh', 'nameEn', 'description', 'acceptanceCriteria', 'isSynthetic']);
@@ -120,7 +132,7 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     if (source.id === record.id || ['StateRecord', 'AuditRecord', 'ActionExecution'].includes(source.type)) continue;
     for (const key of Object.keys(source.data)) if (catalog.relations[key] && !['currentStatus', 'ownedBy'].includes(key) && pointsTo(source, key, record.id)) direct.push({ key: `in:${key}:${source.id}`, relation: catalog.relations[key].name, direction: '被关联', record: source });
   }
-  return { kind, fields, sections, direct, byId, canEdit: editable(record, user) };
+  return { kind, fields, sections, direct, byId, rectification, canEdit: editable(record, user) };
 }
 
 function actionInitialInput(action, record, records) {
@@ -182,8 +194,8 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
     ...caseRevisions.map(item => ({ item, label: '查看修订中的验收条件' })),
     ...caseRequirements.map(item => ({ item, label: '查看需求中的覆盖记录' })),
   ];
-  const shown = new Set(model.sections.flatMap(section => section.rows.map(item => item.id)));
-  const extraRelations = model.kind === 'other' && !['Task', 'RequirementRevision'].includes(record.type) ? model.direct : model.direct.filter(item => !shown.has(item.record.id) && !model.fields.some(key => pointsTo(record, key, item.record.id)));
+  const shown = new Set([...model.sections.flatMap(section => section.rows), ...model.rectification.flatMap(([, items]) => items)].map(item => item.id));
+  const extraRelations = model.kind === 'other' && !['Task', 'RequirementRevision', 'InspectionFinding'].includes(record.type) ? model.direct : model.direct.filter(item => !shown.has(item.record.id) && !model.fields.some(key => pointsTo(record, key, item.record.id)));
   return <div className="business-detail" data-business-detail={model.kind}>
     {focusId && <AcceptanceFocus id={focusId} />}
     <div className={`bd-top ${visibleActions.length ? 'bd-top-with-actions' : ''}`}>
@@ -207,6 +219,12 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
       {visibleActions.length > 0 && <aside className="bd-section bd-actions" aria-label="办理事项"><div className="bd-section-heading"><h2>办理事项</h2></div><div className="bd-action-list">{visibleActions.map(action => <div className="bd-action" key={action.id}><button type="button" className="bd-action-button" data-action={action.id} disabled={busy || action.enabled === false} onClick={() => runAction(action, actionInitialInput(action, record, records))}>{action.label}<ArrowRight size={14} aria-hidden="true" /></button>{action.enabled === false ? <p>{action.reason}</p> : action.description && action.description !== action.label && <p>{action.description}</p>}</div>)}</div></aside>}
     </div>
     {children}
+    {model.rectification.length > 0 && <section className="bd-section" aria-label="整改与复验">
+      <div className="bd-section-heading"><h2>整改与复验</h2></div>
+      <dl className="bd-fields">{model.rectification.map(([label, items]) => <div className="bd-field" key={label}>
+        <dt>{label}</dt><dd className="bd-reference-values">{items.map(item => <span key={item.id}>{objectLink(item)}{label === '整改任务' && <span className="bd-direct-type">{stateOf(item)}</span>}</span>)}</dd>
+      </div>)}</dl>
+    </section>}
     {model.sections.map(section => {
       const allowCreate = model.canEdit && section.createType && catalog.classes[section.createType];
       const isWorklogs = section.id === 'worklogs';

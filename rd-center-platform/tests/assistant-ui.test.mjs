@@ -10,6 +10,7 @@ import { assistantCapabilities, assistantReply } from '../server/assistant.mjs';
 import { reviewProjectExecution } from '../server/project-execution.mjs';
 import { reviewRequirementChange } from '../server/requirement-change-impact.mjs';
 import { generateTestDesign } from '../server/test-design.mjs';
+import { reviewInspectionRectification } from '../server/inspection-rectification.mjs';
 import { runAction } from '../server/workflows.mjs';
 
 const built = await build({ entryPoints: ['src/AssistantWorkspace.jsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react'], loader: { '.css': 'empty' } });
@@ -289,4 +290,30 @@ test('测试设计可从冻结修订拟订用例，引文只读，每条草稿�
   assert.match(html, /type="submit" form="test-cases-/u);
   const applied = { ...draft.proposal, status: 'applied', recordIds: draft.testDesign.cases.map(item => item.id) };
   assert.match(render(AssistantProposal, { proposal: applied }), /查看测试用例/u);
+});
+
+test('巡检整改保留发现和原证据，项目经理可编辑要求、复验事项后安排任务', async () => {
+  const inspection = records.find(item => item.type === 'Inspection');
+  const source = runAction(records, inspection.id, 'inspection.finish', {
+    finding: '部署回执缺签收信息', affectedId: 'PRJ-A', evidence: '原回执没有签收日期及签收人。',
+  }, user);
+  const finding = source.records.find(item => item.id === source.details.findingId);
+  const result = await reviewInspectionRectification({ records: source.records, user, contextId: finding.id, canRead: () => true, canWrite: () => true }, {
+    run: async () => ({ value: { title: '补齐签收回执', requirements: '补录签收人及日期。', verification: '复验时打开回执核对两项信息。' } }),
+  });
+  assert.equal(prepareAssistantRequest(capability('inspection.rectify'), finding.id, '', {}, source.records, catalog).message, '拟订整改与复验');
+  const opened = [];
+  const open = id => opened.push(id);
+  const props = { message: result, records: source.records, open, proposalHandlers: {} };
+  const html = render(AssistantMessage, props);
+  for (const text of ['巡检发现与依据', '原巡检证据', '原回执没有签收日期及签收人。', '整改任务名称',
+    '整改要求', '复验事项', '承接项目', '整改负责人', '完成期限', '确认并安排整改']) assert.ok(html.includes(text), text);
+  assert.match(html, /type="submit" form="rectify-/u);
+  const tree = AssistantMessage({ ...props, catalog, user });
+  const evidence = find(tree, node => node.props?.rectification === result.inspectionRectification);
+  const evidenceRecord = result.inspectionRectification.evidence[0];
+  find(evidence.type(evidence.props), node => node.type === 'button' && node.props.children[0] === evidenceRecord.title).props.onClick();
+  assert.deepEqual(opened, [evidenceRecord.id]);
+  const saved = { ...result.proposal, status: 'applied', recordIds: ['TASK-032'] };
+  assert.match(render(AssistantProposal, { proposal: saved }), /查看整改任务/u);
 });

@@ -6,6 +6,7 @@ import { renderToString } from 'react-dom/server';
 import { createRequire } from 'node:module';
 import { catalog } from '../server/catalog.mjs';
 import { seedRecords } from '../server/seed.mjs';
+import { linkInspectionRectification, runAction } from '../server/workflows.mjs';
 
 const built = await build({ entryPoints: ['src/BusinessDetail.jsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react'], loader: { '.css': 'empty' } });
 const module = { exports: {} };
@@ -111,6 +112,30 @@ test('任务详情对照计划和已确认人时，并可打开每条相关日�
   const empty = render(task, records.filter(item => item.type !== 'WorkLog'));
   assert.match(empty, /已确认实际工时<\/dt><dd>0 人时<\/dd>/u);
   assert.match(empty, /尚无日报/u);
+});
+
+test('巡检发现可回查原巡检、整改任务、提交成果以及关闭复核证据', () => {
+  const records = seed();
+  const inspection = records.find(item => item.type === 'Inspection');
+  const task = records.find(item => item.id === 'TASK-032');
+  const started = runAction(records, inspection.id, 'inspection.finish', {
+    finding: '签收回执需要补齐', affectedId: 'PRJ-A', evidence: '签收信息仍待核对。',
+  }, user);
+  const findingId = started.details.findingId;
+  const startedTask = started.records.find(item => item.id === task.id);
+  linkInspectionRectification(started.records, findingId, startedTask, user);
+  const submitted = runAction(started.records, task.id, 'task.complete', { evidence: '补齐签收日期及签收人，复验可打开。' },
+    { role: 'member', personId: 'PERSON-CHEN' }).records;
+  const accepted = runAction(submitted, task.id, 'task.accept', { reason: '确认整改及复验成果。' }, user).records;
+  const closed = runAction(accepted, findingId, 'issue.close', { evidence: '复核通过，关闭本次发现。' }, user).records;
+  const finding = closed.find(item => item.id === findingId);
+  const detail = buildBusinessDetail(finding, closed, catalog, user);
+  assert.deepEqual(detail.rectification.map(([label, items]) => [label, items.map(item => item.id)]), [
+    ['原巡检', [inspection.id]], ['原巡检证据', [finding.data.supportedBy[0]]], ['整改任务', [task.id]],
+    ['整改与复验证据', closed.find(item => item.id === task.id).data.produces], ['关闭复核证据', [finding.data.supportedBy[1]]],
+  ]);
+  const html = render(finding, closed);
+  for (const text of ['整改与复验', '整改与复验证据', '关闭复核证据', '复核问题关闭 · 1.0', '已完成']) assert.ok(html.includes(text), text);
 });
 
 test('项目、产品和版本详情的新建关联使用真实本体字段', () => {
