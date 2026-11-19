@@ -147,3 +147,67 @@ test('HTTP 确认写入修改后的计划，与需求修订关联并保存可重
   assert.deepEqual((await manager(endpoint + '/confirm', confirm)).data.receipt, receipt);
   assert.equal(app.store.records().filter(record => record.data.nameZh === '人工确认的实现任务').length, 1);
 });
+
+test('从版本规划先拟任务，正式纳入后保存原草稿', async t => {
+  const requirementId = 'REQ-017';
+  const targetVersionId = 'VER-013';
+  const versionPlanId = 'VersionPlan-release-handoff';
+  const app = createApp({ filename: ':memory:', seed: () => {
+    const records = seedRecords();
+    const reference = records.find(record => record.id === 'VER-012');
+    records.find(record => record.id === revision.id).data.targetsVersion.push(targetVersionId);
+    records.push({
+      ...reference, id: targetVersionId,
+      data: { ...reference.data, entityId: targetVersionId, nameZh: '产品 V1.3', versionLabel: 'V1.3', currentStatus: 'STATUS-DRAFT' },
+    }, {
+      ...reference, id: versionPlanId, type: 'ProductPlan', frozen: true,
+      data: { entityId: versionPlanId, nameZh: 'V1.3 范围规划', plansFor: [targetVersionId], aboutEntity: [requirementId, revision.id, reference.id] },
+    });
+    return records;
+  } });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const token = app.store.createSession({ id: 'manager' });
+  const request = async (path, body) => {
+    const response = await fetch('http://127.0.0.1:' + app.server.address().port + '/api' + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { Cookie: 'rd_session=' + token, ...(body && { 'Content-Type': 'application/json' }) },
+      body: body && JSON.stringify(body),
+    });
+    return { status: response.status, data: await response.json() };
+  };
+  const endpoint = '/project-planning/' + requirementId;
+  const time = '2026-11-18T09:00:00.000Z';
+  app.store.saveThread('manager', {
+    id: 'version-plan-receipt', kind: 'product-version-planning', requirementId, updatedAt: time, revisionId: revision.id,
+    selection: { productId: 'PRODUCT-RD', referenceVersionId: 'VER-012', targetVersionId },
+    items: [{ title: 'Excel 导出', scope: '提供 Excel 下载', acceptanceCriteria: '文件包含规定表头', disposition: 'include' }],
+    receipt: { recordId: versionPlanId, targetVersionId, savedAt: time },
+  });
+  const { data: handoff } = await request(endpoint);
+  assert.match(handoff.planningHold, /正式纳入/);
+  assert.equal(handoff.source.versionPlan.targetVersionId, targetVersionId);
+  const canonical = JSON.stringify(handoff.source.versionPlan, (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+  const plan = { tasks: [{ key: 'export', title: '实现 Excel 下载任务' }], milestones: [] };
+  const draft = { id: 'draft-excel-task', kind: 'project-planning', requirementId, messages: [], updatedAt: time,
+    sourceFingerprint: createHash('sha256').update(canonical).digest('hex'), plan };
+  app.store.saveThread('manager', draft);
+  const confirmation = { threadId: draft.id, updatedAt: time, projectId: 'PRJ-A', plan };
+  assert.equal((await request(endpoint + '/confirm', confirmation)).status, 409);
+  assert.ok(!app.store.records().some(record => record.data.nameZh === plan.tasks[0].title));
+
+  const { data: { record: requirement } } = await request('/records/' + requirementId);
+  const approved = await request('/records/' + requirementId + '/actions/requirement.plan', {
+    version: requirement.version, requestId: 'release-handoff-approval',
+    input: { versionId: targetVersionId, reason: '批准 Excel 导出安排' },
+  });
+  assert.equal(approved.status, 200, JSON.stringify(approved.data));
+  assert.equal((await request(endpoint)).data.planningHold, undefined);
+  const saved = await request(endpoint + '/confirm', confirmation);
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  const task = app.store.records().find(record => record.id === saved.data.receipt.taskIds[0]);
+  assert.deepEqual(task.data.targetsVersion, [targetVersionId]);
+  assert.ok(task.data.supportedBy.includes(versionPlanId));
+  assert.match(task.data.description, /文件包含规定表头/);
+});
