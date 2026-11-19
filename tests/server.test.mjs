@@ -136,6 +136,71 @@ test('正式空库只开通指定管理员，个人开户后记录来源随业�
   }
 });
 
+test('投入成本按同范围确认的工时核算，保存时重新核对并保留来源', async () => {
+  const projectId = 'PRJ-A', budgetId = 'COST-BUDGET-A', rateId = 'COST-RATE-A';
+  const seed = () => [...fixture(),
+    row('ControlledConcept', 'STATUS-SUBMITTED', { nameZh: '已提交' }),
+    row('TimePeriod', 'COST-PERIOD', { nameZh: '十一月', periodStart: '2026-11-01', periodEnd: '2026-12-01' }),
+    row('Document', 'COST-BASIS', { nameZh: '月度人工预算编制表' }),
+    row('Budget', budgetId, { nameZh: '十一月人工预算', amountFor: projectId, amount: 500, amountKind: '人工预算',
+      currency: 'CNY', inPeriod: 'COST-PERIOD', accountingBasis: '管理核算', taxBasis: '不含税', supportedBy: ['COST-BASIS'], currentStatus: 'STATUS-DRAFT' }),
+    row('PriceRecord', rateId, { nameZh: '工程人工费率', priceFor: projectId, revisionId: 'V1.0', scopeKey: 'PRJ-A/2026-11',
+      unitPrice: 120, unitCode: 'person-hour', currency: 'CNY', taxBasis: '不含税', effectiveFrom: '2026-11-01', ownedBy: 'PERSON-MANAGER' }),
+    ...[['COST-LOG-A', 2.5, '2026-11-06'], ['COST-LOG-B', 1.25, '2026-11-07']].map(([id, effortValue, reportedDate]) =>
+      row('WorkLog', id, { workFor: 'TASK-A', workAssignee: 'PERSON-CHEN', ownedBy: 'PERSON-CHEN', reportedDate,
+        effortValue, effortUnit: 'person-hour', currentStatus: 'STATUS-SUBMITTED' })),
+  ];
+  const running = await start(':memory:', seed);
+  try {
+    const manager = running.client(), admin = running.client(), viewer = running.client();
+    await login(manager, 'manager'); await login(admin, 'admin'); await login(viewer, 'viewer');
+    const runAction = async (id, action) => {
+      const { record } = (await manager(`/api/records/${id}`)).body;
+      const result = await manager(`/api/records/${id}/actions/${action}`, 'POST', {
+        version: record.version, requestId: `cost-check-${id}`, input: { reason: '经办人确认本期投入范围' },
+      });
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+    };
+    await runAction(budgetId, 'finance.confirm');
+    await runAction('COST-LOG-A', 'worklog.confirm');
+    const setup = await manager(`/api/assistant/cost-check/${projectId}`);
+    assert.equal(setup.status, 200, JSON.stringify(setup.body));
+    assert.deepEqual(setup.body.budgets.map(item => item.id), [budgetId]);
+    assert.equal((await viewer(`/api/assistant/cost-check/${projectId}`)).status, 403);
+    const review = async threadId => {
+      const response = await manager('/api/assistant/chat', 'POST', {
+        threadId, contextId: projectId, capabilityId: 'cost.check', message: '核对投入成本', fields: { budgetId },
+      });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      const thread = response.body.thread;
+      return { thread, message: thread.messages.at(-1) };
+    };
+    const first = await review();
+    assert.equal(first.message.costCheck.actualAmount, 300);
+    const confirm = ({ thread, message }) => manager(`/api/assistant/proposals/${message.proposal.id}/confirm`, 'POST', { threadId: thread.id });
+    await runAction('COST-LOG-B', 'worklog.confirm');
+    assert.equal((await confirm(first)).status, 409);
+    const second = await review(first.thread.id);
+    assert.equal(second.message.costCheck.actualAmount, 450);
+    assert.equal(second.message.costCheck.difference, -50);
+    const saved = await confirm(second);
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.deepEqual((await confirm(second)).body.recordIds, saved.body.recordIds);
+    const [reportId] = saved.body.recordIds;
+    const { record: report } = (await manager(`/api/records/${reportId}`)).body;
+    assert.equal(report.data.reportKind, '投入成本核对');
+    assert.equal(report.frozen, true);
+    assert.equal(report.data.aboutEntity[0], projectId);
+    assert.ok([budgetId, rateId, 'COST-LOG-A', 'COST-LOG-B'].every(id => report.data.aboutEntity.includes(id)));
+    assert.match(report.data.description, /V1\.0/);
+    assert.match(report.data.description, /-50\.00 CNY/);
+    const { record: rate } = (await admin(`/api/records/${rateId}`)).body;
+    assert.equal((await admin(`/api/records/${rateId}`, 'PUT', { version: rate.version, data: { ...rate.data, securityLevel: 'restricted' } })).status, 200);
+    assert.equal((await viewer(`/api/records/${reportId}`)).status, 404);
+    assert.equal((await manager(`/api/records/${reportId}`)).status, 200);
+  } finally { await running.app.close(); }
+});
+
 test('空库生成首次登录密码，重启后仍使用原密码', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'rd-platform-initial-'));
   const filename = join(directory, 'workspace.sqlite');

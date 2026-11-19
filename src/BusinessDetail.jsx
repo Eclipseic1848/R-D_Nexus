@@ -115,6 +115,11 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
       ['关闭复核证据', closing],
     ].filter(([, items]) => items.length);
   }
+  if (kind === 'project' || kind === 'requirement') {
+    const reviews = ofType('Report').filter(item => item.data.reportKind === '投入成本核对' && values(item.data.aboutEntity)[0] === record.id)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    if (reviews.length) add('cost-checks', '投入成本核对', reviews, ['reportedDate', 'ownedBy', 'status']);
+  }
   const preferredFields = [...(businessFields[kind] || ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'actualStart', 'actualEnd', 'versionLabel', 'revisionId']),
     ...(linked(record, 'sourcedFrom').length ? ['sourcedFrom'] : [])];
   const excluded = new Set(['entityId', 'nameZh', 'nameEn', 'description', 'acceptanceCriteria', 'isSynthetic']);

@@ -6,6 +6,7 @@ import { testDesignCapability } from './test-design.mjs';
 import { versionReleaseCheck } from './workflows.mjs';
 import { inspectionRectificationCapability } from './inspection-rectification.mjs';
 import { deliveryCheckCapability } from './delivery-check.ts';
+import { costCheckCapability } from './cost-check.ts';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
 
 const definitions = [
@@ -27,7 +28,7 @@ const reference = record => ({ id: record.id, name: name(record), type: record.t
 export function assistantCapabilities(user) {
   if (user.role === 'viewer') return [...definitions.filter(item => item.readOnly), deliveryCheckCapability];
   return [...definitions, testDesignCapability, deliveryCheckCapability,
-    ...(user.role === 'manager' ? [projectExecutionCapability, changeImpactCapability, inspectionRectificationCapability] : [])];
+    ...(user.role === 'manager' ? [projectExecutionCapability, changeImpactCapability, inspectionRectificationCapability, costCheckCapability] : [])];
 }
 
 const dailyTaskStatuses = new Set(['待处理', '已安排', '进行中', '待返工', '已阻塞', '受阻', '待验收', '已完成']);

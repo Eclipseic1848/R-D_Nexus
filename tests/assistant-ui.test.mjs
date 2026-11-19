@@ -239,6 +239,45 @@ test('大量引用默认折叠以优先显示正文，少量引用可直接核�
   }
 });
 
+test('投入成本核对展示预算差额、日报与费率版本，并回查保存结果', () => {
+  const scope = { ...record('PRJ-A'), canEdit: false };
+  const scoped = { id: 'cost.check', label: '投入成本核对', contextTypes: ['Project'], contextIds: [scope.id] };
+  const budget = { id: 'BUDGET-HOUR', title: '项目人工预算', amount: 1200, currency: 'CNY', taxBasis: '不含税', accountingBasis: '权责发生制' };
+  const rate = { id: 'RATE-02', title: '研发人工费率', revisionId: '费率 V2', unitPrice: 150, currency: 'CNY', unitCode: 'person-hour' };
+  assert.deepEqual(prepareAssistantRequest(scoped, scope.id, '', { budgetId: budget.id }, [scope], catalog), {
+    capabilityId: 'cost.check', contextId: scope.id, message: '核对投入成本', fields: { budgetId: budget.id },
+  });
+  const report = { id: 'COST-REPORT', type: 'Report', data: { nameZh: '项目人工成本核对' } };
+  const costCheck = {
+    budget, period: { id: 'PERIOD-11', title: '十一月', start: '2026-11-01', end: '2026-12-01' },
+    hours: 5, actualAmount: 750, difference: -450, canSave: true, issues: [],
+    rows: [{ log: { id: 'LOG-01', title: '开发日报' }, task: null, effortUnit: 'person-hour', reportedDate: '2026-11-19', hours: 5, rate, amount: 750 }],
+  };
+  const proposal = { id: 'COST-PROPOSAL', kind: 'cost.check', status: 'pending' };
+  const message = { id: 'COST-MESSAGE', role: 'assistant', content: '已核对项目人工成本。', costCheck, proposal };
+  const opened = [];
+  const options = { catalog, records: [report], user, open: id => opened.push(id) };
+  const html = render(AssistantMessage, { ...options, message });
+  for (const label of ['项目人工预算', '1,200.00 CNY', '折算人工成本', '750.00 CNY', '-450.00 CNY', '开发日报', '费率 V2', '保存核对结果']) {
+    assert.ok(html.includes(label), label);
+  }
+  assert.match(html, /核对结果<\/b><span>待确认/u);
+  const tree = AssistantMessage({ ...options, message });
+  const card = find(tree, node => node.props?.check === costCheck);
+  const rateLink = find(card.type(card.props), node => node.props?.item === rate);
+  rateLink.type(rateLink.props).props.onClick();
+  const applied = { ...message, proposal: { ...proposal, status: 'applied', recordIds: [report.id] } };
+  const savedHtml = render(AssistantMessage, { ...options, message: applied });
+  assert.match(savedHtml, /核对结果<\/b><span>已保存/u);
+  assert.match(savedHtml, /查看核对结果/u);
+  assert.doesNotMatch(savedHtml, /业务草稿/u);
+  const saved = AssistantProposal({ ...options, proposal: applied.proposal });
+  find(saved, node => node.type === 'button' && node.props.children[0] === report.data.nameZh).props.onClick();
+  assert.deepEqual(opened, [rate.id, report.id]);
+  const incomplete = { ...message, costCheck: { ...costCheck, actualAmount: null, difference: null, canSave: false } };
+  assert.doesNotMatch(render(AssistantMessage, { ...options, message: incomplete }), /保存核对结果/u);
+});
+
 test('项目风险核对使用选定任务，跟进表单保留该任务并可回查证据', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-19T09:00:00Z') });
   const projectRecords = records.map(item => item.type === 'Milestone' ? { ...item, data: { ...item.data, milestoneOf: 'PRJ-A' } } : item);

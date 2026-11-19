@@ -35,6 +35,7 @@
 | 版本发布检查助手 | 从产品版本点“检查发布准备”。依据发布评审规则查看冻结基线、适用需求和计划、有效测试证据、缺陷、待批变更与签批。可打开缺项对应记录，补齐后返回版本办理评审。 |
 | 质量巡检整改助手 | 从巡检发现点“拟订整改与复验”，核对原巡检及证据，编辑整改和复验事项并指定责任人。负责人从待办办理，经理验收后从巡检发现复核关闭并回查证据。 |
 | 交付验收与合同义务助手 | 从交付批次点“核对交付验收”，查看合同条款、批次交付量、正式通过量和待补资料。选用客户签收原件后可在核对历史下载原件，再回到批次沿原流程办理验收。 |
+| 投入成本核对助手 | 从项目或需求详情点“核对投入成本”，选择已确认的人工预算。按当期已确认人时和工作日生效的费率折算逐笔成本，核对差额、单位和费率版本，保存后从原业务详情回查。 |
 | 正式工作库和个人账号 | 空库只登记首位管理员与必要基础档案。管理员从「账户管理」新建人员并按岗位开户。业务详情可回查页面登记、文件导入、业务办理和经确认的智能体结果来源。 |
 | 本机 HTTP 部署和恢复 | 按工作目录备份 SQLite 和 CoreMind 状态。恢复到新目录后，个人账号、业务原附件和会话可继续使用。 |
 
@@ -62,6 +63,8 @@ TypeScript 迁移后用新的隔离库复验同一经理路径，合同条款可
 
 本机 HTTP 部署先在隔离目录演练备份恢复。逐表核对 10 张表，恢复两个 CoreMind 会话的路径，保留历史内容和发布的 Skill 文件，Word 原件 SHA-256 一致。从恢复库续问重用了原 CoreMind 会话，真实 DeepSeek 再次加载原 Skill。随后由管理员开户，经理确认新需求和项目计划，工程师从待办交接任务并提交 2.5 人时，经理确认任务及工时。见 [Issue #33](https://github.com/Eclipseic1848/R-D_Nexus/issues/33)。
 
+投入成本核对已在正式隔离库完成浏览器验收。经理选取 1,000 CNY 的人工预算，打开日报和两版费率回查。2.5 人时按 200 CNY/人时、1 人时按 300 CNY/人时折算，本期人工成本为 800 CNY，差额 −200 CNY。经理保存后可从项目详情重新打开核对结果及原记录。见 [Issue #12](https://github.com/Eclipseic1848/R-D_Nexus/issues/12)。
+
 迁移验收已用真实 DeepSeek 在隔离数据库走通需求分析、恢复会话、确认入池、发布知识和 Skill、第二会话引用与加载、确认项目计划、任务与里程碑回查及重复确认返回同一回执。F 盘另做了真实模型调用验证和桌面、390px 浏览器检查。迁移时校验了 25,505 个非活动文件的 SHA-256，活动库通过 SQLite 一致性备份迁移并逐表核对，包括业务记录、附件、对话和登录会话。
 
 
@@ -74,7 +77,7 @@ TypeScript 迁移后用新的隔离库复验同一经理路径，合同条款可
 
 已完成的助手和协同待办均有隔离环境验收。此前用户说明没有现成知识库或可查询的业务系统，冷启动以现场提交的需求、资料和经办人输入为依据。真实业务试运行和生产部署各需对应的验收。
 
-本机 HTTP 部署、隔离备份恢复和多岗位业务验收已完成。服务器到位后按 [本机部署与恢复](docs/本机部署与恢复.md) 迁移。按 [建设路线图](https://github.com/Eclipseic1848/R-D_Nexus/issues/2)，下一业务项是 [投入成本核对助手](https://github.com/Eclipseic1848/R-D_Nexus/issues/12)，依据同一需求或项目核对预算、费率版本和实际工时。遇到会改变建设范围的分歧时，每次只问一个具体问题。
+本机 HTTP 部署、隔离备份恢复和多岗位业务验收已完成。服务器到位后按 [本机部署与恢复](docs/本机部署与恢复.md) 迁移。投入成本核对已完成，按 [建设路线图](https://github.com/Eclipseic1848/R-D_Nexus/issues/2)，下一业务项为 [研发价值测算助手](https://github.com/Eclipseic1848/R-D_Nexus/issues/13)。遇到会改变建设范围的分歧时，每次只问一个具体问题。
 
 ## 总体路线图和版本计划
 
@@ -107,6 +110,7 @@ TypeScript 迁移后用新的隔离库复验同一经理路径，合同条款可
 | 发布检查和原评审规则 | `src/VersionReleaseChecklist.jsx`、`server/assistant.mjs`、`server/workflows.mjs` |
 | 巡检发现、整改与复验、验收关闭 | `src/InspectionRectification.jsx`、`src/BusinessDetail.jsx`、`server/inspection-rectification.mjs`、`server/workflows.mjs` |
 | 交付批次、合同条款与签收核对 | `src/DeliveryAcceptance.tsx`、`server/delivery-check.ts`、`server/workflows.mjs` |
+| 人工预算、日报工时、费率及核对结果 | `src/CostCheck.tsx`、`server/cost-check.ts`、`server/index.mjs` |
 | CoreMind 配置、端到端会话与工具授权 | `server/coremind-runtime.mjs`、`tests/requirement-analysis.test.mjs` |
 | 业务接口、权限、持久化、校验与动作 | `server/index.mjs`、`server/store.mjs`、`server/catalog.mjs`、`server/data/`、`server/validate.mjs`、`server/workflows.mjs` |
 | 正式库首位管理员和业务来源 | `server/work-database.ts`、`server/provenance.ts`、`server/store.mjs` |

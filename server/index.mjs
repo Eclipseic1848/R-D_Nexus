@@ -18,6 +18,7 @@ import { changeImpactCapability, prepareChangeFollowUp, reviewRequirementChange 
 import { generateTestDesign, prepareTestDesign, testDesignCapability, testDesignRevisionIds } from './test-design.mjs';
 import { inspectionRectificationCapability, inspectionRectificationFindingIds, prepareInspectionRectification, reviewInspectionRectification } from './inspection-rectification.mjs';
 import { deliveryCheckCapability, deliveryCheckCandidates, reviewDelivery } from './delivery-check.ts';
+import { costCheckCapability, costCheckCandidates, reviewCost } from './cost-check.ts';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
 import { shanghaiDate, shanghaiDateTime } from './time.mjs';
 import { accountUsernamePattern } from './work-database.ts';
@@ -27,6 +28,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const systemRecords = new Set(['ActionExecution', 'AuditRecord', 'StateRecord', 'Approval', 'Decision']);
 const governanceRecords = new Set(['ControlledConcept', 'PermissionPolicy', 'ActionDefinition', 'EvaluationRule']);
 const sensitiveRecords = new Set(['CompensationRecord', 'PerformanceAssessment', 'CultureAssessment']);
+const costReportKind = '投入成本核对';
 const date = () => new Date().toISOString();
 const fail = (status, message, details) => { throw Object.assign(new Error(message), { status, details }); };
 const canonical = value => JSON.stringify(value, (key, val) => val && typeof val === 'object' && !Array.isArray(val) ? Object.fromEntries(Object.keys(val).sort().map(k => [k, val[k]])) : val);
@@ -43,7 +45,7 @@ export function canRead(user, record, records = [], visited = new Set()) {
     visited.add(record.id);
     return canRead(user, records.find(target => target.id === record.data.sourceKey), records, visited);
   }
-  if (isProductVersionPlan(record) && !visited.has(record.id)) {
+  if ((isProductVersionPlan(record) || (record.type === 'Report' && record.data.reportKind === costReportKind)) && !visited.has(record.id)) {
     visited.add(record.id);
     const sources = ['aboutEntity', 'plansFor', 'supportedBy'].flatMap(key => values(record.data[key]));
     if (sources.some(id => !canRead(user, records.find(item => item.id === id), records, visited))) return false;
@@ -89,6 +91,37 @@ export function canWrite(user, record, records) {
   const projects = projectScope(record, records).map(id => records.find(r => r.id === id));
   if (user.role === 'manager') return !projects.length || projects.every(p => p?.data.ownedBy === user.personId);
   return !sensitiveRecords.has(record.type) && (record.data.ownedBy === user.personId || record.data.workAssignee === user.personId);
+}
+function canCheckCost(user, record, records) {
+  return user.role === 'manager' && !record.archived && !record.deleted
+    && costCheckCapability.contextTypes.includes(record.type) && canWrite(user, record, records);
+}
+function costCheckAccess(args) {
+  const context = recordOf(args.records, args.contextId, args.user);
+  if (!canCheckCost(args.user, context, args.records)) fail(403, '请由该业务的研发经理核对投入成本');
+  return args;
+}
+function costReportOperation({ costCheck, references }) {
+  const { scope, budget, period, rows, hours, actualAmount, difference } = costCheck;
+  const money = value => `${value.toFixed(2)} ${budget.currency}`;
+  const effort = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 12 });
+  const lastDay = new Date(Date.parse(period.end) - 86_400_000).toISOString().slice(0, 10);
+  return { kind: 'create', type: 'Report', data: {
+    nameZh: `${scope.title} · ${costReportKind}`,
+    reportKind: costReportKind,
+    reportedDate: shanghaiDate(),
+    aboutEntity: [...new Set([scope.id, ...references.map(item => item.id)])],
+    description: [
+      `核算期间 ${period.title}（${period.start} 至 ${lastDay}）`,
+      `人工预算 ${budget.title} · ${money(budget.amount)} · ${budget.taxBasis} · ${budget.accountingBasis}`,
+      `已确认工时 ${effort.format(hours)} 人时 · 折算人工成本 ${money(actualAmount)}`,
+      `成本差额（折算人工成本减预算） ${money(difference)}`,
+      '',
+      '工时与费率明细',
+      ...rows.map(({ log, person, rate, reportedDate, hours, amount }) =>
+        `${reportedDate} · ${log.title}${person ? ` · ${person.title}` : ''} · ${effort.format(hours)} 人时 × ${rate.unitPrice} ${budget.currency}/人时 · ${rate.title} ${rate.revisionId || `记录版本 ${rate.version}`} · ${money(amount)}`),
+    ].join('\n'),
+  } };
 }
 function visibleRecords(user, records) {
   const readable = records.filter(r => canRead(user, r, records));
@@ -353,6 +386,11 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const contextId = decodeURIComponent(deliveryCheckRoute[1]);
         return send(200, deliveryCheckCandidates({ records: store.records(), user, contextId, canRead, filesForRecord }));
       }
+      const costCheckRoute = /^\/api\/assistant\/cost-check\/([^/]+)$/.exec(route);
+      if (costCheckRoute && req.method === 'GET') {
+        const contextId = decodeURIComponent(costCheckRoute[1]);
+        return send(200, costCheckCandidates(costCheckAccess({ records: store.records(), user, contextId, canRead, canWrite })));
+      }
       if (route === '/api/assistant/chat' && req.method === 'POST') {
         const input = await bodyOf(req), records = store.records();
         let thread = input.threadId ? store.thread(user.id, input.threadId) : { id: randomUUID(), title: '', messages: [], createdAt: date() };
@@ -364,14 +402,23 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const design = input.capabilityId === testDesignCapability.id ? await generateTestDesign(args, testDesignRuntimeOptions) : null;
         const rectification = input.capabilityId === inspectionRectificationCapability.id ? await reviewInspectionRectification(args, inspectionRectificationRuntimeOptions) : null;
         const delivery = input.capabilityId === deliveryCheckCapability.id ? reviewDelivery({ ...args, filesForRecord }) : null;
+        const cost = input.capabilityId === costCheckCapability.id ? reviewCost(costCheckAccess(args)) : null;
+        if (cost?.costCheck.canSave) {
+          cost.proposal = {
+            id: randomUUID(), kind: costCheckCapability.id, catalogVersion: catalog.version, status: 'pending', contextId: input.contextId,
+            preconditions: cost.references.map(ref => ({ id: ref.id, version: records.find(item => item.id === ref.id).version })),
+            operations: [costReportOperation(cost)],
+          };
+          cost.steps.push({ label: '保存投入成本核对结果', status: 'pending' });
+        }
         const focused = daily || execution || change || design || rectification;
-        const reply = daily?.reply ?? execution ?? change ?? design ?? rectification ?? delivery ?? assistantReply(args);
+        const reply = daily?.reply ?? execution ?? change ?? design ?? rectification ?? delivery ?? cost ?? assistantReply(args);
         const reviewLabel = execution ? '核对项目进展与风险' : change ? '核对需求变更影响' : design ? '拟订测试用例'
-          : rectification ? '拟订整改与复验' : delivery ? '核对交付验收' : '';
+          : rectification ? '拟订整改与复验' : delivery ? '核对交付验收' : cost ? '核对投入成本' : '';
         const original = reviewLabel || (daily?.originalContent ?? input.message.trim());
         if (focused && input.threadId) thread = store.thread(user.id, input.threadId);
         if (!thread.title) thread.title = execution?.execution.risks[0].title || change?.changeImpact.change.title || design?.testDesign.revision.title
-          || rectification?.inspectionRectification.finding.title || delivery?.deliveryCheck.batch.title
+          || rectification?.inspectionRectification.finding.title || delivery?.deliveryCheck.batch.title || cost?.costCheck.scope.title
           || (daily ? reply.proposal.operations[0].data.nameZh : original.split(/\r?\n/)[0].slice(0, 48));
         thread.capabilityId = input.capabilityId; thread.contextId = input.contextId || null; thread.updatedAt = date();
         if (reply.proposal) reply.proposal.personId = user.personId;
@@ -388,6 +435,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const message = thread?.messages.find(item => item.proposal?.id === assistantAction[1]);
         if (!thread || !message) fail(404, '找不到待确认的草稿，请重新打开对话');
         const proposal = message.proposal, records = store.records();
+        const costCheck = proposal.kind === costCheckCapability.id;
         if (assistantAction[2] === 'cancel') {
           if (proposal.status === 'applied') fail(409, '草稿已保存，请打开记录继续办理');
           if (proposal.status !== 'cancelled') {
@@ -398,19 +446,23 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           return send(200, { thread: visibleThread(thread, records, user, canRead), message: '已取消保存', recordIds: [] });
         }
         if (proposal.status === 'cancelled') fail(409, '已取消保存，请重新整理草稿');
-        if (proposal.status === 'applied') return send(200, { thread: visibleThread(thread, records, user, canRead), message: '草稿已保存', recordIds: proposal.recordIds.filter(id => canRead(user, records.find(r => r.id === id), records)) });
+        if (proposal.status === 'applied') return send(200, { thread: visibleThread(thread, records, user, canRead), message: costCheck ? '核对结果已保存' : '草稿已保存', recordIds: proposal.recordIds.filter(id => canRead(user, records.find(r => r.id === id), records)) });
         if (user.role === 'viewer') fail(403, '请由业务经办人确认保存');
         if (proposal.personId !== user.personId) fail(409, '经办人已变更，请重新整理草稿');
         if (proposal.catalogVersion !== catalog.version) fail(409, '业务表单已更新，请重新整理草稿');
         for (const condition of proposal.preconditions) {
           const current = recordOf(records, condition.id, user);
-          if (current.deleted || current.archived || current.version !== condition.version) fail(409, `关联记录「${current.data.nameZh || current.id}」已变更，请重新整理草稿`);
+          if (current.deleted || current.archived || current.version !== condition.version)
+            fail(409, `关联记录「${current.data.nameZh || current.id}」已变更，${costCheck ? '请重新核对' : '请重新整理草稿'}`);
         }
         const testDesign = proposal.kind === testDesignCapability.id;
         if (!testDesign && proposal.contextId && !canWrite(user, recordOf(records, proposal.contextId, user), records)) fail(403, '当前对象的办理权限已变化');
         const edited = proposal.original && Object.hasOwn(input, 'description');
         if (edited && (typeof input.description !== 'string' || !input.description.trim() || input.description.length > 6000)) fail(400, '日报正文须为1至6000个字符');
         const followUpArgs = { records, user, contextId: proposal.contextId, canRead, canWrite };
+        const currentCost = costCheck ? reviewCost(costCheckAccess({ ...followUpArgs, fields: { budgetId: message.costCheck.budget.id } })) : null;
+        if (currentCost && (!currentCost.costCheck.canSave || canonical(currentCost.costCheck) !== canonical(message.costCheck)))
+          fail(409, '预算、工时或费率已更新，请重新核对投入成本');
         const changeFollowUp = proposal.kind === changeImpactCapability.id;
         const rectificationFollowUp = proposal.kind === inspectionRectificationCapability.id;
         const confirmedDesign = testDesign ? prepareTestDesign(followUpArgs, message.testDesign, input.cases) : null;
@@ -425,22 +477,28 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             proposal.operations = confirmedDesign.operations;
             message.testDesign.cases = confirmedDesign.cases;
           }
+          if (currentCost) proposal.operations = [costReportOperation(currentCost)];
           const after = [...records], created = [];
           for (const operation of proposal.operations) {
             if (operation.kind !== 'create') fail(403, '助手只允许创建已确认的业务草稿');
-            const next = prepareCreate(operation, after, user); after.push(next); created.push(next);
+            const next = prepareCreate(operation, after, user);
+            if (currentCost) {
+              next.data.currentStatus = records.find(item => item.id === currentCost.costCheck.budget.id).data.currentStatus;
+              next.frozen = true;
+            }
+            after.push(next); created.push(next);
             if (followUp) assignProjectFollowUp(after, next, user);
           }
           const recordIds = created.map(item => item.id);
           if (rectificationFollowUp) linkInspectionRectification(after, proposal.contextId, created[0], user);
           const auditLabel = followUp ? (rectificationFollowUp ? '已安排巡检整改任务' : changeFollowUp ? '已安排需求变更跟进任务' : '已安排项目跟进任务')
-            : confirmedDesign ? `确认保存${created.length}项测试用例` : `确认保存${created.length}项业务草稿`;
-          const subjectIds = rectificationFollowUp ? [...recordIds, proposal.contextId] : recordIds;
+            : confirmedDesign ? `确认保存${created.length}项测试用例` : costCheck ? '保存投入成本核对结果' : `确认保存${created.length}项业务草稿`;
+          const subjectIds = rectificationFollowUp || costCheck ? [...recordIds, proposal.contextId] : recordIds;
           const outcome = commit(records, after, user, 'assistant.confirm', subjectIds, `assistant-${proposal.id}`, auditLabel);
           proposal.status = 'applied'; proposal.recordIds = recordIds; thread.updatedAt = date();
-          message.steps = message.steps.map(step => step.status === 'pending' ? { label: '业务草稿已保存', status: 'completed' } : step);
+          message.steps = message.steps.map(step => step.status === 'pending' ? { label: costCheck ? '投入成本核对结果已保存' : '业务草稿已保存', status: 'completed' } : step);
           const content = followUp ? `已安排「${followUp.data.nameZh}」`
-            : confirmedDesign ? `已保存 ${created.length} 条测试用例。` : `已保存${created.length}项草稿。打开记录可继续办理。`;
+            : confirmedDesign ? `已保存 ${created.length} 条测试用例。` : costCheck ? '已保存投入成本核对结果。' : `已保存${created.length}项草稿。打开记录可继续办理。`;
           thread.messages.push({ id: randomUUID(), role: 'assistant', content, createdAt: date(), steps: [], references: created.map(item => ({ id: item.id, name: item.data.nameZh, type: item.type })) });
           store.saveThread(user.id, thread);
           return { thread: visibleThread(thread, after, user, canRead), message: outcome.message, recordIds };
@@ -483,6 +541,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         return send(200, { records, user, workDatabase, createTypes, versionPlanningRequirementIds: planning.eligibleRequirementIds(records), dailyTaskIds: dailyTaskIds(user, all, canWrite),
           testDesignRevisionIds: testDesignRevisionIds(user, all, canRead, canWrite),
           inspectionRectificationFindingIds: inspectionRectificationFindingIds(user, all, canRead, canWrite),
+          costCheckContextIds: user.role === 'manager' ? live.filter(record => canCheckCost(user, record, all)).map(record => record.id) : [],
           audit: store.audits().filter(a => user.role === 'admin' || a.actor === user.id || ids.has(a.subject)),
           notifications, workflowCatalog });
       }
