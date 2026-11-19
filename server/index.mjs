@@ -20,8 +20,9 @@ import { inspectionRectificationCapability, inspectionRectificationFindingIds, p
 import { deliveryCheckCapability, deliveryCheckCandidates, reviewDelivery } from './delivery-check.ts';
 import { costCheckCapability, costCheckCandidates, reviewCost } from './cost-check.ts';
 import { valueMeasurement, previewValueMeasurement } from './value-measurement.ts';
+import { staffingMatch, staffingTasks } from './staffing-match.ts';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
-import { shanghaiDate, shanghaiDateTime } from './time.mjs';
+import { nextCalendarDate, shanghaiDate, shanghaiDateTime } from './time.mjs';
 import { accountUsernamePattern } from './work-database.ts';
 import { isBuiltInSourceChannel, isRegisteredRecordSource, recordDataForImportComparison, registerRecordSources } from './provenance.ts';
 
@@ -54,7 +55,8 @@ export function canRead(user, record, records = [], visited = new Set()) {
   const sourceFields = record.type === 'ValueCalculation'
     ? ['calculationFor', 'calculationRule', 'inPeriod', 'baselinePrice', 'actualPrice', 'calculationInput', 'calculationUsage']
     : record.type === 'ValueClaim' && values(record.data.valueCalculatedFrom).length ? ['valueCalculatedFrom', 'supportedBy']
-      : isProductVersionPlan(record) || (record.type === 'Report' && record.data.reportKind === costReportKind) ? ['aboutEntity', 'plansFor', 'supportedBy'] : [];
+      : record.type === 'WorkAllocation' ? ['workFor', 'workAssignee']
+        : isProductVersionPlan(record) || (record.type === 'Report' && record.data.reportKind === costReportKind) ? ['aboutEntity', 'plansFor', 'supportedBy'] : [];
   if (sourceFields.length && !visited.has(record.id)) {
     visited.add(record.id);
     const sources = sourceFields.flatMap(key => values(record.data[key]));
@@ -386,6 +388,54 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const records = store.records();
         return send(200, { mode: 'workflow', capabilities: assistantCapabilities(user), dailyTaskIds: dailyTaskIds(user, records, canWrite), threads: store.threads(user.id).map(thread => visibleThread(thread, records, user, canRead)) });
       }
+      if (route === '/api/staffing-match' && req.method === 'GET') {
+        if (user.role !== 'manager') fail(403, '请由项目负责人办理人员安排');
+        return send(200, { tasks: staffingTasks({ records: store.records(), user, canRead, canWrite }) });
+      }
+      if (['/api/staffing-match/preview', '/api/staffing-match/confirm'].includes(route) && req.method === 'POST') {
+        if (user.role !== 'manager') fail(403, '请由项目负责人办理人员安排');
+        const { taskId, start, end, hours, personId, reason, previewToken, requestId } = await bodyOf(req);
+        const query = { taskId, start, end, hours };
+        const review = records => staffingMatch({ records, user, canRead, canWrite, query });
+        const tokenFor = (report, candidate) => digest({ query, task: report.task, skills: report.requiredSkills,
+          conditions: report.conditions, candidate, user: user.id });
+        if (route.endsWith('/preview')) {
+          const report = review(store.records());
+          return send(200, { ...report, candidates: report.candidates.map(candidate => ({ ...candidate, previewToken: tokenFor(report, candidate) })) });
+        }
+        if (typeof personId !== 'string' || !personId) fail(400, '请选择安排人员');
+        if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 6000) fail(400, '请填写 1 至 6000 字的确认意见');
+        if (typeof requestId !== 'string' || !/^[a-zA-Z0-9_.:-]{8,160}$/.test(requestId)) fail(400, '请重新核对人员安排');
+        const fingerprint = digest({ action: 'staffing.match.confirm', query, personId, reason: reason.trim() });
+        const confirmed = store.transaction(() => {
+          const before = store.records();
+          const existing = store.db.prepare('SELECT * FROM requests WHERE id=?').get(requestId);
+          if (existing) {
+            if (existing.username !== user.id || existing.fingerprint !== fingerprint) fail(409, '办理内容已变更，请重新核对人员安排');
+            const previous = JSON.parse(existing.response);
+            recordOf(before, previous.record.id, user);
+            return { ...previous, replayed: true };
+          }
+          const report = review(before);
+          const candidate = report.candidates.find(item => item.person.id === personId);
+          if (!candidate || previewToken !== tokenFor(report, candidate)) fail(409, '能力依据或排期已更新，请重新匹配');
+          if (candidate.status === 'unavailable') fail(422, '该人员在所选期间不可安排，请调整日期或人员');
+          const supportedBy = [...new Set([...candidate.assessments, ...candidate.allocations].map(item => item.id))];
+          const allocation = prepareCreate({ type: 'WorkAllocation', data: {
+            nameZh: `${report.task.title} · ${candidate.person.title}`,
+            workFor: taskId, workAssignee: personId, effectiveFrom: start, effectiveTo: nextCalendarDate(end),
+            effortValue: hours, effortUnit: 'person-hour', supportedBy,
+          } }, before, user);
+          const outcome = runAction([...before.map(item => item.deleted ? { ...item, archived: true } : item), allocation],
+            allocation.id, 'work.assign', { reason: reason.trim() }, user);
+          const deleted = new Map(before.filter(item => item.deleted).map(item => [item.id, item]));
+          const after = outcome.records.map(item => deleted.get(item.id) ?? item);
+          const response = commit(before, after, user, 'work.assign', [allocation.id], requestId, '人员安排已确认');
+          store.db.prepare('INSERT INTO requests VALUES(?,?,?,?)').run(requestId, user.id, fingerprint, JSON.stringify(response));
+          return response;
+        });
+        return send(200, confirmed);
+      }
       const projectExecutionRoute = /^\/api\/assistant\/project-execution\/([^/]+)$/.exec(route);
       if (projectExecutionRoute && req.method === 'GET') {
         const contextId = decodeURIComponent(projectExecutionRoute[1]);
@@ -555,6 +605,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           inspectionRectificationFindingIds: inspectionRectificationFindingIds(user, all, canRead, canWrite),
           costCheckContextIds: user.role === 'manager' ? live.filter(record => canCheckCost(user, record, all)).map(record => record.id) : [],
           valueMeasurementIds: user.role === 'manager' ? live.filter(record => record.type === 'ValueCalculation' && !record.archived && canWrite(user, record, all)).map(record => record.id) : [],
+          staffingTaskIds: staffingTasks({ records: all, user, canRead, canWrite }).map(item => item.id),
           audit: store.audits().filter(a => user.role === 'admin' || a.actor === user.id || ids.has(a.subject)),
           notifications, workflowCatalog });
       }

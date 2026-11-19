@@ -263,6 +263,68 @@ test('价值测算复算不入库，保存校验依据版本并沿原流程确�
   } finally { await running.app.close(); }
 });
 
+test('人员匹配核对能力与同期安排，沿原流程确认并可重复读取回执', async () => {
+  const seed = () => [
+    ...fixture().map(item => item.id === 'TASK-A' ? { ...item, data: { ...item.data, targetsSkill: ['STAFF-TEST-SKILL'] } } : item),
+    row('ControlledConcept', 'STAFF-STATUS-CONFIRMED', { nameZh: '已确认' }),
+    row('Skill', 'STAFF-TEST-SKILL', { nameZh: '接口联调' }),
+    row('Document', 'STAFF-TEST-DOC', { nameZh: '接口联调评价记录' }),
+    row('CapabilityAssessment', 'STAFF-TEST-ASSESS', {
+      assessesAgent: 'PERSON-CHEN', assessesCapability: 'STAFF-TEST-SKILL', assessedBy: ['PERSON-MANAGER'],
+      supportedBy: ['STAFF-TEST-DOC'], resultCode: '达标', effectiveFrom: '2026-11-01', effectiveTo: '2027-01-01',
+      currentStatus: 'STAFF-STATUS-CONFIRMED',
+    }, true),
+  ];
+  const running = await start(':memory:', seed);
+  try {
+    const manager = running.client(), member = running.client(), admin = running.client();
+    await login(manager, 'manager'); await login(member, 'member'); await login(admin, 'admin');
+    assert.deepEqual((await manager('/api/staffing-match')).body.tasks.map(task => task.id), ['TASK-A']);
+    assert.equal((await member('/api/staffing-match')).status, 403);
+    const query = { taskId: 'TASK-A', start: '2026-11-23', end: '2026-11-23', hours: 4 };
+    const preview = input => manager('/api/staffing-match/preview', 'POST', input);
+    assert.equal((await preview({ ...query, taskId: 'TASK-B' })).status, 403);
+    assert.equal((await preview({ ...query, end: '2026-02-30' })).status, 422);
+    const initial = await preview(query);
+    assert.equal(initial.status, 200, JSON.stringify(initial.body));
+    const candidate = initial.body.candidates.find(item => item.person.id === 'PERSON-CHEN');
+    assert.equal(candidate.status, 'recommended');
+    assert.equal(candidate.assessments[0].evidence[0].id, 'STAFF-TEST-DOC');
+    const overlapping = await manager('/api/records', 'POST', { type: 'WorkAllocation', data: {
+      nameZh: '已有工作安排', workFor: 'TASK-A', workAssignee: 'PERSON-CHEN', effectiveFrom: '2026-11-23',
+      effectiveTo: '2026-11-24', effortValue: 2, effortUnit: 'person-hour',
+    } });
+    assert.equal(overlapping.status, 201, JSON.stringify(overlapping.body));
+    const draft = overlapping.body.record;
+    assert.equal((await manager(`/api/records/${draft.id}/actions/work.assign`, 'POST', { version: draft.version,
+      requestId: 'staff-test-existing', input: { reason: '按已确认交付计划安排两人时' } })).status, 200);
+    const confirm = previewToken => manager('/api/staffing-match/confirm', 'POST', { ...query, personId: 'PERSON-CHEN',
+      reason: '已核对联调能力及两人时原安排，本次另安排四人时', requestId: 'staff-test-confirm', previewToken });
+    assert.equal((await confirm(candidate.previewToken)).status, 409);
+    const checked = (await preview(query)).body.candidates.find(item => item.person.id === 'PERSON-CHEN');
+    assert.equal(checked.status, 'review');
+    assert.equal(checked.allocations[0].hours, 2);
+    assert.equal((await manager('/api/state')).body.records.filter(item => item.type === 'WorkAllocation').length, 1);
+    const saved = await confirm(checked.previewToken);
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const allocation = saved.body.record;
+    assert.deepEqual([allocation.type, allocation.data.workAssignee, allocation.data.workFor,
+      allocation.data.effectiveFrom, allocation.data.effectiveTo, allocation.data.effortValue],
+    ['WorkAllocation', 'PERSON-CHEN', 'TASK-A', '2026-11-23', '2026-11-24', 4]);
+    assert.ok(allocation.data.supportedBy.includes('STAFF-TEST-ASSESS'));
+    assert.equal((await member(`/api/records/${allocation.id}`)).body.record.data.workFor, 'TASK-A');
+    assert.ok((await confirm(checked.previewToken)).body.replayed);
+    const state = (await manager('/api/state')).body;
+    assert.equal(state.records.filter(item => item.type === 'WorkAllocation').length, 2);
+    assert.equal(state.records.find(item => item.id === allocation.data.currentStatus).data.nameZh, '已生效');
+    const { record: person } = (await admin('/api/records/PERSON-CHEN')).body;
+    const secured = await admin('/api/records/PERSON-CHEN', 'PUT', { version: person.version,
+      data: { ...person.data, ownedBy: 'PERSON-MANAGER', securityLevel: 'restricted' } });
+    assert.equal(secured.status, 200, JSON.stringify(secured.body));
+    assert.equal((await member(`/api/records/${allocation.id}`)).status, 404);
+  } finally { await running.app.close(); }
+});
+
 test('空库生成首次登录密码，重启后仍使用原密码', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'rd-platform-initial-'));
   const filename = join(directory, 'workspace.sqlite');
