@@ -52,9 +52,10 @@ export function App() {
   const open = id => navigate(`record/${id}`);
   const visible = records.filter(r => !r.archived);
   const activeGroup = catalog?.groups.find(g => g.id === route.split('/')[0]);
-  const pendingIds = new Set((state?.notifications || []).map(item => item.id));
-  const pending = visible.filter(record => pendingIds.has(record.id));
-  const matched = visible.filter(r => (!activeGroup || activeGroup.members.includes(r.type)) && (route !== 'work' || isA(catalog, r.type, 'WorkLog') || isA(catalog, r.type, 'Task')) && (route !== 'inbox' || pendingIds.has(r.id)) && (!typeFilter || r.type === typeFilter) && (!statusFilter || status(r) === statusFilter) && (!ownerFilter || r.data.ownedBy === ownerFilter) && (!query || `${titleOf(r)} ${r.id} ${r.data.description || ''} ${catalog.classes[r.type]?.name}`.toLowerCase().includes(query.toLowerCase())));
+  const pendingById = new Map((state?.notifications || []).map(item => [item.id, item]));
+  const pending = visible.filter(record => pendingById.has(record.id));
+  const inInbox = route === 'inbox';
+  const matched = visible.filter(r => (!activeGroup || activeGroup.members.includes(r.type)) && (route !== 'work' || isA(catalog, r.type, 'WorkLog') || isA(catalog, r.type, 'Task')) && (!inInbox || pendingById.has(r.id)) && (!typeFilter || r.type === typeFilter) && (!statusFilter || status(r) === statusFilter) && (!ownerFilter || r.data.ownedBy === ownerFilter) && (!query || `${titleOf(r)} ${r.id} ${r.data.description || ''} ${catalog.classes[r.type]?.name}`.toLowerCase().includes(query.toLowerCase())));
   const counts = route === 'inbox' ? pending : visible;
   const create = (type, initialData) => openModal({ kind: 'edit', initialType: type || preferred[route.split('/')[0]] || 'Requirement', initialData });
   const edit = record => openModal({ kind: 'edit', record });
@@ -73,7 +74,19 @@ export function App() {
   const recordLink = id => byId[id] ? <button className="link" onClick={() => open(id)}>{titleOf(byId[id])}<ArrowUpRight size={12} /></button> : <span>{String(id)}</span>;
   const valueView = (key, value) => value == null || value === '' ? <span className="muted">未填写</span> : catalog.relations[key] ? <div className="inline-links">{(Array.isArray(value) ? value : [value]).map(id => <span key={id}>{recordLink(id)}</span>)}</div> : catalog.attributes[key]?.type === 'dateTime' ? dateText(value) : typeof value === 'boolean' ? value ? '是' : '否' : Array.isArray(value) ? value.join('、') : String(value);
   const exportList = async () => { try { const exported = await api('/export'); const allowed = new Map((exported.records || exported).map(r => [r.id,r])); const selected = matched.map(r => allowed.get(r.id)).filter(r => r && !r.deleted && !r.archived); download(`${activeGroup?.name || '工作记录'}.csv`, csv([['编号','名称','类型','状态','负责人','计划完成','更新时间'], ...selected.map(r => [r.id,titleOf(r),catalog.classes[r.type]?.name,allowed.get(r.data.currentStatus)?.data.nameZh || '草稿',titleOf(allowed.get(r.data.ownedBy)),r.data.plannedEnd,dateText(r.updatedAt)])]), 'text/csv;charset=utf-8'); } catch (err) { setToast(err.message); } };
-  const table = (list, emptyText) => <div className="table-wrap"><table className="record-table"><thead><tr><th>业务对象</th><th>类型</th><th>当前状态</th><th>负责人</th><th>计划完成</th><th>操作</th></tr></thead><tbody>{list.map(r => <tr key={r.id}><td><button className="object-name" onClick={() => open(r.id)}>{titleOf(r)}</button><small>{r.id}{r.frozen ? ' · 已冻结' : ''}</small></td><td>{catalog.classes[r.type]?.name}</td><td><Badge>{status(r)}</Badge></td><td><span className="owner-cell"><i>{titleOf(byId[r.data.ownedBy]).slice(0, 1)}</i>{titleOf(byId[r.data.ownedBy])}</span></td><td>{r.data.plannedEnd || '—'}</td><td><button className="text-button" onClick={() => open(r.id)}>查看<ChevronRight size={14} /></button></td></tr>)}</tbody></table>{!list.length && <Empty text={emptyText} />}</div>;
+  const table = (list, emptyText) => <div className="table-wrap"><table className={inInbox ? 'record-table inbox-table' : 'record-table'}>
+    <thead><tr><th>业务对象</th><th>类型</th><th>当前状态</th><th>负责人</th><th>计划完成</th><th>{inInbox ? '下一步' : '操作'}</th></tr></thead>
+    <tbody>{list.map(r => {
+      const next = inInbox ? pendingById.get(r.id) : null;
+      return <tr key={r.id}>
+        <td><button className="object-name" onClick={() => open(r.id)}>{titleOf(r)}</button><small>{r.id}{r.frozen ? ' · 已冻结' : ''}</small></td>
+        <td>{catalog.classes[r.type]?.name}</td><td><Badge>{status(r)}</Badge></td>
+        <td><span className="owner-cell"><i>{titleOf(byId[r.data.ownedBy]).slice(0, 1)}</i>{titleOf(byId[r.data.ownedBy])}</span></td><td>{r.data.plannedEnd || '—'}</td>
+        <td><button className="text-button" onClick={() => open(r.id)}>{next?.actionLabel || '查看'}<ChevronRight size={14} /></button>
+          {next?.actionReason && <small className="inbox-action-reason">{next.actionReason}</small>}</td>
+      </tr>;
+    })}</tbody>
+  </table>{!list.length && <Empty text={emptyText} />}</div>;
   if (loading) return <div className="loading-screen"><Network size={36} /><p>正在加载工作空间…</p></div>;
   if (fatal) return <div className="loading-screen"><h2>工作空间暂时无法连接</h2><p>{fatal}</p><button className="primary" onClick={() => { setLoading(true); refresh().catch(e => setFatal(e.message)).finally(() => setLoading(false)); }}>重新连接</button></div>;
   if (!state?.user || !catalog) return <Login onLogin={refresh} />;

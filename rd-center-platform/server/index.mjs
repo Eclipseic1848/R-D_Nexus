@@ -6,7 +6,7 @@ import { dirname, resolve, extname, sep } from 'node:path';
 import { catalog, isA } from './catalog.mjs';
 import { validateAll } from './validate.mjs';
 import { seedRecords } from './seed.mjs';
-import { workflowCatalog, getActions, runAction, assignProjectFollowUp } from './workflows.mjs';
+import { workflowCatalog, getActions, runAction, assignProjectFollowUp, inboxItem } from './workflows.mjs';
 import { openStore } from './store.mjs';
 import { assistantCapabilities, assistantReply, composeDailyReply, dailyTaskIds, visibleThread } from './assistant.mjs';
 import { createAnalysisWorkspace } from './analysis-workspace.mjs';
@@ -417,11 +417,12 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
       }
       if (route === '/api/state' && req.method === 'GET') {
         const all = store.records(), records = visibleRecords(user, all), ids = new Set(records.map(r => r.id));
-        const pending = records.filter(r => !r.deleted && !r.archived && !r.frozen && /待|阻塞|已提交|风险|退回/.test(all.find(s => s.id === r.data.currentStatus)?.data.nameZh || '') && (user.role !== 'member' || r.data.ownedBy === user.personId || r.data.workAssignee === user.personId));
+        const live = all.filter(record => !record.deleted);
+        const notifications = records.filter(record => record.canEdit).map(record => inboxItem(record, live, user)).filter(Boolean);
         const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type) && (user.role === 'admin' || (!governanceRecords.has(type) && !sensitiveRecords.has(type))));
         return send(200, { records, user, createTypes, versionPlanningRequirementIds: planning.eligibleRequirementIds(records), dailyTaskIds: dailyTaskIds(user, all, canWrite),
           audit: store.audits().filter(a => user.role === 'admin' || a.actor === user.id || ids.has(a.subject)),
-          notifications: pending.map(r => ({ id: r.id, title: r.data.nameZh, status: all.find(s => s.id === r.data.currentStatus)?.data.nameZh })), workflowCatalog });
+          notifications, workflowCatalog });
       }
       if (route === '/api/export' && req.method === 'GET') {
         const records = visibleRecords(user, store.records()).map(({ canEdit, canDelete, canRestore, ...r }) => r);

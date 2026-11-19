@@ -93,6 +93,50 @@ test('业务办理日期在上海零点切换，记录时间保留实际时点',
   }
 });
 
+test('任务和日报随实际办理交接到对应岗位待办', async () => {
+  const seed = () => [...fixture(),
+    row('ControlledConcept', 'STATUS-SUBMITTED', { nameZh: '已提交' }),
+    row('Entity', 'NO-INBOX-ACTION', { currentStatus: 'STATUS-PENDING', ownedBy: 'PERSON-CHEN' }),
+    row('WorkLog', 'DAILY-OWN', { workFor: 'TASK-A', ownedBy: 'PERSON-CHEN', workAssignee: 'PERSON-CHEN', currentStatus: 'STATUS-DRAFT', reportedDate: '2026-11-18', effortValue: 2.5, effortUnit: 'person-hour' }),
+    row('WorkLog', 'DAILY-OTHER', { workFor: 'TASK-A', ownedBy: 'PERSON-ADMIN', workAssignee: 'PERSON-ADMIN', currentStatus: 'STATUS-DRAFT', reportedDate: '2026-11-18', effortValue: 1, effortUnit: 'person-hour' }),
+    row('WorkLog', 'DAILY-OTHER-PROJECT', { workFor: 'TASK-B', ownedBy: 'PERSON-ADMIN', workAssignee: 'PERSON-ADMIN', currentStatus: 'STATUS-SUBMITTED', reportedDate: '2026-11-18', effortValue: 2, effortUnit: 'person-hour' }),
+  ];
+  const running = await start(':memory:', seed);
+  try {
+    const member = running.client(), manager = running.client(), viewer = running.client();
+    await login(member, 'member'); await login(manager, 'manager'); await login(viewer, 'viewer');
+    const inbox = async client => new Map((await client('/api/state')).body.notifications.map(item => [item.id, item]));
+    const act = async (client, id, actionId, input = {}) => {
+      const record = (await client(`/api/records/${id}`)).body.record;
+      const result = await client(`/api/records/${id}/actions/${actionId}`, 'POST', { version: record.version, requestId: `inbox-${actionId}`, input });
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+    };
+    const memberBefore = await inbox(member), managerBefore = await inbox(manager);
+    assert.equal(memberBefore.get('TASK-A').actionLabel, '开始任务');
+    assert.equal(memberBefore.get('DAILY-OWN').actionLabel, '提交日报与工时');
+    for (const id of ['TASK-B', 'DAILY-OTHER', 'DAILY-OTHER-PROJECT', 'NO-INBOX-ACTION']) assert.ok(!memberBefore.has(id));
+    for (const id of ['TASK-A', 'TASK-B', 'DAILY-OWN', 'DAILY-OTHER', 'DAILY-OTHER-PROJECT']) assert.ok(!managerBefore.has(id));
+    assert.equal((await inbox(viewer)).size, 0);
+
+    await act(member, 'TASK-A', 'task.start');
+    assert.equal((await inbox(member)).get('TASK-A').actionId, 'task.complete');
+    await act(member, 'TASK-A', 'task.complete', { evidence: '已提交联调验收报告。' });
+    await act(member, 'DAILY-OWN', 'worklog.submit');
+    const memberSubmitted = await inbox(member), managerSubmitted = await inbox(manager);
+    assert.ok(!memberSubmitted.has('TASK-A'));
+    assert.ok(!memberSubmitted.has('DAILY-OWN'));
+    assert.equal(managerSubmitted.get('TASK-A').actionId, 'task.accept');
+    assert.deepEqual(managerSubmitted.get('DAILY-OWN'), { id: 'DAILY-OWN', title: 'DAILY-OWN', status: '已提交',
+      actionId: 'worklog.confirm', actionLabel: '确认日报', actionEnabled: true, actionReason: '' });
+
+    await act(manager, 'DAILY-OWN', 'worklog.confirm', { reason: '已核对工作内容和实际工时。' });
+    await act(manager, 'TASK-A', 'task.accept', { reason: '已核对验收报告。' });
+    const managerDone = await inbox(manager);
+    assert.ok(!managerDone.has('TASK-A'));
+    assert.ok(!managerDone.has('DAILY-OWN'));
+  } finally { await running.app.close(); }
+});
+
 test('HTTP权限、持久化、版本冲突、幂等、失败回滚及附件同源权限', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'rd-platform-'));
   const filename = join(directory, 'workspace.sqlite');
@@ -210,6 +254,11 @@ test('真实账号经理可完成主需求发布链，共用产品的其他项�
     const client = running.client();
     const user = await login(client, 'manager');
     assert.equal(user.personId, 'PERSON-MANAGER');
+    const releaseTodo = (await client('/api/state')).body.notifications.find(item => item.id === 'VER-012');
+    assert.equal(releaseTodo.actionId, 'version.review');
+    assert.equal(releaseTodo.actionLabel, '补齐发布材料');
+    assert.equal(releaseTodo.actionEnabled, false);
+    assert.ok(releaseTodo.actionReason);
     let sequence = 0;
     const action = async (id, actionId, input) => {
       const record = (await client(`/api/records/${id}`)).body.record;
@@ -232,6 +281,7 @@ test('真实账号经理可完成主需求发布链，共用产品的其他项�
     const finalState = (await client('/api/state')).body;
     const version = finalState.records.find(record => record.id === 'VER-012');
     assert.equal(finalState.records.find(record => record.id === version.data.currentStatus).data.nameZh, '已发布');
+    assert.ok(!finalState.notifications.some(item => item.id === version.id));
     const foreign = finalState.records.find(record => record.id === 'PRJ-C');
     assert.equal(foreign.canEdit, false);
     assert.equal((await client('/api/records/PRJ-C', 'PUT', { version: foreign.version, data: { ...foreign.data, description: '跨范围修改' } })).status, 403);
