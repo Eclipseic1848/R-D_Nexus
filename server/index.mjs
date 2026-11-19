@@ -22,6 +22,7 @@ import { costCheckCapability, costCheckCandidates, reviewCost } from './cost-che
 import { valueMeasurement, previewValueMeasurement } from './value-measurement.ts';
 import { staffingMatch, staffingTasks } from './staffing-match.ts';
 import { reservableResource, resourceSchedule, resourceSchedulingOptions, schedulableReservation } from './resource-scheduling.ts';
+import { canPrepareProcurement, procurementEvidence, procurementOptions } from './procurement-preparation.ts';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
 import { nextCalendarDate, shanghaiDate, shanghaiDateTime } from './time.mjs';
 import { accountUsernamePattern } from './work-database.ts';
@@ -47,6 +48,7 @@ const inheritedReadFields = {
   WorkAllocation: ['workFor', 'workAssignee'],
   ResourceAllocation: ['allocatedResource', 'allocatedTo'],
   CalibrationRecord: ['calibrationOf'],
+  ProcurementLine: ['procurementLineOf', 'purchasesItem', 'supportedBy'],
   ValueCalculation: ['calculationFor', 'calculationRule', 'inPeriod', 'baselinePrice', 'actualPrice', 'calculationInput', 'calculationUsage'],
 };
 
@@ -148,7 +150,7 @@ function visibleRecords(user, records) {
   return visible.map(record => {
     const data = { ...record.data };
     for (const key of Object.keys(data)) if (catalog.relations[key]) data[key] = Array.isArray(data[key]) ? data[key].filter(id => allowed.has(id)) : allowed.has(data[key]) ? data[key] : null;
-    const maintain = !record.frozen && !systemRecords.has(record.type) && canWrite(user, record, records);
+    const maintain = !record.frozen && !systemRecords.has(record.type) && canWrite(user, record, records) && procurementLineOpen(record, records);
     return { ...record, data, canEdit: maintain && !record.archived && !record.deleted, canDelete: maintain && !record.deleted, canRestore: maintain && !!record.deleted };
   });
 }
@@ -158,12 +160,30 @@ function recordOf(records, id, user) {
   return record;
 }
 function checkVersion(record, version) { if (!Number.isInteger(version) || record.version !== version) fail(409, '记录已被更新，请刷新后重新操作'); }
+function procurementLineOpen(record, records) {
+  if (record.type !== 'ProcurementLine') return true;
+  const order = records.find(item => item.id === record.data.procurementLineOf);
+  const status = order && records.find(item => item.id === order.data.currentStatus);
+  return !order || (!order.frozen && !order.archived && !order.deleted && (!status || status.data.nameZh === '草稿'));
+}
+function checkProcurementLineOrder(record, records) {
+  if (!procurementLineOpen(record, records)) fail(409, '采购申请已提交，明细随审批和到货流程办理');
+}
+const procurementLines = (records, orderId) => records.filter(item => item.type === 'ProcurementLine'
+  && item.data.procurementLineOf === orderId && !item.deleted && !item.archived);
+const procurementDraftToken = (order, records) => digest({ id: order.id, version: order.version,
+  lines: procurementLines(records, order.id).map(line => [line.id, line.version]).sort() });
+function referencesTo(id, records) {
+  return records.filter(item => !item.deleted && !item.archived && item.id !== id && !systemRecords.has(item.type)
+    && Object.entries(item.data).some(([key, value]) => catalog.relations[key] && values(value).includes(id)));
+}
 function editable(record, user, records) {
   if (!canWrite(user, record, records)) fail(403, '无权维护此对象');
   if (systemRecords.has(record.type)) fail(403, '正式办理与审计记录只能由业务动作生成');
   if (record.deleted) fail(409, '记录已删除，请先在回收站恢复');
   if (record.archived) fail(409, '记录已归档');
   if (record.frozen) fail(409, '记录已冻结，请通过业务变更形成新修订');
+  checkProcurementLineOrder(record, records);
 }
 function checkReferences(data, records, user) {
   for (const [key, value] of Object.entries(data)) {
@@ -188,8 +208,13 @@ function prepareCreate(input, records, user) {
   const created = record(input.type, id, { ...input.data, entityId: id, isSynthetic: true, ownedBy: input.data.ownedBy || owner, ...(draft ? { currentStatus: draft.id } : {}) });
   const scope = [...records, created];
   if (!canWrite(user, created, scope)) fail(403, '无权在此范围新建对象');
+  checkProcurementLineOrder(created, scope);
   checkReferences(created.data, scope, user);
   return created;
+}
+function procurementText(value, label, required = true) {
+  if (typeof value !== 'string' || value.trim().length > 6000 || required && !value.trim()) fail(422, `请填写有效的${label}`);
+  return value.trim();
 }
 function addActionAudit(records, user, action, subjectIds, requestId, description) {
   const definitionId = `ACTION-${action.replace(/[^a-zA-Z0-9-]/g, '-')}`;
@@ -392,6 +417,107 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       if (route === '/api/assistant' && req.method === 'GET') {
         const records = store.records();
         return send(200, { mode: 'workflow', capabilities: assistantCapabilities(user), dailyTaskIds: dailyTaskIds(user, records, canWrite), threads: store.threads(user.id).map(thread => visibleThread(thread, records, user, canRead)) });
+      }
+      if (req.method === 'GET' && ['/api/procurement-preparation', '/api/procurement-preparation/item'].includes(route)) {
+        const records = store.records();
+        const source = { records, user, canRead, canWrite, orderId: requestUrl.searchParams.get('orderId') ?? undefined };
+        if (route.endsWith('/item')) {
+          const basis = procurementEvidence({ ...source, itemId: requestUrl.searchParams.get('itemId') });
+          return send(200, { ...basis, basisToken: digest(basis) });
+        }
+        const options = procurementOptions(source);
+        const order = options.draft && records.find(item => item.id === options.draft.id);
+        return send(200, { ...options, ...(order && { draftToken: procurementDraftToken(order, records) }) });
+      }
+      if (route === '/api/procurement-preparation/save' && req.method === 'POST') {
+        if (user.role === 'viewer') fail(403, '请由申请经办人准备采购申请');
+        const input = await bodyOf(req);
+        const { orderId, version, draftToken, projectId, requestId } = input;
+        if (typeof requestId !== 'string' || !/^[a-zA-Z0-9_.:-]{8,160}$/.test(requestId)) fail(400, '请重新打开采购申请');
+        if (!Array.isArray(input.lines) || !input.lines.length) fail(422, '请填写至少一项采购明细');
+        const nameZh = procurementText(input.title, '申请名称'), description = procurementText(input.purpose, '采购用途');
+        const fingerprint = digest({ action: 'procurement.prepare', input });
+        const confirmed = store.transaction(() => {
+          const before = store.records();
+          const existing = store.db.prepare('SELECT * FROM requests WHERE id=?').get(requestId);
+          if (existing) {
+            if (existing.username !== user.id || existing.fingerprint !== fingerprint) fail(409, '申请已更新，请重新核对');
+            const previous = JSON.parse(existing.response);
+            recordOf(before, previous.record.id, user);
+            return { ...previous, replayed: true };
+          }
+          const source = { records: before, user, canRead, canWrite, orderId };
+          const options = procurementOptions(source);
+          const previous = options.draft ? recordOf(before, options.draft.id, user) : null;
+          if (previous) {
+            checkVersion(previous, version);
+            if (draftToken !== procurementDraftToken(previous, before)) fail(409, '申请明细已变更，请打开最新草稿后核对');
+          }
+          if (projectId && !options.projects.some(item => item.id === projectId)) fail(403, '请选择可办理的项目');
+          const aboutEntity = projectId === undefined ? values(previous?.data.aboutEntity) : [
+            ...new Set([...values(previous?.data.aboutEntity).filter(id => id !== options.draft?.projectId), ...values(projectId || null)]),
+          ];
+          const oldLines = new Map((previous ? procurementLines(before, previous.id) : []).map(item => [item.id, item]));
+          const oldPricing = new Map([...oldLines.values()].map(line => [line.id, values(line.data.supportedBy)
+            .map(id => before.find(item => item.id === id)).filter(item => item?.type === 'PriceRecord')]));
+          const priorSuppliers = new Set([...oldPricing.values()].flat().map(item => item.data.priceSupplier));
+          const chosenSuppliers = new Set(values(previous?.data.suppliedBy).filter(id => !priorSuppliers.has(id)));
+          const sources = new Map(), seen = new Set();
+          const lines = input.lines.map(line => {
+            if (!line || typeof line !== 'object' || Array.isArray(line)) fail(422, '请检查采购明细');
+            const old = line.id ? oldLines.get(line.id) : null;
+            if (line.id && (!old || seen.has(line.id))) fail(409, '采购明细已变更，请打开最新草稿后核对');
+            if (old) { editable(old, user, before); seen.add(old.id); }
+            let basis = sources.get(line.itemId);
+            if (!basis) {
+              basis = procurementEvidence({ ...source, itemId: line.itemId });
+              sources.set(line.itemId, basis);
+            }
+            if (line.basisToken !== digest(basis)) fail(409, `「${basis.item.title}」的规格、库存或询价已更新，请重新核对`);
+            const title = procurementText(line.title, '明细名称'), unitCode = procurementText(line.unitCode, '数量单位');
+            const currency = procurementText(line.currency, '币种').toUpperCase();
+            const { quantity, unitPrice } = line;
+            const amount = Math.round(quantity * unitPrice * 100) / 100;
+            if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(unitPrice) || unitPrice < 0 || !Number.isFinite(amount))
+              fail(422, '采购数量须大于零，预算单价须为有效金额');
+            if (!/^[A-Z]{3}$/.test(currency)) fail(422, '请填写三字母币种代码');
+            const price = line.priceId ? basis.prices.find(item => item.id === line.priceId && item.usable) : null;
+            if (line.priceId && !price) fail(422, `请选择「${basis.item.title}」的适用询价`);
+            if (price && (price.unitCode !== unitCode || price.currency !== currency)) fail(422, '数量单位和币种须与选用询价一致');
+            const note = procurementText(line.note ?? '', price ? '预算单价调整说明' : '预算金额依据', !price || price.unitPrice !== unitPrice);
+            if (price?.supplier) chosenSuppliers.add(price.supplier.id);
+            const priorQuoteFiles = new Set((oldPricing.get(old?.id) || []).flatMap(item => values(item.data.supportedBy)));
+            const priorEvidence = values(old?.data.supportedBy).filter(id => id !== old?.data.purchasesItem && !priorQuoteFiles.has(id)
+              && !['PriceRecord', 'InventoryRecord'].includes(before.find(item => item.id === id)?.type));
+            const supportedBy = [...new Set([...priorEvidence, basis.item.id, ...basis.inventory.filter(item => item.unitCode === unitCode).map(item => item.id),
+              ...(price ? [price.id, ...price.evidence.map(item => item.id)] : [])])];
+            return { old, data: { nameZh: title, purchasesItem: basis.item.id, description: note, quantity, unitCode,
+              currency, unitPrice, amount, amountKind: '采购预算', taxBasis: price?.taxBasis || undefined, supportedBy } };
+          });
+          const orderData = { ...previous?.data, nameZh, description, aboutEntity, suppliedBy: [...chosenSuppliers] };
+          const order = previous ? { ...previous, data: orderData } : prepareCreate({ type: 'ProcurementOrder', data: orderData }, before, user);
+          const proposed = [...before.filter(item => item.id !== order.id), order];
+          if (!canWrite(user, order, proposed)) fail(403, '请在本人可办理的项目下保存申请');
+          checkReferences(order.data, proposed, user);
+          for (const { old, data } of lines) {
+            const linked = { ...old?.data, ...data, procurementLineOf: order.id, amountFor: order.id };
+            if (!linked.taxBasis) delete linked.taxBasis;
+            if (old) {
+              checkReferences(linked, proposed, user);
+              proposed[proposed.findIndex(item => item.id === old.id)] = { ...old, data: linked };
+            } else proposed.push(prepareCreate({ type: 'ProcurementLine', data: linked }, proposed, user));
+          }
+          for (const old of oldLines.values()) {
+            if (seen.has(old.id)) continue;
+            editable(old, user, before);
+            if (referencesTo(old.id, proposed).length) fail(409, `「${old.data.nameZh || old.id}」已有业务引用，请保留原明细`);
+            proposed[proposed.findIndex(item => item.id === old.id)] = { ...old, deleted: true, deletedAt: date(), deletedBy: user.id };
+          }
+          const response = commit(before, proposed, user, 'procurement.prepare', [order.id], requestId, '采购申请已保存');
+          store.db.prepare('INSERT INTO requests VALUES(?,?,?,?)').run(requestId, user.id, fingerprint, JSON.stringify(response));
+          return response;
+        });
+        return send(200, confirmed);
       }
       if (route === '/api/resource-scheduling' && req.method === 'GET') {
         if (user.role !== 'manager') fail(403, '请由资源预约负责人办理');
@@ -660,7 +786,9 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       if (route === '/api/state' && req.method === 'GET') {
         const all = store.records(), records = visibleRecords(user, all), ids = new Set(records.map(r => r.id));
         const live = all.filter(record => !record.deleted);
-        const notifications = records.filter(record => record.canEdit).map(record => inboxItem(record, live, user)).filter(Boolean);
+        const notifications = records.filter(record => record.canEdit || (record.frozen && record.type === 'ProcurementOrder'
+          && !record.deleted && !record.archived && canWrite(user, record, all)))
+          .map(record => inboxItem(record, live, user)).filter(Boolean);
         const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type) && (user.role === 'admin' || (!governanceRecords.has(type) && !sensitiveRecords.has(type))));
         const planningRequirementIds = planning.eligibleRequirementIds(records);
         return send(200, { records, user, workDatabase, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
@@ -671,6 +799,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           valueMeasurementIds: user.role === 'manager' ? live.filter(record => record.type === 'ValueCalculation' && !record.archived && canWrite(user, record, all)).map(record => record.id) : [],
           staffingTaskIds: staffingTasks({ records: all, user, canRead, canWrite }).map(item => item.id),
           resourceSchedulingIds: user.role === 'manager' ? records.filter(item => reservableResource(item) || schedulableReservation(item, all, user, canWrite)).map(item => item.id) : [],
+          procurementPreparationIds: records.filter(item => item.type === 'ProcurementOrder' && canPrepareProcurement(item, all, user, canWrite)).map(item => item.id),
           audit: store.audits().filter(a => user.role === 'admin' || a.actor === user.id || ids.has(a.subject)),
           notifications, workflowCatalog });
       }
@@ -704,7 +833,10 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           const rows = [...before, ...added];
           const combined = workDatabase ? registerRecordSources(before, rows, { user, action: 'import', requestId, importFile: sourceName }) : rows;
           validateAll(combined);
-          for (const addedRecord of added) checkReferences(addedRecord.data, combined, user);
+          for (const addedRecord of added) {
+            checkProcurementLineOrder(addedRecord, combined);
+            checkReferences(addedRecord.data, combined, user);
+          }
         } catch (error) { errors.push({ id: error.recordId, field: error.field, error: error.message }); }
         const summary = { added: added.length, duplicates: duplicates.length, rejected: errors.length, errors, records: added, valid: errors.length === 0 };
         if (route.endsWith('/preview')) return send(200, summary);
@@ -744,11 +876,12 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (!canWrite(user, target, before)) fail(403, '无权删除或恢复此对象');
           checkVersion(target, input.version);
           if (systemRecords.has(target.type) || target.frozen) fail(403, '正式办理、审计及冻结记录不能删除或恢复');
+          checkProcurementLineOrder(target, before);
           const restoring = section === 'restore';
           if (restoring ? !target.deleted : target.deleted) fail(409, restoring ? '记录不在回收站，无需恢复' : '记录已在回收站');
           if (restoring) checkReferences(target.data, before.map(r => r.id === id ? { ...r, deleted: false } : r), user);
           else {
-            const referencing = before.filter(r => !r.deleted && !r.archived && r.id !== id && !systemRecords.has(r.type) && Object.entries(r.data).some(([key, value]) => catalog.relations[key] && values(value).includes(id)));
+            const referencing = referencesTo(id, before);
             if (referencing.length) {
               const names = referencing.slice(0, 3).map(r => canRead(user, r, before) ? `「${r.data.nameZh || r.id}」` : '受限业务记录').join('、');
               fail(409, `仍被${names}${referencing.length > 3 ? `等${referencing.length}条记录` : ''}引用，请先处理关联后删除`);
@@ -768,6 +901,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           const data = workDatabase ? { ...input.data, isSynthetic: target.data.isSynthetic, sourcedFrom: target.data.sourcedFrom } : input.data;
           const next = { ...target, data };
           if (!canWrite(user, next, before)) fail(403, '不能把记录转移到未获授权的对象范围');
+          checkProcurementLineOrder(next, before);
           checkReferences(next.data, before, user);
           const result = store.transaction(() => commit(before, before.map(r => r.id === id ? next : r), user, 'record.update', [id], randomUUID(), `更新${target.data.nameZh || id}`));
           return send(200, result);
@@ -775,7 +909,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         if (section === 'archive' && req.method === 'POST') {
           checkVersion(target, input.version); editable(target, user, before);
           if (workDatabase && store.accounts().some(account => account.personId === id)) fail(409, '该人员仍关联登录账号，请保留人员身份和办理历史');
-          const referencing = before.filter(r => !r.deleted && !r.archived && r.id !== id && !systemRecords.has(r.type) && Object.entries(r.data).some(([k, v]) => catalog.relations[k] && values(v).includes(id)));
+          const referencing = referencesTo(id, before);
           if (referencing.length) fail(409, `仍有${referencing.length}条有效记录引用此对象，请先处理关联`);
           const result = store.transaction(() => commit(before, before.map(r => r.id === id ? { ...r, archived: true } : r), user, 'record.archive', [id], randomUUID(), `归档${target.data.nameZh || id}`));
           return send(200, result);
@@ -795,6 +929,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           const live = before.filter(r => !r.deleted);
           const available = getActions(target, live, user).find(a => a.id === actionId);
           if (!available?.enabled) fail(403, available?.reason || '此对象不支持此操作');
+          if (['procurement.submit', 'procurement.approve'].includes(actionId) && procurementLines(before, id).some(line => !canRead(user, line, before)))
+            fail(403, '采购明细有当前岗位无法核对的依据，请由申请人核对资料权限');
           if (['value.calculate', 'value.confirm'].includes(actionId) && input.previewToken !== undefined) {
             const preview = valuePreview({ contextId: id, records: before, user, canRead, canWrite }, actionId, input.input);
             if (preview.previewToken !== input.previewToken) fail(409, '测算依据已更新，请重新复算');

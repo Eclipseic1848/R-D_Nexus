@@ -24,6 +24,7 @@ const recordAssistantWorkspaces = [
   { path: 'staffing-match/task/', label: '匹配人员与排期', available: (r, s) => s.staffingTaskIds?.includes(r.id) },
   { path: 'resource-scheduling/resource/', label: '核对可用时段', available: (r, s) => r.type !== 'ResourceAllocation' && s.resourceSchedulingIds?.includes(r.id) },
   { path: 'resource-scheduling/allocation/', label: '核对可用时段', available: (r, s) => r.type === 'ResourceAllocation' && s.resourceSchedulingIds?.includes(r.id) },
+  { path: 'procurement-preparation/', label: '准备采购申请', available: (r, s) => r.type === 'ProcurementOrder' && s.procurementPreparationIds?.includes(r.id) },
   { path: 'value-measurement/', label: '测算研发价值', frozenLabel: '查看测算结果', available: (r, s) => s.valueMeasurementIds?.includes(r.id) },
 ];
 
@@ -91,7 +92,7 @@ export const businessModules = {
   D06: { label: '资源与采购', tabs: [
     tab('resources', '设备与环境', ['Equipment', 'ComputeNode', 'VirtualResource', 'NetworkResource', 'Cluster', 'SoftwareTool', 'Environment', 'Laboratory', 'Seat'], 'Equipment', ['nameZh', 'modelText', 'ownedBy', 'currentStatus']),
     tab('reservations', '资源预约', ['ResourceAllocation'], 'ResourceAllocation', ['nameZh', 'allocatedResource', 'allocatedTo', 'quantity', 'effectiveFrom', 'effectiveTo']),
-    tab('procurement', '采购订单', ['ProcurementOrder', 'ProcurementLine'], 'ProcurementOrder', ['nameZh', 'suppliedBy', 'procurementLineOf', 'amount', 'currency', 'currentStatus']),
+    tab('procurement', '采购申请与订单', ['ProcurementOrder', 'ProcurementLine'], 'ProcurementOrder', ['nameZh', 'suppliedBy', 'procurementLineOf', 'amount', 'currency', 'currentStatus']),
     tab('materials', '物料与库存', ['MaterialSpec', 'MaterialLot', 'InventoryRecord'], 'MaterialSpec', ['nameZh', 'materialOfLot', 'inventoryOf', 'quantity', 'unitCode']),
     tab('datasets', '数据集', ['Dataset', 'DatasetVersion'], 'Dataset', ['nameZh', 'datasetVersionOf', 'reportedDate', 'ownedBy']),
     tab('assets', '资产与校准', ['AssetRecord', 'CredentialReference', 'CalibrationRecord'], 'AssetRecord', ['nameZh', 'assetRepresents', 'calibrationOf', 'effectiveTo', 'currentStatus']),

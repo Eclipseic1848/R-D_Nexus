@@ -396,6 +396,81 @@ test('设备与环境调配核对占用和校准，同编号确认草稿并交�
   } finally { await running.app.close(); }
 });
 
+test('采购准备沿用草稿编号和证据，提交后从主管待办批准', async () => {
+  const orderId = 'BUY-TEST-DRAFT', lineId = 'BUY-TEST-LINE', itemId = 'BUY-TEST-SPEC';
+  const seed = () => [
+    ...fixture(),
+    row('MaterialSpec', itemId, { modelText: '量程 0–10 A，R2' }),
+    row('Organization', 'BUY-TEST-VENDOR-A'), row('Organization', 'BUY-TEST-VENDOR-B'),
+    row('Document', 'BUY-TEST-QUOTE-A'), row('Document', 'BUY-TEST-QUOTE-B'),
+    row('Document', 'BUY-TEST-NEED-DOC'),
+    ...['A', 'B'].map((suffix, index) => row('PriceRecord', `BUY-TEST-PRICE-${suffix}`, {
+      priceFor: itemId, priceSupplier: `BUY-TEST-VENDOR-${suffix}`, unitPrice: index ? 88.5 : 95,
+      unitCode: '只', currency: 'CNY', taxBasis: '含税', scopeKey: '校准工装采购', effectiveFrom: '2020-01-01', effectiveTo: '2099-01-01',
+      supportedBy: [`BUY-TEST-QUOTE-${suffix}`],
+    })),
+    row('ProcurementOrder', orderId, { ownedBy: 'PERSON-CHEN', aboutEntity: ['PRJ-A'], suppliedBy: ['BUY-TEST-VENDOR-A'], description: '校准工装改造' }),
+    row('ProcurementLine', lineId, { ownedBy: 'PERSON-CHEN', procurementLineOf: orderId, amountFor: orderId, purchasesItem: itemId,
+      quantity: 7, unitPrice: 95, amount: 665, unitCode: '只', currency: 'CNY', amountKind: '采购预算',
+      supportedBy: [itemId, 'BUY-TEST-PRICE-A', 'BUY-TEST-QUOTE-A', 'BUY-TEST-NEED-DOC'] }),
+  ];
+  const running = await start(':memory:', seed);
+  try {
+    const member = running.client(), manager = running.client(), viewer = running.client();
+    await login(member, 'member'); await login(manager, 'manager'); await login(viewer, 'viewer');
+    const endpoint = '/api/procurement-preparation';
+    const options = () => member(`${endpoint}?orderId=${orderId}`);
+    assert.equal((await viewer(endpoint)).status, 403);
+    const initial = await options();
+    assert.equal(initial.status, 200, JSON.stringify(initial.body));
+    const price = await member(`${endpoint}/item?itemId=${itemId}&orderId=${orderId}`);
+    assert.equal(price.status, 200, JSON.stringify(price.body));
+    assert.ok(price.body.prices.find(item => item.id === 'BUY-TEST-PRICE-B').usable);
+    const input = { orderId, version: initial.body.draft.version, draftToken: initial.body.draftToken,
+      title: '校准工装改造采购', purpose: '补齐 6 只转接件用于校准工装', projectId: 'PRJ-A', requestId: 'procurement-test-save',
+      lines: [{ id: lineId, itemId, title: 'R2 转接件', quantity: 6, unitCode: '只', currency: 'CNY',
+        unitPrice: 88.5, priceId: 'BUY-TEST-PRICE-B', note: '', basisToken: price.body.basisToken }] };
+    assert.equal((await member(`${endpoint}/save`, 'POST', { ...input, draftToken: '旧明细' })).status, 409);
+    assert.equal((await member(`${endpoint}/save`, 'POST', { ...input, lines: [{ ...input.lines[0], unitCode: '箱' }] })).status, 422);
+    const saved = await member(`${endpoint}/save`, 'POST', input);
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.equal(saved.body.record.id, orderId);
+    assert.deepEqual(saved.body.record.data.suppliedBy, ['BUY-TEST-VENDOR-B']);
+    assert.ok((await member(`${endpoint}/save`, 'POST', input)).body.replayed);
+    const readLine = async () => (await member(`/api/records/${lineId}`)).body.record;
+    const line = await readLine();
+    assert.equal(line.data.amount, 531);
+    assert.deepEqual(line.data.supportedBy.sort(), [itemId, 'BUY-TEST-NEED-DOC', 'BUY-TEST-PRICE-B', 'BUY-TEST-QUOTE-B'].sort());
+    const submitted = await member(`/api/records/${orderId}/actions/procurement.submit`, 'POST', {
+      version: saved.body.record.version, requestId: 'procurement-test-submit', input: { evidence: '核对规格和报价原件后提交' },
+    });
+    assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
+    assert.equal(submitted.body.record.frozen, true);
+    assert.equal((await member(`/api/records/${lineId}`, 'PUT', { version: line.version, data: { ...line.data, quantity: 5 } })).status, 409);
+    assert.equal((await member('/api/records', 'POST', { type: 'ProcurementLine',
+      data: { ...line.data, entityId: 'BUY-TEST-UNAPPROVED-LINE' } })).status, 409);
+    const managerState = (await manager('/api/state')).body;
+    assert.equal(managerState.notifications.find(item => item.id === orderId).actionId, 'procurement.approve');
+    const approved = await manager(`/api/records/${orderId}/actions/procurement.approve`, 'POST', {
+      version: submitted.body.record.version, requestId: 'procurement-test-approve', input: { reason: '按复核后清单批准' },
+    });
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    assert.equal((await readLine()).data.amount, 531);
+
+    const manualBasis = (await member(`${endpoint}/item?itemId=${itemId}`)).body;
+    const manual = await member(`${endpoint}/save`, 'POST', {
+      title: '新耗材补库', purpose: '补充调试用件', requestId: 'procurement-test-manual',
+      lines: [{ itemId, title: 'R2 转接件补库', quantity: 5, unitCode: '只', currency: 'CNY', unitPrice: 90,
+        note: '按部门补库预算每只 90 元估算', basisToken: manualBasis.basisToken }],
+    });
+    assert.equal(manual.status, 200, JSON.stringify(manual.body));
+    const manualLine = (await member('/api/state')).body.records.find(item => item.data.procurementLineOf === manual.body.record.id);
+    assert.equal(manualLine.data.amount, 450);
+    assert.ok(!Object.hasOwn(manualLine.data, 'taxBasis'));
+    assert.match(manualLine.data.description, /部门补库预算/);
+  } finally { await running.app.close(); }
+});
+
 test('空库生成首次登录密码，重启后仍使用原密码', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'rd-platform-initial-'));
   const filename = join(directory, 'workspace.sqlite');

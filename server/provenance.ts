@@ -25,7 +25,7 @@ type Channel = keyof typeof channels;
 const sourceId = (channel: string) => `RD-SOURCE-${channel.toUpperCase()}`;
 const sourceIds = new Set(Object.keys(channels).map(sourceId));
 const auditTypes = new Set(['ActionDefinition', 'ActionExecution', 'AuditRecord', 'Approval', 'Decision', 'StateRecord']);
-const assistantActions = new Set(['assistant.confirm', 'requirement.analysis.confirm', 'project.plan.confirm', 'product.version.plan.confirm']);
+const assistantActions = new Set(['assistant.confirm', 'requirement.analysis.confirm', 'project.plan.confirm', 'product.version.plan.confirm', 'procurement.prepare']);
 
 export function isRegisteredRecordSource(record?: RecordIdentity) {
   return !!record && record.type === 'SourceRecord' && record.frozen && record.id.startsWith('RD-ORIGIN-')

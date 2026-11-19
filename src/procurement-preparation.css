@@ -1,0 +1,23 @@
+.procurement-preparation .panel{overflow-wrap:anywhere}
+.pp-fields,.pp-line{border:0;margin:0 0 20px;padding:0;min-width:0}
+.pp-fields legend,.pp-line legend{font-size:14px;font-weight:600;padding:0}
+.pp-fields legend{margin-bottom:14px;font-size:16px}
+.pp-fields textarea{resize:none}
+.pp-line{margin-top:16px;border:1px solid var(--border);border-radius:7px;padding:14px 16px}
+.pp-line legend{padding:0 5px}
+.pp-remove{margin:0 0 10px}
+.pp-basis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:14px;padding:14px;margin-bottom:16px;border-radius:6px;background:var(--surface-soft)}
+.pp-basis section{min-width:0}
+.pp-basis h4{margin:0 0 7px}
+.pp-basis p,.pp-basis li span:not(.badge){color:var(--muted);font-size:12px}
+.pp-basis p{margin:5px 0;line-height:1.6}
+.pp-description{white-space:pre-wrap}
+.pp-basis ul{list-style:none;padding:0;margin:0}
+.pp-basis li{display:grid;justify-items:start;gap:4px;margin:0 0 8px}
+.pp-link{display:flex;width:fit-content;align-items:baseline;gap:5px}
+.pp-link svg{flex:none}
+.pp-conditions{grid-column:1/-1;border-top:1px solid var(--border);padding-top:10px}
+.pp-conditions li{display:list-item;list-style:disc;margin:0 0 4px 16px}
+.pp-subtotal{border-top:1px solid var(--border);padding:10px 0 0;text-align:right;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.pp-subtotal strong{color:var(--ink);padding-left:6px}
+.pp-actions{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
