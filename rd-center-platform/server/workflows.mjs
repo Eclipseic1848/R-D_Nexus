@@ -114,57 +114,119 @@ function resultsFor(records, testCase, plan, version) {
   });
 }
 function releaseContext(records, version) {
-  const baseline = latest(typed(records, 'Baseline').filter(item => has(item, 'baselineFor', version.id) && item.frozen));
+  const baselines = typed(records, 'Baseline').filter(item => has(item, 'baselineFor', version.id));
+  const baseline = latest(baselines.filter(item => item.frozen));
   const plans = typed(records, 'TestPlan').filter(item => has(item, 'targetsVersion', version.id));
   const plan = baseline ? latest(plans.filter(item => has(baseline, 'baselineContains', item.id))) : latest(plans);
   const required = baseline ? list(baseline.data.baselineContains).map(id => get(records, id)).filter(item => item && isA(item.type, 'RequirementRevision')) : typed(records, 'RequirementRevision').filter(item => has(item, 'targetsVersion', version.id) && !['草稿', '待评审'].includes(status(item, records)));
   const cases = plan ? list(plan.data.planCase).map(id => get(records, id)).filter(Boolean) : [];
-  const missing = [];
-  if (!baseline) missing.push('缺少冻结基线');
-  if (!plan) missing.push('缺少适用测试计划');
-  if (!required.length) missing.push('缺少需求修订范围');
-  if (!cases.length) missing.push('缺少计划用例');
-  if (plan && !list(plan.data.plannedEnvironment).length) missing.push('缺少计划环境');
+  const issues = [];
+  const missing = (code, label, sources, subject) => issues.push({ code, label, sources, subject });
+  if (!baseline) missing('baseline', '缺少冻结基线', baselines);
+  if (!plan) missing('plan', '缺少适用测试计划', [baseline, ...plans]);
+  if (!required.length) missing('revisions', '缺少需求修订范围', [baseline, plan]);
+  if (!cases.length) missing('cases', '缺少计划用例', [plan]);
+  if (plan && !list(plan.data.plannedEnvironment).length) missing('environment', '缺少计划环境', [plan]);
   const evidence = [];
-  for (const revision of required) {
+  const tests = required.flatMap(revision => {
     const covered = cases.filter(item => has(item, 'coversRequirement', revision.id));
-    if (!covered.length) missing.push(`${name(revision)}缺少覆盖用例`);
-    for (const testCase of covered) {
+    if (!covered.length) missing('coverage', '缺少覆盖用例', [revision, plan], revision);
+    return covered.map(testCase => {
       const result = latest(resultsFor(records, testCase, plan, version));
-      if (!result || String(result.data.resultCode).toLowerCase() !== 'pass') missing.push(`${name(testCase)}${result ? '未通过' : '缺少有效测试证据'}`);
+      const execution = result ? get(records, result.data.resultOfExecution) : undefined;
+      const passed = !!result && String(result.data.resultCode).toLowerCase() === 'pass';
+      if (!passed) missing('testResult', result ? '未通过' : '缺少有效测试证据', [testCase, result, execution, plan], testCase);
       else evidence.push(result.id);
-    }
-  }
+      return { revision, testCase, result, execution, passed };
+    });
+  });
   const defects = typed(records, 'Defect').filter(item => (has(item, 'blocks', version.id) || has(item, 'affects', version.id)) && !done(item, records));
-  if (defects.length) missing.push(`${defects.length}个阻塞缺陷未关闭`);
+  if (defects.length) missing('defects', `${defects.length}个阻塞缺陷未关闭`, defects);
   const pending = typed(records, 'ChangeRequest').filter(item => status(item, records) === '待审批' && list(item.data.affects).some(id => [version.id, ...required.map(rev => rev.id), ...required.map(rev => rev.data.revisionOfRequirement)].includes(id)));
-  if (pending.length) missing.push('存在待审批变更');
+  if (pending.length) missing('changes', '存在待审批变更', pending);
   const evidenceIds = [...new Set(evidence)];
-  const report = plan && latest(typed(records, 'DocumentVersion').filter(item => {
+  const reports = plan ? typed(records, 'DocumentVersion').filter(item => item.data.reportPlan === plan.id) : [];
+  const report = plan && latest(reports.filter(item => {
     const cutoff = Date.parse(item.data.reportCutoff);
-    return item.frozen && item.data.reportPlan === plan.id && Number.isFinite(cutoff) && evidenceIds.length
+    return item.frozen && Number.isFinite(cutoff) && evidenceIds.length
       && list(item.data.reportEvidence).length === evidenceIds.length
       && evidenceIds.every(id => {
         const recordedAt = get(records, id).data.recordedAt;
         return has(item, 'reportEvidence', id) && (!recordedAt || Date.parse(recordedAt) <= cutoff);
       });
   }));
-  if (!report) missing.push('缺少与当前计划及有效证据一致的冻结测试报告');
-  return { baseline, plan, report, required, evidence: [...new Set(evidence)], missing,
-    signature: JSON.stringify({ baseline: baseline?.data, plan: plan?.data, report: report?.data, revisions: required.map(item => item.data), cases: cases.map(item => item.data), evidence: [...new Set(evidence)].sort().map(id => get(records, id).data) }) };
+  if (!report) missing('report', '缺少与当前计划及有效证据一致的冻结测试报告', [...reports, plan]);
+  return { baseline, plan, report, required, tests, defects, pending, issues, evidence: evidenceIds,
+    missing: issues.map(({ subject, label }) => `${subject ? name(subject) : ''}${label}`),
+    signature: JSON.stringify({ baseline: baseline?.data, plan: plan?.data, report: report?.data, revisions: required.map(item => item.data), cases: cases.map(item => item.data), evidence: [...evidenceIds].sort().map(id => get(records, id).data) }) };
 }
 function readiness(records, version) {
   const context = releaseContext(records, version);
   assert(!context.missing.length, `尚不具备条件：${context.missing.join('；')}`);
   return context;
 }
+function decisionActivity(records, decisionId) {
+  return latest(active(records).filter(activity => ['Review', 'Approval'].includes(activity.type) && activity.frozen && has(activity, 'hasDecision', decisionId)));
+}
 function approved(records, target, kind) {
-  return latest(typed(records, 'Decision').filter(item => item.frozen && has(item, 'decisionAbout', target.id) && item.data.recordBasis === kind && item.data.resultCode === 'Approved' && active(records).some(activity => ['Review', 'Approval'].includes(activity.type) && activity.frozen && has(activity, 'hasDecision', item.id))));
+  return latest(typed(records, 'Decision').filter(item => item.frozen && has(item, 'decisionAbout', target.id) && item.data.recordBasis === kind && item.data.resultCode === 'Approved' && decisionActivity(records, item.id)));
 }
 function approvedById(records, decisionId, target, kind) {
   const item = get(records, decisionId);
   return item?.frozen && has(item, 'decisionAbout', target.id) && item.data.recordBasis === kind && item.data.resultCode === 'Approved'
-    && active(records).some(activity => ['Review', 'Approval'].includes(activity.type) && activity.frozen && has(activity, 'hasDecision', item.id));
+    && !!decisionActivity(records, item.id);
+}
+const matchesReleaseSignature = (decision, context) => decision?.data.description === context.signature;
+
+export function versionReleaseCheck(version, records, user, canRead, canWrite) {
+  const live = records.filter(record => !record.deleted);
+  const context = releaseContext(live, version);
+  const ready = !context.missing.length;
+  const references = new Map();
+  const readable = record => record && canRead(user, record, records);
+  const show = (record, fields = {}) => {
+    if (!readable(record)) return null;
+    references.set(record.id, { id: record.id, name: name(record), type: record.type });
+    const recordedStatus = name(get(live, record.data.currentStatus));
+    return { id: record.id, title: name(record), status: recordedStatus || (record.frozen ? '已冻结' : ''), ...fields };
+  };
+  const sourcesOf = sources => {
+    const ids = [...new Set(sources.map(record => show(record)?.id).filter(Boolean))];
+    return ids.length ? ids : [version.id];
+  };
+  const decisionStatus = decision => {
+    const activity = decision && decisionActivity(live, decision.id);
+    return { decision: show(decision), activity: show(activity), applicable: ready && matchesReleaseSignature(decision, context) };
+  };
+  const reviewDecision = approved(live, version, '发布评审'), approvalDecision = approved(live, version, '发布批准');
+  const review = decisionStatus(reviewDecision), approval = decisionStatus(approvalDecision);
+  const issues = context.issues.map(({ code, label, sources, subject }) => ({
+    code, label: `${readable(subject) ? name(subject) : ''}${label}`, sourceIds: sourcesOf(sources),
+  }));
+  const mayOperate = canWrite(user, version, records);
+  const actions = getActions(version, live, user).map(({ id, label, applicable, enabled, reason }) => ({
+    id, label, applicable: mayOperate && applicable, enabled: mayOperate && enabled,
+    reason: !mayOperate ? '无此对象的办理权限' : (applicable && !enabled && !ready ? issues.map(issue => issue.label).join('；') : reason),
+  }));
+  const blockedAction = ready && actions.find(action => action.applicable && !action.enabled);
+  if (blockedAction) {
+    const state = blockedAction.id === 'version.approve' ? review : approval;
+    issues.push({ code: blockedAction.id, label: blockedAction.reason, sourceIds: [state.decision?.id, state.activity?.id, version.id].filter(Boolean) });
+  }
+  const versionRelease = {
+    version: show(version, { versionLabel: version.data.versionLabel || '' }), ready,
+    checks: { baseline: !!context.baseline, plan: !!context.plan, report: !!context.report,
+      revisions: context.required.length > 0, tests: context.tests.length > 0, defects: context.defects.length > 0,
+      changes: context.pending.length > 0, review: !!reviewDecision, approval: !!approvalDecision },
+    baseline: show(context.baseline), revisions: context.required.filter(readable).map(record => show(record, { versionLabel: record.data.versionLabel || '' })),
+    plan: show(context.plan), report: show(context.report),
+    tests: context.tests.filter(({ revision, testCase }) => readable(revision) && readable(testCase)).map(({ revision, testCase, result, execution, passed }) => ({
+      revisionId: revision.id, case: show(testCase), result: show(result, { resultCode: result?.data.resultCode || '' }), execution: show(execution), passed,
+    })),
+    defects: context.defects.map(item => show(item)).filter(Boolean), changes: context.pending.map(item => show(item)).filter(Boolean),
+    review, approval, issues, actions,
+  };
+  return { versionRelease, references: [...references.values()] };
 }
 function signedDecision(context, kind) {
   const ready = readiness(context.records, context.record);
@@ -385,11 +447,11 @@ define('version.review', '提交并确认发布评审', 'ProductVersion', '草�
 define('version.approve', '批准发布', 'ProductVersion', '待批准', '已批准发布', [approval], 'R17', context => {
   const ready = readiness(context.records, context.record);
   const review = approved(context.records, context.record, '发布评审');
-  assert(review?.data.description === ready.signature, '当前基线或测试证据已变化，请重新评审'); signedDecision(context, '发布批准');
+  assert(matchesReleaseSignature(review, ready), '当前基线或测试证据已变化，请重新评审'); signedDecision(context, '发布批准');
 });
 define('version.release', '登记实际发布结果', 'ProductVersion', '已批准发布', '保持当前状态', [options('outcome', '实际执行结果', ['成功', '失败', '待核实']), note], 'R15,R17', context => {
   const ready = readiness(context.records, context.record);
-  assert(approved(context.records, context.record, '发布批准')?.data.description === ready.signature, '发布批准已不适用于当前基线或证据');
+  assert(matchesReleaseSignature(approved(context.records, context.record, '发布批准'), ready), '发布批准已不适用于当前基线或证据');
   const receipt = saveEvidence(context, '发布结果回执');
   const release = add(context.records, 'Release', `${name(context.record)} · 发布执行`, { targetsVersion: context.record.id, supportedBy: receipt.id, actualEnd: today() });
   transition(context.records, release, context.input.outcome, context.user, [receipt.id]);
@@ -814,7 +876,7 @@ function blockingReason(action, record, records) {
     const ready = releaseContext(records, record);
     if (ready.missing.length) return ready.missing.join('；');
     const required = action.id === 'version.approve' ? '发布评审' : action.id === 'version.release' ? '发布批准' : '';
-    if (required && approved(records, record, required)?.data.description !== ready.signature) return `缺少适用的${required}，或当前基线及证据已变化`;
+    if (required && !matchesReleaseSignature(approved(records, record, required), ready)) return `缺少适用的${required}，或当前基线及证据已变化`;
   }
   return '';
 }

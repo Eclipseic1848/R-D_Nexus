@@ -3,13 +3,14 @@ import { catalog, isA } from './catalog.mjs';
 import { projectExecutionCapability } from './project-execution.mjs';
 import { changeImpactCapability } from './requirement-change-impact.mjs';
 import { testDesignCapability } from './test-design.mjs';
+import { versionReleaseCheck } from './workflows.mjs';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
 
 const definitions = [
   { id: 'requirement.draft', label: '整理需求草稿', description: '整理客户需求与验收条件。', contextTypes: ['Project'], optionalContext: true, fields: [{ key: 'nameZh', label: '需求名称（留空使用描述首行）', type: 'text', required: false }, { key: 'acceptanceCriteria', label: '验收条件', type: 'textarea', required: true }] },
   { id: 'project.tasks', label: '编排项目任务', description: '为项目批量建立任务草稿。', contextTypes: ['Project'], fields: [{ key: 'taskTitles', label: '任务名称，每行一项', type: 'textarea', required: true }] },
   { id: 'daily.compose', label: '日报与工时助手', description: '记录任务进展、阻塞和实际工时，整理成日报。', contextTypes: ['Task'], fields: [{ key: 'effortValue', label: '实际投入工时', type: 'number', required: true }, { key: 'reportedDate', label: '工作日期', type: 'date', required: true }] },
-  { id: 'version.check', label: '核对版本进展', description: '查看版本的需求、测试、缺陷与任务。', contextTypes: ['ProductVersion'], fields: [], readOnly: true },
+  { id: 'version.check', label: '版本发布检查助手', description: '核对基线、测试证据、缺陷及发布审批。', contextTypes: ['ProductVersion'], fields: [], readOnly: true },
   { id: 'requirement.impact', label: '查看需求关联', description: '查看需求及修订的两层关联。', contextTypes: ['Requirement', 'RequirementRevision'], fields: [], readOnly: true },
 ];
 const list = value => value == null ? [] : Array.isArray(value) ? value : [value];
@@ -73,7 +74,7 @@ export function assistantReply({ records, user, capabilityId, contextId, message
   if (!capability.readOnly && context && !canWrite(user, context, records)) error(403, '当前对象为只读，请选择可编辑的对象');
   const references = context ? [reference(context)] : [];
   const steps = [{ label: '核对角色与业务范围', status: 'completed' }, { label: '读取当前业务记录', status: 'completed' }];
-  let content, summary, operations = [];
+  let content, summary, versionRelease, operations = [];
   const draft = (type, data) => ({ kind: 'create', type, data: { entityId: `${type}-${randomUUID()}`, ownedBy: user.personId, ...data } });
   if (capabilityId === 'requirement.draft') {
     const title = text(fields.nameZh, '需求名称', false, 120) || messageText.split(/\r?\n/)[0].slice(0, 120);
@@ -109,6 +110,9 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     const tasks = visible.filter(item => isA(item.type, 'Task') && (has(item, 'targetsVersion', context.id) || has(item, 'deploysVersion', context.id) || requirements.some(requirement => has(item, 'addressesRequirement', requirement.id))));
     const rows = [...requirements, ...revisions, ...plans, ...executions, ...results, ...blockers, ...tasks];
     references.push(...rows.slice(0, 40).map(reference));
+    const release = versionReleaseCheck(context, records, user, canRead, canWrite);
+    versionRelease = release.versionRelease;
+    references.push(...release.references);
     content = `「${name(context)}」当前状态：${status(context)}。\n关联需求 ${requirements.length} 项、测试计划 ${plans.length} 项、测试执行 ${executions.length} 次、历次测试结果 ${results.length} 条、未关闭的相关缺陷 ${blockers.length} 项、实施任务 ${tasks.length} 项。${rows.length > 40 ? '\n下方列出前 40 条关联记录。' : ''}`;
   } else {
     const byId = new Map(visible.map(item => [item.id, item]));
@@ -129,6 +133,7 @@ export function assistantReply({ records, user, capabilityId, contextId, message
       : `「${name(context)}」暂无关联记录。`;
   }
   const result = { id: randomUUID(), role: 'assistant', content, steps, references: [...new Map(references.map(item => [item.id, item])).values()] };
+  if (versionRelease) result.versionRelease = versionRelease;
   if (operations.length) {
     const targetIds = new Set(context ? [context.id] : []);
     for (const operation of operations) for (const [field, value] of Object.entries(operation.data)) if (catalog.relations[field]) list(value).forEach(id => targetIds.add(id));
