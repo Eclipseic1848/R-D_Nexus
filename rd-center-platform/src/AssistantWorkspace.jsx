@@ -8,6 +8,9 @@ const list = value => value == null ? [] : Array.isArray(value) ? value : [value
 const fieldLabels = { nameZh: '名称', description: '业务内容', acceptanceCriteria: '验收条件', ownedBy: '负责人', taskInProject: '所属项目', workAssignee: '填报人员', workFor: '关联工作', effortValue: '实际投入', effortUnit: '投入单位', reportedDate: '工作日期', aboutEntity: '关联业务对象' };
 const needsDescription = capability => ['requirement.draft', 'daily.compose'].includes(capability?.id);
 const executionCapability = 'project.execution';
+const changeImpactCapability = 'requirement.change-impact';
+const reviewLabels = { [executionCapability]: '核对项目进展', [changeImpactCapability]: '核对变更影响' };
+const changeImpactTypes = { Task: '任务', TestCase: '测试用例', Deliverable: '交付项', ContractObligation: '合同义务' };
 const executionTaskOf = thread => thread?.capabilityId === executionCapability
   ? thread.messages.findLast(item => item.execution?.risks.length === 1)?.execution.risks[0] : undefined;
 
@@ -18,7 +21,7 @@ export function assistantContexts(capability, records, catalog) {
 }
 
 export function initialAssistantCapability(capabilities, context, catalog) {
-  const preferred = context && (context.type === 'ProductVersion' ? 'version.check' : isA(catalog, context.type, 'Requirement') || context.type === 'RequirementRevision' ? 'requirement.impact' : isA(catalog, context.type, 'Project') ? 'project.tasks' : isA(catalog, context.type, 'Task') ? 'daily.compose' : '');
+  const preferred = context && (context.type === 'ChangeRequest' ? changeImpactCapability : context.type === 'ProductVersion' ? 'version.check' : isA(catalog, context.type, 'Requirement') || context.type === 'RequirementRevision' ? 'requirement.impact' : isA(catalog, context.type, 'Project') ? 'project.tasks' : isA(catalog, context.type, 'Task') ? 'daily.compose' : '');
   return capabilities.find(item => item.id === preferred) || capabilities[0];
 }
 
@@ -61,7 +64,7 @@ export function prepareAssistantRequest(capability, contextId, message, fields, 
     data.taskId = fields.taskId;
   }
   return { capabilityId: capability.id, ...(contextId ? { contextId } : {}), ...(daily && { compose: true }),
-    message: daily ? content : content || (capability.id === executionCapability ? '核对项目进展' : capability.label), fields: data };
+    message: daily ? content : content || reviewLabels[capability.id] || capability.label, fields: data };
 }
 
 export function assistantProposalFields(operation, catalog) {
@@ -107,6 +110,17 @@ function ExecutionEvidence({ execution, open }) {
   </section>;
 }
 
+function FollowUpInputs({ suggestion, owners }) {
+  return <>
+    <label className="aw-field aw-field-wide"><span>跟进措施</span><textarea aria-label="跟进措施" name="description" rows={3} maxLength={2000} defaultValue={suggestion} required /></label>
+    <label className="aw-field"><span>跟进负责人</span><select aria-label="跟进负责人" name="ownerId" defaultValue="" required>
+      <option value="">请选择负责人</option>
+      {owners.map(owner => <option key={owner.id} value={owner.id}>{owner.title}</option>)}
+    </select></label>
+    <label className="aw-field"><span>完成期限</span><input aria-label="完成期限" name="plannedEnd" type="date" required /></label>
+  </>;
+}
+
 function ExecutionFollowUp({ execution, formId, busy, onSubmit }) {
   const [risk] = execution.risks;
   return <form id={formId} className="aw-execution-follow-up" onSubmit={event => {
@@ -119,27 +133,95 @@ function ExecutionFollowUp({ execution, formId, busy, onSubmit }) {
   }}>
     <fieldset className="aw-capability-fields" disabled={busy}>
       <div className="aw-field aw-field-wide"><span>风险任务</span>{risk.title}</div>
-      <label className="aw-field aw-field-wide"><span>跟进措施</span><textarea aria-label="跟进措施" name="description" rows={3} maxLength={2000} defaultValue={risk.suggestion} required /></label>
-      <label className="aw-field"><span>跟进负责人</span><select aria-label="跟进负责人" name="ownerId" defaultValue="" required>
-        <option value="">请选择负责人</option>
-        {execution.owners.map(owner => <option key={owner.id} value={owner.id}>{owner.title}</option>)}
-      </select></label>
-      <label className="aw-field"><span>完成期限</span><input aria-label="完成期限" name="plannedEnd" type="date" required /></label>
+      <FollowUpInputs suggestion={risk.suggestion} owners={execution.owners} />
     </fieldset>
   </form>;
 }
 
-export function AssistantProposal({ proposal, execution, catalog, records, open, confirm, cancel, adjust, busy, error, canConfirm = true }) {
+function ChangeImpactEvidence({ impact, references, message, open }) {
+  const names = new Map(references.map(item => [item.id, item.name]));
+  const link = (id, title = names.get(id)) => title && <button type="button" className="aw-execution-link" onClick={() => open(id)}>{title}<ArrowUpRight size={12} /></button>;
+  const revision = (label, item) => <article>
+    <h4>{label}{item.versionLabel && <small> · {item.versionLabel}</small>}</h4>
+    {link(item.id, item.title)}
+    {item.description && <p>{item.description}</p>}
+    {item.acceptanceCriteria && <dl><dt>验收条件</dt><dd>{item.acceptanceCriteria}</dd></dl>}
+  </article>;
+  return <>
+    <section className="aw-execution" aria-label="修订对照">
+      <header><h3>修订对照</h3>{link(impact.requirement.id, impact.requirement.title)}</header>
+      <div className="aw-change-revisions">
+        {revision('变更前修订', impact.baseline)}
+        {revision('拟变更修订', impact.candidate)}
+      </div>
+    </section>
+    {impact.impacts.length > 0 && <section className="aw-execution" aria-label="影响对象与依据">
+      <header><h3>影响对象与依据</h3></header>
+      {impact.summary && impact.summary !== message && <div className="aw-execution-risk"><p>{impact.summary}</p></div>}
+      {Object.entries(changeImpactTypes).map(([type, label]) => {
+        const items = impact.impacts.filter(item => item.type === type);
+        if (!items.length) return null;
+        return <article key={type} className="aw-execution-risk">
+          <h4>{label}</h4>
+          <ul>{items.map(item => <li key={item.id}>
+            {link(item.id, item.title)}
+            <ul className="aw-change-paths">{item.evidence.map(path => <li key={`${path.fromId}:${path.relation}:${path.toId}`}>
+              {path.fromId === item.id ? item.title : link(path.fromId)}
+              <span>{path.label}</span>
+              {path.toId === item.id ? item.title : link(path.toId)}
+            </li>)}</ul>
+          </li>)}</ul>
+          {impact.suggestions[type] && <p className="aw-change-suggestion"><b>跟进建议</b> {impact.suggestions[type]}</p>}
+        </article>;
+      })}
+    </section>}
+  </>;
+}
+
+function ChangeImpactFollowUp({ impact, formId, busy, onSubmit }) {
+  const [projectId, setProjectId] = useState(impact.projects.length === 1 ? impact.projects[0].id : '');
+  const [sourceId, setSourceId] = useState(impact.impacts.length === 1 ? impact.impacts[0].id : '');
+  const project = impact.projects.find(item => item.id === projectId);
+  const source = impact.impacts.find(item => item.id === sourceId);
+  return <form id={formId} className="aw-execution-follow-up" onSubmit={event => {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    onSubmit({ followUp: {
+      projectId, sourceId, title: `跟进 ${source.title}`.slice(0, 160), description: fields.get('description'),
+      ownerId: fields.get('ownerId'), plannedEnd: fields.get('plannedEnd'),
+    } });
+  }}>
+    <fieldset className="aw-capability-fields" disabled={busy}>
+      <label className="aw-field aw-field-wide"><span>关联项目</span><select aria-label="关联项目" value={projectId} required onChange={event => setProjectId(event.target.value)}>
+        <option value="">请选择项目</option>
+        {impact.projects.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+      </select></label>
+      <label className="aw-field aw-field-wide"><span>跟进依据</span><select aria-label="跟进依据" value={sourceId} required onChange={event => setSourceId(event.target.value)}>
+        <option value="">请选择依据</option>
+        {impact.impacts.map(item => <option key={item.id} value={item.id}>{changeImpactTypes[item.type]} · {item.title}</option>)}
+      </select></label>
+      {project && source && <FollowUpInputs key={`${projectId}:${sourceId}`} suggestion={impact.suggestions[source.type] || ''} owners={project.owners} />}
+    </fieldset>
+  </form>;
+}
+
+export function AssistantProposal({ proposal, execution, changeImpact, catalog, records, open, confirm, cancel, adjust, busy, error, canConfirm = true }) {
   const byId = new Map(records.filter(active).map(record => [record.id, record]));
   const pending = proposal.status === 'pending';
   const saved = proposal.status === 'applied';
   const daily = Boolean(proposal.original);
-  const followUp = proposal.kind === executionCapability;
+  const riskFollowUp = proposal.kind === executionCapability;
+  const changeFollowUp = proposal.kind === changeImpactCapability;
+  const followUp = riskFollowUp || changeFollowUp;
+  const statusOf = id => byId.get(byId.get(id)?.data.currentStatus)?.data.nameZh;
+  const changeStatus = changeImpact && statusOf(changeImpact.change.id);
+  const changeApproved = changeStatus === '已批准' && statusOf(changeImpact.candidate.id) === '已批准';
+  const ready = (riskFollowUp && execution?.risks.length === 1) || (changeFollowUp && changeApproved);
   const dailyForm = daily && pending && canConfirm ? `worklog-${proposal.id}` : undefined;
-  const followUpForm = followUp && execution?.risks.length === 1 && pending && canConfirm ? `follow-up-${proposal.id}` : undefined;
+  const followUpForm = ready && pending && canConfirm ? `follow-up-${proposal.id}` : undefined;
   const formId = dailyForm || followUpForm;
   const canApply = canConfirm && (!followUp || followUpForm);
-  const label = saved ? '已保存' : proposal.status === 'cancelled' ? '已取消' : '待确认';
+  const label = saved ? '已保存' : proposal.status === 'cancelled' ? '已取消' : changeFollowUp && !changeApproved ? changeStatus || '待确认' : '待确认';
   return <section className={`aw-proposal aw-proposal-${proposal.status}`} aria-label={label} data-proposal-id={proposal.id}>
     <div className="aw-proposal-heading"><span className="aw-proposal-icon">{saved ? <CheckCircle2 size={17} /> : proposal.status === 'cancelled' ? <X size={16} /> : <ClipboardList size={17} />}</span><div><b>{proposal.summary || '业务草稿'}</b><span>{label}</span></div></div>
     <div className="aw-proposal-operations">{(proposal.operations || []).map((operation, index) => <details key={operation.data?.entityId || index} className="aw-operation" open={(proposal.operations || []).length <= 3 || index === 0}>
@@ -150,7 +232,12 @@ export function AssistantProposal({ proposal, execution, catalog, records, open,
         }}><textarea aria-label="日报正文" name="description" defaultValue={field.value} rows={4} maxLength={6000} disabled={busy} required /></form> : field.value}</dd>
       </div> : <div key={field.key}><dt>{field.label}</dt><dd>{field.reference ? <div className="aw-inline-references">{list(field.value).map(id => byId.has(id) ? <button key={id} type="button" onClick={() => open(id)}>{titleOf(byId.get(id))}<ArrowUpRight size={11} /></button> : <span key={id} className="aw-muted">当前不可查看的关联对象</span>)}</div> : field.key === 'effortUnit' && field.value === 'person-hour' ? '人时' : typeof field.value === 'boolean' ? field.value ? '是' : '否' : Array.isArray(field.value) ? field.value.join('、') : String(field.value)}</dd></div>)}</dl>
     </details>)}</div>
-    {followUpForm && <ExecutionFollowUp execution={execution} formId={followUpForm} busy={busy} onSubmit={input => confirm(proposal, input)} />}
+    {changeFollowUp && pending && changeStatus === '待审批' && <div className="aw-proposal-approval">
+      <button type="button" className="aw-execution-link" onClick={() => open(changeImpact.change.id)}>查看变更审批<ArrowUpRight size={12} /></button>
+    </div>}
+    {followUpForm && (riskFollowUp
+      ? <ExecutionFollowUp execution={execution} formId={followUpForm} busy={busy} onSubmit={input => confirm(proposal, input)} />
+      : <ChangeImpactFollowUp impact={changeImpact} formId={followUpForm} busy={busy} onSubmit={input => confirm(proposal, input)} />)}
     {error && <p className="aw-inline-error" role="alert">{error}</p>}
     {pending && <div className="aw-proposal-footer"><div>{canApply && <button type={formId ? 'submit' : 'button'} form={formId} className="aw-confirm" data-confirm-proposal={proposal.id} disabled={busy} onClick={formId ? undefined : () => confirm(proposal)}><Check size={14} />{followUp ? '确认跟进措施' : '保存草稿'}</button>}{canConfirm && adjust && !followUp && <button type="button" className="aw-adjust" disabled={busy} onClick={() => adjust(proposal)}>{daily ? '修改填报' : '调整内容'}</button>}<button type="button" className="aw-cancel" data-cancel-proposal={proposal.id} disabled={busy} onClick={() => cancel(proposal)}>取消</button></div></div>}
     {saved && (proposal.recordIds || []).length > 0 && <div className="aw-saved-records"><span>{daily ? '查看日报' : followUp ? '查看跟进任务' : '已创建的业务记录'}</span>{proposal.recordIds.map((id, index) => <button key={id} type="button" onClick={() => open(id)}>{titleOf(byId.get(id)) === '未填写' ? proposal.operations?.[index]?.data.nameZh || id : titleOf(byId.get(id))}<ArrowUpRight size={12} /></button>)}</div>}
@@ -161,10 +248,11 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
   const isUser = message.role === 'user';
   return <article className={`aw-message ${isUser ? 'aw-message-user' : 'aw-message-assistant'}`} data-message-id={message.id}>
     <div className={`aw-message-avatar ${isUser ? 'aw-avatar-user' : ''}`}>{isUser ? (user?.name || '我').slice(0, 1) : <SlidersHorizontal size={16} />}</div>
-    <div className="aw-message-main"><div className="aw-message-byline"><b>{isUser ? user?.name || '我' : message.execution ? '项目执行与风险助手' : '研发工作助手'}</b>{message.createdAt && <time dateTime={message.createdAt}>{dateText(message.createdAt)}</time>}</div><div className="aw-message-content">{message.content}</div>
+    <div className="aw-message-main"><div className="aw-message-byline"><b>{isUser ? user?.name || '我' : message.changeImpact ? '需求变更影响助手' : message.execution ? '项目执行与风险助手' : '研发工作助手'}</b>{message.createdAt && <time dateTime={message.createdAt}>{dateText(message.createdAt)}</time>}</div><div className="aw-message-content">{message.content}</div>
       {!isUser && message.execution && <ExecutionEvidence execution={message.execution} open={open} />}
-      {!isUser && !message.execution && message.references?.length > 0 && <details className="aw-references" aria-label="业务资料引用" open={message.references.length <= 4}><summary><FolderOpen size={13} />引用资料 · {message.references.length}项<ChevronRight size={12} /></summary><div>{message.references.map(reference => <button key={reference.id} type="button" onClick={() => open(reference.id)}><FileText size={12} /><span>{reference.name || reference.id}</span><small>{catalog.classes[reference.type]?.name || '业务对象'}</small><ArrowUpRight size={11} /></button>)}</div></details>}
-      {!isUser && message.proposal && <AssistantProposal proposal={message.proposal} execution={message.execution} catalog={catalog} records={records} open={open} {...proposalHandlers} busy={proposalBusy} error={proposalError?.[message.proposal.id]} canConfirm={user?.role !== 'viewer'} />}
+      {!isUser && message.changeImpact && <ChangeImpactEvidence impact={message.changeImpact} references={message.references || []} message={message.content} open={open} />}
+      {!isUser && !message.execution && !message.changeImpact && message.references?.length > 0 && <details className="aw-references" aria-label="业务资料引用" open={message.references.length <= 4}><summary><FolderOpen size={13} />引用资料 · {message.references.length}项<ChevronRight size={12} /></summary><div>{message.references.map(reference => <button key={reference.id} type="button" onClick={() => open(reference.id)}><FileText size={12} /><span>{reference.name || reference.id}</span><small>{catalog.classes[reference.type]?.name || '业务对象'}</small><ArrowUpRight size={11} /></button>)}</div></details>}
+      {!isUser && message.proposal && <AssistantProposal proposal={message.proposal} execution={message.execution} changeImpact={message.changeImpact} catalog={catalog} records={records} open={open} {...proposalHandlers} busy={proposalBusy} error={proposalError?.[message.proposal.id]} canConfirm={user?.role !== 'viewer'} />}
     </div>
   </article>;
 }
@@ -175,14 +263,17 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   const [message, setMessage] = useState(''), [fields, setFields] = useState({}), [loading, setLoading] = useState(true), [submitting, setSubmitting] = useState(false), [proposalBusy, setProposalBusy] = useState(null);
   const [executionCandidates, setExecutionCandidates] = useState(null);
   const [loadError, setLoadError] = useState(''), [inputError, setInputError] = useState(''), [proposalError, setProposalError] = useState({}), [adjustmentNote, setAdjustmentNote] = useState('');
-  const inputRef = useRef(), formRef = useRef(), messagesRef = useRef(), restoredExecution = useRef(false);
+  const inputRef = useRef(), formRef = useRef(), messagesRef = useRef(), restoredReview = useRef(false);
   const activeRecords = useMemo(() => records.filter(active), [records]);
   const byId = useMemo(() => new Map(activeRecords.map(record => [record.id, record])), [activeRecords]);
   const capability = capabilities.find(item => item.id === capabilityId);
   const daily = capability?.id === 'daily.compose';
   const execution = capability?.id === executionCapability;
   const riskOnly = focusedCapability === executionCapability;
-  const viewTitle = riskOnly ? '项目执行与风险助手' : focusedCapability ? '任务日报' : '研发工作助手';
+  const changeOnly = focusedCapability === changeImpactCapability;
+  const reviewOnly = riskOnly || changeOnly;
+  const reviewAction = reviewLabels[capabilityId];
+  const viewTitle = changeOnly ? '需求变更影响助手' : riskOnly ? '项目执行与风险助手' : focusedCapability ? '任务日报' : '研发工作助手';
   const thread = threads.find(item => item.id === activeThreadId);
   const reviewedTask = thread?.contextId === selectedContext ? executionTaskOf(thread) : undefined;
   const projectCandidates = executionCandidates?.contextId === selectedContext ? executionCandidates : null;
@@ -191,7 +282,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     || (!reviewedTask && choices.length === 1 ? choices[0].id : '');
   const context = byId.get(selectedContext);
   const busy = loading || submitting || Boolean(proposalBusy);
-  const scrollOnProposal = riskOnly ? null : proposalBusy;
+  const scrollOnProposal = reviewOnly ? null : proposalBusy;
   const allowedContexts = useMemo(() => assistantContexts(capability, activeRecords, catalog), [capability, activeRecords, catalog]);
   const chooseCapability = (next, preferredContext = selectedContext) => {
     setCapabilityId(next?.id || ''); setMessage(''); setFields({}); setInputError(''); setAdjustmentNote('');
@@ -210,13 +301,13 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
       const scopedThreads = (data.threads || []).filter(item => !focusedCapability || (item.capabilityId === focusedCapability && item.contextId === contextId));
       setCapabilities(available);
       setThreads(scopedThreads);
-      if (riskOnly && !restoredExecution.current) {
-        restoredExecution.current = true;
+      if (reviewOnly && !restoredReview.current) {
+        restoredReview.current = true;
         setActiveThreadId(scopedThreads[0]?.id || null);
       }
       setCapabilityId(current => available.some(item => item.id === current) ? current : initialAssistantCapability(available, records.find(record => record.id === contextId), catalog)?.id || '');
     } catch (error) { setLoadError(error.message); } finally { setLoading(false); }
-  }, [catalog, contextId, focusedCapability, riskOnly, user?.id]);
+  }, [catalog, contextId, focusedCapability, reviewOnly, user?.id]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     if (contextId) { setSelectedContext(contextId); setCapabilityId(''); setActiveThreadId(null); setMessage(''); setFields({}); setInputError(''); }
@@ -234,9 +325,9 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   useEffect(() => {
     const node = messagesRef.current;
     if (!node) return;
-    const result = riskOnly && node.querySelector('.aw-message-assistant:last-of-type');
+    const result = reviewOnly && node.querySelector('.aw-message-assistant:last-of-type');
     node.scrollTop = result ? node.scrollTop + result.getBoundingClientRect().top - node.getBoundingClientRect().top - 10 : node.scrollHeight;
-  }, [activeThreadId, thread?.messages?.length, scrollOnProposal, riskOnly]);
+  }, [activeThreadId, thread?.messages?.length, scrollOnProposal, reviewOnly]);
   const startNew = () => {
     setActiveThreadId(null); setMessage(''); setFields({}); setInputError(''); setProposalError({}); setAdjustmentNote('');
     inputRef.current?.focus();
@@ -264,7 +355,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
       const data = await api(`/assistant/proposals/${encodeURIComponent(proposal.id)}/${action}`, { threadId: thread.id, ...input });
       mergeThread(data.thread);
       if (action === 'confirm') {
-        try { await refresh(); } catch { notify?.(proposal.kind === executionCapability ? '跟进任务已保存，请刷新项目查看。' : '草稿已保存，请刷新业务列表查看。'); return data; }
+        try { await refresh(); } catch { notify?.(reviewLabels[proposal.kind] ? '跟进任务已保存，请刷新项目查看。' : '草稿已保存，请刷新业务列表查看。'); return data; }
       }
       if (data.message) notify?.(data.message);
       return data;
@@ -289,15 +380,15 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     if (field.type === 'select') return <select {...props}><option value="">请选择</option>{(field.options || []).map(option => <option key={typeof option === 'string' ? option : option.value} value={typeof option === 'string' ? option : option.value}>{typeof option === 'string' ? option : option.label}</option>)}</select>;
     return <input {...props} type={['number', 'date'].includes(field.type) ? field.type : 'text'} step={field.type === 'number' ? 'any' : undefined} />;
   };
-  return <section className={`aw-workspace${riskOnly ? ' aw-workspace-execution' : ''}`} aria-label={viewTitle}>
-    <aside className="aw-history"><div className="aw-history-heading"><span><MessageSquare size={16} />历史对话</span><button type="button" className="aw-history-refresh" aria-label="刷新历史对话" disabled={busy} onClick={load}><RefreshCw size={13} /></button></div><button type="button" className="aw-new-thread" disabled={busy} onClick={startNew}><Plus size={15} />{riskOnly ? '新风险核对' : focusedCapability ? '新日报' : '新任务'}</button><div className="aw-thread-list">{threads.map(item => <button type="button" key={item.id} className={item.id === activeThreadId ? 'active' : ''} disabled={busy} onClick={() => selectThread(item)}><MessageSquare size={13} /><div><b>{executionTaskOf(item)?.title || item.title || '工作任务'}</b><span>{dateText(item.updatedAt || item.createdAt)}</span></div>{item.messages?.some(message => message.proposal?.status === 'pending') && <i title="有待确认草稿" />}</button>)}{!threads.length && !loading && <p className="aw-history-empty">暂无历史对话</p>}</div></aside>
+  return <section className={`aw-workspace${reviewOnly ? ' aw-workspace-review' : ''}`} aria-label={viewTitle}>
+    <aside className="aw-history"><div className="aw-history-heading"><span><MessageSquare size={16} />历史对话</span><button type="button" className="aw-history-refresh" aria-label="刷新历史对话" disabled={busy} onClick={load}><RefreshCw size={13} /></button></div><button type="button" className="aw-new-thread" disabled={busy} onClick={startNew}><Plus size={15} />{changeOnly ? '新变更核对' : riskOnly ? '新风险核对' : focusedCapability ? '新日报' : '新任务'}</button><div className="aw-thread-list">{threads.map(item => <button type="button" key={item.id} className={item.id === activeThreadId ? 'active' : ''} disabled={busy} onClick={() => selectThread(item)}><MessageSquare size={13} /><div><b>{executionTaskOf(item)?.title || item.title || '工作任务'}</b><span>{dateText(item.updatedAt || item.createdAt)}</span></div>{item.messages?.some(message => message.proposal?.status === 'pending') && <i title="有待确认草稿" />}</button>)}{!threads.length && !loading && <p className="aw-history-empty">暂无历史对话</p>}</div></aside>
     <div className="aw-main"><header className="aw-modebar"><div><span className="aw-mode-mark"><SlidersHorizontal size={15} /></span><b>{thread?.title || viewTitle}</b></div></header>
       <div className="aw-messages" ref={messagesRef} aria-busy={submitting || Boolean(proposalBusy)}>
         {loadError && <div className="aw-load-error" role="alert"><p>{loadError}</p><button type="button" onClick={load} disabled={loading}><RefreshCw size={14} />重试加载</button></div>}
         {loading && <div className="aw-loading" role="status"><LoaderCircle size={19} className="aw-spin" /><span>正在读取对话…</span></div>}
         {!loading && !loadError && !thread?.messages?.length && <div className="aw-welcome"><span className="aw-welcome-icon"><SlidersHorizontal size={27} /></span><h2>{focusedCapability ? titleOf(context) : '要办理哪项工作？'}</h2>{!focusedCapability && <div className="aw-starters">{capabilities.map(item => <button type="button" key={item.id} className={item.id === capabilityId ? 'active' : ''} onClick={() => chooseCapability(item)}><span>{item.readOnly ? <FolderOpen size={16} /> : <ClipboardList size={16} />}</span><div><b>{item.label}</b></div><ArrowRight size={14} /></button>)}</div>}</div>}
         {thread?.messages?.map(message => <AssistantMessage key={message.id} message={message} catalog={catalog} records={records} open={open} user={user} proposalBusy={busy} proposalError={proposalError} proposalHandlers={{ confirm: (proposal, input) => proposalAction(proposal, 'confirm', input), cancel: proposal => proposalAction(proposal, 'cancel'), adjust }} />)}
-        {submitting && <div className="aw-request-status" role="status"><LoaderCircle size={14} className="aw-spin" />{execution ? '正在核对项目进展…' : capability?.readOnly ? '正在查询…' : '正在整理草稿…'}</div>}
+        {submitting && <div className="aw-request-status" role="status"><LoaderCircle size={14} className="aw-spin" />{reviewAction ? `正在${reviewAction}…` : capability?.readOnly ? '正在查询…' : '正在整理草稿…'}</div>}
         {proposalBusy && <div className="aw-request-status" role="status"><LoaderCircle size={14} className="aw-spin" />正在更新草稿…</div>}
       </div>
       <form ref={formRef} className="aw-composer" onSubmit={send}>
@@ -314,10 +405,10 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
         {needsDescription(capability) && <label className="aw-message-input" htmlFor="assistant-message"><span>{daily ? '工作进展' : '需求描述'}</span><textarea id="assistant-message" ref={inputRef} value={message} onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} required={!daily} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); formRef.current?.requestSubmit(); } }} /></label>}
         {daily && <label className="aw-message-input" htmlFor="assistant-blockers"><span>遇到的阻塞</span><textarea id="assistant-blockers" value={fields.blockers ?? ''} onChange={event => setFields(current => ({ ...current, blockers: event.target.value }))} disabled={busy} rows={2} maxLength={3000} /></label>}
         {inputError && <p className="aw-inline-error" role="alert">{inputError}</p>}
-        <div className="aw-composer-footer"><button type="submit" className="aw-send" disabled={busy || !capability || Boolean(loadError) || (execution && !taskId)}>{submitting ? <LoaderCircle size={15} className="aw-spin" /> : <SendHorizontal size={15} />}{submitting ? '正在处理' : execution ? '核对项目进展' : capability?.readOnly ? '查询' : '整理草稿'}</button></div>
+        <div className="aw-composer-footer"><button type="submit" className="aw-send" disabled={busy || !capability || Boolean(loadError) || (execution && !taskId)}>{submitting ? <LoaderCircle size={15} className="aw-spin" /> : <SendHorizontal size={15} />}{submitting ? '正在处理' : reviewAction || (capability?.readOnly ? '查询' : '整理草稿')}</button></div>
       </form>
     </div>
-    <aside className="aw-settings"><div className="aw-settings-heading"><SlidersHorizontal size={15} /><h3>{riskOnly ? '当前项目' : focusedCapability ? '关联任务' : '办理事项'}</h3></div>{!focusedCapability && <><label className="aw-setting-field"><span>事项</span><select value={capabilityId} disabled={busy || !capabilities.length} onChange={event => chooseCapability(capabilities.find(item => item.id === event.target.value))}>{!capabilities.length && <option value="">请选择</option>}{capabilities.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label><label className="aw-setting-field"><span>业务对象{capability?.optionalContext && <small>可选</small>}</span><select value={selectedContext} disabled={busy || !capability} onChange={event => { setSelectedContext(event.target.value); setInputError(''); }}><option value="">{capability?.optionalContext ? '不关联项目' : '请选择业务对象'}</option>{allowedContexts.map(record => <option key={record.id} value={record.id}>{titleOf(record)}</option>)}</select>{!allowedContexts.length && capability && !capability.optionalContext && <small className="aw-setting-warning">暂无可办理的{capability.contextTypes?.map(type => catalog.classes[type]?.name || '业务对象').join('、')}。</small>}</label></>}
+    <aside className="aw-settings"><div className="aw-settings-heading"><SlidersHorizontal size={15} /><h3>{changeOnly ? '当前变更' : riskOnly ? '当前项目' : focusedCapability ? '关联任务' : '办理事项'}</h3></div>{!focusedCapability && <><label className="aw-setting-field"><span>事项</span><select value={capabilityId} disabled={busy || !capabilities.length} onChange={event => chooseCapability(capabilities.find(item => item.id === event.target.value))}>{!capabilities.length && <option value="">请选择</option>}{capabilities.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label><label className="aw-setting-field"><span>业务对象{capability?.optionalContext && <small>可选</small>}</span><select value={selectedContext} disabled={busy || !capability} onChange={event => { setSelectedContext(event.target.value); setInputError(''); }}><option value="">{capability?.optionalContext ? '不关联项目' : '请选择业务对象'}</option>{allowedContexts.map(record => <option key={record.id} value={record.id}>{titleOf(record)}</option>)}</select>{!allowedContexts.length && capability && !capability.optionalContext && <small className="aw-setting-warning">暂无可办理的{capability.contextTypes?.map(type => catalog.classes[type]?.name || '业务对象').join('、')}。</small>}</label></>}
       {context && <div className="aw-context-card"><span>{catalog.classes[context.type]?.name || '业务对象'}</span><button type="button" onClick={() => open(context.id)}>{titleOf(context)}<ArrowUpRight size={13} /></button><small>{context.id}</small>{context.data.ownedBy && byId.has(context.data.ownedBy) && <p>负责人 · {titleOf(byId.get(context.data.ownedBy))}</p>}</div>}
     </aside>
   </section>;

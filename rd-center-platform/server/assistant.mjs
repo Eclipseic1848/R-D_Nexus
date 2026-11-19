@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
 import { projectExecutionCapability } from './project-execution.mjs';
+import { changeImpactCapability } from './requirement-change-impact.mjs';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
 
 const definitions = [
@@ -21,7 +22,7 @@ const text = (value, label, required = true, maximum = 6000) => {
 const reference = record => ({ id: record.id, name: name(record), type: record.type });
 export function assistantCapabilities(user) {
   if (user.role === 'viewer') return definitions.filter(item => item.readOnly);
-  return user.role === 'manager' ? [...definitions, projectExecutionCapability] : definitions;
+  return user.role === 'manager' ? [...definitions, projectExecutionCapability, changeImpactCapability] : definitions;
 }
 
 const dailyTaskStatuses = new Set(['待处理', '已安排', '进行中', '待返工', '已阻塞', '受阻', '待验收', '已完成']);
@@ -137,6 +138,10 @@ export function assistantReply({ records, user, capabilityId, contextId, message
 
 export function visibleThread(thread, records, user, canRead) {
   const byId = new Map(records.map(record => [record.id, record]));
+  const readableOwner = owner => {
+    const person = byId.get(owner.id);
+    return person && !person.deleted && !person.archived && canRead(user, person, records);
+  };
   let restricted = false;
   const messages = thread.messages.map(message => {
     const references = [...(message.references || []), ...(message.proposal?.preconditions || [])];
@@ -148,13 +153,17 @@ export function visibleThread(thread, records, user, canRead) {
       return { id: message.id, role: message.role, content: '相关对象的访问权限已变更，请选择当前有权限的对象重新查询。', references: [], steps: [] };
     }
     if (message.execution) {
-      const owners = message.execution.owners.filter(owner => {
-        const person = byId.get(owner.id);
-        return person && !person.deleted && !person.archived && canRead(user, person, records);
-      });
+      const owners = message.execution.owners.filter(readableOwner);
       const allowedIds = new Set(owners.map(owner => owner.id));
       const risks = message.execution.risks.map(risk => allowedIds.has(risk.ownerId) ? risk : { ...risk, ownerId: '' });
       return { ...message, execution: { ...message.execution, owners, risks } };
+    }
+    if (message.changeImpact) {
+      const impact = message.changeImpact;
+      const statusId = byId.get(impact.change.id)?.data.currentStatus;
+      const status = byId.get(statusId)?.data.nameZh || impact.change.status;
+      const projects = impact.projects.map(project => ({ ...project, owners: project.owners.filter(readableOwner) }));
+      return { ...message, changeImpact: { ...impact, change: { ...impact.change, status }, projects } };
     }
     return message;
   });

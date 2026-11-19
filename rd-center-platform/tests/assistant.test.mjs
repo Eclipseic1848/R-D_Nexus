@@ -304,6 +304,93 @@ test('项目经理核对延期、阻塞与进展，确认后跟进任务进入�
   } finally { await running.app.close(); }
 });
 
+test('核对需求新旧修订及明确影响关系，批准后沿用提案分派跟进任务', async () => {
+  const seed = () => {
+    const records = seedRecords();
+    const task = records.find(item => item.id === 'TASK-031');
+    const delivery = records.find(item => item.type === 'Deliverable');
+    const obligation = records.find(item => item.type === 'ContractObligation');
+    records.push({ ...task, id: 'TASK-CHANGE-UNRELATED', data: {
+      entityId: 'TASK-CHANGE-UNRELATED', nameZh: '同项目同版本的独立任务', taskInProject: 'PRJ-A', targetsVersion: ['VER-012'],
+    } });
+    const copy = (record, id, data) => ({ ...record, id, data: { ...data, entityId: id } });
+    records.push(copy(delivery, 'DEL-CHANGE', { nameZh: '导出验收材料', deliverableOf: ['OBL-CHANGE'], aboutEntity: ['REV-017-2'] }));
+    records.push(copy(delivery, 'DEL-UNRELATED', { nameZh: '本项目独立交付件', deliverableOf: ['PRJ-A'], aboutEntity: ['OBL-UNRELATED'] }));
+    records.push(copy(obligation, 'OBL-CHANGE', { nameZh: '导出验证材料交付承诺', obligationOf: obligation.data.obligationOf }));
+    records.push(copy(obligation, 'OBL-UNRELATED', { nameZh: '独立合同承诺', obligationOf: obligation.data.obligationOf }));
+    return records;
+  };
+  const acceptanceCriteria = '按当前需求修订导出时，文件内带上修订编号，并保留原有验收证据查询。';
+  const run = async ({ assistantId, input }) => {
+    assert.equal(assistantId, 'requirement-change-impact');
+    assert.equal(input.baseline.id, 'REV-017-2');
+    assert.equal(input.baseline.versionLabel, 'r2');
+    assert.equal(input.candidate.versionLabel, 'R3');
+    assert.equal(input.candidate.description, input.baseline.description);
+    assert.notEqual(input.baseline.acceptanceCriteria, acceptanceCriteria);
+    assert.equal(input.candidate.acceptanceCriteria, acceptanceCriteria);
+    assert.deepEqual(input.impactTypes, ['Task', 'TestCase', 'Deliverable', 'ContractObligation']);
+    return { value: { summary: '导出文件新增修订编号。', suggestions: {
+      Task: '调整导出字段清单。', TestCase: '验证文件标注的修订编号。', Deliverable: '更新验收材料中的导出文件。', ContractObligation: '复核对应验证材料的提交范围。',
+    } }, runtime: { framework: 'CoreMind', model: 'deepseek-flash', sessionId: 'change-impact-fixture' } };
+  };
+  const running = await start(':memory:', { seed, changeImpactRuntimeOptions: { run } });
+  try {
+    const member = running.client(), manager = running.client();
+    await login(member, 'member'); await login(manager, 'manager');
+    const requirement = (await manager('/records/REQ-017')).body.record;
+    const created = await manager('/records/REQ-017/actions/requirement.change', {
+      version: requirement.version, requestId: 'change-impact-open', input: { acceptanceCriteria, reason: '导出材料须能追溯适用修订。' },
+    });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    const changeId = created.body.details.createdId;
+    const change = (await manager(`/records/${changeId}`)).body.record;
+    const query = { capabilityId: 'requirement.change-impact', contextId: changeId, message: '核对变更影响' };
+    assert.equal((await member('/assistant/chat', query)).status, 403);
+    const result = await manager('/assistant/chat', query);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    const { id: threadId, messages } = result.body.thread;
+    const { changeImpact, proposal, references, runtime } = messages.at(-1);
+    assert.equal(runtime.sessionId, 'change-impact-fixture');
+    assert.equal(changeImpact.change.status, '待审批');
+    assert.equal(changeImpact.candidate.acceptanceCriteria, acceptanceCriteria);
+    const impacted = new Map(changeImpact.impacts.map(item => [item.id, item]));
+    for (const id of ['TASK-031', 'CASE-017-1', 'DEL-CHANGE', 'OBL-CHANGE']) {
+      assert.ok(impacted.get(id).evidence.length);
+      assert.ok(references.some(item => item.id === id));
+    }
+    for (const id of ['TASK-CHANGE-UNRELATED', 'DEL-UNRELATED', 'OBL-UNRELATED']) assert.ok(!impacted.has(id));
+    const promiseChain = impacted.get('OBL-CHANGE').evidence;
+    assert.ok(promiseChain.some(edge => edge.fromId === 'DEL-CHANGE' && edge.toId === 'OBL-CHANGE' && edge.relation === 'deliverableOf'));
+    assert.ok(promiseChain.some(edge => edge.fromId === 'DEL-CHANGE' && edge.toId === 'REV-017-2'));
+    assert.ok(changeImpact.projects.find(project => project.id === 'PRJ-A').owners.some(owner => owner.id === 'PERSON-CHEN'));
+    const taskCount = running.app.store.records().filter(record => record.type === 'Task').length;
+    const followUp = { projectId: 'PRJ-A', sourceId: 'OBL-CHANGE', title: '核对导出材料交付承诺', description: '更新含修订编号的验证材料后核对交付范围。', ownerId: 'PERSON-CHEN', plannedEnd: '2026-11-30' };
+    const confirmPath = `/assistant/proposals/${proposal.id}/confirm`;
+    assert.equal((await manager(confirmPath, { threadId, followUp })).status, 409);
+    assert.equal(running.app.store.records().filter(record => record.type === 'Task').length, taskCount);
+    const approved = await manager(`/records/${changeId}/actions/change.approve`, {
+      version: change.version, requestId: 'change-impact-approve', input: { reason: '确认增加修订编号并更新验收依据。' },
+    });
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    const candidate = (await manager(`/records/${changeImpact.candidate.id}`)).body.record;
+    assert.equal(candidate.data.revisionId, '3');
+    assert.equal((await manager('/assistant')).body.threads.find(thread => thread.id === threadId).messages.at(-1).changeImpact.change.status, '已批准');
+    assert.equal((await manager(confirmPath, { threadId, followUp: { ...followUp, sourceId: 'OBL-UNRELATED' } })).status, 400);
+    assert.equal((await manager(confirmPath, { threadId, followUp: { ...followUp, ownerId: 'PERSON-ADMIN' } })).status, 400);
+    const saved = await manager(confirmPath, { threadId, followUp });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const [id] = saved.body.recordIds;
+    assert.deepEqual((await manager(confirmPath, { threadId, followUp })).body.recordIds, [id]);
+    const task = (await member(`/records/${id}`)).body.record;
+    assert.deepEqual(task.data.aboutEntity, [changeId, 'REV-017-2', candidate.id, 'OBL-CHANGE']);
+    assert.deepEqual(task.data.addressesRequirement, ['REQ-017']);
+    assert.equal(task.data.ownedBy, followUp.ownerId);
+    assert.equal(task.data.plannedEnd, followUp.plannedEnd);
+    assert.equal((await member('/state')).body.notifications.find(item => item.id === id).actionId, 'task.start');
+  } finally { await running.app.close(); }
+});
+
 test('助手拒绝只读角色写入、跨账号提案和跨范围项目，变更或删除上下文使提案失效', async () => {
   const running = await start();
   try {

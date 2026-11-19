@@ -8,6 +8,8 @@ import { catalog } from '../server/catalog.mjs';
 import { seedRecords } from '../server/seed.mjs';
 import { assistantCapabilities, assistantReply } from '../server/assistant.mjs';
 import { reviewProjectExecution } from '../server/project-execution.mjs';
+import { reviewRequirementChange } from '../server/requirement-change-impact.mjs';
+import { runAction } from '../server/workflows.mjs';
 
 const built = await build({ entryPoints: ['src/AssistantWorkspace.jsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react'], loader: { '.css': 'empty' } });
 const module = { exports: {} };
@@ -200,4 +202,35 @@ test('项目风险核对使用选定任务，跟进表单保留该任务并可�
   assert.equal(noRisk.split(noRiskContent).length - 1, 1);
   assert.match(noRisk, /项目里程碑/u);
   assert.doesNotMatch(noRisk, /延期与受阻任务/u);
+});
+
+test('需求变更展示两版验收条件与关系，原草稿经批准后才可确认跟进', async () => {
+  const baseline = record('REV-017-2');
+  const acceptanceCriteria = '历史修订查询在一秒内返回可定位的验收证据。';
+  const linked = records.map(item => item.type === 'Deliverable'
+    ? { ...item, data: { ...item.data, aboutEntity: [...item.data.aboutEntity, 'TASK-031'] } } : item);
+  const request = runAction(linked, 'REQ-017', 'requirement.change', { acceptanceCriteria, reason: '客户要求收紧证据查询时限。' }, user);
+  const changeId = request.details.createdId;
+  const reviewed = await reviewRequirementChange({ records: request.records, user, contextId: changeId,
+    canRead: () => true, canWrite: () => true }, {
+    run: async ({ input }) => ({ value: { summary: '增加一秒响应时限。',
+      suggestions: Object.fromEntries(input.impactTypes.map(type => [type, '核对变更后的验收时限。'])) } }),
+  });
+  const args = { changeImpact: reviewed.changeImpact, proposal: reviewed.proposal, records: request.records };
+  const html = render(AssistantMessage, { message: reviewed, records: request.records, proposalHandlers: {} });
+  for (const text of ['修订对照', '变更前修订', '拟变更修订', baseline.data.acceptanceCriteria, acceptanceCriteria,
+    '影响对象与依据', '交付项', '合同义务', '跟进建议', '核对变更后的验收时限。']) assert.ok(html.includes(text), text);
+  assert.deepEqual(new Set(reviewed.changeImpact.impacts.map(item => item.type)), new Set(['Task', 'TestCase', 'Deliverable', 'ContractObligation']));
+  assert.doesNotMatch(html, /data-confirm-proposal/u);
+  const opened = [];
+  const proposal = AssistantProposal({ ...args, catalog, open: id => opened.push(id), cancel() {} });
+  find(proposal, node => node.type === 'button' && node.props.children[0] === '查看变更审批').props.onClick();
+  assert.deepEqual(opened, [changeId]);
+  const approved = runAction(request.records, changeId, 'change.approve', { reason: '已核对修订及影响范围。' }, user).records;
+  const ready = render(AssistantProposal, { ...args, records: approved, cancel() {} });
+  assert.doesNotMatch(ready, /查看变更审批/u);
+  assert.match(ready, /aria-label="关联项目"/u);
+  assert.match(ready, /aria-label="跟进依据"/u);
+  assert.match(ready, /确认跟进措施/u);
+  assert.match(ready, /type="submit" form="follow-up-/u);
 });
