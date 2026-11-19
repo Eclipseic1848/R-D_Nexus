@@ -43,6 +43,8 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
   const linked = (item, key) => values(item.data[key]).map(id => byId.get(id)).filter(Boolean);
   const kind = isA(catalog, record.type, 'Requirement') ? 'requirement' : isA(catalog, record.type, 'Project') ? 'project' : record.type === 'ProductVersion' ? 'version' : isA(catalog, record.type, 'Product') ? 'product' : 'other';
   const actor = byId.has(user?.personId) ? user.personId : undefined;
+  const resource = isA(catalog, record.type, 'Resource') || record.type === 'Seat';
+  const reservationColumns = ['effectiveFrom', 'effectiveTo', 'quantity', 'status'];
   const sections = [];
   let rectification = [];
   const add = (id, title, rows, columns, type, data, description) => sections.push({ id, title, rows: unique(rows), columns, createType: type, initialData: type ? businessInitialData(catalog, type, { ownedBy: actor, ...data }) : undefined, description });
@@ -99,6 +101,8 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
   } else if (isA(catalog, record.type, 'Task')) {
     const allocations = ofType('WorkAllocation').filter(item => pointsTo(item, 'workFor', record.id));
     if (allocations.length) add('allocations', '工作安排', allocations, ['workAssignee', 'effectiveFrom', 'effectiveTo', 'effortValue', 'status']);
+    const reservations = ofType('ResourceAllocation').filter(item => pointsTo(item, 'allocatedTo', record.id));
+    if (reservations.length) add('reservations', '资源预约', reservations, ['allocatedResource', ...reservationColumns]);
     if (record.type === 'Task') {
       const logs = ofType('WorkLog').filter(item => pointsTo(item, 'workFor', record.id))
         .sort((a, b) => (b.data.reportedDate || '').localeCompare(a.data.reportedDate || ''));
@@ -119,12 +123,20 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
       ['关闭复核证据', closing],
     ].filter(([, items]) => items.length);
   }
+  if (resource) {
+    const reservations = ofType('ResourceAllocation').filter(item => pointsTo(item, 'allocatedResource', record.id));
+    if (reservations.length) add('reservations', '资源预约', reservations, ['allocatedTo', ...reservationColumns]);
+    const calibrations = ofType('CalibrationRecord').filter(item => pointsTo(item, 'calibrationOf', record.id));
+    if (calibrations.length) add('calibrations', '校准记录', calibrations, ['effectiveFrom', 'effectiveTo', 'status', 'supportedBy']);
+  }
   if (kind === 'project' || kind === 'requirement') {
     const reviews = ofType('Report').filter(item => item.data.reportKind === '投入成本核对' && values(item.data.aboutEntity)[0] === record.id)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     if (reviews.length) add('cost-checks', '投入成本核对', reviews, ['reportedDate', 'ownedBy', 'status']);
   }
   const preferredFields = [...(record.type === 'WorkAllocation' ? ['workAssignee', 'workFor', 'effectiveFrom', 'effectiveTo', 'effortValue', 'currentStatus', 'supportedBy']
+    : record.type === 'ResourceAllocation' ? ['allocatedResource', 'allocatedTo', 'effectiveFrom', 'effectiveTo', 'quantity', 'currentStatus', 'supportedBy']
+    : record.type === 'CalibrationRecord' ? ['calibrationOf', 'effectiveFrom', 'effectiveTo', 'currentStatus', 'supportedBy']
     : businessFields[kind] || ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'actualStart', 'actualEnd', 'versionLabel', 'revisionId']),
     ...(linked(record, 'sourcedFrom').length ? ['sourcedFrom'] : [])];
   const excluded = new Set(['entityId', 'nameZh', 'nameEn', 'description', 'acceptanceCriteria', 'isSynthetic']);
@@ -133,6 +145,7 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     excluded.add('effortUnit');
   }
   if (record.type === 'WorkAllocation') excluded.add('effortUnit');
+  if (record.type === 'ResourceAllocation') excluded.add('unitCode');
   const fields = [...new Set([...preferredFields, ...(kind === 'other' ? Object.keys(record.data).filter(key => !catalog.relations[key]) : [])])].filter(key => !excluded.has(key) && catalog.schema?.$defs?.[record.type]?.properties[key] && (preferredFields.includes(key) || record.data[key] != null));
   const direct = [];
   const outgoing = Object.entries(record.data).filter(([key]) => catalog.relations[key] && !['currentStatus', 'ownedBy', 'sourcedFrom'].includes(key));
@@ -144,7 +157,7 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     if (source.id === record.id || ['StateRecord', 'AuditRecord', 'ActionExecution'].includes(source.type)) continue;
     for (const key of Object.keys(source.data)) if (catalog.relations[key] && !['currentStatus', 'ownedBy'].includes(key) && pointsTo(source, key, record.id)) direct.push({ key: `in:${key}:${source.id}`, relation: catalog.relations[key].name, direction: '被关联', record: source });
   }
-  return { kind, fields, sections, direct, byId, rectification, canEdit: editable(record, user) };
+  return { kind, fields, sections, direct, byId, rectification, resource, canEdit: editable(record, user) };
 }
 
 function actionInitialInput(action, record, records) {
@@ -168,6 +181,10 @@ function actionInitialInput(action, record, records) {
 
 const columnLabels = { status: '状态', versionLabel: '版本', acceptanceCriteria: '验收条件', coveredCriterion: '验收条件原文', priorityRank: '优先级', ownedBy: '负责人', plannedEnd: '计划完成', taskInProject: '承接项目', revisionOfRequirement: '所属需求', targetsVersion: '适用版本', plansFor: '拟纳入版本', coversRequirement: '覆盖修订', testCaseKey: '用例编号', versionOf: '所属产品', baselineContains: '冻结范围', hasArtifact: '成果', resolvedBy: '整改任务', sourcedFrom: '业务来源' };
 const allocationLabels = { workAssignee: '安排人员', workFor: '任务', effectiveFrom: '开始日期', effectiveTo: '结束日期', effortValue: '计划投入', supportedBy: '安排依据' };
+const schedulingLabels = {
+  ResourceAllocation: { allocatedResource: '预约资源', allocatedTo: '使用人员或工作', effectiveFrom: '开始日期', effectiveTo: '结束日期', quantity: '预约数量', supportedBy: '预约依据' },
+  CalibrationRecord: { effectiveFrom: '有效期开始', effectiveTo: '有效期结束', supportedBy: '校准依据' },
+};
 
 function AcceptanceFocus({ id }) {
   useEffect(() => {
@@ -182,17 +199,16 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
   if (!available(record)) return <div className="bd-empty">此记录已归档或不再可见。</div>;
   const model = buildBusinessDetail(record, records, catalog, user);
   const stateOf = item => typeof status === 'function' ? status(item) : model.byId.get(item.data.currentStatus)?.data.nameZh || '草稿';
-  const fieldName = (key, type = record.type) => (type === 'WorkAllocation' && allocationLabels[key]) || columnLabels[key] || catalog.attributes[key]?.name || catalog.relations[key]?.name || key;
+  const fieldName = (key, type = record.type) => (type === 'WorkAllocation' ? allocationLabels[key] : schedulingLabels[type]?.[key]) || columnLabels[key] || catalog.attributes[key]?.name || catalog.relations[key]?.name || key;
   const badge = item => <span className={`bd-status ${/失败|阻塞|受阻|驳回|退回|失效/.test(stateOf(item)) ? 'bd-status-warn' : /完成|通过|确认|批准|发布|验收/.test(stateOf(item)) ? 'bd-status-done' : ''}`}>{stateOf(item)}</span>;
   const objectLink = item => <button type="button" className="bd-object-link" onClick={() => open(item.id)}>{titleOf(item)}<ArrowUpRight size={12} aria-hidden="true" /></button>;
   const value = (key, item) => {
     if (key === 'status' || key === 'currentStatus') return badge(item);
     const raw = item.data[key];
     if (raw == null || raw === '' || Array.isArray(raw) && !raw.length) return <span className="bd-unset">未填写</span>;
-    if (item.type === 'WorkAllocation') {
-      if (key === 'effectiveTo') return <span>{previousCalendarDate(raw)}</span>;
-      if (key === 'effortValue') return <span>{effortText(item.data)}</span>;
-    }
+    if (key === 'effectiveTo' && (item.type === 'WorkAllocation' || schedulingLabels[item.type])) return <span>{previousCalendarDate(raw)}</span>;
+    if (key === 'effortValue' && item.type === 'WorkAllocation') return <span>{effortText(item.data)}</span>;
+    if (key === 'quantity' && item.type === 'ResourceAllocation') return <span>{[effortNumber.format(raw), item.data.unitCode].filter(Boolean).join(' ')}</span>;
     if (catalog.relations[key]) {
       const linked = values(raw).map(id => model.byId.get(id)).filter(Boolean);
       return linked.length ? <div className="bd-reference-values">{linked.map(target => <span key={target.id}>{objectLink(target)}</span>)}</div> : <span className="bd-unset">暂无可见记录</span>;
@@ -212,7 +228,8 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
     ...caseRequirements.map(item => ({ item, label: '查看需求中的覆盖记录' })),
   ];
   const shown = new Set([...model.sections.flatMap(section => section.rows), ...model.rectification.flatMap(([, items]) => items)].map(item => item.id));
-  const showAllRelations = model.kind === 'other' && !isA(catalog, record.type, 'Task') && !['RequirementRevision', 'InspectionFinding', 'WorkAllocation'].includes(record.type);
+  const showAllRelations = model.kind === 'other' && !model.resource && !isA(catalog, record.type, 'Task')
+    && !['RequirementRevision', 'InspectionFinding', 'WorkAllocation', 'ResourceAllocation', 'CalibrationRecord'].includes(record.type);
   const extraRelations = showAllRelations ? model.direct : model.direct.filter(item => !shown.has(item.record.id) && !model.fields.some(key => pointsTo(record, key, item.record.id)));
   return <div className="business-detail" data-business-detail={model.kind}>
     {focusId && <AcceptanceFocus id={focusId} />}

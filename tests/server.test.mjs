@@ -325,6 +325,77 @@ test('人员匹配核对能力与同期安排，沿原流程确认并可重复�
   } finally { await running.app.close(); }
 });
 
+test('设备与环境调配核对占用和校准，同编号确认草稿并交给设备经办人', async () => {
+  const envId = 'RESOURCE-TEST-ENV', equipmentId = 'RESOURCE-TEST-DEVICE', draftId = 'RESOURCE-TEST-DRAFT';
+  const seed = () => [
+    ...fixture(),
+    row('ControlledConcept', 'RESOURCE-STATUS-BOOKED', { nameZh: '已分配' }),
+    row('ControlledConcept', 'RESOURCE-STATUS-REVIEWED', { nameZh: '已确认' }),
+    row('Environment', envId, { environmentKind: '集成验证', networkZone: '内网' }),
+    row('Equipment', equipmentId, { serialNumber: 'AC-1203' }),
+    row('Document', 'RESOURCE-TEST-CERT', { nameZh: '信号采集器校准报告' }),
+    row('CalibrationRecord', 'RESOURCE-TEST-CAL', { calibrationOf: equipmentId,
+      effectiveFrom: '2026-11-01', effectiveTo: '2027-01-01', supportedBy: ['RESOURCE-TEST-CERT'], currentStatus: 'RESOURCE-STATUS-REVIEWED' }),
+    row('ResourceAllocation', 'RESOURCE-TEST-SLOT-1', { allocatedResource: envId, allocatedTo: 'TASK-A',
+      quantity: 3, unitCode: 'seat', effectiveFrom: '2026-12-07', effectiveTo: '2026-12-08', currentStatus: 'RESOURCE-STATUS-BOOKED' }),
+    row('ResourceAllocation', 'RESOURCE-TEST-SLOT-2', { allocatedResource: envId, allocatedTo: 'TASK-B',
+      quantity: 4, unitCode: 'seat', effectiveFrom: '2026-12-08', effectiveTo: '2026-12-09', currentStatus: 'RESOURCE-STATUS-BOOKED',
+      securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN' }),
+    row('ResourceAllocation', draftId, { allocatedResource: envId, allocatedTo: 'TASK-A', ownedBy: 'PERSON-CHEN',
+      quantity: 2, unitCode: 'seat', effectiveFrom: '2026-12-07', effectiveTo: '2026-12-09', currentStatus: 'STATUS-DRAFT' }),
+  ];
+  const running = await start(':memory:', seed);
+  try {
+    const manager = running.client(), member = running.client();
+    await login(manager, 'manager'); await login(member, 'member');
+    const options = await manager(`/api/resource-scheduling?allocationId=${draftId}`);
+    assert.equal(options.status, 200, JSON.stringify(options.body));
+    assert.equal(options.body.draft.end, '2026-12-08');
+    assert.deepEqual(options.body.uses.map(item => item.id).sort(), ['PRJ-A', 'TASK-A']);
+    assert.equal((await member('/api/resource-scheduling')).status, 403);
+    const endpoint = '/api/resource-scheduling';
+    const preview = query => manager(`${endpoint}/preview`, 'POST', query);
+    const confirm = (query, previewToken, requestId) => manager(`${endpoint}/confirm`, 'POST', {
+      ...query, previewToken, requestId, reason: '核对原预约和可用容量后确认',
+    });
+    const query = { resourceId: envId, allocatedTo: 'TASK-A', start: '2026-12-07', end: '2026-12-08',
+      quantity: 2, unitCode: 'seat', capacity: 6, allocationId: draftId };
+    assert.equal((await preview({ ...query, allocatedTo: 'TASK-B' })).status, 403);
+    const checked = await preview(query);
+    assert.equal(checked.status, 200, JSON.stringify(checked.body));
+    assert.equal(checked.body.canConfirm, true);
+    assert.equal(checked.body.peak, 4);
+    assert.deepEqual(checked.body.slots.map(slot => [slot.start, slot.end, slot.used, slot.remaining]),
+      [['2026-12-07', '2026-12-07', 3, 3], ['2026-12-08', '2026-12-08', 4, 2]]);
+    assert.equal(checked.body.hiddenBookings, 1);
+    assert.ok(!JSON.stringify(checked.body).includes('RESOURCE-TEST-SLOT-2'));
+    assert.equal((await manager(`/api/records/${draftId}`)).body.record.data.currentStatus, 'STATUS-DRAFT');
+    assert.equal((await confirm({ ...query, quantity: 3 }, checked.body.previewToken, 'resource-test-env')).status, 409);
+    const assigned = await confirm(query, checked.body.previewToken, 'resource-test-env');
+    assert.equal(assigned.status, 200, JSON.stringify(assigned.body));
+    assert.equal(assigned.body.record.id, draftId);
+    assert.equal(assigned.body.record.data.effectiveTo, '2026-12-09');
+    assert.ok((await confirm(query, checked.body.previewToken, 'resource-test-env')).body.replayed);
+    const deviceQuery = { ...query, resourceId: equipmentId, allocationId: undefined, unitCode: 'each', quantity: 1, capacity: 1 };
+    const device = (await preview(deviceQuery)).body;
+    assert.equal(device.calibrations[0].evidence[0].id, 'RESOURCE-TEST-CERT');
+    const reservation = await confirm(deviceQuery, device.previewToken, 'resource-test-device');
+    assert.equal(reservation.status, 200, JSON.stringify(reservation.body));
+    const saved = reservation.body.record;
+    assert.equal(saved.data.ownedBy, 'PERSON-CHEN');
+    assert.ok(saved.data.supportedBy.includes('RESOURCE-TEST-CAL'));
+    const detailPath = `/api/records/${saved.id}`;
+    assert.equal((await member(detailPath, 'PUT', { version: saved.version, data: { ...saved.data, quantity: 2 } })).status, 409);
+    const use = await member(`${detailPath}/actions/resource.use`, 'POST', { requestId: 'resource-test-use', version: saved.version,
+      input: { evidence: '核对设备编号后领用' } });
+    assert.equal(use.status, 200, JSON.stringify(use.body));
+    const released = await member(`${detailPath}/actions/resource.release`, 'POST', { requestId: 'resource-test-release', version: use.body.record.version,
+      input: { evidence: '设备归还到柜台' } });
+    assert.equal(released.status, 200, JSON.stringify(released.body));
+    assert.equal((await manager('/api/state')).body.records.find(item => item.id === released.body.record.data.currentStatus).data.nameZh, '已释放');
+  } finally { await running.app.close(); }
+});
+
 test('空库生成首次登录密码，重启后仍使用原密码', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'rd-platform-initial-'));
   const filename = join(directory, 'workspace.sqlite');

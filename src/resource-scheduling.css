@@ -1,0 +1,18 @@
+.resource-scheduling .panel{overflow-wrap:anywhere}
+.rs-fields{border:0;margin:14px 0 0;padding:0;min-width:0}
+.rs-result-heading,.rs-links{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px}
+.rs-result-heading{justify-content:space-between}
+.rs-result-heading p,.rs-basis li span,.rs-busy{color:var(--muted)}
+.rs-links{margin:8px 0 14px}
+.rs-link{display:inline-flex;align-items:baseline;gap:4px}
+.rs-notes{padding-left:18px;line-height:1.75}
+.rs-basis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:16px}
+.rs-basis>section{min-width:0;border-top:1px solid var(--border)}
+.rs-basis h3{margin:12px 0 6px}
+.rs-basis ul{list-style:none;padding:0;margin:8px 0 0}
+.rs-basis li{display:grid;justify-items:start;gap:3px;padding:6px 0;border-bottom:1px solid var(--border)}
+.rs-basis li:last-child{border:0}
+.rs-confirm{margin-top:16px;padding:14px;border-radius:7px;background:var(--primary-tint)}
+.rs-busy{margin-left:12px}
+.rs-receipt h2{display:flex;align-items:center;gap:8px;color:var(--success-ink)}
+.rs-receipt button{margin-top:12px}

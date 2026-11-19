@@ -2,6 +2,7 @@ import { catalog, isA } from './catalog.mjs';
 import { nextCalendarDate, shanghaiDate as today, validCalendarDate } from './time.mjs';
 import { testCaseDescriptionForRevision } from './test-design.mjs';
 import { isRegisteredRecordSource } from './provenance.ts';
+import { resourceReservationCheck } from './resource-scheduling.ts';
 
 const manage = ['manager'];
 const work = ['admin', 'manager', 'member'];
@@ -522,17 +523,11 @@ define('training.complete', '登记培训完成', 'TrainingActivity', '草稿|�
 
 define('resource.reserve', '确认资源预约', 'ResourceAllocation', '草稿|待确认|申请中', '已分配', [f('capacity', '该资源确认容量', 'number'), approval], '', context => {
   const data = context.record.data;
-  const resource = requireRecord(context.records, data.allocatedResource);
-  requireRecord(context.records, data.allocatedTo); dateRange(data.effectiveFrom, data.effectiveTo);
-  assert(!['维修中', '已停用', '不可用'].includes(status(resource, context.records)), '资源当前不可用');
-  assert(data.unitCode, '请明确资源数量单位');
-  const capacity = number(context.input.capacity, '确认容量'); const quantity = number(data.quantity, '申请数量');
-  const concurrent = typed(context.records, 'ResourceAllocation').filter(item => item.id !== context.record.id && item.data.allocatedResource === resource.id && ['已分配', '使用中'].includes(status(item, context.records)) && overlaps(item.data, data));
-  assert(concurrent.every(item => item.data.unitCode === data.unitCode), '并发分配单位不一致，不能直接相加');
-  assert(quantity > 0 && quantity + concurrent.reduce((sum, item) => sum + Number(item.data.quantity), 0) <= capacity, '资源并发分配超出确认容量');
-  const calibrations = typed(context.records, 'CalibrationRecord').filter(item => item.data.calibrationOf === resource.id);
-  if (calibrations.length) assert(calibrations.some(item => item.data.effectiveFrom <= data.effectiveFrom && item.data.effectiveTo >= data.effectiveTo && status(item, context.records) === '已确认'), '设备校准有效期未覆盖预约全期间');
+  const { issues, peak } = resourceReservationCheck(context.records, data, context.input.capacity, context.record.id);
+  assert(!issues.length, issues[0]);
+  context.input.reason = `${context.input.reason}\n确认容量 ${context.input.capacity} ${data.unitCode}，原预约最高并发占用 ${peak} ${data.unitCode}，本次预约 ${data.quantity} ${data.unitCode}。`;
   simpleApproval(context);
+  context.record.frozen = true;
 });
 define('resource.use', '领用已预约资源', 'ResourceAllocation', '已分配', '使用中', [note], '', context => { saveEvidence(context); }, work);
 define('resource.release', '归还并释放资源', 'ResourceAllocation', '已分配|使用中', '已释放', [note], '', context => { saveEvidence(context); }, work);

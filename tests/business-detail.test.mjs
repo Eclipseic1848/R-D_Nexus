@@ -61,6 +61,26 @@ test('任务与正式工作安排相互回查，日期显示包含结束当日',
   assert.match(render({ ...task, type: 'DeploymentActivity' }, records), /aria-label="工作安排"[\s\S]*联调人员安排/u);
 });
 
+test('设备与任务详情回查资源预约和校准资料，预约日期以结束当日展示', () => {
+  const records = seed();
+  const equipment = records.find(item => item.id === 'REC-EQUIPMENT-001');
+  const task = records.find(item => item.id === 'TASK-031');
+  const calibration = records.find(item => item.id === 'REC-CALIBRATION-RECORD-001');
+  const reservation = { id: 'RESERVATION-SCOPE', type: 'ResourceAllocation', data: {
+    nameZh: '示波器验收预约', allocatedResource: equipment.id, allocatedTo: task.id,
+    effectiveFrom: '2026-12-07', effectiveTo: '2026-12-08', quantity: 1, unitCode: '台', supportedBy: [calibration.id],
+  } };
+  records.push(reservation);
+  const equipmentHtml = render(equipment, records);
+  assert.match(equipmentHtml, /aria-label="资源预约"[\s\S]*示波器验收预约/u);
+  assert.match(equipmentHtml, /aria-label="校准记录"[\s\S]*数字示波器年度校准/u);
+  assert.match(render(task, records), /aria-label="资源预约"[\s\S]*示波器验收预约/u);
+  const reservationHtml = render(reservation, records);
+  assert.match(reservationHtml, /<dt>结束日期<\/dt><dd><span>2026-12-07<\/span>/u);
+  assert.match(reservationHtml, /<dt>预约数量<\/dt><dd><span>1 台<\/span>/u);
+  for (const item of [equipment, task, calibration]) assert.ok(reservationHtml.includes(item.data.nameZh));
+});
+
 test('需求、修订和测试用例可回查同一条验收条件，普通用例保留原描述', () => {
   const records = seed();
   const source = id => records.find(item => item.id === id);
