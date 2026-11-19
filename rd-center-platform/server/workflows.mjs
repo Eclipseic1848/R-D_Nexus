@@ -1,5 +1,6 @@
 import { catalog, isA } from './catalog.mjs';
 import { nextCalendarDate, shanghaiDate as today, validCalendarDate } from './time.mjs';
+import { testCaseDescriptionForRevision } from './test-design.mjs';
 
 const manage = ['manager'];
 const work = ['admin', 'manager', 'member'];
@@ -251,7 +252,8 @@ define('change.approve', '批准变更并重建验证范围', 'ChangeRequest', '
   const oldId = list(revision.data.supersedes)[0];
   const replacedCases = new Map();
   for (const testCase of [...typed(context.records, 'TestCase')].filter(item => has(item, 'coversRequirement', oldId))) {
-    const replacement = add(context.records, 'TestCase', `${name(testCase)} · 变更后`, { ...testCase.data, entityId: undefined, coversRequirement: list(testCase.data.coversRequirement).map(id => id === oldId ? revision.id : id), supersedes: testCase.id, testCaseKey: `${testCase.data.testCaseKey}-${revision.id}`, versionLabel: revision.data.versionLabel });
+    const description = testCaseDescriptionForRevision(testCase.data.description, revision.data.acceptanceCriteria);
+    const replacement = add(context.records, 'TestCase', `${name(testCase)} · 变更后`, { ...testCase.data, entityId: undefined, description, coversRequirement: list(testCase.data.coversRequirement).map(id => id === oldId ? revision.id : id), supersedes: testCase.id, testCaseKey: `${testCase.data.testCaseKey}-${revision.id}`, versionLabel: revision.data.versionLabel });
     replacedCases.set(testCase.id, replacement.id);
   }
   const newPlans = new Map();

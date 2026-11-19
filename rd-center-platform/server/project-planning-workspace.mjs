@@ -6,7 +6,7 @@ const titleOf = record => record.data.nameZh || record.id;
 const time = () => new Date().toISOString();
 const active = record => !record.archived && !record.deleted;
 const approved = new Set(['已批准', '已确认', '已实施', '已验收', '已冻结', '生效']);
-const approvedRevision = (record, records) => record.type === 'RequirementRevision'
+export const approvedRevision = (record, records) => record.type === 'RequirementRevision'
   && (record.frozen || approved.has(records.find(status => status.id === record.data.currentStatus)?.data.nameZh));
 
 function fail(status, message) {

@@ -1,6 +1,6 @@
 # 研发中心管理平台交接
 
-整理日期 2026-11-18。接续本项目先读本文件，再读 [AGENTS.md](AGENTS.md)。本文件中的“当前”以这次交接复核为准。
+初次整理日期 2026-11-18，按各次验收更新。接续本项目先读本文件，再读 [AGENTS.md](AGENTS.md)。
 
 ## 任务与目标
 
@@ -30,6 +30,7 @@
 | 项目执行与风险助手 | 项目经理从项目详情点“核对项目风险”，选择一条延期或受阻任务，回查任务、对应日报与项目里程碑。确认跟进措施、责任人和完成期限后，负责人从待办继续办理。 |
 | 协同待办助手 | 左侧“我的待办”按岗位、经办人和当前业务状态显示下一步。经办人从待办打开原记录办理，相关岗位的待办据办理结果更新。 |
 | 需求变更影响助手 | 从变更申请详情点“核对变更影响”，查看原修订、候选修订及受影响的任务、用例、交付项和合同义务。沿用原变更审批，批准后从核对结果安排跟进。 |
+| 测试设计助手 | 从已确认修订点“拟订测试用例”。核对对应验收条件原文，编辑标题、操作步骤和可观察的预期结果，选择所需用例保存。需求、修订和用例可回查同一条款。 |
 
 产品版本规划已在隔离数据库用真实 DeepSeek 完成浏览器验收。核对案例为 V1.2 支持 PDF、缺 Excel、邮件发送待核实。PDF 和 Excel 结论可下载发布说明核对。确认 V1.3 补齐 Excel 后，从需求与 V1.3 可查到同一份规划。通过已有动作将需求正式纳入 V1.3 后，保存了批准前拟订的项目任务。验收见 [Issue #3](https://github.com/Eclipseic1848/R-D_Nexus/issues/3)。
 
@@ -40,6 +41,8 @@
 协同待办已在隔离数据库完成双岗位浏览器验收。员工从“提交日报与工时”打开并提交本人日报，经理从“确认日报”打开同一记录并确认。两个岗位的队列按办理结果更新。验收见 [Issue #6](https://github.com/Eclipseic1848/R-D_Nexus/issues/6)。
 
 需求变更影响已在隔离数据库用真实 DeepSeek 完成浏览器验收。经理从需求申请更新验收条件，比较原修订与候选修订，核对任务、用例、交付项和合同义务。按原流程批准后回到同一轮核对，确认跟进措施、责任人和期限，员工可从待办打开任务。验收见 [Issue #7](https://github.com/Eclipseic1848/R-D_Nexus/issues/7)。
+
+测试设计已在隔离数据库用真实 DeepSeek 完成浏览器验收。经理从已批准修订拟订两条用例，核对引文并编辑后保存。在用例详情打开需求或修订可定位至相应验收用例行，手工建立用例仍可继续办理。验收见 [Issue #8](https://github.com/Eclipseic1848/R-D_Nexus/issues/8)。
 
 迁移验收已用真实 DeepSeek 在隔离数据库走通需求分析、恢复会话、确认入池、发布知识和 Skill、第二会话引用与加载、确认项目计划、任务与里程碑回查及重复确认返回同一回执。F 盘另做了真实模型调用验证和桌面、390px 浏览器检查。迁移时校验了 25,505 个非活动文件的 SHA-256，活动库通过 SQLite 一致性备份迁移并逐表核对，包括业务记录、附件、对话和登录会话。
 
@@ -53,7 +56,7 @@
 
 已完成的助手和协同待办均有隔离环境验收。此前用户说明没有现成知识库或可查询的业务系统，冷启动以现场提交的需求、资料和经办人输入为依据。真实业务试运行和生产部署各需对应的验收。
 
-按 [建设路线图](https://github.com/Eclipseic1848/R-D_Nexus/issues/2) 继续处理 [测试设计助手](https://github.com/Eclipseic1848/R-D_Nexus/issues/8)。按已确认修订的验收条件拟订用例，由测试负责人核对并保存，再从需求和用例回查覆盖关系。遇到会改变建设范围的分歧时，每次只问一个具体问题。
+按 [建设路线图](https://github.com/Eclipseic1848/R-D_Nexus/issues/2) 继续处理 [版本发布检查助手](https://github.com/Eclipseic1848/R-D_Nexus/issues/9)。从版本查看发布评审的适用基线、需求、测试、缺陷和审批，按具体缺项回原记录办理。遇到会改变建设范围的分歧时，每次只问一个具体问题。
 
 ## 总体路线图和版本计划
 
@@ -82,6 +85,7 @@
 | 日报整理、记录回查及工时对照 | `src/AssistantWorkspace.jsx`、`src/BusinessDetail.jsx`、`server/assistant.mjs`、`server/workflows.mjs` |
 | 项目风险核对与跟进 | `src/AssistantWorkspace.jsx`、`server/project-execution.mjs`、`server/workflows.mjs` |
 | 需求新旧修订对照与变更跟进 | `src/AssistantWorkspace.jsx`、`server/requirement-change-impact.mjs`、`server/workflows.mjs` |
+| 测试用例拟订、确认和验收覆盖回查 | `src/AssistantWorkspace.jsx`、`src/BusinessDetail.jsx`、`server/test-design.mjs` |
 | CoreMind 配置、端到端会话与工具授权 | `server/coremind-runtime.mjs`、`tests/requirement-analysis.test.mjs` |
 | 业务接口、权限、持久化、校验与动作 | `server/index.mjs`、`server/store.mjs`、`server/catalog.mjs`、`server/data/`、`server/validate.mjs`、`server/workflows.mjs` |
 | 预览与备份 | `vite.config.mjs`、`scripts/start-preview.ps1`、`scripts/check-preview.ps1`、`scripts/backup.mjs` |

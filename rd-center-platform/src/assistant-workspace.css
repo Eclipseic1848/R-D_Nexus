@@ -232,3 +232,11 @@
   .aw-change-revisions{grid-template-columns:minmax(0,1fr)}
   .aw-change-revisions article+article{border-left:0;border-top:1px solid var(--border)}
 }
+.aw-test-case{padding:13px 14px}
+.aw-test-case+.aw-test-case{border-top:1px solid var(--border)}
+.aw-test-choose{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--ink)}
+.aw-test-choose input{margin:0;accent-color:var(--primary)}
+.aw-test-quote{margin:9px 0 12px;padding:9px 11px;border-radius:5px;background:var(--surface-soft)}
+.aw-test-quote dt{font-size:12px;color:var(--muted)}
+.aw-test-quote dd{margin:4px 0 0;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+.aw-test-case fieldset{padding:0;border:0;min-width:0;margin:0}

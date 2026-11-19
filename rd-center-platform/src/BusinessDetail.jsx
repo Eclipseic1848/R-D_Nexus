@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { ArrowRight, ArrowUpRight, FileText, LockKeyhole, Pencil, Plus } from 'lucide-react';
 import { dateText, isA, titleOf } from './api';
 import './business-detail.css';
@@ -12,6 +13,14 @@ const effortNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 12 
 const effortText = ({ effortValue, effortUnit }) => effortValue == null ? ''
   : [effortNumber.format(effortValue), effortUnits.get(effortUnit) || effortUnit].filter(Boolean).join(' ');
 const worklogColumns = { reportedDate: '工作日期', workAssignee: '填报人', effortValue: '实际投入', status: '状态' };
+const acceptanceAnchor = id => `acceptance-${id}`;
+const caseDesign = description => {
+  const parts = /^验收条件原文\n([\s\S]+?)\n\n操作步骤\n([\s\S]+?)\n\n预期结果\n([\s\S]+)$/u.exec(description || '');
+  return parts && { quote: parts[1], steps: parts[2], expected: parts[3] };
+};
+const acceptanceColumns = (cases, otherColumns) => [
+  'testCaseKey', ...(cases.some(item => caseDesign(item.data.description)) ? ['coveredCriterion'] : []), ...otherColumns, 'status',
+];
 const businessFields = {
   requirement: ['ownedBy', 'priorityRank', 'requestedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'parentRequirement'],
   project: ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'actualStart', 'actualEnd', 'hasCustomer', 'supportsProduct', 'forOpportunity', 'participatedBy'],
@@ -55,7 +64,7 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     if (versionPlans.length) add('version-plans', '版本范围规划', versionPlans, ['plansFor', 'ownedBy', 'status']);
     add('projects', '承接项目', projects, ['ownedBy', 'status', 'plannedEnd']);
     add('tasks', '实现与交付任务', tasks, ['taskInProject', 'ownedBy', 'status', 'plannedEnd'], 'Task', { addressesRequirement: [record.id], taskInProject: projects.length === 1 ? projects[0].id : undefined, targetsVersion: versions.length === 1 ? [versions[0].id] : undefined });
-    add('cases', '验收用例', cases, ['testCaseKey', 'coversRequirement', 'status'], 'TestCase', { coversRequirement: revisions.length === 1 ? [revisions[0].id] : undefined, tracesRequirement: [record.id] });
+    add('cases', '验收用例', cases, acceptanceColumns(cases, ['coversRequirement']), 'TestCase', { coversRequirement: revisions.length === 1 ? [revisions[0].id] : undefined, tracesRequirement: [record.id] });
   } else if (kind === 'project') {
     const tasks = ofType('Task').filter(item => item.data.taskInProject === record.id);
     const taskIds = new Set(tasks.map(item => item.id));
@@ -90,6 +99,9 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     const logs = ofType('WorkLog').filter(item => pointsTo(item, 'workFor', record.id))
       .sort((a, b) => (b.data.reportedDate || '').localeCompare(a.data.reportedDate || ''));
     add('worklogs', '日报与工时', logs, Object.keys(worklogColumns));
+  } else if (record.type === 'RequirementRevision') {
+    const cases = ofType('TestCase').filter(item => pointsTo(item, 'coversRequirement', record.id));
+    add('cases', '验收用例', cases, acceptanceColumns(cases, []), 'TestCase', { coversRequirement: [record.id], tracesRequirement: values(record.data.revisionOfRequirement) });
   }
   const preferredFields = businessFields[kind] || ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'actualStart', 'actualEnd', 'versionLabel', 'revisionId'];
   const excluded = new Set(['entityId', 'nameZh', 'nameEn', 'description', 'acceptanceCriteria', 'isSynthetic']);
@@ -130,9 +142,18 @@ function actionInitialInput(action, record, records) {
   return Object.fromEntries(Object.entries(result).filter(([key, id]) => action.fields?.some(field => field.key === key) && active.some(item => item.id === id)));
 }
 
-const columnLabels = { status: '状态', versionLabel: '版本', acceptanceCriteria: '验收条件', priorityRank: '优先级', ownedBy: '负责人', plannedEnd: '计划完成', taskInProject: '承接项目', revisionOfRequirement: '所属需求', targetsVersion: '适用版本', plansFor: '拟纳入版本', coversRequirement: '覆盖修订', testCaseKey: '用例编号', versionOf: '所属产品', baselineContains: '冻结范围', hasArtifact: '成果', resolvedBy: '整改任务' };
+const columnLabels = { status: '状态', versionLabel: '版本', acceptanceCriteria: '验收条件', coveredCriterion: '验收条件原文', priorityRank: '优先级', ownedBy: '负责人', plannedEnd: '计划完成', taskInProject: '承接项目', revisionOfRequirement: '所属需求', targetsVersion: '适用版本', plansFor: '拟纳入版本', coversRequirement: '覆盖修订', testCaseKey: '用例编号', versionOf: '所属产品', baselineContains: '冻结范围', hasArtifact: '成果', resolvedBy: '整改任务' };
 
-export function BusinessDetail({ record, records, catalog, status, open, create, edit, runAction, actions = [], busy, user, children }) {
+function AcceptanceFocus({ id }) {
+  useEffect(() => {
+    const target = document.getElementById(id);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'center', inline: 'nearest' });
+  }, [id]);
+  return null;
+}
+
+export function BusinessDetail({ record, records, catalog, status, open, create, edit, runAction, actions = [], busy, user, focusId, children }) {
   if (!available(record)) return <div className="bd-empty">此记录已归档或不再可见。</div>;
   const model = buildBusinessDetail(record, records, catalog, user);
   const stateOf = item => typeof status === 'function' ? status(item) : model.byId.get(item.data.currentStatus)?.data.nameZh || '草稿';
@@ -152,14 +173,33 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
   };
   const visibleActions = actions.filter(action => !action.roles || action.roles.includes(user?.role));
   const title = { requirement: '需求信息', project: '项目信息', product: '产品信息', version: '版本信息', other: '业务信息' }[model.kind];
+  const design = record.type === 'TestCase' && caseDesign(record.data.description);
+  const caseRevisions = design ? values(record.data.coversRequirement).map(id => model.byId.get(id))
+    .filter(item => item?.type === 'RequirementRevision' && item.data.acceptanceCriteria?.includes(design.quote)) : [];
+  const caseRequirements = design ? values(record.data.tracesRequirement).map(id => model.byId.get(id))
+    .filter(item => isA(catalog, item?.type, 'Requirement')) : [];
+  const coverageLinks = [
+    ...caseRevisions.map(item => ({ item, label: '查看修订中的验收条件' })),
+    ...caseRequirements.map(item => ({ item, label: '查看需求中的覆盖记录' })),
+  ];
   const shown = new Set(model.sections.flatMap(section => section.rows.map(item => item.id)));
-  const extraRelations = model.kind === 'other' && record.type !== 'Task' ? model.direct : model.direct.filter(item => !shown.has(item.record.id) && !model.fields.some(key => pointsTo(record, key, item.record.id)));
+  const extraRelations = model.kind === 'other' && !['Task', 'RequirementRevision'].includes(record.type) ? model.direct : model.direct.filter(item => !shown.has(item.record.id) && !model.fields.some(key => pointsTo(record, key, item.record.id)));
   return <div className="business-detail" data-business-detail={model.kind}>
+    {focusId && <AcceptanceFocus id={focusId} />}
     <div className={`bd-top ${visibleActions.length ? 'bd-top-with-actions' : ''}`}>
       <section className="bd-section bd-overview" aria-label={title}>
         <div className="bd-section-heading"><h2>{title}</h2>{model.canEdit && <button type="button" className="bd-subtle-button" onClick={() => edit(record)} aria-label="编辑当前业务信息"><Pencil size={14} />编辑信息</button>}{record.frozen && <span className="bd-readonly"><LockKeyhole size={13} />内容已冻结</span>}</div>
         <dl className="bd-fields">
-          <div className="bd-field bd-field-full"><dt>{model.kind === 'requirement' ? '需求描述' : '业务描述'}</dt><dd className="bd-description">{record.data.description || <span className="bd-unset">尚未填写业务描述</span>}</dd></div>
+          {design ? <>
+            {[['验收条件原文', design.quote], ['操作步骤', design.steps], ['预期结果', design.expected]].map(([label, text]) =>
+              <div className="bd-field bd-field-full" key={label}><dt>{label}</dt><dd className="bd-description">{text}</dd></div>)}
+            {coverageLinks.length > 0 && <div className="bd-field bd-field-full"><dt>覆盖关系</dt><dd className="bd-reference-values">
+              {coverageLinks.map(({ item, label }) => <div key={item.id} className="bd-coverage-link">
+                <button type="button" className="bd-object-link" onClick={() => open(item.id, acceptanceAnchor(record.id))}>{label}<ArrowUpRight size={12} aria-hidden="true" /></button>
+                <span className="bd-direct-type">{titleOf(item)}</span>
+              </div>)}
+            </dd></div>}
+          </> : <div className="bd-field bd-field-full"><dt>{model.kind === 'requirement' ? '需求描述' : '业务描述'}</dt><dd className="bd-description">{record.data.description || <span className="bd-unset">尚未填写业务描述</span>}</dd></div>}
           {model.fields.map(key => <div className="bd-field" key={key}><dt>{fieldName(key)}</dt><dd>{value(key, record)}</dd></div>)}
           {record.data.acceptanceCriteria && <div className="bd-field bd-field-full"><dt>验收条件</dt><dd className="bd-description">{record.data.acceptanceCriteria}</dd></div>}
         </dl>
@@ -183,7 +223,17 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
           <div className="bd-field"><dt>预计投入</dt><dd>{effortText(record.data) || '未估算'}</dd></div>
           <div className="bd-field"><dt>已确认实际工时</dt><dd>{effortText({ effortValue: confirmedHours, effortUnit: 'person-hour' })}</dd></div>
         </dl>}
-        {section.rows.length ? <div className="bd-table-wrap"><table className="bd-table" aria-label={section.title}><thead><tr><th scope="col">{isWorklogs ? '日报' : '名称'}</th>{section.columns.map(key => <th scope="col" key={key}>{isWorklogs ? worklogColumns[key] : fieldName(key)}</th>)}{hasEdit && <th scope="col" className="bd-row-operation">操作</th>}</tr></thead><tbody>{section.rows.map(item => <tr key={item.id}><td className="bd-name-cell">{objectLink(item)}<span className="bd-record-id">{item.id}{item.frozen && <LockKeyhole size={10} aria-label="内容已冻结" />}</span></td>{section.columns.map(key => <td key={key}>{isWorklogs && key === 'effortValue' ? effortText(item.data) || value(key, item) : value(key, item)}</td>)}{hasEdit && <td className="bd-row-operation">{editable(item, user) && <button type="button" className="bd-edit-row" onClick={() => edit(item)} aria-label={`编辑${titleOf(item)}`}><Pencil size={13} />编辑</button>}</td>}</tr>)}</tbody></table></div> : <div className="bd-empty"><FileText size={19} aria-hidden="true" /><span>{isWorklogs ? '尚无日报' : `尚无${section.title}记录`}</span></div>}
+        {section.rows.length ? <div className="bd-table-wrap"><table className="bd-table" aria-label={section.title}><thead><tr><th scope="col">{isWorklogs ? '日报' : '名称'}</th>{section.columns.map(key => <th scope="col" key={key}>{isWorklogs ? worklogColumns[key] : fieldName(key)}</th>)}{hasEdit && <th scope="col" className="bd-row-operation">操作</th>}</tr></thead><tbody>{section.rows.map(item => {
+          const quote = section.id === 'cases' ? caseDesign(item.data.description)?.quote : undefined;
+          const rowId = quote ? acceptanceAnchor(item.id) : undefined;
+          const focused = rowId && rowId === focusId;
+          return <tr key={item.id} id={rowId} tabIndex={focused ? -1 : undefined} className={focused ? 'bd-current-coverage' : undefined}>
+            <td className="bd-name-cell">{objectLink(item)}<span className="bd-record-id">{item.id}{item.frozen && <LockKeyhole size={10} aria-label="内容已冻结" />}</span></td>
+            {section.columns.map(key => <td key={key}>{key === 'coveredCriterion' ? <span className="bd-long-value">{quote || '—'}</span>
+              : isWorklogs && key === 'effortValue' ? effortText(item.data) || value(key, item) : value(key, item)}</td>)}
+            {hasEdit && <td className="bd-row-operation">{editable(item, user) && <button type="button" className="bd-edit-row" onClick={() => edit(item)} aria-label={`编辑${titleOf(item)}`}><Pencil size={13} />编辑</button>}</td>}
+          </tr>;
+        })}</tbody></table></div> : <div className="bd-empty"><FileText size={19} aria-hidden="true" /><span>{isWorklogs ? '尚无日报' : `尚无${section.title}记录`}</span></div>}
       </section>;
     })}
     {(extraRelations.length > 0 || model.kind === 'other') && <section className="bd-section" aria-label="直接关联记录"><div className="bd-section-heading"><h2>{model.kind === 'other' ? '直接关联记录' : '其他业务关联'}</h2></div>{extraRelations.length ? <div className="bd-direct-list">{extraRelations.map(item => <div key={item.key}><span className="bd-relation-name">{item.direction === '被关联' && <small>被关联 · </small>}{item.relation}</span><div>{objectLink(item.record)}<span className="bd-direct-type">{catalog.classes[item.record.type]?.name}</span></div>{editable(item.record, user) && <button type="button" className="bd-edit-row" onClick={() => edit(item.record)} aria-label={`编辑${titleOf(item.record)}`}><Pencil size={13} />编辑</button>}</div>)}</div> : <div className="bd-empty"><FileText size={19} aria-hidden="true" /><span>尚无直接关联记录。</span></div>}</section>}

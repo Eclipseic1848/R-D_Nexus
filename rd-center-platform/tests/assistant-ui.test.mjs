@@ -9,6 +9,7 @@ import { seedRecords } from '../server/seed.mjs';
 import { assistantCapabilities, assistantReply } from '../server/assistant.mjs';
 import { reviewProjectExecution } from '../server/project-execution.mjs';
 import { reviewRequirementChange } from '../server/requirement-change-impact.mjs';
+import { generateTestDesign } from '../server/test-design.mjs';
 import { runAction } from '../server/workflows.mjs';
 
 const built = await build({ entryPoints: ['src/AssistantWorkspace.jsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react'], loader: { '.css': 'empty' } });
@@ -233,4 +234,27 @@ test('需求变更展示两版验收条件与关系，原草稿经批准后才�
   assert.match(ready, /aria-label="跟进依据"/u);
   assert.match(ready, /确认跟进措施/u);
   assert.match(ready, /type="submit" form="follow-up-/u);
+});
+
+test('测试设计可从冻结修订拟订用例，引文只读，每条草稿可单独纳入和编辑', async () => {
+  const revision = { ...record('REV-017-2'), canEdit: false };
+  const criteria = revision.data.acceptanceCriteria.split('；');
+  const draft = await generateTestDesign({ records, user, contextId: revision.id, canRead: () => true, canWrite: () => true }, {
+    run: async () => ({ value: { cases: criteria.map((quote, index) => ({
+      title: '验证条件' + (index + 1), quote, steps: '打开需求详情。', expected: '可读取相关记录。',
+    })) } }),
+  });
+  const scope = { ...capability('test.design'), contextIds: [revision.id] };
+  assert.deepEqual(assistantContexts(scope, [revision], catalog).map(item => item.id), [revision.id]);
+  assert.deepEqual(prepareAssistantRequest(scope, revision.id, '', {}, [revision], catalog), {
+    capabilityId: 'test.design', contextId: revision.id, fields: {}, message: '拟订测试用例',
+  });
+  const html = render(AssistantMessage, { message: draft, proposalHandlers: {} });
+  for (const text of [...criteria, '验收用例草稿', '纳入用例', '用例名称', '操作步骤', '预期结果', '确认并保存用例']) assert.ok(html.includes(text), text);
+  assert.equal(html.match(/type="checkbox"/gu).length, criteria.length);
+  assert.equal(html.match(/<dt>验收条件原文<\/dt>/gu).length, criteria.length);
+  assert.doesNotMatch(html, /<textarea[^>]*aria-label="验收条件原文"/u);
+  assert.match(html, /type="submit" form="test-cases-/u);
+  const applied = { ...draft.proposal, status: 'applied', recordIds: draft.testDesign.cases.map(item => item.id) };
+  assert.match(render(AssistantProposal, { proposal: applied }), /查看测试用例/u);
 });

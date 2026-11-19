@@ -31,6 +31,36 @@ test('需求详情通过具体修订关联验收用例，归档记录不进入�
   assert.ok(!html.includes('<h1'));
 });
 
+test('需求、修订和测试用例可回查同一条验收条件，普通用例保留原描述', () => {
+  const records = seed();
+  const source = id => records.find(item => item.id === id);
+  const requirement = source('REQ-017');
+  const revision = source('REV-017-2');
+  const existing = source('CASE-017-1');
+  const id = 'TestCase-coverage';
+  const quote = revision.data.acceptanceCriteria.split('；')[1];
+  const description = ['验收条件原文', quote, '', '操作步骤', '检查需求来源中的修订记录。', '', '预期结果', '能打开对应版本的需求修订。'].join('\n');
+  const designed = { ...existing, id, data: { ...existing.data, entityId: id, nameZh: '检查修订依据', description } };
+  records.push(designed);
+  const focusId = 'acceptance-' + id;
+  for (const context of [requirement, revision]) {
+    const page = render(context, records, { focusId });
+    assert.match(page, /aria-label="验收用例"/u);
+    assert.match(page, /id="acceptance-TestCase-coverage" tabindex="-1" class="bd-current-coverage"/u);
+    assert.ok(page.includes(quote));
+  }
+  const casePage = render(designed, records);
+  for (const heading of ['验收条件原文', '操作步骤', '预期结果', '查看修订中的验收条件', '查看需求中的覆盖记录']) assert.ok(casePage.includes(heading));
+  assert.ok(casePage.includes(quote));
+  const opened = [];
+  const tree = BusinessDetail({ record: designed, records, catalog, user, open: (...args) => opened.push(args) });
+  for (const label of ['查看修订中的验收条件', '查看需求中的覆盖记录']) {
+    findInTree(tree, node => node.type === 'button' && node.props?.children?.[0] === label).props.onClick();
+  }
+  assert.deepEqual(opened, [[revision.id, focusId], [requirement.id, focusId]]);
+  assert.doesNotMatch(render(existing, records), /查看修订中的验收条件|查看需求中的覆盖记录/u);
+});
+
 test('需求任务预填合法关系，多项目时不擅自选择承接项目', () => {
   const records = seed(); const requirement = records.find(record => record.id === 'REQ-017');
   let section = buildBusinessDetail(requirement, records, catalog, user).sections.find(section => section.id === 'tasks');
