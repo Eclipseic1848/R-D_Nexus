@@ -818,6 +818,23 @@ export function getActions(record, records, user) {
   });
 }
 
+export function inboxItem(record, records, user) {
+  const currentStatus = status(record, records);
+  const version = record.type === 'ProductVersion';
+  if (!version && !['Task', 'WorkLog'].includes(record.type) && !/待|阻塞|已提交|风险|退回/.test(currentStatus)) return null;
+
+  const assignee = record.type === 'WorkLog' ? record.data.workAssignee : record.data.ownedBy;
+  const action = getActions(record, records, user).find(action => action.applicable
+    && (!action.roles.includes('member') || assignee === user.personId)
+    && (action.enabled || version));
+  if (!action) return null;
+  return {
+    id: record.id, title: name(record), status: currentStatus,
+    actionId: action.id, actionLabel: action.enabled ? action.label : '补齐发布材料',
+    actionEnabled: action.enabled, actionReason: action.reason,
+  };
+}
+
 export function runAction(source, id, actionId, input = {}, user) {
   const action = definitions.find(item => item.id === actionId);
   assert(action, '不支持的业务动作');
