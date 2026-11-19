@@ -1,4 +1,4 @@
-# Prototype Instructions
+# 研枢工程规范
 
 接续本项目先读 [handoff.md](handoff.md)。
 
@@ -13,7 +13,11 @@
 
 ## 已确认的设计方向
 
-用户最新纠正：平台以日常增删改查和业务办理为主，不能把看板、本体图或通用“新建档案”作为主要体验。采用研发中心独立标志、深蓝导航与浅蓝灰工作区，需求池为默认入口；需求、项目、产品、任务、日报分别使用业务名称、专用字段与操作流程。从项目新增任务、从产品新增版本时自动带入关联。本体约束在保存、关联、流转时生效，关系追溯与统计为辅助视图。此平台是验证本体管理价值的可操作业务载体。PRD F01–F28提供假设场景与业务细节，现有160类本体提供模型基础。当前阶段优先覆盖需求管理事项，以真实操作验证统一身份、修订、关系、规则与证据，平台最终形态保持开放。普通表单与智能工具共用受权限控制的业务接口。界面使用正常业务名称，不展示“示例数据”标签；内部记录来源属性与交付说明保持真实。任务完成、证据齐全、需求验收、产品发布分别判断。
+研枢按正式业务系统开发，首批面向公司内网多人使用。试点库使用业务人员的个人账号和真实业务记录。开发和验收可使用独立数据库与测试账号。试点验收包括按岗位协作办理、审计回查、部署和备份恢复。
+
+前端沿用 React 和 Vite，业务服务沿用 Node.js。新增和重构的业务模块优先使用 TypeScript。在已有业务验收的基础上逐步迁移，前后端复用接口类型，构建运行严格类型检查。用户输入、导入数据和模型结果继续由业务服务校验。
+
+平台以日常增删改查和业务办理为主，采用研发中心独立标志、深蓝导航与浅蓝灰工作区，需求池为默认入口。需求、项目、产品、任务、日报分别使用业务名称、专用字段与操作流程。从项目新增任务、从产品新增版本时自动带入关联。本体约束在保存、关联、流转时生效，关系追溯与统计为辅助视图。PRD F01–F28 提供业务规格参考，现有 160 类本体提供模型基础。优先覆盖需求管理事项。普通表单与智能工具共用受权限控制的业务接口。界面使用正常业务名称，内部记录来源属性与交付说明保持真实。任务完成、证据齐全、需求验收、产品发布分别判断。
 
 分析需求入口从首轮接入真实 DeepSeek，支持用户输入原始需求、上传资料和自由追问，逐项分析随对话更新，依据定位到对话原文与资料段落。模型凭据仅在本机服务端使用。智能体采用 Mangrove/Codex 式任务对话，继承当前用户角色和数据范围；业务提案由用户确认后执行，关键审批、验收、发布保留人员权限与审计。
 
@@ -27,4 +31,4 @@ Before making substantial visual changes, use the Product Design plugin's `get-c
 
 When implementing from a selected generated mock, treat that image as the source of truth for layout, component anatomy, density, spacing, color, typography, visible content, and hierarchy.
 
-Build app UI in `src/`. Keep `.openai/hosting.json`, `worker/index.js`, `scripts/prepare-sites-build.mjs`, and `tests/sites-worker.test.mjs` intact so the same local prototype can be handed to Sites. Before a Sites handoff, run `npm run build` and `npm run test:sites`; the build must leave `dist/client/index.html`, `dist/server/index.js`, and `dist/.openai/hosting.json`.
+应用界面位于 `src/`。Sites 静态预览沿用 `.openai/hosting.json`、`worker/index.js`、`scripts/prepare-sites-build.mjs` 和 `tests/sites-worker.test.mjs`。交付 Sites 静态预览前运行 `npm run build` 和 `npm run test:sites`，检查 `dist/client/index.html`、`dist/server/index.js` 和 `dist/.openai/hosting.json` 三项构建产物。

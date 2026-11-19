@@ -1,14 +1,28 @@
 import { ArrowUpRight, Plus } from 'lucide-react';
+import type { DeliveryCheckCandidates, DeliveryReview } from '../server/delivery-check.ts';
 
-function RecordLink({ item, open }) {
+type OpenRecord = (id: string) => void;
+type Receipt = DeliveryCheckCandidates['receiptOptions'][number];
+type DeliveryInputs = {
+  source: DeliveryCheckCandidates;
+  obligationId: string;
+  receipt?: Receipt;
+  previewReceipt: Receipt | null;
+  busy: boolean;
+  change: (key: 'obligationId' | 'receiptFileId', value: string) => void;
+  open: OpenRecord;
+  addReceipt?: () => void;
+};
+
+function RecordLink({ item, open }: { item: { id: string; title: string }; open: OpenRecord }) {
   return <button type="button" className="aw-execution-link" onClick={() => open(item.id)}>{item.title}<ArrowUpRight size={12} /></button>;
 }
 
-function ReceiptLink({ receipt }) {
+function ReceiptLink({ receipt }: { receipt: Receipt }) {
   return <a className="aw-execution-link" href={receipt.downloadUrl} download>打开签收原件<ArrowUpRight size={12} /></a>;
 }
 
-export function DeliveryCheckInputs({ source, obligationId, receipt, previewReceipt, busy, change, open, addReceipt }) {
+export function DeliveryCheckInputs({ source, obligationId, receipt, previewReceipt, busy, change, open, addReceipt }: DeliveryInputs) {
   return <fieldset className="aw-capability-fields aw-delivery-inputs" disabled={busy}>
     {source.obligations.length > 0 && <label className="aw-field">
       <span>合同义务</span><select aria-label="合同义务" value={obligationId} onChange={event => change('obligationId', event.target.value)}>
@@ -23,21 +37,26 @@ export function DeliveryCheckInputs({ source, obligationId, receipt, previewRece
       </select>
     </label>
     {(previewReceipt || addReceipt) && <div className="aw-field-wide aw-release-references">
-      {previewReceipt && <><ReceiptLink receipt={receipt} /><RecordLink item={{ id: receipt.recordId, title: receipt.recordTitle }} open={open} /></>}
+      {previewReceipt && <><ReceiptLink receipt={previewReceipt} /><RecordLink item={{ id: previewReceipt.recordId, title: previewReceipt.recordTitle }} open={open} /></>}
       {addReceipt && <button type="button" className="aw-execution-link" onClick={addReceipt}><Plus size={13} />添加签收资料</button>}
     </div>}
   </fieldset>;
 }
 
-function quantity(value, unit) {
+function quantity(value: number | null, unit: string) {
   return value == null ? '未登记' : [value, unit].filter(part => part !== '' && part != null).join(' ');
 }
 
-export function DeliveryAcceptance({ check, references, open }) {
+export function DeliveryAcceptance({ check, references, open }: {
+  check: DeliveryReview['deliveryCheck']; references: DeliveryReview['references']; open: OpenRecord;
+}) {
   const names = new Map(references.map(item => [item.id, item.name]));
   const { batch, deliverable, obligation, receipt, artifacts, acceptedQuantity, remainingQuantity, acceptances, issues, actions } = check;
-  const link = item => <RecordLink item={item} open={open} />;
-  const knownLinks = ids => <div className="aw-release-references">{ids.map(id => names.has(id) && <span key={id}>{link({ id, title: names.get(id) })}</span>)}</div>;
+  const link = (item: { id: string; title: string }) => <RecordLink item={item} open={open} />;
+  const knownLinks = (ids: string[]) => <div className="aw-release-references">{ids.map(id => {
+    const title = names.get(id);
+    return title === undefined ? null : <span key={id}>{link({ id, title })}</span>;
+  })}</div>;
   const availableActions = actions.filter(item => item.applicable && item.enabled);
   return <section className="aw-execution aw-delivery-check" aria-label="交付验收核对">
     <header><h3>交付验收核对</h3><small>{batch.status}</small></header>

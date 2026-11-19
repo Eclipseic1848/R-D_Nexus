@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronRight, ClipboardList, FileText, FolderOpen, LoaderCircle, MessageSquare, Plus, RefreshCw, SendHorizontal, SlidersHorizontal, X } from 'lucide-react';
 import { api, dateText, isA, shanghaiDate, titleOf } from './api';
-import { DeliveryAcceptance, DeliveryCheckInputs } from './DeliveryAcceptance';
+import { DeliveryAcceptance, DeliveryCheckInputs } from './DeliveryAcceptance.tsx';
 import { InspectionEvidence, InspectionRectificationForm } from './InspectionRectification';
 import { VersionReleaseChecklist } from './VersionReleaseChecklist';
 import './assistant-workspace.css';
@@ -371,7 +371,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   const obligationId = deliverySource?.obligations.find(item => item.id === selectedObligation)?.id
     || deliverySource?.defaultObligationId || '';
   const receipt = deliverySource?.receiptOptions.find(item => item.id === (fields.receiptFileId ?? checkedDelivery?.receipt?.id));
-  const confirmReceipt = delivery && Boolean(receipt && receipt.id !== checkedDelivery?.receipt?.id);
+  const previewReceipt = delivery && receipt && receipt.id !== checkedDelivery?.receipt?.id ? receipt : null;
   const context = byId.get(selectedContext);
   const busy = loading || submitting || Boolean(proposalBusy);
   const scrollOnProposal = reviewOnly ? null : proposalBusy;
@@ -511,7 +511,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
           </select>
         </label> : projectCandidates?.error ? <p className="aw-inline-error" role="alert">{projectCandidates.error}</p>
           : <p className="aw-adjustment-note" role="status">{projectCandidates ? '当前没有延期或受阻任务。' : '正在读取风险任务…'}</p>)}
-        {delivery && selectedContext && (deliverySource ? <DeliveryCheckInputs source={deliverySource} obligationId={obligationId} receipt={receipt} previewReceipt={confirmReceipt}
+        {delivery && selectedContext && (deliverySource ? <DeliveryCheckInputs source={deliverySource} obligationId={obligationId} receipt={receipt} previewReceipt={previewReceipt}
           busy={busy} open={open} addReceipt={addDeliveryReceipt} change={(key, value) => { setFields(current => ({ ...current, [key]: value })); setInputError(''); }} />
           : deliveryError ? <p className="aw-inline-error" role="alert">{deliveryError}</p>
           : <p className="aw-adjustment-note" role="status">正在读取交付资料…</p>)}
@@ -519,7 +519,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
         {needsDescription(capability) && <label className="aw-message-input" htmlFor="assistant-message"><span>{daily ? '工作进展' : '需求描述'}</span><textarea id="assistant-message" ref={inputRef} value={message} onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} required={!daily} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); formRef.current?.requestSubmit(); } }} /></label>}
         {daily && <label className="aw-message-input" htmlFor="assistant-blockers"><span>遇到的阻塞</span><textarea id="assistant-blockers" value={fields.blockers ?? ''} onChange={event => setFields(current => ({ ...current, blockers: event.target.value }))} disabled={busy} rows={2} maxLength={3000} /></label>}
         {inputError && <p className="aw-inline-error" role="alert">{inputError}</p>}
-        <div className="aw-composer-footer"><button type="submit" className="aw-send" disabled={busy || !capability || Boolean(loadError) || (execution && !taskId) || (delivery && !deliverySource)}>{submitting ? <LoaderCircle size={15} className="aw-spin" /> : <SendHorizontal size={15} />}{submitting ? '正在处理' : confirmReceipt ? '确认选用签收原件' : reviewAction || (capability?.readOnly ? '查询' : '整理草稿')}</button></div>
+        <div className="aw-composer-footer"><button type="submit" className="aw-send" disabled={busy || !capability || Boolean(loadError) || (execution && !taskId) || (delivery && !deliverySource)}>{submitting ? <LoaderCircle size={15} className="aw-spin" /> : <SendHorizontal size={15} />}{submitting ? '正在处理' : previewReceipt ? '确认选用签收原件' : reviewAction || (capability?.readOnly ? '查询' : '整理草稿')}</button></div>
       </form>}
     </div>
     <aside className="aw-settings"><div className="aw-settings-heading"><SlidersHorizontal size={15} /><h3>{deliveryOnly ? '当前批次' : inspectionOnly ? '巡检发现' : releaseOnly ? '当前版本' : testOnly ? '验收来源' : changeOnly ? '当前变更' : riskOnly ? '当前项目' : focusedCapability ? '关联任务' : '办理事项'}</h3></div>{!focusedCapability && <><label className="aw-setting-field"><span>事项</span><select value={capabilityId} disabled={busy || !capabilities.length} onChange={event => chooseCapability(capabilities.find(item => item.id === event.target.value))}>{!capabilities.length && <option value="">请选择</option>}{capabilities.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label><label className="aw-setting-field"><span>业务对象{capability?.optionalContext && <small>可选</small>}</span><select value={selectedContext} disabled={busy || !capability} onChange={event => { setSelectedContext(event.target.value); setInputError(''); }}><option value="">{capability?.optionalContext ? '不关联项目' : '请选择业务对象'}</option>{allowedContexts.map(record => <option key={record.id} value={record.id}>{titleOf(record)}</option>)}</select>{!allowedContexts.length && capability && !capability.optionalContext && <small className="aw-setting-warning">暂无可办理的{capability.contextTypes?.map(type => catalog.classes[type]?.name || '业务对象').join('、')}。</small>}</label></>}
