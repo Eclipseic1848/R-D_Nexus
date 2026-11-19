@@ -377,9 +377,21 @@ define('task.block', '登记阻塞', 'Task', '进行中|待处理', '已阻塞',
 export function assignProjectFollowUp(records, task, user) {
   transition(records, task, '待处理', user);
 }
+export function linkInspectionRectification(records, findingId, task, user) {
+  const index = records.findIndex(item => item.id === findingId);
+  const current = records[index];
+  const finding = { ...current, data: { ...current.data, resolvedBy: [...list(current.data.resolvedBy), task.id] } };
+  records[index] = finding;
+  transition(records, finding, '处理中', user, [task.id]);
+}
 define('risk.respond', '确认风险应对', 'Risk', '', '应对中', [ref('taskId', '应对任务', 'Task'), note], '', context => { const task = requireRecord(context.records, context.input.taskId, 'Task'); task.data.supportedBy = [...list(task.data.supportedBy), context.record.id]; context.record.data.aboutEntity = [...list(context.record.data.aboutEntity), task.id]; saveEvidence(context); });
-define('issue.close', '复核问题关闭', 'Issue,InspectionFinding', '草稿|处理中|应对中|待复核|进行中', '已关闭', [note], 'R05', context => {
-  assert(list(context.record.data.resolvedBy).length && list(context.record.data.resolvedBy).every(id => done(get(context.records, id), context.records)), '请先关联并完成整改任务'); saveEvidence(context);
+const rectificationCompleted = (record, records) => {
+  const tasks = list(record.data.resolvedBy);
+  return tasks.length > 0 && tasks.every(id => done(get(records, id), records));
+};
+const rectificationPending = '请先关联并完成整改任务';
+define('issue.close', '复核问题关闭', 'Issue,InspectionFinding', '草稿|待处理|处理中|应对中|待复核|进行中', '已关闭', [note], 'R05', context => {
+  assert(rectificationCompleted(context.record, context.records), rectificationPending); saveEvidence(context);
 });
 define('test.execute', '登记测试执行', 'TestCase', '', '保持当前状态', [ref('planId', '测试计划', 'TestPlan'), ref('versionId', '被测产品版本', 'ProductVersion'), ref('environmentId', '测试环境', 'Environment'), options('resultCode', '结果', ['Pass', 'Fail', 'Blocked']), note], 'R02,R03,R04', context => {
   const plan = requireRecord(context.records, context.input.planId, 'TestPlan');
@@ -872,6 +884,7 @@ function inapplicableReason(action, record, records, user) {
 }
 
 function blockingReason(action, record, records) {
+  if (action.id === 'issue.close' && !rectificationCompleted(record, records)) return rectificationPending;
   if (['version.review', 'version.approve', 'version.release'].includes(action.id)) {
     const ready = releaseContext(records, record);
     if (ready.missing.length) return ready.missing.join('；');
@@ -892,7 +905,7 @@ export function getActions(record, records, user) {
 export function inboxItem(record, records, user) {
   const currentStatus = status(record, records);
   const version = record.type === 'ProductVersion';
-  if (!version && !['Task', 'WorkLog'].includes(record.type) && !/待|阻塞|已提交|风险|退回/.test(currentStatus)) return null;
+  if (!version && !['Task', 'WorkLog', 'InspectionFinding'].includes(record.type) && !/待|阻塞|已提交|风险|退回/.test(currentStatus)) return null;
 
   const assignee = record.type === 'WorkLog' ? record.data.workAssignee : record.data.ownedBy;
   const action = getActions(record, records, user).find(action => action.applicable

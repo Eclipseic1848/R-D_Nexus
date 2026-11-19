@@ -502,6 +502,106 @@ test('测试经办人从已确认修订核对原文、编辑用例并保持适�
   } finally { await running.app.close(); }
 });
 
+test('巡检发现分派整改和复验，验收任务后沿原流程复核关闭', async () => {
+  const inspectionId = 'REC-INSPECTION-001', manualId = 'FINDING-MANUAL-LINK';
+  const seed = () => {
+    const records = seedRecords();
+    const sample = records.find(record => record.type === 'InspectionFinding');
+    records.push({ ...sample, id: manualId, data: { ...sample.data, entityId: manualId, nameZh: '上一轮已整改的登记问题',
+      currentStatus: 'STATUS-PENDING-FINDING', resolvedBy: ['TASK-031'] } });
+    const status = records.find(record => record.id === 'STATUS-DRAFT');
+    records.push({ ...status, id: 'STATUS-PENDING-FINDING', data: { ...status.data, entityId: 'STATUS-PENDING-FINDING', nameZh: '待处理' } });
+    return records;
+  };
+  const original = '版本联调检查中，验收清单的历史筛选截图缺少适用修订编号。';
+  let calls = 0;
+  const run = async ({ assistantId, input }) => {
+    calls++;
+    assert.equal(assistantId, 'inspection-rectification');
+    assert.equal(input.finding.status, '待处理');
+    assert.equal(input.inspection.id, inspectionId);
+    assert.deepEqual(input.affected.map(item => item.id), ['TASK-032']);
+    assert.deepEqual(input.evidence.map(item => item.description), [original]);
+    return { value: { title: '补齐验收清单中的修订编号', requirements: '在历史筛选截图补充适用修订编号。',
+      verification: '打开验收清单逐项核对截图编号与适用修订一致。' },
+    runtime: { framework: 'CoreMind', model: 'deepseek-flash', sessionId: 'inspection-fixture' } };
+  };
+  const running = await start(':memory:', { seed, inspectionRectificationRuntimeOptions: { run } });
+  try {
+    const manager = running.client(), member = running.client();
+    await login(manager, 'manager'); await login(member, 'member');
+    const get = async (client, id) => (await client(`/records/${id}`)).body.record;
+    const act = async (client, id, action, input) => {
+      const record = await get(client, id);
+      return client(`/records/${id}/actions/${action}`, { version: record.version, requestId: `inspection-${id}-${action}`, input });
+    };
+    const findingResult = await act(manager, inspectionId, 'inspection.finish', { finding: '验收截图缺少适用修订编号', affectedId: 'TASK-032', evidence: original });
+    assert.equal(findingResult.status, 200, JSON.stringify(findingResult.body));
+    const findingId = findingResult.body.details.findingId;
+    const firstFinding = await get(manager, findingId);
+    const [sourceId] = firstFinding.data.supportedBy;
+    assert.ok((await manager('/state')).body.inspectionRectificationFindingIds.includes(findingId));
+    assert.ok(!(await manager('/state')).body.inspectionRectificationFindingIds.includes(manualId));
+    const request = { capabilityId: 'inspection.rectify', contextId: findingId, message: '拟订整改与复验' };
+    assert.equal((await member('/assistant/chat', request)).status, 403);
+    const taskCount = running.app.store.records().filter(record => record.type === 'Task').length;
+    const result = await manager('/assistant/chat', request);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(calls, 1);
+    const { id: threadId, messages } = result.body.thread;
+    const { inspectionRectification, proposal, references, runtime } = messages.at(-1);
+    assert.equal(runtime.sessionId, 'inspection-fixture');
+    assert.ok(references.some(item => item.id === sourceId));
+    assert.deepEqual(inspectionRectification.projects.map(item => item.id), ['PRJ-A']);
+    assert.equal(running.app.store.records().filter(record => record.type === 'Task').length, taskCount);
+    const confirmPath = `/assistant/proposals/${proposal.id}/confirm`;
+    const followUp = { projectId: 'PRJ-A', ownerId: 'PERSON-CHEN', plannedEnd: '2026-11-30', title: '核对验收清单截图编号',
+      requirements: '补齐历史筛选截图的适用修订编号。', verification: '复查全部受影响截图，编号与所选修订一致。' };
+    assert.equal((await manager(confirmPath, { threadId, followUp: { ...followUp, projectId: 'PRJ-B' } })).status, 403);
+    assert.equal((await manager(confirmPath, { threadId, followUp: { ...followUp, verification: '' } })).status, 400);
+    assert.deepEqual(await get(manager, findingId), firstFinding);
+    const saved = await manager(confirmPath, { threadId, followUp });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const [taskId] = saved.body.recordIds;
+    assert.deepEqual((await manager(confirmPath, { threadId, followUp })).body.recordIds, [taskId]);
+    const processing = await get(manager, findingId);
+    assert.equal(processing.version, firstFinding.version + 1);
+    assert.deepEqual(processing.data.resolvedBy, [taskId]);
+    assert.equal((await get(manager, processing.data.currentStatus)).data.nameZh, '处理中');
+    assert.ok(!(await manager('/state')).body.inspectionRectificationFindingIds.includes(findingId));
+    assert.equal((await manager('/assistant')).body.threads.find(thread => thread.id === threadId).messages.find(message => message.inspectionRectification).inspectionRectification.finding.status, '处理中');
+    const task = await get(member, taskId);
+    assert.deepEqual(task.data.aboutEntity, [findingId]);
+    assert.deepEqual(task.data.supportedBy, [sourceId]);
+    assert.equal(task.data.ownedBy, followUp.ownerId);
+    assert.equal(task.data.taskInProject, followUp.projectId);
+    assert.equal(task.data.plannedEnd, followUp.plannedEnd);
+    assert.equal(task.data.description, `整改要求\n${followUp.requirements}\n\n复验事项\n${followUp.verification}`);
+    assert.equal((await member('/state')).body.notifications.find(item => item.id === taskId).actionId, 'task.start');
+    const closeAction = async id => (await manager(`/records/${id}/actions`)).body.actions.find(item => item.id === 'issue.close');
+    assert.equal((await closeAction(findingId)).enabled, false);
+    assert.equal((await act(manager, findingId, 'issue.close', { evidence: '尝试提前关闭。' })).status, 403);
+    assert.equal((await act(member, taskId, 'task.start', {})).status, 200);
+    const proof = '整改已补齐三张截图的适用修订，复验逐图比对后均一致。';
+    assert.equal((await act(member, taskId, 'task.complete', { evidence: proof })).status, 200);
+    assert.equal((await closeAction(findingId)).enabled, false);
+    assert.equal((await act(manager, taskId, 'task.accept', { reason: '已逐项核对整改与复验记录。' })).status, 200);
+    assert.equal((await closeAction(findingId)).enabled, true);
+    assert.equal((await manager('/state')).body.notifications.find(item => item.id === findingId).actionId, 'issue.close');
+    assert.equal((await act(manager, findingId, 'issue.close', { evidence: '复核截图和编号均与实际修订一致，确认关闭。' })).status, 200);
+    const final = await get(manager, findingId);
+    assert.equal((await get(manager, final.data.currentStatus)).data.nameZh, '已关闭');
+    const [originId, closureId] = final.data.supportedBy;
+    assert.equal(originId, sourceId);
+    assert.equal((await get(manager, closureId)).data.description, '复核截图和编号均与实际修订一致，确认关闭。');
+    const [proofId] = (await get(manager, taskId)).data.produces;
+    assert.equal((await get(manager, proofId)).data.description, proof);
+    assert.equal((await closeAction(manualId)).enabled, true);
+    assert.equal((await act(manager, manualId, 'issue.close', { evidence: '复核原整改任务已经完成。' })).status, 200);
+    assert.equal(running.app.store.records().filter(record => record.type === 'Task').length, taskCount + 1);
+  } finally { await running.app.close(); }
+});
+
 test('助手拒绝只读角色写入、跨账号提案和跨范围项目，变更或删除上下文使提案失效', async () => {
   const running = await start();
   try {

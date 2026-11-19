@@ -32,6 +32,7 @@
 | 需求变更影响助手 | 从变更申请详情点“核对变更影响”，查看原修订、候选修订及受影响的任务、用例、交付项和合同义务。沿用原变更审批，批准后从核对结果安排跟进。 |
 | 测试设计助手 | 从已确认修订点“拟订测试用例”。核对对应验收条件原文，编辑标题、操作步骤和可观察的预期结果，选择所需用例保存。需求、修订和用例可回查同一条款。 |
 | 版本发布检查助手 | 从产品版本点“检查发布准备”。依据发布评审规则查看冻结基线、适用需求和计划、有效测试证据、缺陷、待批变更与签批。可打开缺项对应记录，补齐后返回版本办理评审。 |
+| 质量巡检整改助手 | 从巡检发现点“拟订整改与复验”，核对原巡检及证据，编辑整改和复验事项并指定责任人。负责人从待办办理，经理验收后从巡检发现复核关闭并回查证据。 |
 
 产品版本规划已在隔离数据库用真实 DeepSeek 完成浏览器验收。核对案例为 V1.2 支持 PDF、缺 Excel、邮件发送待核实。PDF 和 Excel 结论可下载发布说明核对。确认 V1.3 补齐 Excel 后，从需求与 V1.3 可查到同一份规划。通过已有动作将需求正式纳入 V1.3 后，保存了批准前拟订的项目任务。验收见 [Issue #3](https://github.com/Eclipseic1848/R-D_Nexus/issues/3)。
 
@@ -47,6 +48,8 @@
 
 版本发布检查已在隔离数据库完成浏览器验收。从 V1.2 清单打开基线、用例、缺陷与测试计划，沿原流程冻结基线、记录两条测试结果、关闭缺陷并形成测试报告。材料齐备后从版本提交发布评审。检查结果可打开签批，下一步显示发布批准。验收见 [Issue #9](https://github.com/Eclipseic1848/R-D_Nexus/issues/9)。
 
+巡检整改已在隔离数据库用真实 DeepSeek 完成浏览器验收。经理登记发现、核对原证据、编辑整改和复验事项并分派。责任人从待办提交成果及复验证据，经理验收后复核关闭。原发现可打开整改任务、员工提交的证据和关闭回执。验收见 [Issue #10](https://github.com/Eclipseic1848/R-D_Nexus/issues/10)。
+
 迁移验收已用真实 DeepSeek 在隔离数据库走通需求分析、恢复会话、确认入池、发布知识和 Skill、第二会话引用与加载、确认项目计划、任务与里程碑回查及重复确认返回同一回执。F 盘另做了真实模型调用验证和桌面、390px 浏览器检查。迁移时校验了 25,505 个非活动文件的 SHA-256，活动库通过 SQLite 一致性备份迁移并逐表核对，包括业务记录、附件、对话和登录会话。
 
 
@@ -59,7 +62,7 @@
 
 已完成的助手和协同待办均有隔离环境验收。此前用户说明没有现成知识库或可查询的业务系统，冷启动以现场提交的需求、资料和经办人输入为依据。真实业务试运行和生产部署各需对应的验收。
 
-按 [建设路线图](https://github.com/Eclipseic1848/R-D_Nexus/issues/2) 继续处理 [质量巡检整改助手](https://github.com/Eclipseic1848/R-D_Nexus/issues/10)。从巡检发现拟订整改和复验事项、指定负责人，沿任务及问题的办理路径核对证据并关闭。遇到会改变建设范围的分歧时，每次只问一个具体问题。
+按 [建设路线图](https://github.com/Eclipseic1848/R-D_Nexus/issues/2) 继续处理 [交付验收与合同义务助手](https://github.com/Eclipseic1848/R-D_Nexus/issues/11)。从交付批次核对合同条款、阶段范围、验收和客户签收证据。遇到会改变建设范围的分歧时，每次只问一个具体问题。
 
 ## 总体路线图和版本计划
 
@@ -90,6 +93,7 @@
 | 需求新旧修订对照与变更跟进 | `src/AssistantWorkspace.jsx`、`server/requirement-change-impact.mjs`、`server/workflows.mjs` |
 | 测试用例拟订、确认和验收覆盖回查 | `src/AssistantWorkspace.jsx`、`src/BusinessDetail.jsx`、`server/test-design.mjs` |
 | 发布检查和原评审规则 | `src/VersionReleaseChecklist.jsx`、`server/assistant.mjs`、`server/workflows.mjs` |
+| 巡检发现、整改与复验、验收关闭 | `src/InspectionRectification.jsx`、`src/BusinessDetail.jsx`、`server/inspection-rectification.mjs`、`server/workflows.mjs` |
 | CoreMind 配置、端到端会话与工具授权 | `server/coremind-runtime.mjs`、`tests/requirement-analysis.test.mjs` |
 | 业务接口、权限、持久化、校验与动作 | `server/index.mjs`、`server/store.mjs`、`server/catalog.mjs`、`server/data/`、`server/validate.mjs`、`server/workflows.mjs` |
 | 预览与备份 | `vite.config.mjs`、`scripts/start-preview.ps1`、`scripts/check-preview.ps1`、`scripts/backup.mjs` |
@@ -104,7 +108,7 @@
 4. **CoreMind 会话落盘。** Windows 本机 AppData 曾因硬链接返回 `EXDEV`。当前会话根目录在用户主目录下的独立持久路径，实际续问和重启要从这份状态恢复。运行数据、模型密钥和会话库只在服务端处理。锁定版本能配置 DeepSeek 的事实与供应商认证各有独立依据。此平台已用真实 DeepSeek 做过端到端验收，正式认证以对应版本的公开记录核实。 [CoreMind v1.4.0 供应商矩阵](https://github.com/Eclipseic1848/CoreMind/blob/v1.4.0/docs/providers/README.zh-CN.md)
 5. **证据与数字。** 引文要能核对回传的原文和位置。人数、工时、金额的数字响应需要规范化单位，曾出现模型返回纯数字而页面漏掉估算。人工改动估算须带新的计算依据。已确认的预算或工时估算仍是估算，实际工时、成本、合同、签收和到账各有自己的记录。新版验收要按适用修订核对证据。
 6. **会话有边界，正式记录有责任人。** 用户能回自己的对话。跨业务交接通过需求编号、修订、已确认范围和有权查看的证据完成。当前需求确认、任务与里程碑保存、技能发布要经过有权人员。权限、对象范围和版本在业务服务核对。重复确认返回同一回执。生效的评审、验收、发布和外部操作由各自责任人办理。知识引用和 Skill 加载的验证要看实际运行记录。
-7. **证据级别与各类入口。** `/api/assistant` 承载研发智能体的办理入口。日报整理、项目风险和需求变更影响通过 CoreMind 调用模型，业务确认沿用平台动作。静态 Sites 适配用于独立静态验证，完整的业务 API 和 SQLite 由 Node 服务提供。不用历史原型截图、隔离单测或单次模型响应代替真实浏览器业务验收。维护后至少核对受影响路径、测试、构建和实际预览。
+7. **证据级别与各类入口。** `/api/assistant` 承载研发智能体入口。日报整理、项目风险、需求变更影响、测试设计和巡检整改通过 CoreMind 调用模型。版本发布检查取自原发布评审规则，业务确认沿用平台动作。静态 Sites 适配用于独立静态验证，完整的业务 API 和 SQLite 由 Node 服务提供。不用历史原型截图、隔离单测或单次模型响应代替真实浏览器业务验收。维护后至少核对受影响路径、测试、构建和实际预览。
 8. **沟通与验收。** 面向业务人员写操作和结果，用白话讲清对话中的下一步。对重大分歧每次只问一个问题。保持所选入口和热更新，用户用真实动作判断体验；发布、CI、外部写入和新增 Git 远程操作按其独立授权办理。
 
 ## 项目资料

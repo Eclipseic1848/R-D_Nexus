@@ -4,6 +4,7 @@ import { projectExecutionCapability } from './project-execution.mjs';
 import { changeImpactCapability } from './requirement-change-impact.mjs';
 import { testDesignCapability } from './test-design.mjs';
 import { versionReleaseCheck } from './workflows.mjs';
+import { inspectionRectificationCapability } from './inspection-rectification.mjs';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
 
 const definitions = [
@@ -25,7 +26,7 @@ const reference = record => ({ id: record.id, name: name(record), type: record.t
 export function assistantCapabilities(user) {
   if (user.role === 'viewer') return definitions.filter(item => item.readOnly);
   return [...definitions, testDesignCapability,
-    ...(user.role === 'manager' ? [projectExecutionCapability, changeImpactCapability] : [])];
+    ...(user.role === 'manager' ? [projectExecutionCapability, changeImpactCapability, inspectionRectificationCapability] : [])];
 }
 
 const dailyTaskStatuses = new Set(['待处理', '已安排', '进行中', '待返工', '已阻塞', '受阻', '待验收', '已完成']);
@@ -171,6 +172,13 @@ export function visibleThread(thread, records, user, canRead) {
       const status = byId.get(statusId)?.data.nameZh || impact.change.status;
       const projects = impact.projects.map(project => ({ ...project, owners: project.owners.filter(readableOwner) }));
       return { ...message, changeImpact: { ...impact, change: { ...impact.change, status }, projects } };
+    }
+    if (message.inspectionRectification) {
+      const rectification = message.inspectionRectification;
+      const statusId = byId.get(rectification.finding.id)?.data.currentStatus;
+      const status = byId.get(statusId)?.data.nameZh || rectification.finding.status;
+      const projects = rectification.projects.map(project => ({ ...project, owners: project.owners.filter(readableOwner) }));
+      return { ...message, inspectionRectification: { ...rectification, finding: { ...rectification.finding, status }, projects } };
     }
     return message;
   });
