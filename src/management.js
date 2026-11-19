@@ -22,6 +22,8 @@ const recordAssistantWorkspaces = [
   { path: 'project-planning/', label: '拟订项目计划', available: (r, s) => s.projectPlanningRequirementIds?.includes(r.id) },
   ...assistantWorkspaces,
   { path: 'staffing-match/task/', label: '匹配人员与排期', available: (r, s) => s.staffingTaskIds?.includes(r.id) },
+  { path: 'resource-scheduling/resource/', label: '核对可用时段', available: (r, s) => r.type !== 'ResourceAllocation' && s.resourceSchedulingIds?.includes(r.id) },
+  { path: 'resource-scheduling/allocation/', label: '核对可用时段', available: (r, s) => r.type === 'ResourceAllocation' && s.resourceSchedulingIds?.includes(r.id) },
   { path: 'value-measurement/', label: '测算研发价值', frozenLabel: '查看测算结果', available: (r, s) => s.valueMeasurementIds?.includes(r.id) },
 ];
 
