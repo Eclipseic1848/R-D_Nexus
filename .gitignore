@@ -1,8 +1,8 @@
 node_modules/
 dist/
-/rd-center-platform/data/
-/rd-center-platform/verification/
-/rd-center-platform/tests/browser-scenario.json
+/data/
+/verification/
+/tests/browser-scenario.json
 .env
 .env.*
 !.env.example
