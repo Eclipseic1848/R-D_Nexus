@@ -1,0 +1,174 @@
+import { useEffect, useState } from 'react';
+import { ArrowLeft, ArrowUpRight, ClipboardList, LoaderCircle, SendHorizontal, Sparkles } from 'lucide-react';
+import { api } from './api';
+import './project-planning.css';
+
+const coverage = { supported: '已支持', partial: '部分支持', gap: '存在缺口', unknown: '待核实' };
+const dispositions = { reuse: '沿用', include: '本版补齐', defer: '暂缓', verify: '待核实' };
+const blankSelection = { productId: '', referenceVersionId: '', targetVersionId: '' };
+
+function VersionScopeItem({ item, change, openRecord, first }) {
+  return <details className="pplan-item" open={first ? true : undefined}>
+    <summary>{item.title} · {coverage[item.status]}</summary>
+    <fieldset className="pplan-edit">
+      <label><span>本版安排</span><select aria-label="本版安排" value={item.disposition} onChange={event => change('disposition', event.target.value)}>
+        {Object.entries(dispositions).filter(([key]) => key !== 'reuse' || item.status === 'supported')
+          .map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select></label>
+      <label className="pplan-wide"><span>本版范围</span><textarea rows={3} maxLength={2000} value={item.scope || ''} onChange={event => change('scope', event.target.value)} /></label>
+      <label className="pplan-wide"><span>验收条件</span><textarea rows={3} maxLength={2000} value={item.acceptanceCriteria || ''} onChange={event => change('acceptanceCriteria', event.target.value)} /></label>
+      {!!item.evidence?.length && <details className="pplan-evidence pplan-wide">
+        <summary>查看依据</summary>
+        {item.evidence.map((proof, index) => <blockquote key={`${proof.sourceId}-${index}`}>
+          {proof.downloadUrl ? <a href={proof.downloadUrl}>{proof.title}</a>
+            : proof.recordId ? <button type="button" className="text-button" onClick={() => openRecord(proof.recordId)}>{proof.title}<ArrowUpRight size={14} /></button>
+              : <strong>{proof.title}</strong>}
+          <p>{proof.quote}</p>
+        </blockquote>)}
+      </details>}
+    </fieldset>
+  </details>;
+}
+
+export default function ProductVersionPlanning({ requirementId, openRecord, openProjectPlanning, onSaved }) {
+  const url = `/product-version-planning/${encodeURIComponent(requirementId)}`;
+  const [context, setContext] = useState(null);
+  const [thread, setThread] = useState(null);
+  const [selection, setSelection] = useState(blankSelection);
+  const [savedPlan, setSavedPlan] = useState(null);
+  const [edits, setEdits] = useState({});
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    api(url).then(result => {
+      if (!alive) return;
+      setContext(result);
+      setThread(result.thread || null);
+      setSavedPlan(result.latestPlan || null);
+      setSelection(result.thread?.selection || {
+        ...blankSelection,
+        productId: result.products.length === 1 ? result.products[0].id : '',
+      });
+    }).catch(err => { if (alive) setError(err.message); });
+    return () => { alive = false; };
+  }, [url]);
+
+  const product = context?.products.find(item => item.id === selection.productId);
+  const versions = product?.versions || [];
+  const target = versions.find(item => item.id === selection.targetVersionId && item.canTarget);
+  const canCheck = !!target && versions.some(item => item.id === selection.referenceVersionId);
+  const matchesReview = !!thread && thread.selection.productId === selection.productId && thread.selection.referenceVersionId === selection.referenceVersionId;
+  const items = (thread?.items || []).map(item => ({ ...item, ...edits[item.key] }));
+  const receipt = thread?.receipt;
+
+  async function chat(input) {
+    const content = input.trim();
+    if (!content || !canCheck || busy) return;
+    setError('');
+    setBusy('check');
+    try {
+      const { thread: next } = await api(`${url}/chat`, { ...selection, message: content, ...(matchesReview && { threadId: thread.id }) });
+      setThread(next);
+      if (!matchesReview) setEdits({});
+      setMessage('');
+    } catch (err) { setError(err.message); }
+    finally { setBusy(''); }
+  }
+
+  async function confirm() {
+    if (!matchesReview || !target || !items.length || !context.canConfirm || busy || receipt) return;
+    setError('');
+    setBusy('save');
+    try {
+      const result = await api(`${url}/confirm`, { threadId: thread.id, updatedAt: thread.updatedAt, targetVersionId: target.id, items });
+      setThread(result.thread);
+      setSavedPlan({ id: result.receipt.recordId, targetVersionId: target.id, title: '版本范围规划' });
+      setEdits({});
+      await onSaved?.();
+    } catch (err) { setError(err.message); }
+    finally { setBusy(''); }
+  }
+
+  if (!context) return <section className="pplan-loading" aria-busy={!error}>
+    {error ? <><p role="alert">{error}</p><button type="button" onClick={() => openRecord(requirementId)}>返回需求详情</button></>
+      : <p role="status">正在读取需求和产品版本…</p>}
+  </section>;
+
+  const { source } = context;
+  const savedVersion = context.products.flatMap(item => item.versions).find(item => item.id === savedPlan?.targetVersionId);
+  return <section className="pplan" aria-label="产品能力与版本规划助手">
+    <h1>产品能力与版本规划助手</h1>
+    <section className="pplan-source" aria-label="已确认需求">
+      <div className="pplan-source-title">
+        <button type="button" className="text-button" onClick={() => openRecord(requirementId)}><ArrowLeft size={15} />返回需求详情</button>
+        <strong>{source.requirement.title}</strong>
+        {source.revision && <button type="button" className="text-button" onClick={() => openRecord(source.revision.id)}>修订 {source.revision.versionLabel || source.revision.title}<ArrowUpRight size={14} /></button>}
+      </div>
+      <dl className="pplan-source-fields">
+        {source.scope && <div><dt>确认范围</dt><dd>{source.scope}</dd></div>}
+        {source.acceptanceCriteria && <div><dt>验收条件</dt><dd>{source.acceptanceCriteria}</dd></div>}
+      </dl>
+    </section>
+    {error && <p className="pplan-error" role="alert">{error}</p>}
+    {savedPlan && <section className="pplan-card" aria-label="已保存的版本范围规划">
+      <h2><ClipboardList size={18} />已保存的版本范围规划</h2>
+      {savedVersion && <p>拟纳入版本 · {savedVersion.title}</p>}
+      <div className="pplan-source-title">
+        <button type="button" className="primary" onClick={() => openRecord(savedPlan.id)}>查看版本范围规划<ArrowUpRight size={15} /></button>
+        {savedVersion && <button type="button" className="text-button" onClick={() => openRecord(savedVersion.id)}>查看拟纳入版本<ArrowUpRight size={14} /></button>}
+        {openProjectPlanning && <button type="button" className="text-button" onClick={openProjectPlanning}>拟订项目计划<ArrowUpRight size={14} /></button>}
+        {receipt && context.canConfirm && <button type="button" className="text-button" disabled={!!busy} onClick={() => { setThread(null); setEdits({}); }}>另拟方案</button>}
+      </div>
+    </section>}
+    {!receipt && context.canConfirm && <>
+      <section className="pplan-card" aria-label="选择产品版本">
+        <h2>选择产品版本</h2>
+        <fieldset disabled={!!busy} className="pplan-edit">
+          <label className="pplan-wide"><span>产品</span><select aria-label="产品" value={selection.productId} onChange={event => setSelection({ ...blankSelection, productId: event.target.value })}>
+            <option value="">请选择产品</option>{context.products.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+          </select></label>
+          <label><span>对照版本</span><select aria-label="对照版本" value={selection.referenceVersionId} disabled={!product} onChange={event => setSelection(current => ({ ...current, referenceVersionId: event.target.value }))}>
+            <option value="">请选择对照版本</option>{versions.map(item => <option key={item.id} value={item.id}>{item.title} · {item.status}</option>)}
+          </select></label>
+          <label><span>拟纳入版本</span><select aria-label="拟纳入版本" value={selection.targetVersionId} disabled={!product} onChange={event => setSelection(current => ({ ...current, targetVersionId: event.target.value }))}>
+            <option value="">请选择拟纳入版本</option>{versions.filter(item => item.canTarget).map(item => <option key={item.id} value={item.id}>{item.title} · {item.status}</option>)}
+          </select></label>
+        </fieldset>
+        {product && !versions.some(item => item.canTarget) && <p>请先在产品详情建立可安排需求的产品版本。 <button type="button" className="text-button" onClick={() => openRecord(product.id)}>打开产品详情<ArrowUpRight size={14} /></button></p>}
+      </section>
+      <div className="pplan-layout">
+        <section className="pplan-card" aria-label="能力核对对话">
+          <h2><Sparkles size={18} />能力核对</h2>
+          {matchesReview && !!thread.messages?.length && <ol className="pplan-messages" aria-live="polite">
+            {thread.messages.map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>
+              <strong>{item.role === 'user' ? '我' : '产品版本规划助手'}</strong><p>{item.content}</p>
+            </li>)}
+          </ol>}
+          {busy && <p className="pplan-status" role="status"><LoaderCircle size={15} />{busy === 'check' ? '正在核对版本能力' : '正在保存版本范围规划'}</p>}
+          <form className="pplan-prompt" noValidate onSubmit={event => {
+            event.preventDefault();
+            chat(message.trim() || '请根据已确认需求核对对照版本的能力和缺口，拟订目标版本范围。');
+          }}>
+            <textarea aria-label="补充核对资料" placeholder="可补充版本说明、测试记录或已核实的差异" rows={3} maxLength={12000}
+              value={message} onChange={event => setMessage(event.target.value)} disabled={!!busy} />
+            <button type="submit" className="primary" disabled={!canCheck || !!busy || (matchesReview && !message.trim())}><SendHorizontal size={15} />{matchesReview ? '发送补充' : '核对已有能力'}</button>
+          </form>
+        </section>
+        <section className="pplan-card" aria-label="核对版本范围">
+          <h2><ClipboardList size={18} />版本范围</h2>
+          {matchesReview && items.length > 0 ? <>
+            <fieldset className="pplan-scope-items" disabled={!!busy}>
+              {items.map((item, index) => <VersionScopeItem key={item.key} item={item} first={index === 0} openRecord={openRecord}
+                change={(field, value) => setEdits(current => ({ ...current, [item.key]: { ...current[item.key], [field]: value } }))} />)}
+            </fieldset>
+            <div className="pplan-confirm"><button type="button" className="primary" disabled={!target || !!busy} onClick={confirm}>确认版本范围</button></div>
+          </> : <p className="pplan-intro">{thread && !matchesReview ? '请核对新选择的对照版本。' : '核对后可逐项确定本版安排。'}</p>}
+        </section>
+      </div>
+    </>}
+    {!context.canConfirm && !savedPlan && <p>尚无已保存的版本范围规划。</p>}
+  </section>;
+}

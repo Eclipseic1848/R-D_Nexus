@@ -40,12 +40,14 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
   if (kind === 'requirement') {
     const revisions = ofType('RequirementRevision').filter(item => item.data.revisionOfRequirement === record.id).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')) || String(b.data.versionLabel || '').localeCompare(String(a.data.versionLabel || ''), 'zh-CN', { numeric: true }));
     const versions = unique([...linked(record, 'targetsVersion'), ...revisions.flatMap(item => linked(item, 'targetsVersion'))]).filter(item => item.type === 'ProductVersion');
+    const versionPlans = ofType('ProductPlan').filter(item => pointsTo(item, 'aboutEntity', record.id) && linked(item, 'plansFor').some(target => target.type === 'ProductVersion'));
     const tasks = ofType('Task').filter(item => pointsTo(item, 'addressesRequirement', record.id));
     const projects = unique([...ofType('Project').filter(item => pointsTo(item, 'addressesRequirement', record.id)), ...tasks.map(item => byId.get(item.data.taskInProject))]);
     const revisionIds = new Set(revisions.map(item => item.id));
     const cases = ofType('TestCase').filter(item => values(item.data.coversRequirement).some(id => revisionIds.has(id)) || pointsTo(item, 'tracesRequirement', record.id));
     add('revisions', '需求修订', revisions, ['versionLabel', 'acceptanceCriteria', 'status', 'targetsVersion'], 'RequirementRevision', { revisionOfRequirement: record.id, targetsVersion: versions.map(item => item.id) });
     add('versions', '所属产品版本', versions, ['versionOf', 'versionLabel', 'status', 'plannedEnd']);
+    if (versionPlans.length) add('version-plans', '版本范围规划', versionPlans, ['plansFor', 'ownedBy', 'status']);
     add('projects', '承接项目', projects, ['ownedBy', 'status', 'plannedEnd']);
     add('tasks', '实现与交付任务', tasks, ['taskInProject', 'ownedBy', 'status', 'plannedEnd'], 'Task', { addressesRequirement: [record.id], taskInProject: projects.length === 1 ? projects[0].id : undefined, targetsVersion: versions.length === 1 ? [versions[0].id] : undefined });
     add('cases', '验收用例', cases, ['testCaseKey', 'coversRequirement', 'status'], 'TestCase', { coversRequirement: revisions.length === 1 ? [revisions[0].id] : undefined, tracesRequirement: [record.id] });
@@ -72,7 +74,9 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     const revisions = versionRequirements([record]);
     const requirements = unique([...revisions.map(item => byId.get(item.data.revisionOfRequirement)), ...ofType('Requirement').filter(item => pointsTo(item, 'targetsVersion', record.id))]);
     const plans = ofType('TestPlan').filter(item => pointsTo(item, 'targetsVersion', record.id));
+    const versionPlans = ofType('ProductPlan').filter(item => pointsTo(item, 'plansFor', record.id));
     add('requirements', '版本需求', requirements, ['priorityRank', 'ownedBy', 'status'], 'Requirement', { targetsVersion: [record.id] });
+    if (versionPlans.length) add('version-plans', '版本范围规划', versionPlans, ['ownedBy', 'status']);
     add('revisions', '需求修订范围', revisions, ['revisionOfRequirement', 'versionLabel', 'acceptanceCriteria', 'status']);
     add('plans', '测试计划', plans, ['testScope', 'plannedEnvironment', 'ownedBy', 'status'], 'TestPlan', { targetsVersion: [record.id], planRequirement: revisions.length === 1 ? [revisions[0].id] : undefined });
     add('baselines', '配置基线', ofType('Baseline').filter(item => pointsTo(item, 'baselineFor', record.id)), ['versionLabel', 'baselineContains', 'status'], 'Baseline', { baselineFor: [record.id] });
@@ -113,7 +117,7 @@ function actionInitialInput(action, record, records) {
   return Object.fromEntries(Object.entries(result).filter(([key, id]) => action.fields?.some(field => field.key === key) && active.some(item => item.id === id)));
 }
 
-const columnLabels = { status: '状态', versionLabel: '版本', acceptanceCriteria: '验收条件', priorityRank: '优先级', ownedBy: '负责人', plannedEnd: '计划完成', taskInProject: '承接项目', revisionOfRequirement: '所属需求', targetsVersion: '适用版本', coversRequirement: '覆盖修订', testCaseKey: '用例编号', versionOf: '所属产品', baselineContains: '冻结范围', hasArtifact: '成果', resolvedBy: '整改任务' };
+const columnLabels = { status: '状态', versionLabel: '版本', acceptanceCriteria: '验收条件', priorityRank: '优先级', ownedBy: '负责人', plannedEnd: '计划完成', taskInProject: '承接项目', revisionOfRequirement: '所属需求', targetsVersion: '适用版本', plansFor: '拟纳入版本', coversRequirement: '覆盖修订', testCaseKey: '用例编号', versionOf: '所属产品', baselineContains: '冻结范围', hasArtifact: '成果', resolvedBy: '整改任务' };
 
 export function BusinessDetail({ record, records, catalog, status, open, create, edit, runAction, actions = [], busy, user, children }) {
   if (!available(record)) return <div className="bd-empty">此记录已归档或不再可见。</div>;

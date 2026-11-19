@@ -7,7 +7,7 @@ const blankPlan = { tasks: [], milestones: [], openQuestions: [], summary: '' };
 const newProject = '__new-project__';
 
 function PlanSource({ source, openRecord }) {
-  const { requirement, revision, versions, assessment, attachments } = source;
+  const { requirement, revision, versions, assessment, attachments, versionPlan } = source;
   const acceptance = revision ? revision.acceptanceCriteria : assessment?.acceptanceCriteria || requirement.acceptanceCriteria;
   return <section className="pplan-source" aria-label="需求交接资料">
     <div className="pplan-source-title">
@@ -17,6 +17,9 @@ function PlanSource({ source, openRecord }) {
       {revision && <button type="button" className="text-button" onClick={() => openRecord(revision.id)}>
         {revision.versionLabel ? `修订 ${revision.versionLabel}` : '查看适用修订'}<ArrowUpRight size={14} />
       </button>}
+      {versionPlan && <button type="button" className="text-button" onClick={() => openRecord(versionPlan.id)}>
+        查看版本范围规划<ArrowUpRight size={14} />
+      </button>}
     </div>
     <details>
       <summary>查看确认范围、验收条件和投入依据</summary>
@@ -25,6 +28,8 @@ function PlanSource({ source, openRecord }) {
           ['确认范围', revision?.description || assessment?.scope || requirement.description],
           ['验收条件', acceptance],
           ['适用版本', versions?.map(version => version.title).join('、')],
+          ['本版待开发范围', versionPlan?.scope],
+          ['本版验收条件', versionPlan?.acceptanceCriteria],
           ['人员与工时', [assessment?.people, assessment?.hours].filter(Boolean).join(' · ')],
           ['成本与依据', [assessment?.cost, assessment?.estimateBasis].filter(Boolean).join(' · ')],
           ['客户原话', source.customerText],
@@ -162,7 +167,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
       : <p>正在读取需求交接资料…</p>}
   </section>;
 
-  const locked = busy || !!receipt || !context.canConfirm;
+  const locked = busy || !!receipt || !(context.canConfirm || context.canEditDraft);
   const tasks = plan?.tasks || [], milestones = plan?.milestones || [];
   const entries = [{ type: 'tasks', title: '任务', items: tasks }, { type: 'milestones', title: '里程碑', items: milestones }];
   const canConfirm = !locked && tasks.length > 0 && !!project && (project !== newProject || !!projectTitle.trim());
@@ -224,7 +229,8 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
               remove={() => updatePlan(type, items.filter(existing => existing.key !== item.key), item.key)} />)}
           </section>)}
           <div className="pplan-confirm">
-            {context.canConfirm && <>
+            {context.planningHold && <p>{context.planningHold}</p>}
+            {context.canConfirm && !context.planningHold && <>
               <label><span>承接项目</span><select value={project} onChange={event => setProject(event.target.value)} disabled={busy}>
                 <option value="">请选择项目</option>
                 {(context.projects || []).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}

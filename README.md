@@ -21,7 +21,7 @@
 
 业务助手帮助员工读材料、补问缺失信息、拟订方案和估算投入。员工可以查看原文与计算依据，修改结果，再把确认后的内容保存为正式业务记录。
 
-> **当前阶段**已用 CoreMind 和真实模型验证需求分析、人工确认入池、知识与 Skill 复用以及项目计划。下一项是产品能力与版本规划。
+> **当前阶段**已用 CoreMind 和真实模型验证需求分析、人工确认入池、知识与 Skill 复用、项目计划、产品能力与版本规划。
 
 ## 原型已验证的流程
 
@@ -41,8 +41,9 @@
 | --- | --- |
 | 已验证 | 需求分析、确认入池和原会话续办 |
 | 已验证 | [CoreMind](https://github.com/Eclipseic1848/CoreMind) 接入、知识与 Skill 复用、项目计划确认 |
-| 下一项 | 产品能力与版本规划 |
-| 后续扩展 | 日报与工时、需求变更影响、测试与发布检查、交付验收及研发经营分析 |
+| 已验证 | [产品能力与版本规划](../../issues/3)。需求和目标版本可查看同一份范围规划，正式纳入后可保存并分派项目任务 |
+| 下一项 | [日报与工时](../../issues/4) |
+| 后续扩展 | 需求变更影响、测试与发布检查、交付验收及研发经营分析 |
 
 [本机启动和开发说明](rd-center-platform/README.md) · [建设 Issue](../../issues)
 
@@ -62,6 +63,6 @@ It links requirements, projects, product versions, tests, and delivery records s
 
 The business ontology links records and their evidence across workflows. The platform owns business permissions and confirmation. [CoreMind](https://github.com/Eclipseic1848/CoreMind) runs assistant sessions and tool calls. Published knowledge and versioned Skills have been reused in a fresh conversation.
 
-The project planning assistant turns confirmed requirements into reviewable tasks and milestones. Product capability and release planning is the next feature.
+The project planning assistant turns confirmed requirements into reviewable tasks and milestones. Product managers can check existing capabilities, agree on the scope of a target release, and trace that decision from the requirement or the release. Engineers can draft tasks before approval and assign them once the requirement is formally included in the release.
 
 [Local setup and development](rd-center-platform/README.md) · [Issues](../../issues)

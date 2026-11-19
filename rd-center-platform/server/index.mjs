@@ -13,6 +13,7 @@ import { createAnalysisWorkspace } from './analysis-workspace.mjs';
 import { prepareAnalysisConfirmation } from './analysis-confirmation.mjs';
 import { createAnalysisLearning } from './analysis-learning.mjs';
 import { createProjectPlanningWorkspace } from './project-planning-workspace.mjs';
+import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
 import { shanghaiDate, shanghaiDateTime } from './time.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -30,6 +31,11 @@ export function canRead(user, record, records = [], visited = new Set()) {
   if (!record) return false;
   if (user.role === 'admin') return true;
   if (sensitiveRecords.has(record.type)) return false;
+  if (isProductVersionPlan(record) && !visited.has(record.id)) {
+    visited.add(record.id);
+    const sources = ['aboutEntity', 'plansFor', 'supportedBy'].flatMap(key => values(record.data[key]));
+    if (sources.some(id => !canRead(user, records.find(item => item.id === id), records, visited))) return false;
+  }
   if (record.data.securityLevel === 'restricted') return record.data.ownedBy === user.personId;
   if (record.data.securityLevel === 'confidential' && user.role === 'viewer') return false;
   if (systemRecords.has(record.type) && !visited.has(record.id)) {
@@ -172,7 +178,13 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
     store.audit(user.id, action, ids[0] || '', '成功', message);
     return { message, executionId, record: updated.find(r => r.id === ids[0]) };
   }
-  const planning = createProjectPlanningWorkspace({ store, canRead, canWrite, prepareCreate, commit, digest });
+  const planning = createProjectPlanningWorkspace({
+    store, canRead, canWrite, prepareCreate, commit, digest,
+    getVersionPlan: (user, requirementId, records) => versionPlanning.latestPlan(user, requirementId, records),
+  });
+  const versionPlanning = createProductVersionPlanningWorkspace({
+    store, canRead, canWrite, prepareCreate, commit, digest, requirementContext: planning.get,
+  });
   const server = httpServer(async (req, res) => {
     const send = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' }); res.end(JSON.stringify(data)); };
     let user, route;
@@ -222,6 +234,14 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
       }
       if (route === '/api/requirement-analysis/learning/publish' && req.method === 'POST') {
         return send(200, { publication: learning.publish(user, await bodyOf(req)) });
+      }
+      const versionPlanRoute = /^\/api\/product-version-planning\/([^/]+)(?:\/(chat|confirm))?$/.exec(route);
+      if (versionPlanRoute) {
+        const requirementId = decodeURIComponent(versionPlanRoute[1]);
+        const action = versionPlanRoute[2];
+        if (!action && req.method === 'GET') return send(200, versionPlanning.get(user, requirementId));
+        if (action === 'chat' && req.method === 'POST') return send(200, { thread: await versionPlanning.chat(user, requirementId, await bodyOf(req)) });
+        if (action === 'confirm' && req.method === 'POST') return send(200, versionPlanning.confirm(user, requirementId, await bodyOf(req)));
       }
       const projectPlanRoute = /^\/api\/project-planning\/([^/]+)(?:\/(chat|confirm))?$/.exec(route);
       if (projectPlanRoute) {
@@ -379,7 +399,9 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
         const all = store.records(), records = visibleRecords(user, all), ids = new Set(records.map(r => r.id));
         const pending = records.filter(r => !r.deleted && !r.archived && !r.frozen && /待|阻塞|已提交|风险|退回/.test(all.find(s => s.id === r.data.currentStatus)?.data.nameZh || '') && (user.role !== 'member' || r.data.ownedBy === user.personId || r.data.workAssignee === user.personId));
         const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type) && (user.role === 'admin' || (!governanceRecords.has(type) && !sensitiveRecords.has(type))));
-        return send(200, { records, user, createTypes, audit: store.audits().filter(a => user.role === 'admin' || a.actor === user.id || ids.has(a.subject)), notifications: pending.map(r => ({ id: r.id, title: r.data.nameZh, status: all.find(s => s.id === r.data.currentStatus)?.data.nameZh })), workflowCatalog });
+        return send(200, { records, user, createTypes, versionPlanningRequirementIds: planning.eligibleRequirementIds(records),
+          audit: store.audits().filter(a => user.role === 'admin' || a.actor === user.id || ids.has(a.subject)),
+          notifications: pending.map(r => ({ id: r.id, title: r.data.nameZh, status: all.find(s => s.id === r.data.currentStatus)?.data.nameZh })), workflowCatalog });
       }
       if (route === '/api/export' && req.method === 'GET') {
         const records = visibleRecords(user, store.records()).map(({ canEdit, canDelete, canRestore, ...r }) => r);

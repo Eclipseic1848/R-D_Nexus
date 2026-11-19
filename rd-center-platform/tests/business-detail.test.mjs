@@ -56,6 +56,23 @@ test('项目、产品和版本详情的新建关联使用真实本体字段', ()
   for (const detail of [project, product, version]) for (const section of detail.sections.filter(section => section.createType)) for (const key of Object.keys(section.initialData)) assert.ok(catalog.schema.$defs[section.createType].properties[key], `${section.createType}.${key}必须属于模型`);
 });
 
+test('需求和拟纳入版本都能打开同一份版本范围规划', () => {
+  const records = seed();
+  const requirement = records.find(record => record.id === 'REQ-017');
+  const target = structuredClone(records.find(record => record.id === 'VER-012'));
+  target.id = 'VER-NEXT';
+  target.data.entityId = target.id;
+  const plan = { id: 'PLAN-VERSION-SCOPE', type: 'ProductPlan', frozen: true, data: { nameZh: '补齐报表导出范围', plansFor: target.id, aboutEntity: [requirement.id, 'REV-017-2'] } };
+  records.push(target, plan, { ...plan, id: 'PLAN-ARCHIVED', archived: true });
+
+  for (const record of [requirement, target]) {
+    const section = buildBusinessDetail(record, records, catalog, user).sections.find(item => item.id === 'version-plans');
+    assert.deepEqual(section.rows.map(item => item.id), [plan.id]);
+    assert.match(render(record, records), /补齐报表导出范围/);
+  }
+  assert.ok(!buildBusinessDetail(requirement, records, catalog, user).sections.find(item => item.id === 'versions').rows.some(item => item.id === target.id));
+});
+
 test('冻结及无编辑权限的对象不显示编辑或新增入口，角色不匹配的办理不展示', () => {
   const records = seed().map(record => ({ ...record, canEdit: false }));
   const requirement = records.find(record => record.id === 'REQ-017'); requirement.frozen = true;

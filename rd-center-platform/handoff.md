@@ -25,6 +25,9 @@
 | 修改与确认 | 逐项修改评估并保存到需求池。人工改动投入可填入计算依据。详情展示原话、附件、评估和依据，并能回原会话继续追问。新评估待再次确认，当前确认版可追溯。新上传资料带原件，早期只保存了提取内容的资料可看文字。 |
 | CoreMind 接入与复用 | 需求分析、沉淀和项目计划走 CoreMind。可从已确认需求生成知识与 Skill 草稿，核对和发布后，新会话显示实际引用的知识与实际加载的 Skill 版本。 |
 | 项目计划助手 | 从有确认评估或认可修订的需求详情点“拟订项目计划”。读取范围、验收条件和投入依据，补问交期等条件，生成可编辑的任务、依赖和里程碑，由项目经理确认保存。任务关联原需求及适用修订或产品版本。 |
+| 产品能力与版本规划助手 | 从已确认需求详情点“规划产品版本”。以对照版本的发布材料、测试和经办人核对结论逐项确定能力及缺口。产品经理确认拟纳入版本和本版范围，需求和目标版本都可回查规划。研发先拟任务和估工，正式纳入后由项目经理保存和分派。 |
+
+产品版本规划已在隔离数据库用真实 DeepSeek 完成浏览器验收。核对案例为 V1.2 支持 PDF、缺 Excel、邮件发送待核实。PDF 和 Excel 结论可下载发布说明核对。确认 V1.3 补齐 Excel 后，从需求与 V1.3 可查到同一份规划。通过已有动作将需求正式纳入 V1.3 后，保存了批准前拟订的项目任务。验收见 [Issue #3](https://github.com/Eclipseic1848/R-D_Nexus/issues/3)。
 
 迁移验收已用真实 DeepSeek 在隔离数据库走通需求分析、恢复会话、确认入池、发布知识和 Skill、第二会话引用与加载、确认项目计划、任务与里程碑回查及重复确认返回同一回执。F 盘另做了真实模型调用验证和桌面、390px 浏览器检查。迁移时校验了 25,505 个非活动文件的 SHA-256，活动库通过 SQLite 一致性备份迁移并逐表核对，包括业务记录、附件、对话和登录会话。
 
@@ -36,9 +39,9 @@
 
 ## 当前状态、待决事项和下一步
 
-当前三段交付已经完成，本机预览、模型和主要办理路径已有验证。暂无阻断当前演示的已知问题。下一阶段的产品范围和真实业务材料还待用户安排。此前用户说明没有现成知识库或可查询的业务系统，冷启动以现场提交的需求、资料和经办人输入为依据。目前的结论是本地 Demo 验证，真实业务试运行和生产部署各需对应的验收。
+前三项助手和产品能力与版本规划已有隔离环境验收。此前用户说明没有现成知识库或可查询的业务系统，冷启动以现场提交的需求、资料和经办人输入为依据。真实业务试运行和生产部署各需对应的验收。
 
-建议先做“产品能力与版本规划助手”。从一条已确认需求进入，选择适用的产品版本，核对已有能力和缺口，生成带出处的版本范围草稿，由产品经理确认。可以并行做“日报与工时助手”，从已经分派给员工的真实任务整理进展、阻塞和实际投入，经员工确认后写回。验收时从同一条需求看到版本、任务和实际投入，能比较估算与实绩。若新会话遇到会改变建设范围的分歧，按用户要求一次只问一个具体问题。
+按 [建设路线图](https://github.com/Eclipseic1848/R-D_Nexus/issues/2) 继续处理 [日报与工时助手](https://github.com/Eclipseic1848/R-D_Nexus/issues/4)。从已经分派给员工的任务整理进展、阻塞和实际投入，经员工核对后提交，经理确认。验收时从任务回查已确认日报，并对照预计和实际工时。遇到会改变建设范围的分歧时，每次只问一个具体问题。
 
 ## 总体路线图和版本计划
 
@@ -63,6 +66,7 @@
 | 需求对话、人工编辑与依据 | `src/RequirementAnalysis.jsx`、`src/RequirementAnalysisOrigin.jsx`、`server/analysis-workspace.mjs`、`server/requirement-analysis.mjs`、`server/analysis-confirmation.mjs` |
 | 知识和 Skill 草稿、审核发布、按主题与权限复用 | `src/AnalysisLearning.jsx`、`server/analysis-learning.mjs` |
 | 项目计划及其需求、修订、任务、里程碑关联 | `src/ProjectPlanning.jsx`、`server/project-planning.mjs`、`server/project-planning-workspace.mjs` |
+| 产品能力核对、版本范围及确认结果 | `src/ProductVersionPlanning.jsx`、`server/product-version-planning.mjs` |
 | CoreMind 配置、端到端会话与工具授权 | `server/coremind-runtime.mjs`、`tests/requirement-analysis.test.mjs` |
 | 业务接口、权限、持久化、校验与动作 | `server/index.mjs`、`server/store.mjs`、`server/catalog.mjs`、`server/data/`、`server/validate.mjs`、`server/workflows.mjs` |
 | 预览与备份 | `vite.config.mjs`、`scripts/start-preview.ps1`、`scripts/check-preview.ps1`、`scripts/backup.mjs` |
