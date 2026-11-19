@@ -33,6 +33,7 @@
 | 测试设计助手 | 从已确认修订点“拟订测试用例”。核对对应验收条件原文，编辑标题、操作步骤和可观察的预期结果，选择所需用例保存。需求、修订和用例可回查同一条款。 |
 | 版本发布检查助手 | 从产品版本点“检查发布准备”。依据发布评审规则查看冻结基线、适用需求和计划、有效测试证据、缺陷、待批变更与签批。可打开缺项对应记录，补齐后返回版本办理评审。 |
 | 质量巡检整改助手 | 从巡检发现点“拟订整改与复验”，核对原巡检及证据，编辑整改和复验事项并指定责任人。负责人从待办办理，经理验收后从巡检发现复核关闭并回查证据。 |
+| 交付验收与合同义务助手 | 从交付批次点“核对交付验收”，查看合同条款、批次交付量、正式通过量和待补资料。选用客户签收原件后可在核对历史下载原件，再回到批次沿原流程办理验收。 |
 
 产品版本规划已在隔离数据库用真实 DeepSeek 完成浏览器验收。核对案例为 V1.2 支持 PDF、缺 Excel、邮件发送待核实。PDF 和 Excel 结论可下载发布说明核对。确认 V1.3 补齐 Excel 后，从需求与 V1.3 可查到同一份规划。通过已有动作将需求正式纳入 V1.3 后，保存了批准前拟订的项目任务。验收见 [Issue #3](https://github.com/Eclipseic1848/R-D_Nexus/issues/3)。
 
@@ -50,6 +51,8 @@
 
 巡检整改已在隔离数据库用真实 DeepSeek 完成浏览器验收。经理登记发现、核对原证据、编辑整改和复验事项并分派。责任人从待办提交成果及复验证据，经理验收后复核关闭。原发现可打开整改任务、员工提交的证据和关闭回执。验收见 [Issue #10](https://github.com/Eclipseic1848/R-D_Nexus/issues/10)。
 
+交付验收与合同义务已在隔离数据库完成浏览器验收。经办人提交批次后，从关联文档上传并选用客户签收原件，可回查适用合同条款并下载原件。按原流程确认 3 项后，检查显示正式通过 3 项、剩余 5 项，可打开正式验收记录。验收见 [Issue #11](https://github.com/Eclipseic1848/R-D_Nexus/issues/11)。
+
 迁移验收已用真实 DeepSeek 在隔离数据库走通需求分析、恢复会话、确认入池、发布知识和 Skill、第二会话引用与加载、确认项目计划、任务与里程碑回查及重复确认返回同一回执。F 盘另做了真实模型调用验证和桌面、390px 浏览器检查。迁移时校验了 25,505 个非活动文件的 SHA-256，活动库通过 SQLite 一致性备份迁移并逐表核对，包括业务记录、附件、对话和登录会话。
 
 
@@ -62,7 +65,7 @@
 
 已完成的助手和协同待办均有隔离环境验收。此前用户说明没有现成知识库或可查询的业务系统，冷启动以现场提交的需求、资料和经办人输入为依据。真实业务试运行和生产部署各需对应的验收。
 
-按 [建设路线图](https://github.com/Eclipseic1848/R-D_Nexus/issues/2) 继续处理 [交付验收与合同义务助手](https://github.com/Eclipseic1848/R-D_Nexus/issues/11)。从交付批次核对合同条款、阶段范围、验收和客户签收证据。遇到会改变建设范围的分歧时，每次只问一个具体问题。
+按 [建设路线图](https://github.com/Eclipseic1848/R-D_Nexus/issues/2) 继续处理 [投入成本核对助手](https://github.com/Eclipseic1848/R-D_Nexus/issues/12)。按同一需求或项目核对预算、费率版本和实际工时，并可回查计算原记录。遇到会改变建设范围的分歧时，每次只问一个具体问题。
 
 ## 总体路线图和版本计划
 
@@ -94,6 +97,7 @@
 | 测试用例拟订、确认和验收覆盖回查 | `src/AssistantWorkspace.jsx`、`src/BusinessDetail.jsx`、`server/test-design.mjs` |
 | 发布检查和原评审规则 | `src/VersionReleaseChecklist.jsx`、`server/assistant.mjs`、`server/workflows.mjs` |
 | 巡检发现、整改与复验、验收关闭 | `src/InspectionRectification.jsx`、`src/BusinessDetail.jsx`、`server/inspection-rectification.mjs`、`server/workflows.mjs` |
+| 交付批次、合同条款与签收核对 | `src/DeliveryAcceptance.jsx`、`server/delivery-check.mjs`、`server/workflows.mjs` |
 | CoreMind 配置、端到端会话与工具授权 | `server/coremind-runtime.mjs`、`tests/requirement-analysis.test.mjs` |
 | 业务接口、权限、持久化、校验与动作 | `server/index.mjs`、`server/store.mjs`、`server/catalog.mjs`、`server/data/`、`server/validate.mjs`、`server/workflows.mjs` |
 | 预览与备份 | `vite.config.mjs`、`scripts/start-preview.ps1`、`scripts/check-preview.ps1`、`scripts/backup.mjs` |

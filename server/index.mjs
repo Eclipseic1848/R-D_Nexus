@@ -17,6 +17,7 @@ import { prepareProjectFollowUp, projectExecutionCandidates, projectExecutionCap
 import { changeImpactCapability, prepareChangeFollowUp, reviewRequirementChange } from './requirement-change-impact.mjs';
 import { generateTestDesign, prepareTestDesign, testDesignCapability, testDesignRevisionIds } from './test-design.mjs';
 import { inspectionRectificationCapability, inspectionRectificationFindingIds, prepareInspectionRectification, reviewInspectionRectification } from './inspection-rectification.mjs';
+import { deliveryCheckCapability, deliveryCheckCandidates, reviewDelivery } from './delivery-check.mjs';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
 import { shanghaiDate, shanghaiDateTime } from './time.mjs';
 
@@ -161,6 +162,8 @@ async function bodyOf(req) {
 
 export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), seed = seedRecords, initialPassword, dailyRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions } = {}) {
   const store = openStore(filename, seed, initialPassword);
+  const selectFiles = store.db.prepare('SELECT id,recordId,name,mediaType,size,sha256,createdAt,createdBy FROM files WHERE recordId=?');
+  const filesForRecord = id => selectFiles.all(id);
   const attempts = new Map();
   function learningAccess(user, recordId, write) {
     const records = store.records();
@@ -324,6 +327,11 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
         const contextId = decodeURIComponent(projectExecutionRoute[1]);
         return send(200, projectExecutionCandidates({ records: store.records(), user, contextId, canRead, canWrite }));
       }
+      const deliveryCheckRoute = /^\/api\/assistant\/delivery-check\/([^/]+)$/.exec(route);
+      if (deliveryCheckRoute && req.method === 'GET') {
+        const contextId = decodeURIComponent(deliveryCheckRoute[1]);
+        return send(200, deliveryCheckCandidates({ records: store.records(), user, contextId, canRead, filesForRecord }));
+      }
       if (route === '/api/assistant/chat' && req.method === 'POST') {
         const input = await bodyOf(req), records = store.records();
         let thread = input.threadId ? store.thread(user.id, input.threadId) : { id: randomUUID(), title: '', messages: [], createdAt: date() };
@@ -334,13 +342,15 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
         const change = input.capabilityId === changeImpactCapability.id ? await reviewRequirementChange(args, changeImpactRuntimeOptions) : null;
         const design = input.capabilityId === testDesignCapability.id ? await generateTestDesign(args, testDesignRuntimeOptions) : null;
         const rectification = input.capabilityId === inspectionRectificationCapability.id ? await reviewInspectionRectification(args, inspectionRectificationRuntimeOptions) : null;
+        const delivery = input.capabilityId === deliveryCheckCapability.id ? reviewDelivery({ ...args, filesForRecord }) : null;
         const focused = daily || execution || change || design || rectification;
-        const reply = daily?.reply ?? execution ?? change ?? design ?? rectification ?? assistantReply(args);
-        const reviewLabel = execution ? '核对项目进展与风险' : change ? '核对需求变更影响' : design ? '拟订测试用例' : rectification ? '拟订整改与复验' : '';
+        const reply = daily?.reply ?? execution ?? change ?? design ?? rectification ?? delivery ?? assistantReply(args);
+        const reviewLabel = execution ? '核对项目进展与风险' : change ? '核对需求变更影响' : design ? '拟订测试用例'
+          : rectification ? '拟订整改与复验' : delivery ? '核对交付验收' : '';
         const original = reviewLabel || (daily?.originalContent ?? input.message.trim());
         if (focused && input.threadId) thread = store.thread(user.id, input.threadId);
         if (!thread.title) thread.title = execution?.execution.risks[0].title || change?.changeImpact.change.title || design?.testDesign.revision.title
-          || rectification?.inspectionRectification.finding.title
+          || rectification?.inspectionRectification.finding.title || delivery?.deliveryCheck.batch.title
           || (daily ? reply.proposal.operations[0].data.nameZh : original.split(/\r?\n/)[0].slice(0, 48));
         thread.capabilityId = input.capabilityId; thread.contextId = input.contextId || null; thread.updatedAt = date();
         if (reply.proposal) reply.proposal.personId = user.personId;
@@ -497,7 +507,7 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
           const actions = target.deleted ? [] : getActions(target, before.filter(r => !r.deleted), user);
           return send(200, { actions: canOperate ? actions : actions.map(action => ({ ...action, applicable: false, enabled: false, reason: '无此对象的办理权限' })) });
         }
-        if (section === 'files' && req.method === 'GET') return send(200, { files: store.db.prepare('SELECT id,recordId,name,mediaType,size,sha256,createdAt,createdBy FROM files WHERE recordId=?').all(id) });
+        if (section === 'files' && req.method === 'GET') return send(200, { files: filesForRecord(id) });
         if (!section && req.method === 'GET') return send(200, { record: visibleRecords(user, before).find(r => r.id === id) });
         if ((!section && req.method === 'DELETE') || (section === 'restore' && req.method === 'POST')) {
           if (!canWrite(user, target, before)) fail(403, '无权删除或恢复此对象');

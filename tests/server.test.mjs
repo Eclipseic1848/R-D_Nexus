@@ -333,6 +333,101 @@ test('真实账号经理可完成主需求发布链，共用产品的其他项�
   } finally { await running.app.close(); }
 });
 
+test('交付核对回查合同条款、选定签收原件和原流程的正式验收数量', async () => {
+  const batchId = 'REC-DELIVERY-BATCH-001', deliverableId = 'REC-DELIVERABLE-001';
+  const obligationId = 'REC-CONTRACT-OBLIGATION-001', contractId = 'REC-CONTRACT-001';
+  const clauseText = '首批交付八项功能，按独立验收范围累计，以客户签收清单核对阶段资料。';
+  const seed = () => [...seedRecords(), row('ContractObligation', 'OBLIGATION-OTHER', { obligationOf: contractId, quantity: 8, unitCode: '项' })];
+  const running = await start(':memory:', seed);
+  try {
+    const manager = running.client(), viewer = running.client();
+    await login(manager, 'manager'); await login(viewer, 'viewer');
+    const candidatesPath = `/api/assistant/delivery-check/${batchId}`;
+    const get = async id => (await manager(`/api/records/${id}`)).body.record;
+    const act = async (id, action, input) => {
+      const record = await get(id);
+      const result = await manager(`/api/records/${id}/actions/${action}`, 'POST', { version: record.version, requestId: `delivery-check-${action}`, input });
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+    };
+    const create = async (type, id, data) => {
+      const result = await manager('/api/records', 'POST', { type, data: { entityId: id, nameZh: id, ...data } });
+      assert.equal(result.status, 201, JSON.stringify(result.body));
+      return result.body.record;
+    };
+    const attach = async (recordId, name, source) => {
+      const result = await manager('/api/files', 'POST', { recordId, name, mediaType: 'text/plain', content: Buffer.from(source, 'utf8').toString('base64') });
+      assert.equal(result.status, 201, JSON.stringify(result.body));
+      return result.body.file;
+    };
+    const request = { capabilityId: 'delivery.check', contextId: batchId, message: '核对交付验收' };
+    const firstResponse = await manager('/api/assistant/chat', 'POST', request);
+    assert.equal(firstResponse.status, 200, JSON.stringify(firstResponse.body));
+    const threadId = firstResponse.body.thread.id;
+    const first = firstResponse.body.thread.messages.at(-1);
+    assert.equal(first.proposal, undefined);
+    assert.deepEqual(first.deliveryCheck.issues.map(issue => issue.code), ['contractStatus', 'clause', 'receipt']);
+    assert.equal(first.deliveryCheck.batch.status, '草稿');
+    assert.equal(first.deliveryCheck.acceptedQuantity, 0);
+    assert.equal(first.deliveryCheck.remainingQuantity, 8);
+    assert.deepEqual(first.deliveryCheck.acceptances, []);
+    assert.equal(first.deliveryCheck.actions.find(action => action.id === 'delivery.submit').enabled, true);
+
+    const obligation = await get(obligationId);
+    assert.equal((await manager(`/api/records/${obligationId}`, 'PUT', { version: obligation.version, data: { ...obligation.data, clauseText } })).status, 200);
+    await act(contractId, 'contract.activate', { evidence: '已经核对合同双方及本批次的合同义务。' });
+    const batchFile = await attach(batchId, '首批交付清单.txt', '本批提交的功能范围记录。');
+    await act(batchId, 'delivery.submit', { evidence: '提交八项功能及附带验证结果。' });
+    const submitted = await get(batchId);
+    assert.equal(submitted.frozen, true);
+    const locked = await manager('/api/files', 'POST', { recordId: batchId, name: '后补文件.txt', content: 'YWJj' });
+    assert.equal(locked.status, 409);
+
+    const document = await create('Document', 'RECEIPT-DOC', { aboutEntity: [batchId] });
+    const receiptText = '客户确认已收到第一批交付材料。';
+    const receipt = await attach(document.id, '客户签收原件.txt', receiptText);
+    const version = await create('DocumentVersion', 'RECEIPT-VERSION', { documentVersionOf: document.id, aboutEntity: [batchId], versionLabel: '1.0' });
+    const versionFile = await attach(version.id, '签收原件归档版本.txt', '客户签收归档文本。');
+    const other = await create('Document', 'DELIVERY-OTHER', { aboutEntity: [deliverableId] });
+    const otherFile = await attach(other.id, '另一个原件.txt', '此资料关联交付成果。');
+    const restricted = await create('Document', 'DELIVERY-PRIVATE', { aboutEntity: [batchId], securityLevel: 'restricted' });
+    const restrictedFile = await attach(restricted.id, '本人范围原件.txt', '暂未共享的原件。');
+    const choices = await manager(candidatesPath);
+    assert.equal(choices.status, 200);
+    assert.deepEqual(choices.body.obligations.map(item => item.id), [obligationId]);
+    assert.equal(choices.body.defaultObligationId, obligationId);
+    assert.equal(choices.body.obligations[0].contract.id, contractId);
+    assert.equal(choices.body.obligations[0].clauseText, clauseText);
+    assert.deepEqual(new Set(choices.body.receiptOptions.map(file => file.id)), new Set([batchFile.id, receipt.id, versionFile.id, restrictedFile.id]));
+    const readableChoices = (await viewer(candidatesPath)).body.receiptOptions;
+    assert.ok(!readableChoices.some(file => file.id === restrictedFile.id));
+    assert.equal((await viewer(`/api/files/${restrictedFile.id}`)).status, 404);
+    assert.equal((await manager('/api/assistant/chat', 'POST', { ...request, threadId, fields: { receiptFileId: otherFile.id } })).status, 400);
+    assert.equal((await manager('/api/assistant/chat', 'POST', { ...request, threadId, fields: { obligationId: 'OBLIGATION-OTHER' } })).status, 400);
+
+    await act(batchId, 'delivery.accept', { quantity: 3, scopeKey: '首批独立验收-1', reason: '已经复核前三项交付功能。' });
+    const partial = await get(batchId);
+    const result = await manager('/api/assistant/chat', 'POST', { ...request, threadId, fields: { receiptFileId: receipt.id } });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    const { deliveryCheck: final, references } = result.body.thread.messages.at(-1);
+    assert.equal(final.batch.status, '部分通过');
+    assert.equal(final.obligation.clauseText, clauseText);
+    assert.equal(final.acceptedQuantity, 3);
+    assert.equal(final.remainingQuantity, 5);
+    assert.deepEqual(final.acceptances.map(item => item.quantity), [3]);
+    assert.deepEqual(final.issues, []);
+    assert.equal(final.actions.find(action => action.id === 'delivery.accept').enabled, true);
+    assert.ok(final.artifacts.some(item => item.id === 'DOC-012-2'));
+    assert.ok(references.some(item => item.id === final.acceptances[0].decisionId));
+    assert.deepEqual(final.receipt, choices.body.receiptOptions.find(item => item.id === receipt.id));
+    assert.equal((await manager(final.receipt.downloadUrl)).body.toString('utf8'), receiptText);
+    assert.deepEqual(await get(batchId), partial);
+    const history = (await manager('/api/assistant')).body.threads.find(thread => thread.id === threadId);
+    const checks = history.messages.filter(message => message.deliveryCheck).map(message => message.deliveryCheck);
+    assert.equal(checks[0].receipt, null);
+    assert.equal(checks[1].receipt.id, receipt.id);
+  } finally { await running.app.close(); }
+});
+
 test('软删除和回收站恢复保留附件审计，拒绝冻结、引用、越权、过期版本及导入绕过', async () => {
   const running = await start(':memory:');
   try {

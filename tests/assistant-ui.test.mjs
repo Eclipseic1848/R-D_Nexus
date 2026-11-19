@@ -11,6 +11,7 @@ import { reviewProjectExecution } from '../server/project-execution.mjs';
 import { reviewRequirementChange } from '../server/requirement-change-impact.mjs';
 import { generateTestDesign } from '../server/test-design.mjs';
 import { reviewInspectionRectification } from '../server/inspection-rectification.mjs';
+import { reviewDelivery } from '../server/delivery-check.mjs';
 import { runAction } from '../server/workflows.mjs';
 
 const built = await build({ entryPoints: ['src/AssistantWorkspace.jsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react'], loader: { '.css': 'empty' } });
@@ -187,6 +188,44 @@ test('发布清单显示缺项并可打开证据和原评审入口，对不可�
   ] } };
   const outcomeHtml = render(AssistantMessage, { message: outcomes, releaseOnly: true, proposalHandlers: {} });
   for (const text of ['验证未通过', '验证受阻', '暂无有效验证结果']) assert.ok(outcomeHtml.includes(text), text);
+});
+
+test('交付助手区分未选用的签收原件和正式验收，并链接原件与原办理', () => {
+  const batch = records.find(item => item.type === 'DeliveryBatch');
+  const obligation = records.find(item => item.type === 'ContractObligation');
+  const source = records.map(item => item.id === obligation.id
+    ? { ...item, data: { ...item.data, clauseText: '按八项功能清单逐项签收。' } } : item);
+  const file = { id: 'receipt-file', name: '客户签收回执.pdf' };
+  const args = { records: source, user, contextId: batch.id, canRead: () => true, canWrite: () => true,
+    filesForRecord: id => id === batch.id ? [file] : [] };
+  const delivery = capability('delivery.check');
+  const request = fields => prepareAssistantRequest(delivery, batch.id, '', fields, source, catalog);
+  assert.deepEqual(request({ obligationId: '', receiptFileId: '' }), { capabilityId: delivery.id,
+    contextId: batch.id, message: '核对交付验收', fields: {} });
+  const noReceipt = render(AssistantMessage, { message: reviewDelivery({ ...args, fields: {} }) });
+  assert.match(noReceipt, /待补资料.*选择客户签收原件/u);
+  assert.match(noReceipt, /暂无正式验收记录/u);
+  assert.doesNotMatch(noReceipt, /打开签收原件/u);
+
+  const submitted = runAction(source, batch.id, 'delivery.submit', { evidence: '提交八项功能清单。' }, user);
+  const accepted = runAction(submitted.records, batch.id, 'delivery.accept',
+    { quantity: 3, scopeKey: '首批三项', reason: '按清单确认三项功能通过。' }, user);
+  const fields = { obligationId: obligation.id, receiptFileId: file.id };
+  assert.deepEqual(request(fields).fields, fields);
+  const message = reviewDelivery({ ...args, records: accepted.records, fields });
+  const openIds = [];
+  const open = id => openIds.push(id);
+  const html = render(AssistantMessage, { message, open });
+  for (const content of ['本批验收与结算依据', '按八项功能清单逐项签收。', '正式通过数量</dt><dd>3 项',
+    '剩余数量</dt><dd>5 项', '部分通过', '正式验收记录', '首批三项', file.name, '返回交付批次办理', '确认交付验收数量']) {
+    assert.ok(html.includes(content), content);
+  }
+  assert.match(html, /href="\/api\/files\/receipt-file" download="">打开签收原件/u);
+  assert.doesNotMatch(html, /选择客户签收原件|暂无正式验收记录|进入结算/u);
+  const tree = AssistantMessage({ message, catalog, user, open });
+  const card = find(tree, node => node.props?.check === message.deliveryCheck);
+  find(card.type(card.props), node => node.type === 'button' && node.props.children[0] === '返回交付批次办理').props.onClick();
+  assert.deepEqual(openIds, [batch.id]);
 });
 
 test('大量引用默认折叠以优先显示正文，少量引用可直接核对', () => {

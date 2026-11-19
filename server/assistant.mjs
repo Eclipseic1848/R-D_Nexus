@@ -5,6 +5,7 @@ import { changeImpactCapability } from './requirement-change-impact.mjs';
 import { testDesignCapability } from './test-design.mjs';
 import { versionReleaseCheck } from './workflows.mjs';
 import { inspectionRectificationCapability } from './inspection-rectification.mjs';
+import { deliveryCheckCapability } from './delivery-check.mjs';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
 
 const definitions = [
@@ -24,8 +25,8 @@ const text = (value, label, required = true, maximum = 6000) => {
 };
 const reference = record => ({ id: record.id, name: name(record), type: record.type });
 export function assistantCapabilities(user) {
-  if (user.role === 'viewer') return definitions.filter(item => item.readOnly);
-  return [...definitions, testDesignCapability,
+  if (user.role === 'viewer') return [...definitions.filter(item => item.readOnly), deliveryCheckCapability];
+  return [...definitions, testDesignCapability, deliveryCheckCapability,
     ...(user.role === 'manager' ? [projectExecutionCapability, changeImpactCapability, inspectionRectificationCapability] : [])];
 }
 
