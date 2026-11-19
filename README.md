@@ -1,14 +1,27 @@
+<div align="center">
+
 # 研枢 · R&D Nexus
 
-**一个面向研发团队的业务协作平台，让客户原话、研发承诺和交付结果有据可查。**
+**把客户原话变成可确认的需求，让研发协作有据可查。**
 
-[中文](#项目简介) · [English](#english)
+[![状态：原型已验证](https://img.shields.io/badge/status-Prototype%20validated-d97706)](#原型已验证的流程)
+[![CoreMind：计划接入](https://img.shields.io/badge/CoreMind-Integration%20planned-2563eb)](#路线图)
+[![流程：人工确认](https://img.shields.io/badge/workflow-Human%20review-2f855a)](#原型已验证的流程)
+[![文档：中文和英文](https://img.shields.io/badge/docs-%E4%B8%AD%E6%96%87%20%7C%20English-7c3aed)](#english)
+
+需求分析 · 多轮追问 · 证据溯源 · 人工确认 · 会话续办
+
+[项目简介](#项目简介) · [原型流程](#原型已验证的流程) · [设计方向](#设计方向) · [路线图](#路线图) · [CoreMind](https://github.com/Eclipseic1848/CoreMind) · [English](#english)
+
+</div>
 
 ## 项目简介
 
 研发工作常常从一句客户反馈开始，经过需求澄清、范围确认、项目计划、研发测试和交付验收。研枢用统一的业务记录把这些环节连起来，让产品、项目、研发和质量人员沿着同一条需求协作。
 
 业务助手帮助员工读材料、补问缺失信息、拟订方案和估算投入。员工可以查看原文与计算依据，修改结果，再把确认后的内容保存为正式业务记录。
+
+> **当前阶段**已走通需求分析、人工确认入池和会话续办。CoreMind 接入、知识与 Skill 复用、项目计划助手列在建设路线图中。
 
 ## 原型已验证的流程
 
