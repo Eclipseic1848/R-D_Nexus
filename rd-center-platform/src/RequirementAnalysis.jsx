@@ -1,0 +1,338 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, ChevronRight, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, Plus, SendHorizontal, Sparkles, X } from 'lucide-react';
+import { api } from './api';
+import { AnalysisLearning } from './AnalysisLearning';
+import './requirement-analysis.css';
+
+const maxMaterialBytes = 5 * 1024 * 1024;
+const assessmentLabels = {
+  title: '需求名称',
+  description: '需求内容',
+  scope: '本次范围',
+  acceptanceCriteria: '验收条件',
+  capability: '已有能力',
+  feasibility: '能否承接',
+  people: '人员投入',
+  hours: '预计工时',
+  cost: '预计成本',
+  missingInformation: '待确认事项',
+  estimateBasis: '人工估算依据',
+};
+const estimates = ['people', 'hours', 'cost'];
+const reviewFields = ['title', 'description', 'scope', 'acceptanceCriteria', ...estimates, 'estimateBasis', 'capability', 'feasibility', 'missingInformation'];
+const fileKey = file => `${file.name}:${file.size}:${file.lastModified}`;
+
+function encodeMaterial(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ name: file.name, content: reader.result.split(',')[1] });
+    reader.onerror = () => reject(new Error(`读取「${file.name}」失败，请重新选择文件。`));
+    reader.readAsDataURL(file);
+  });
+}
+
+function AssessmentField({ label, value }) {
+  if (!value || (Array.isArray(value) && !value.length)) return null;
+  return <div className="rna-field"><dt>{label}</dt><dd>{Array.isArray(value) ? <ul>{value.map((line, index) => <li key={index}>{line}</li>)}</ul> : value}</dd></div>;
+}
+
+function Evidence({ evidence }) {
+  if (!evidence?.length) return null;
+  return <div className="rna-evidence" aria-label="判断依据">
+    <details>
+      <summary><FileText size={14} />查看依据 <span>{evidence.length} 条</span><ChevronRight size={14} /></summary>
+      <ul>{evidence.map((item, index) => <li key={`${item.sourceId}-${index}`}>
+        <strong>{item.sourceName}</strong>
+        <small>{[item.locator, ...(item.fields || []).map(field => assessmentLabels[field])].filter(Boolean).join(' · ')}</small>
+        <blockquote>{item.quote}</blockquote>
+      </li>)}</ul>
+    </details>
+  </div>;
+}
+
+function Assessment({ analysis, busy, savedItems, lastReplyAt, canSave, edit, openRecord }) {
+  const requirements = analysis?.requirements || [];
+  return <section className="rna-panel rna-assessment" aria-label="当前评估" aria-busy={busy}>
+    <header className="rna-panel-header">
+      <h2><ListChecks size={17} />当前评估</h2>
+      {busy && <span className="rna-updating">正在更新</span>}
+    </header>
+    <div className="rna-assessment-body">
+      {!analysis && <div className="rna-empty-assessment">
+        <p>分析结果会在这里更新。</p>
+        <small>可逐项核对需求范围、验收条件和承接依据。</small>
+      </div>}
+      {analysis?.summary && <p className="rna-summary">{analysis.summary}</p>}
+      {requirements.map(requirement => <article className="rna-requirement" key={requirement.id}>
+        <div className="rna-requirement-heading">
+          <h3>{requirement.title}</h3>
+          {canSave && <button type="button" className="text-button" disabled={busy} onClick={() => edit(requirement.id)}><Pencil size={14} />修改并确认</button>}
+        </div>
+        {savedItems?.[requirement.id] && <div className="rna-saved">
+          <span>{lastReplyAt > savedItems[requirement.id].savedAt ? '新分析待确认' : '已保存到需求池'}</span>
+          <button type="button" className="text-button" onClick={() => openRecord(savedItems[requirement.id].recordId)}>查看需求<ArrowUpRight size={14} /></button>
+        </div>}
+        {requirement.description && <p className="rna-requirement-description">{requirement.description}</p>}
+        <dl className="rna-fields">
+          <AssessmentField label={assessmentLabels.scope} value={requirement.scope} />
+        </dl>
+        <dl className="rna-estimates">
+          {estimates.map(field => <AssessmentField key={field} label={assessmentLabels[field]} value={requirement[field] || '待补充'} />)}
+        </dl>
+        <Evidence evidence={requirement.evidence} />
+        <dl className="rna-fields">
+          {['acceptanceCriteria', 'capability', 'feasibility'].map(field => <AssessmentField key={field} label={assessmentLabels[field]} value={requirement[field]} />)}
+          <AssessmentField label={assessmentLabels.estimateBasis} value={requirement.estimateBasis} />
+        </dl>
+        {requirement.missingInformation?.length > 0 && <dl className="rna-fields rna-missing"><AssessmentField label="待确认" value={requirement.missingInformation} /></dl>}
+      </article>)}
+    </div>
+  </section>;
+}
+
+function ReviewDialog({ item, changes, saved, saving, error, onChange, onClose, onSave, onReload }) {
+  const dialog = useRef(null);
+  const values = { ...item, ...changes };
+  const needsBasis = estimates.some(field => values[field]?.trim() && values[field].trim() !== (item[field] || '').trim());
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    element.querySelector('input')?.focus();
+    return () => element.close();
+  }, []);
+
+  return <dialog className="dialog rna-review-dialog" ref={dialog} aria-labelledby="rna-review-title" onCancel={event => {
+    event.preventDefault();
+    if (!saving) onClose();
+  }}>
+    <header>
+      <h2 id="rna-review-title">修改并确认需求</h2>
+      <button type="button" className="icon-button" aria-label="关闭编辑" disabled={saving} onClick={onClose}><X size={20} /></button>
+    </header>
+    <form onSubmit={onSave}>
+      <div className="dialog-content rna-review-content">
+        <fieldset className="rna-review-fields" disabled={saving}>
+          {reviewFields.map(field => <label key={field} className={`field ${estimates.includes(field) ? '' : 'rna-review-wide'}`}>
+            <span>{assessmentLabels[field]}{field === 'estimateBasis' && needsBasis ? '（必填）' : ''}</span>
+            {field === 'title'
+              ? <input required maxLength={160} value={values[field] || ''} onChange={event => onChange(field, event.target.value)} />
+              : <textarea rows={estimates.includes(field) ? 2 : 3} required={field === 'estimateBasis' && needsBasis} maxLength={4000} value={values[field] || ''}
+                  placeholder={field === 'estimateBasis' ? '填写对应的计算方式或材料出处' : undefined}
+                  onChange={event => onChange(field, event.target.value)} />}
+          </label>)}
+        </fieldset>
+        <Evidence evidence={item.evidence} />
+        {error && <p className="rna-input-error" role="alert">{error.message}</p>}
+      </div>
+      <footer className="form-footer rna-review-footer">
+        <button type="button" disabled={saving} onClick={onClose}>返回评估</button>
+        {error?.status === 409 && <button type="button" onClick={onReload}>查看最新评估</button>}
+        <button type="submit" className="primary" disabled={saving || !values.title?.trim() || (needsBasis && !values.estimateBasis?.trim())}>
+          {saving ? '正在保存…' : saved ? '确认并更新需求' : '确认并保存到需求池'}
+        </button>
+      </footer>
+    </form>
+  </dialog>;
+}
+
+export function RequirementAnalysis({ user, threadId, openRecord, onSaved }) {
+  const [threads, setThreads] = useState([]);
+  const [activeId, setActiveId] = useState(threadId || '');
+  const [message, setMessage] = useState('');
+  const [materials, setMaterials] = useState([]);
+  const [loadError, setLoadError] = useState('');
+  const [inputError, setInputError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [pending, setPending] = useState(null);
+  const [editingId, setEditingId] = useState('');
+  const [drafts, setDrafts] = useState({});
+  const [reviewError, setReviewError] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const messageList = useRef(null);
+  const input = useRef(null);
+  const fileInput = useRef(null);
+  const form = useRef(null);
+  const thread = threads.find(item => item.id === activeId);
+  const editing = thread?.analysis?.requirements?.find(item => item.id === editingId);
+  const messages = thread?.messages || [];
+  const materialNames = new Map(thread?.materials?.map(item => [item.id, item.name]));
+  const canSend = !loading && !submitting && !saving && !loadError && (message.trim() || materials.length);
+
+  const load = useCallback(async (requestedId) => {
+    setLoading(true);
+    setLoadError('');
+    try {
+      const { threads: recent } = await api('/requirement-analysis');
+      setThreads(recent);
+      const requested = requestedId && (recent.find(item => item.id === requestedId)
+        || (await api(`/requirement-analysis/${encodeURIComponent(requestedId)}`)).thread);
+      setThreads(requested && !recent.some(item => item.id === requested.id) ? [requested, ...recent] : recent);
+      setActiveId(current => requested?.id || (recent.some(item => item.id === current) ? current : recent[0]?.id) || '');
+    } catch (error) {
+      setLoadError(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { load(threadId); }, [load, threadId, user?.id]);
+  useEffect(() => {
+    const list = messageList.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [activeId, messages.length, pending]);
+
+  function chooseThread(id) {
+    setActiveId(id);
+    setMessage('');
+    setMaterials([]);
+    setInputError('');
+    setLoadError('');
+    input.current?.focus();
+  }
+
+  function closeReview() {
+    setEditingId('');
+    setReviewError(null);
+  }
+
+  function updateDraft(field, value) {
+    setDrafts(current => {
+      const next = { ...current[editingId] };
+      if (value === (editing[field] || '')) delete next[field];
+      else next[field] = value;
+      return { ...current, [editingId]: next };
+    });
+  }
+
+  async function saveReview(event) {
+    event.preventDefault();
+    if (saving || !editing) return;
+    setSaving(true);
+    setReviewError(null);
+    try {
+      const { thread: updated } = await api('/requirement-analysis/confirm', {
+        threadId: thread.id, updatedAt: thread.updatedAt, itemId: editingId, fields: drafts[editingId] || {},
+      });
+      setThreads(current => [updated, ...current.filter(item => item.id !== updated.id)]);
+      setDrafts(current => {
+        const next = { ...current };
+        delete next[editingId];
+        return next;
+      });
+    } catch (error) {
+      setReviewError(error);
+      setSaving(false);
+      return;
+    }
+    try {
+      await onSaved?.();
+    } finally {
+      closeReview();
+      setSaving(false);
+    }
+  }
+
+  function reloadReview() {
+    closeReview();
+    load(thread.id);
+  }
+
+  function addMaterials(event) {
+    const next = [...new Map([...materials, ...event.target.files].map(file => [fileKey(file), file])).values()];
+    event.target.value = '';
+    if (next.length > 10 || next.reduce((sum, file) => sum + file.size, 0) > maxMaterialBytes) {
+      setInputError('每次最多发送 10 份资料，合计不超过 5 MB。');
+      return;
+    }
+    setMaterials(next);
+    setInputError('');
+  }
+
+  async function send(event) {
+    event.preventDefault();
+    if (!canSend) return;
+    const content = message.trim();
+    setSubmitting(true);
+    setInputError('');
+    setPending({ content, names: materials.map(file => file.name) });
+    try {
+      const attached = await Promise.all(materials.map(encodeMaterial));
+      const { thread: updated } = await api('/requirement-analysis/chat', { ...(activeId && { threadId: activeId }), message: content, materials: attached });
+      setThreads(current => [updated, ...current.filter(item => item.id !== updated.id)]);
+      setActiveId(updated.id);
+      setMessage('');
+      setMaterials([]);
+    } catch (error) {
+      setInputError(error.message);
+    } finally {
+      setPending(null);
+      setSubmitting(false);
+    }
+  }
+
+  return <>
+    <header className="page-heading"><div className="heading-line"><h1>分析需求</h1></div></header>
+    <div className="rna-workspace">
+    <section className="rna-panel rna-conversation" aria-label="需求分析对话">
+      <header className="rna-panel-header">
+        <h2><Sparkles size={17} />对话</h2>
+        <div className="rna-thread-actions">
+          {threads.length > 0 && <select aria-label="历史对话" value={activeId} disabled={loading || submitting} onChange={event => chooseThread(event.target.value)}>
+            <option value="">新对话</option>
+            {threads.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+          </select>}
+          <button type="button" disabled={loading || submitting || (!thread && !message && !materials.length && !loadError)} onClick={() => chooseThread('')}><Plus size={15} />新对话</button>
+        </div>
+      </header>
+      <div className="rna-messages" role="log" aria-label="对话消息" ref={messageList}>
+        {loading && <p className="rna-progress" role="status"><LoaderCircle size={16} />正在读取对话</p>}
+        {loadError && <div className="rna-load-error"><p role="alert">{loadError}</p><button type="button" onClick={() => load(activeId)}>重试读取对话</button></div>}
+        {!loading && !messages.length && !pending && <div className="rna-welcome">
+          <h3>客户想做什么？</h3>
+          <p>粘贴客户原话，或上传需求文档。助手会帮你拆分需求、找出要确认的问题，再评估能否承接和需要多少投入。</p>
+        </div>}
+        {messages.map(item => {
+          const names = (item.materialIds || []).map(id => materialNames.get(id)).filter(Boolean);
+          return <article key={item.id} className={`rna-message rna-message-${item.role}`}>
+            <strong>{item.role === 'user' ? '你' : '需求助手'}</strong>
+            {item.content && <p>{item.content}</p>}
+            {names.length > 0 && <small>{names.join('、')}</small>}
+          </article>;
+        })}
+        {pending && <article className="rna-message rna-message-user">
+          <strong>你</strong>
+          {pending.content && <p>{pending.content}</p>}
+          {pending.names.length > 0 && <small>{pending.names.join('、')}</small>}
+        </article>}
+        {submitting && <p className="rna-progress" role="status"><LoaderCircle size={16} />正在分析需求和依据</p>}
+      </div>
+      {thread?.materials?.length > 0 && <details className="rna-material-history">
+        <summary><Paperclip size={14} />本次资料 <span>{thread.materials.length} 份</span></summary>
+        <ul>{thread.materials.map(material => <li key={material.id}>{material.name}{material.truncated && <small> · 已读取部分内容</small>}</li>)}</ul>
+      </details>}
+      <form className="rna-composer" ref={form} onSubmit={send}>
+        {materials.length > 0 && <div className="rna-attachments" aria-label="待发送资料">
+          {materials.map(file => <span key={fileKey(file)}><FileText size={14} />{file.name}
+            <button type="button" aria-label={`移除 ${file.name}`} disabled={submitting} onClick={() => { setMaterials(current => current.filter(item => item !== file)); setInputError(''); }}><X size={13} /></button>
+          </span>)}
+        </div>}
+        <textarea ref={input} aria-label="需求或追问" value={message} onChange={event => setMessage(event.target.value)} disabled={loading || submitting} rows={3} placeholder={thread ? '回答助手的问题，或继续追问人数、工期和成本…' : '粘贴客户原话，或说明要分析的需求…'} onKeyDown={event => {
+          if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); form.current.requestSubmit(); }
+        }} />
+        {inputError && <p className="rna-input-error" role="alert">{inputError}</p>}
+        <div className="rna-composer-actions">
+          <input type="file" ref={fileInput} hidden multiple accept=".txt,.md,.csv,.pdf,.docx,.xlsx,.pptx" onChange={addMaterials} />
+          <button type="button" disabled={loading || submitting} onClick={() => fileInput.current.click()}><Paperclip size={16} />上传资料</button>
+          <button type="submit" className="primary" disabled={!canSend}><SendHorizontal size={16} />发送</button>
+        </div>
+      </form>
+    </section>
+    <Assessment analysis={thread?.analysis} savedItems={thread?.savedItems} lastReplyAt={messages.at(-1)?.createdAt} busy={submitting || loading || saving}
+      canSave={user?.role !== 'viewer'} edit={setEditingId} openRecord={openRecord} />
+    </div>
+    {thread && <AnalysisLearning thread={thread} user={user} openRecord={openRecord} />}
+    {editing && !loading && <ReviewDialog item={editing} changes={drafts[editingId]} saved={thread.savedItems?.[editingId]} saving={saving} error={reviewError}
+      onChange={updateDraft} onClose={closeReview} onSave={saveReview} onReload={reloadReview} />}
+  </>;
+}

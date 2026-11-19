@@ -1,0 +1,52 @@
+import { useEffect, useState } from 'react';
+import { ArrowDownToLine, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, FilePlus2, Pencil, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { api, csv, dateText, download, titleOf } from './api';
+import { businessModules, formProfiles } from './management';
+import { Badge, Empty } from './App';
+import './management.css';
+
+export function ManagementWorkspace({ route, catalog, records, state, status, navigate, open, create, edit, remove, restore, notify }) {
+  const [query, setQuery] = useState(''), [owner, setOwner] = useState(''), [stage, setStage] = useState(''), [type, setType] = useState('');
+  const [page, setPage] = useState(1), [sort, setSort] = useState('updated'), [showMore, setShowMore] = useState(false);
+  const [domain, tabId] = route.split('/');
+  const recycled = domain === 'recycle';
+  const module = domain === 'work' ? { label: '工作填报', tabs: [{ id: 'logs', label: '工作日报', types: ['WorkLog'], createType: 'WorkLog', columns: ['workFor', 'reportedDate', 'effortValue'] }, { id: 'allocations', label: '工作安排', types: ['WorkAllocation'], createType: 'WorkAllocation', columns: ['workAssignee', 'workFor', 'plannedEnd'] }] } : businessModules[domain];
+  const activeTab = module?.tabs.find(t => t.id === tabId) || module?.tabs[0];
+  const byId = Object.fromEntries(records.map(r => [r.id, r]));
+  const source = records.filter(r => recycled ? r.deleted : !r.deleted && !r.archived && activeTab?.types.includes(r.type));
+  const types = activeTab?.types || [...new Set(source.map(r => r.type))];
+  const available = types.filter(t => (state.createTypes || []).includes(t));
+  const primary = available.includes(activeTab?.createType) ? activeTab.createType : available[0];
+  const label = t => formProfiles[t]?.label || catalog.classes[t]?.name || '记录';
+  const matched = source.filter(r => (!type || r.type === type) && (!owner || r.data.ownedBy === owner) && (!stage || status(r) === stage) && (!query || `${titleOf(r)} ${r.id} ${r.data.description || ''}`.toLowerCase().includes(query.toLowerCase()))).sort((a, b) => sort === 'name' ? titleOf(a).localeCompare(titleOf(b), 'zh-CN') : sort === 'end' ? (a.data.plannedEnd || '9999').localeCompare(b.data.plannedEnd || '9999') : (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  const pages = Math.max(1, Math.ceil(matched.length / 15)), currentPage = Math.min(page, pages);
+  const columns = (activeTab?.columns || ['deletedAt']).filter(k => !['nameZh', 'ownedBy', 'currentStatus'].includes(k)).slice(0, 3);
+  useEffect(() => { setQuery(''); setOwner(''); setStage(''); setType(''); setPage(1); setShowMore(false); }, [route]);
+  useEffect(() => { setPage(1); }, [query, owner, stage, type]);
+  const fieldLabel = key => ({ deletedAt: '删除时间', ownedBy: '负责人', plannedEnd: '计划完成', nameZh: '名称' }[key] || formProfiles[activeTab?.createType]?.labels?.[key] || catalog.relations[key]?.name || catalog.attributes[key]?.name || key);
+  const fieldValue = (r, key) => {
+    const value = r.data[key] ?? r[key];
+    return value && (key === 'deletedAt' || catalog.attributes[key]?.type === 'dateTime') ? dateText(value) : value;
+  };
+  const value = (r, key) => {
+    const v = fieldValue(r, key);
+    if (v == null || v === '' || Array.isArray(v) && !v.length) return <span className="muted">—</span>;
+    if (catalog.relations[key]) return <div className="management-references">{(Array.isArray(v) ? v : [v]).map(id => byId[id] ? <button className="link" key={id} onClick={() => open(id)}>{titleOf(byId[id])}</button> : <span key={id}>当前无访问权限</span>)}</div>;
+    return <span>{Array.isArray(v) ? v.join('、') : String(v)}</span>;
+  };
+  const exportCurrent = async () => {
+    try {
+      const result = await api('/export'), allowed = new Map((result.records || result).map(r => [r.id, r]));
+      const rows = matched.map(r => allowed.get(r.id)).filter(r => r && (recycled ? r.deleted : !r.deleted && !r.archived));
+      download(`${module?.label || '回收站'}-${activeTab?.label || '记录'}.csv`, csv([['编号', '名称', '类型', '状态', '负责人', ...columns.map(fieldLabel)], ...rows.map(r => [r.id, titleOf(r), label(r.type), allowed.get(r.data.currentStatus)?.data.nameZh || '草稿', titleOf(allowed.get(r.data.ownedBy)), ...columns.map(k => catalog.relations[k] ? [].concat(r.data[k] || []).map(id => allowed.has(id) ? titleOf(allowed.get(id)) : '').join('、') : fieldValue(r, k))])]), 'text/csv;charset=utf-8');
+      notify(`已导出 ${rows.length} 条记录`);
+    } catch (error) { notify(error.message); }
+  };
+  return <section className="panel management-panel" data-module={domain}>
+    {!recycled && <div className="management-tabs" role="tablist" aria-label={`${module.label}分类`}>{module.tabs.map(t => <button key={t.id} role="tab" aria-selected={activeTab.id === t.id} className={activeTab.id === t.id ? 'selected' : ''} onClick={() => navigate(`${domain}/${t.id}`)}>{t.label}<span>{records.filter(r => !r.deleted && !r.archived && t.types.includes(r.type)).length}</span></button>)}</div>}
+    <div className="management-toolbar"><div><h2>{recycled ? '已删除记录' : activeTab.label}</h2><p>共 {source.length} 项</p></div><div className="management-buttons"><button onClick={exportCurrent}><ArrowDownToLine size={15} />导出</button>{!recycled && primary && <div className="create-menu"><button className="primary" data-create-type={primary} onClick={() => create(primary)}><Plus size={16} />{primary === 'WorkLog' ? '填写日报' : `新建${label(primary)}`}</button>{available.length > 1 && <><button className="create-more" aria-label="其他新增类型" aria-expanded={showMore} onClick={() => setShowMore(!showMore)}><ChevronDown size={16} /></button>{showMore && <div className="create-options">{available.filter(t => t !== primary).map(t => <button key={t} data-create-type={t} onClick={() => { setShowMore(false); create(t); }}><FilePlus2 size={14} />新建{label(t)}</button>)}</div>}</>}</div>}</div></div>
+    <div className="management-filters"><label className="search-input"><Search size={16} /><input aria-label="搜索当前记录" placeholder={`搜索${recycled ? '已删除记录' : activeTab.label}名称、编号`} value={query} onChange={e => setQuery(e.target.value)} /></label>{types.length > 1 && <select aria-label="业务类型" value={type} onChange={e => setType(e.target.value)}><option value="">全部类型</option>{types.map(t => <option key={t} value={t}>{label(t)}</option>)}</select>}<select aria-label="状态筛选" value={stage} onChange={e => setStage(e.target.value)}><option value="">全部状态</option>{[...new Set(source.map(status))].map(s => <option key={s}>{s}</option>)}</select><select aria-label="负责人筛选" value={owner} onChange={e => setOwner(e.target.value)}><option value="">全部负责人</option>{records.filter(r => r.type === 'Person' && !r.deleted && !r.archived).map(r => <option key={r.id} value={r.id}>{titleOf(r)}</option>)}</select><label className="sort-control"><ArrowUpDown size={14} /><select aria-label="排序方式" value={sort} onChange={e => setSort(e.target.value)}><option value="updated">最近更新</option><option value="name">名称顺序</option><option value="end">完成期限</option></select></label></div>
+    <div className="table-wrap"><table className="record-table management-table"><thead><tr><th>{recycled ? '业务记录' : `${label(activeTab.createType)}名称`}</th><th>状态</th><th>负责人</th>{columns.map(k => <th key={k}>{fieldLabel(k)}</th>)}<th className="operations-column">操作</th></tr></thead><tbody>{matched.slice((currentPage - 1) * 15, currentPage * 15).map(r => <tr key={r.id} data-record-id={r.id}><td>{recycled ? <strong>{titleOf(r)}</strong> : <button className="object-name" onClick={() => open(r.id)}>{titleOf(r)}</button>}<small>{r.id}{r.frozen ? ' · 已冻结' : ''}{types.length > 1 ? ` · ${label(r.type)}` : ''}</small></td><td><Badge>{status(r)}</Badge></td><td>{titleOf(byId[r.data.ownedBy])}</td>{columns.map(k => <td key={k}>{value(r, k)}</td>)}<td><div className="row-operations">{recycled ? r.canRestore && <button className="text-button" onClick={() => restore(r)}><RotateCcw size={13} />恢复</button> : <><button className="text-button" onClick={() => open(r.id)}>详情</button>{r.canEdit && !r.frozen && <button className="text-button" onClick={() => edit(r)}><Pencil size={13} />编辑</button>}{r.canDelete && <button className="text-button delete-link" onClick={() => remove(r)}><Trash2 size={13} />删除</button>}</>}</div></td></tr>)}</tbody></table>{!matched.length && <div className="management-empty"><Empty text={query || stage || owner || type ? '没有符合条件的记录' : recycled ? '回收站为空' : `尚无${activeTab.label}`} />{!query && !recycled && primary && <button className="primary" onClick={() => create(primary)}><Plus size={15} />新建{label(primary)}</button>}</div>}</div>
+    <div className="pagination"><span>共 {matched.length} 条 · 每页 15 条</span><div><button aria-label="上一页" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={16} /></button><span>{currentPage} / {pages}</span><button aria-label="下一页" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)}><ChevronRight size={16} /></button></div></div>
+  </section>;
+}

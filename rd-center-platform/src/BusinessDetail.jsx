@@ -1,0 +1,163 @@
+import { ArrowRight, ArrowUpRight, FileText, LockKeyhole, Pencil, Plus } from 'lucide-react';
+import { dateText, isA, titleOf } from './api';
+import './business-detail.css';
+
+const values = value => value == null || value === '' ? [] : Array.isArray(value) ? value : [value];
+const pointsTo = (record, key, id) => values(record?.data?.[key]).includes(id);
+const available = record => record && !record.archived && !record.deleted && !record.deletedAt;
+const unique = records => [...new Map(records.filter(Boolean).map(record => [record.id, record])).values()];
+const editable = (record, user) => available(record) && record.canEdit === true && !record.frozen && user?.role !== 'viewer';
+const businessFields = {
+  requirement: ['ownedBy', 'priorityRank', 'requestedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'parentRequirement'],
+  project: ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'actualStart', 'actualEnd', 'hasCustomer', 'supportsProduct', 'forOpportunity', 'participatedBy'],
+  product: ['ownedBy', 'currentStatus', 'inProductLine', 'supportsCapability', 'usesTechnology', 'licensedBy'],
+  version: ['versionOf', 'versionLabel', 'ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'supersedes', 'usesTechnology'],
+};
+
+// 关联新建只填模型声明的字段，并保持单值与多值关系的原始形态。
+export function businessInitialData(catalog, type, fields) {
+  const schema = catalog.schema?.$defs?.[type]?.properties || {};
+  return Object.fromEntries(Object.entries(fields).filter(([key, value]) => schema[key] && value != null && (!Array.isArray(value) || value.length)).map(([key, value]) => [key,
+    values(schema[key].type).includes('array') ? values(value) : Array.isArray(value) ? value[0] : value,
+  ]));
+}
+
+export function buildBusinessDetail(record, allRecords, catalog, user) {
+  const records = allRecords.filter(available);
+  const byId = new Map(records.map(item => [item.id, item]));
+  const ofType = type => records.filter(item => isA(catalog, item.type, type));
+  const linked = (item, key) => values(item.data[key]).map(id => byId.get(id)).filter(Boolean);
+  const kind = isA(catalog, record.type, 'Requirement') ? 'requirement' : isA(catalog, record.type, 'Project') ? 'project' : record.type === 'ProductVersion' ? 'version' : isA(catalog, record.type, 'Product') ? 'product' : 'other';
+  const actor = byId.has(user?.personId) ? user.personId : undefined;
+  const sections = [];
+  const add = (id, title, rows, columns, type, data, description) => sections.push({ id, title, rows: unique(rows), columns, createType: type, initialData: type ? businessInitialData(catalog, type, { ownedBy: actor, ...data }) : undefined, description });
+  const versionRequirements = versions => {
+    const ids = new Set(versions.map(item => item.id));
+    const baselines = ofType('Baseline').filter(item => values(item.data.baselineFor).some(id => ids.has(id)));
+    const contained = new Set(baselines.flatMap(item => values(item.data.baselineContains)));
+    return ofType('RequirementRevision').filter(item => values(item.data.targetsVersion).some(id => ids.has(id)) || contained.has(item.id));
+  };
+  if (kind === 'requirement') {
+    const revisions = ofType('RequirementRevision').filter(item => item.data.revisionOfRequirement === record.id).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')) || String(b.data.versionLabel || '').localeCompare(String(a.data.versionLabel || ''), 'zh-CN', { numeric: true }));
+    const versions = unique([...linked(record, 'targetsVersion'), ...revisions.flatMap(item => linked(item, 'targetsVersion'))]).filter(item => item.type === 'ProductVersion');
+    const tasks = ofType('Task').filter(item => pointsTo(item, 'addressesRequirement', record.id));
+    const projects = unique([...ofType('Project').filter(item => pointsTo(item, 'addressesRequirement', record.id)), ...tasks.map(item => byId.get(item.data.taskInProject))]);
+    const revisionIds = new Set(revisions.map(item => item.id));
+    const cases = ofType('TestCase').filter(item => values(item.data.coversRequirement).some(id => revisionIds.has(id)) || pointsTo(item, 'tracesRequirement', record.id));
+    add('revisions', '需求修订', revisions, ['versionLabel', 'acceptanceCriteria', 'status', 'targetsVersion'], 'RequirementRevision', { revisionOfRequirement: record.id, targetsVersion: versions.map(item => item.id) });
+    add('versions', '所属产品版本', versions, ['versionOf', 'versionLabel', 'status', 'plannedEnd']);
+    add('projects', '承接项目', projects, ['ownedBy', 'status', 'plannedEnd']);
+    add('tasks', '实现与交付任务', tasks, ['taskInProject', 'ownedBy', 'status', 'plannedEnd'], 'Task', { addressesRequirement: [record.id], taskInProject: projects.length === 1 ? projects[0].id : undefined, targetsVersion: versions.length === 1 ? [versions[0].id] : undefined });
+    add('cases', '验收用例', cases, ['testCaseKey', 'coversRequirement', 'status'], 'TestCase', { coversRequirement: revisions.length === 1 ? [revisions[0].id] : undefined, tracesRequirement: [record.id] });
+  } else if (kind === 'project') {
+    const tasks = ofType('Task').filter(item => item.data.taskInProject === record.id);
+    const taskIds = new Set(tasks.map(item => item.id));
+    const affected = item => values(item.data.affects).some(id => id === record.id || taskIds.has(id));
+    add('tasks', '项目任务', tasks, ['ownedBy', 'addressesRequirement', 'status', 'plannedEnd'], 'Task', { taskInProject: record.id });
+    add('milestones', '里程碑', ofType('Milestone').filter(item => pointsTo(item, 'milestoneOf', record.id)), ['ownedBy', 'plannedEnd', 'status'], 'Milestone', { milestoneOf: record.id });
+    add('risks', '项目风险', ofType('Risk').filter(affected), ['ownedBy', 'likelihood', 'impactScore', 'status'], 'Risk', { affects: [record.id] });
+    add('issues', '问题与整改', ofType('Issue').filter(affected), ['ownedBy', 'resolvedBy', 'status', 'plannedEnd'], 'Issue', { affects: [record.id] });
+    add('deliverables', '交付成果', ofType('Deliverable').filter(item => pointsTo(item, 'deliverableOf', record.id)), ['acceptanceCriteria', 'hasArtifact', 'status'], 'Deliverable', { deliverableOf: [record.id] });
+  } else if (kind === 'product') {
+    const versions = unique([...ofType('ProductVersion').filter(item => item.data.versionOf === record.id), ...linked(record, 'hasVersion')]).filter(item => item.type === 'ProductVersion');
+    const revisions = versionRequirements(versions);
+    const versionIds = new Set(versions.map(item => item.id));
+    const requirements = unique([...revisions.map(item => byId.get(item.data.revisionOfRequirement)), ...ofType('Requirement').filter(item => values(item.data.targetsVersion).some(id => versionIds.has(id)))]);
+    const modules = unique(versions.flatMap(item => linked(item, 'usesModule')));
+    add('versions', '产品版本', versions, ['versionLabel', 'ownedBy', 'status', 'plannedEnd'], 'ProductVersion', { versionOf: record.id });
+    add('requirements', '产品需求', requirements, ['priorityRank', 'ownedBy', 'targetsVersion', 'status']);
+    add('modules', '组成模块', modules, ['ownedBy', 'status'], undefined, undefined, '在产品版本中维护组成模块。');
+    add('projects', '支撑项目', ofType('Project').filter(item => pointsTo(item, 'supportsProduct', record.id)), ['ownedBy', 'status', 'plannedEnd']);
+  } else if (kind === 'version') {
+    const revisions = versionRequirements([record]);
+    const requirements = unique([...revisions.map(item => byId.get(item.data.revisionOfRequirement)), ...ofType('Requirement').filter(item => pointsTo(item, 'targetsVersion', record.id))]);
+    const plans = ofType('TestPlan').filter(item => pointsTo(item, 'targetsVersion', record.id));
+    add('requirements', '版本需求', requirements, ['priorityRank', 'ownedBy', 'status'], 'Requirement', { targetsVersion: [record.id] });
+    add('revisions', '需求修订范围', revisions, ['revisionOfRequirement', 'versionLabel', 'acceptanceCriteria', 'status']);
+    add('plans', '测试计划', plans, ['testScope', 'plannedEnvironment', 'ownedBy', 'status'], 'TestPlan', { targetsVersion: [record.id], planRequirement: revisions.length === 1 ? [revisions[0].id] : undefined });
+    add('baselines', '配置基线', ofType('Baseline').filter(item => pointsTo(item, 'baselineFor', record.id)), ['versionLabel', 'baselineContains', 'status'], 'Baseline', { baselineFor: [record.id] });
+    add('modules', '组成模块', linked(record, 'usesModule'), ['ownedBy', 'status']);
+  }
+  const preferredFields = businessFields[kind] || ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'actualStart', 'actualEnd', 'versionLabel', 'revisionId'];
+  const excluded = new Set(['entityId', 'nameZh', 'nameEn', 'description', 'acceptanceCriteria', 'isSynthetic']);
+  const fields = [...new Set([...preferredFields, ...(kind === 'other' ? Object.keys(record.data).filter(key => !catalog.relations[key]) : [])])].filter(key => !excluded.has(key) && catalog.schema?.$defs?.[record.type]?.properties[key] && (preferredFields.includes(key) || record.data[key] != null));
+  const direct = [];
+  const outgoing = Object.entries(record.data).filter(([key]) => catalog.relations[key] && !['currentStatus', 'ownedBy'].includes(key));
+  for (const [key, ids] of outgoing) for (const id of values(ids)) {
+    const target = byId.get(id);
+    if (target && target.id !== record.id) direct.push({ key: `out:${key}:${id}`, relation: catalog.relations[key].name, direction: '关联至', record: target });
+  }
+  if (kind === 'other') for (const source of records) {
+    if (source.id === record.id || ['StateRecord', 'AuditRecord', 'ActionExecution'].includes(source.type)) continue;
+    for (const key of Object.keys(source.data)) if (catalog.relations[key] && !['currentStatus', 'ownedBy'].includes(key) && pointsTo(source, key, record.id)) direct.push({ key: `in:${key}:${source.id}`, relation: catalog.relations[key].name, direction: '被关联', record: source });
+  }
+  return { kind, fields, sections, direct, byId, canEdit: editable(record, user) };
+}
+
+function actionInitialInput(action, record, records) {
+  const result = {};
+  const active = records.filter(available);
+  const targets = values(record.data.targetsVersion);
+  if (action.fields?.some(field => field.key === 'versionId')) {
+    if (record.type === 'ProductVersion') result.versionId = record.id;
+    else if (targets.length === 1 && active.some(item => item.id === targets[0])) result.versionId = targets[0];
+  }
+  if (record.type === 'TestCase') {
+    const plans = active.filter(item => item.type === 'TestPlan' && pointsTo(item, 'planCase', record.id));
+    if (plans.length === 1) {
+      result.planId = plans[0].id;
+      if (values(plans[0].data.targetsVersion).length === 1) result.versionId = values(plans[0].data.targetsVersion)[0];
+      if (values(plans[0].data.plannedEnvironment).length === 1) result.environmentId = values(plans[0].data.plannedEnvironment)[0];
+    }
+  }
+  return Object.fromEntries(Object.entries(result).filter(([key, id]) => action.fields?.some(field => field.key === key) && active.some(item => item.id === id)));
+}
+
+const columnLabels = { status: '状态', versionLabel: '版本', acceptanceCriteria: '验收条件', priorityRank: '优先级', ownedBy: '负责人', plannedEnd: '计划完成', taskInProject: '承接项目', revisionOfRequirement: '所属需求', targetsVersion: '适用版本', coversRequirement: '覆盖修订', testCaseKey: '用例编号', versionOf: '所属产品', baselineContains: '冻结范围', hasArtifact: '成果', resolvedBy: '整改任务' };
+
+export function BusinessDetail({ record, records, catalog, status, open, create, edit, runAction, actions = [], busy, user, children }) {
+  if (!available(record)) return <div className="bd-empty">此记录已归档或不再可见。</div>;
+  const model = buildBusinessDetail(record, records, catalog, user);
+  const stateOf = item => typeof status === 'function' ? status(item) : model.byId.get(item.data.currentStatus)?.data.nameZh || '草稿';
+  const fieldName = key => columnLabels[key] || catalog.attributes[key]?.name || catalog.relations[key]?.name || key;
+  const badge = item => <span className={`bd-status ${/失败|阻塞|受阻|驳回|退回|失效/.test(stateOf(item)) ? 'bd-status-warn' : /完成|通过|确认|批准|发布|验收/.test(stateOf(item)) ? 'bd-status-done' : ''}`}>{stateOf(item)}</span>;
+  const objectLink = item => <button type="button" className="bd-object-link" onClick={() => open(item.id)}>{titleOf(item)}<ArrowUpRight size={12} aria-hidden="true" /></button>;
+  const value = (key, item) => {
+    if (key === 'status' || key === 'currentStatus') return badge(item);
+    const raw = item.data[key];
+    if (raw == null || raw === '' || Array.isArray(raw) && !raw.length) return <span className="bd-unset">未填写</span>;
+    if (catalog.relations[key]) {
+      const linked = values(raw).map(id => model.byId.get(id)).filter(Boolean);
+      return linked.length ? <div className="bd-reference-values">{linked.map(target => <span key={target.id}>{objectLink(target)}</span>)}</div> : <span className="bd-unset">暂无可见记录</span>;
+    }
+    if (catalog.attributes[key]?.type === 'dateTime') return <span>{dateText(raw)}</span>;
+    return <span className={['acceptanceCriteria', 'testScope', 'description'].includes(key) ? 'bd-long-value' : undefined}>{typeof raw === 'boolean' ? raw ? '是' : '否' : Array.isArray(raw) ? raw.join('、') : String(raw)}</span>;
+  };
+  const visibleActions = actions.filter(action => !action.roles || action.roles.includes(user?.role));
+  const title = { requirement: '需求信息', project: '项目信息', product: '产品信息', version: '版本信息', other: '业务信息' }[model.kind];
+  const shown = new Set(model.sections.flatMap(section => section.rows.map(item => item.id)));
+  const extraRelations = model.kind === 'other' ? model.direct : model.direct.filter(item => !shown.has(item.record.id) && !model.fields.some(key => pointsTo(record, key, item.record.id)));
+  return <div className="business-detail" data-business-detail={model.kind}>
+    <div className={`bd-top ${visibleActions.length ? 'bd-top-with-actions' : ''}`}>
+      <section className="bd-section bd-overview" aria-label={title}>
+        <div className="bd-section-heading"><h2>{title}</h2>{model.canEdit && <button type="button" className="bd-subtle-button" onClick={() => edit(record)} aria-label="编辑当前业务信息"><Pencil size={14} />编辑信息</button>}{record.frozen && <span className="bd-readonly"><LockKeyhole size={13} />内容已冻结</span>}</div>
+        <dl className="bd-fields">
+          <div className="bd-field bd-field-full"><dt>{model.kind === 'requirement' ? '需求描述' : '业务描述'}</dt><dd className="bd-description">{record.data.description || <span className="bd-unset">尚未填写业务描述</span>}</dd></div>
+          {model.fields.map(key => <div className="bd-field" key={key}><dt>{fieldName(key)}</dt><dd>{value(key, record)}</dd></div>)}
+          {record.data.acceptanceCriteria && <div className="bd-field bd-field-full"><dt>验收条件</dt><dd className="bd-description">{record.data.acceptanceCriteria}</dd></div>}
+        </dl>
+      </section>
+      {visibleActions.length > 0 && <aside className="bd-section bd-actions" aria-label="办理事项"><div className="bd-section-heading"><h2>办理事项</h2></div><div className="bd-action-list">{visibleActions.map(action => <div className="bd-action" key={action.id}><button type="button" className="bd-action-button" data-action={action.id} disabled={busy || action.enabled === false} onClick={() => runAction(action, actionInitialInput(action, record, records))}>{action.label}<ArrowRight size={14} aria-hidden="true" /></button>{action.enabled === false ? <p>{action.reason}</p> : action.description && action.description !== action.label && <p>{action.description}</p>}</div>)}</div></aside>}
+    </div>
+    {children}
+    {model.sections.map(section => {
+      const allowCreate = model.canEdit && section.createType && catalog.classes[section.createType];
+      const hasEdit = section.rows.some(item => editable(item, user));
+      return <section className="bd-section" key={section.id} data-business-section={section.id} aria-label={section.title}>
+        <div className="bd-section-heading"><div><h2>{section.title}<span className="bd-list-count">{section.rows.length}</span></h2>{section.description && <p>{section.description}</p>}</div>{allowCreate && <button type="button" className="bd-subtle-button" data-create-related={section.createType} onClick={() => create(section.createType, section.initialData)}><Plus size={15} />新增{catalog.classes[section.createType].name}</button>}</div>
+        {section.rows.length ? <div className="bd-table-wrap"><table className="bd-table" aria-label={section.title}><thead><tr><th scope="col">名称</th>{section.columns.map(key => <th scope="col" key={key}>{fieldName(key)}</th>)}{hasEdit && <th scope="col" className="bd-row-operation">操作</th>}</tr></thead><tbody>{section.rows.map(item => <tr key={item.id}><td className="bd-name-cell">{objectLink(item)}<span className="bd-record-id">{item.id}{item.frozen && <LockKeyhole size={10} aria-label="内容已冻结" />}</span></td>{section.columns.map(key => <td key={key}>{value(key, item)}</td>)}{hasEdit && <td className="bd-row-operation">{editable(item, user) && <button type="button" className="bd-edit-row" onClick={() => edit(item)} aria-label={`编辑${titleOf(item)}`}><Pencil size={13} />编辑</button>}</td>}</tr>)}</tbody></table></div> : <div className="bd-empty"><FileText size={19} aria-hidden="true" /><span>尚无{section.title}记录</span></div>}
+      </section>;
+    })}
+    {(extraRelations.length > 0 || model.kind === 'other') && <section className="bd-section" aria-label="直接关联记录"><div className="bd-section-heading"><h2>{model.kind === 'other' ? '直接关联记录' : '其他业务关联'}</h2></div>{extraRelations.length ? <div className="bd-direct-list">{extraRelations.map(item => <div key={item.key}><span className="bd-relation-name">{item.direction === '被关联' && <small>被关联 · </small>}{item.relation}</span><div>{objectLink(item.record)}<span className="bd-direct-type">{catalog.classes[item.record.type]?.name}</span></div>{editable(item.record, user) && <button type="button" className="bd-edit-row" onClick={() => edit(item.record)} aria-label={`编辑${titleOf(item.record)}`}><Pencil size={13} />编辑</button>}</div>)}</div> : <div className="bd-empty"><FileText size={19} aria-hidden="true" /><span>尚无直接关联记录。</span></div>}</section>}
+  </div>;
+}

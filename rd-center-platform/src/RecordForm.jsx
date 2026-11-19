@@ -1,0 +1,84 @@
+import { useState } from 'react';
+import { isA, shanghaiDateTime, shanghaiInstant, titleOf } from './api';
+import { formProfiles } from './management';
+
+const hidden = new Set(['entityId', 'isSynthetic', 'currentStatus']);
+const kindOf = spec => (Array.isArray(spec?.type) ? spec.type.find(t => t !== 'null') : spec?.type) || 'string';
+const longFields = new Set(['description', 'acceptanceCriteria', 'testScope', 'entryCriteria', 'exitCriteria', 'formulaText', 'populationDefinition', 'questionText', 'answerText', 'inputBindings', 'certificateScope']);
+const hasValue = value => value !== undefined && value !== null && value !== '' && (!Array.isArray(value) || value.length > 0);
+
+export function Field({ name, spec = {}, definition, relation, value, onChange, records, catalog, required, disabled, help }) {
+  const [query, setQuery] = useState('');
+  const label = definition?.name || name, kind = kindOf(spec), id = `field-${name}`;
+  const options = relation ? records.filter(r => !r.deleted && !r.archived && relation.to.some(t => isA(catalog, r.type, t))) : [];
+  const multiple = relation && kind === 'array';
+  const selected = multiple && Array.isArray(value) ? value : [];
+  const matched = options.filter(item => `${titleOf(item)} ${item.id}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const Container = multiple ? 'div' : 'label';
+  const hint = help || (name === 'effectiveTo' ? '填写结束边界日期，适用期间不含该日。' : name === 'currency' ? '使用三位币种代码，例如 CNY。' : name === 'effortUnit' ? '例如 person-hour（人时）或 person-day（人日）。' : '');
+  const inputProps = { id, name, required, disabled, ...(hint ? { 'aria-describedby': `${id}-help` } : {}) };
+  return <Container className={`field ${kind === 'array' || longFields.has(name) ? 'wide-field' : ''}`}>
+    <span id={`${id}-label`}>{label}{required && <b className="required"> *</b>}</span>
+    {multiple ? <div className="relation-picker" id={id} role="group" aria-labelledby={`${id}-label`} aria-required={required || undefined} aria-describedby={hint ? `${id}-help` : undefined}>
+      <input className="relation-picker-search" type="search" aria-label={`搜索${label}`} placeholder="搜索名称或编号" value={query} onChange={e => setQuery(e.target.value)} disabled={disabled} />
+      <div className="relation-picker-count">已选 {selected.length} 项</div>
+      {selected.length > 0 && <div className="relation-picker-selected">{selected.map(selectedId => <button type="button" key={selectedId} disabled={disabled} aria-label={`移除${titleOf(records.find(item => item.id === selectedId) || { id: selectedId })}`} onClick={() => onChange(selected.filter(item => item !== selectedId))}>{titleOf(records.find(item => item.id === selectedId) || { id: selectedId })}<span aria-hidden="true"> ×</span></button>)}</div>}
+      <div className="relation-picker-options">{matched.map((item, index) => <label className="relation-picker-option" key={item.id}><input type="checkbox" id={`${id}-${item.id}`} name={name} value={item.id} checked={selected.includes(item.id)} required={required && selected.length === 0 && index === 0} disabled={disabled} onChange={e => onChange(e.target.checked ? [...selected, item.id] : selected.filter(selectedId => selectedId !== item.id))} /><span>{titleOf(item)}<small>{item.id}</small></span></label>)}{matched.length === 0 && <div className="relation-picker-empty">{query ? '没有匹配的记录' : '暂无可选记录'}</div>}</div>
+    </div> : relation ? <select {...inputProps} value={value ?? ''} onChange={e => onChange(e.target.value)}>
+      <option value="">请选择{label}</option>
+      {options.map(r => <option key={r.id} value={r.id}>{titleOf(r)} · {r.id}</option>)}
+    </select> : kind === 'boolean' ? <select {...inputProps} value={value == null ? '' : String(value)} onChange={e => onChange(e.target.value === '' ? undefined : e.target.value === 'true')}><option value="">未填写</option><option value="true">是</option><option value="false">否</option></select>
+      : kind === 'array' ? <textarea {...inputProps} rows={3} value={(value || []).join('\n')} placeholder="每行填写一项" onChange={e => onChange(e.target.value.split('\n').filter(Boolean))} />
+      : longFields.has(name) ? <textarea {...inputProps} rows={3} value={value ?? ''} onChange={e => onChange(e.target.value)} />
+      : spec.format === 'date-time' ? <input {...inputProps} type="datetime-local" step="any" value={value ? shanghaiDateTime(value) : ''} onChange={e => onChange(e.target.value ? shanghaiInstant(e.target.value) : '')} />
+      : <input {...inputProps} type={['number', 'integer'].includes(kind) ? 'number' : spec.format === 'date' ? 'date' : 'text'} step={kind === 'integer' ? '1' : 'any'} min={spec.minimum} max={spec.maximum} value={value ?? ''} onChange={e => onChange(['number', 'integer'].includes(kind) ? e.target.value === '' ? undefined : Number(e.target.value) : e.target.value)} />}
+    {hint && <small id={`${id}-help`}>{hint}</small>}
+  </Container>;
+}
+
+export function RecordForm({ catalog, records, record, initialType, initialData, lockType = false, save, busy }) {
+  const [type, setType] = useState(record?.type || initialType || 'Requirement');
+  const [data, setData] = useState(() => record ? { ...record.data } : { nameZh: '', ...formProfiles[initialType || 'Requirement']?.defaults, ...initialData });
+  const [showAll, setShowAll] = useState(false);
+  const schema = catalog.schema.$defs[type];
+  const required = new Set([...(schema.required || []), 'nameZh']);
+  for (const [valueField, unitField] of [['effortValue', 'effortUnit'], ['quantity', 'unitCode']]) {
+    if (schema.properties[valueField] && schema.properties[unitField]) {
+      if (hasValue(data[valueField])) required.add(unitField);
+      if (valueField === 'effortValue' && hasValue(data[unitField])) required.add(valueField);
+    }
+  }
+  const slots = Object.keys(schema.properties).filter(k => !hidden.has(k));
+  const profile = formProfiles[type] || { label: catalog.classes[type].name, fields: ['nameZh', ...slots.filter(key => !catalog.effectiveSlots.Entity?.includes(key)), 'ownedBy', 'description'], labels: {} };
+  const visible = [...new Set([...profile.fields, ...required, ...Object.keys(initialData || {})])].filter(k => slots.includes(k));
+  const sections = (profile.sections || [{ id: 'business', label: `${profile.label}信息`, fields: profile.fields }]).map(item => ({ ...item, fields: item.fields.filter(k => visible.includes(k)) }));
+  const grouped = new Set(sections.flatMap(item => item.fields));
+  const remaining = visible.filter(key => !grouped.has(key));
+  if (remaining.length) sections.push({ id: 'related', label: '关联与必填信息', fields: remaining });
+  const advanced = slots.filter(key => !visible.includes(key));
+  const populated = advanced.filter(key => hasValue(data[key])).length;
+  const changeType = value => { setType(value); setShowAll(false); setData({ ...formProfiles[value]?.defaults, nameZh: data.nameZh || '', description: data.description || '' }); };
+  const renderField = key => <Field key={key} name={key} spec={schema.properties[key]} definition={{ ...(catalog.relations[key] || catalog.attributes[key]), name: profile.labels?.[key] || (catalog.relations[key] || catalog.attributes[key])?.name }} relation={catalog.relations[key]} value={data[key]} onChange={value => setData(d => ({ ...d, [key]: value }))} records={records} catalog={catalog} required={required.has(key)} help={profile.help?.[key]} />;
+  return <form onSubmit={e => { e.preventDefault(); save(type, Object.fromEntries(Object.entries(data).filter(([, v]) => v !== '' && v !== undefined))); }}>
+    {!record && !(initialType && lockType) && <label className="field"><span>业务类型</span><select aria-label="业务类型" value={type} onChange={e => changeType(e.target.value)}>{Object.values(catalog.classes).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
+    {profile.description && <div className="form-intro">{profile.description}</div>}
+    {sections.filter(item => item.fields.length).map(item => <fieldset className="business-form-section" key={item.id}><legend>{item.label}</legend><div className="form-grid">{item.fields.map(renderField)}</div></fieldset>)}
+    {advanced.length > 0 && <><button className="text-button show-fields" type="button" aria-expanded={showAll} aria-controls="advanced-fields" onClick={() => setShowAll(!showAll)}>{showAll ? '收起高级字段' : `高级字段（${advanced.length}项${populated ? `，已填写${populated}项` : ''}）`}</button>{showAll && <fieldset className="business-form-section" id="advanced-fields"><legend>高级字段</legend><div className="form-grid">{advanced.map(renderField)}</div></fieldset>}</>}
+    <footer className="form-footer"><span>* 为必填项</span><button className="primary" type="submit" disabled={busy}>{busy ? '正在保存…' : `保存${profile.label}`}</button></footer>
+  </form>;
+}
+
+export function ActionForm({ action, catalog, records, initialInput, save, busy }) {
+  const [input, setInput] = useState(() => ({ ...Object.fromEntries((action.fields || []).filter(field => field.default !== undefined).map(field => [field.key || field.name, field.default])), ...initialInput }));
+  return <form onSubmit={e => { e.preventDefault(); save(input); }}>
+    {action.description && action.description !== action.label && <div className="form-intro">{action.description}</div>}
+    <div className="form-grid">{(action.fields || []).map(field => {
+      const key = field.key || field.name, val = input[key] ?? field.default ?? '';
+      if (key === 'materialIds') return <Field key={key} name={key} definition={{ name: '本次材料版本' }} spec={{ type: 'array' }} help="选择本次需要审核或提交的确定文档版本。" relation={{ to: ['DocumentVersion'] }} value={Array.isArray(val) ? val : val ? val.split(',') : []} onChange={value => setInput({ ...input, [key]: value.join(',') })} records={records} catalog={catalog} required={field.required} />;
+      if (field.type === 'select') return <label className="field" key={key}><span>{field.label}{field.required && ' *'}</span><select id={`field-${key}`} name={key} required={field.required} value={val} onChange={e => setInput({ ...input, [key]: e.target.value })}><option value="">请选择</option>{(field.options || []).map(o => <option key={typeof o === 'string' ? o : o.value} value={typeof o === 'string' ? o : o.value}>{typeof o === 'string' ? o : o.label}</option>)}</select><small>{field.description}</small></label>;
+      if (field.type === 'textarea') return <label className="field wide-field" key={key}><span>{field.label}{field.required && ' *'}</span><textarea id={`field-${key}`} name={key} rows={4} required={field.required} value={val} onChange={e => setInput({ ...input, [key]: e.target.value })} /><small>{field.description}</small></label>;
+      return <Field key={key} name={key} definition={{ name: field.label }} spec={{ type: field.multiple ? 'array' : field.type === 'number' ? 'number' : 'string', format: field.type === 'date' ? 'date' : undefined, minimum: field.min }} help={field.description} relation={field.type === 'reference' ? { to: Array.isArray(field.targetType) ? field.targetType : [field.targetType || 'Entity'] } : null} value={field.multiple && val === '' ? [] : val} onChange={value => setInput({ ...input, [key]: value })} records={records} catalog={catalog} required={field.required} />;
+    })}</div>
+    <footer className="form-footer"><button className="primary" data-submit-action={action.id} disabled={busy}>{busy ? '正在办理…' : action.label}</button></footer>
+  </form>;
+}

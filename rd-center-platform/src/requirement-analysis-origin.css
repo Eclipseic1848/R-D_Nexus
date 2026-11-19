@@ -1,0 +1,176 @@
+.rao-panel {
+  margin-top: 18px;
+  color: var(--ink);
+}
+
+.rao-content {
+  display: grid;
+  gap: 22px;
+  padding: 20px 22px;
+  overflow-wrap: anywhere;
+}
+
+.rao-content h3,
+.rao-manual-basis h4 {
+  margin: 0 0 9px;
+  font-size: 13px;
+}
+
+.rao-customer {
+  margin: 0;
+  padding: 12px 14px;
+  white-space: pre-wrap;
+  border-left: 3px solid var(--focus);
+  border-radius: 0 5px 5px 0;
+  background: var(--primary-tint);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.rao-attachments,
+.rao-quotes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rao-attachment {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.rao-attachment-heading,
+.rao-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rao-attachment-heading span,
+.rao-attachment-heading a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rao-attachment-heading a {
+  flex-shrink: 0;
+}
+
+.rao-attachment-heading svg {
+  flex-shrink: 0;
+}
+
+.rao-attachment-heading a,
+.rao-content summary {
+  color: var(--primary);
+  font-size: 12px;
+}
+
+.rao-content details {
+  margin-top: 7px;
+}
+
+.rao-content summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.rao-quotes {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+  padding-left: 11px;
+  border-left: 2px solid var(--border);
+}
+
+.rao-quotes small,
+.rao-estimate dt {
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.rao-quotes blockquote,
+.rao-manual-basis p {
+  margin: 3px 0 0;
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.rao-estimates {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.rao-estimate {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.rao-estimate dt small {
+  margin-left: 8px;
+  color: var(--primary);
+}
+
+.rao-estimate dd {
+  margin: 6px 0 0;
+}
+
+.rao-estimate dd p {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.rao-manual-basis {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--primary-tint);
+  border-radius: 6px;
+}
+
+.rao-judgments {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+
+.rao-judgments > div {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.rao-judgments dt {
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.rao-judgments dd {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+@media (max-width: 640px) {
+  .rao-content {
+    padding: 16px;
+  }
+
+  .rao-estimates {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rao-panel .bd-section-heading {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+}

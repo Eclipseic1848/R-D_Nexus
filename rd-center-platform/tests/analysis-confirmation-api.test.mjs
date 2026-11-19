@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { createApp } from '../server/index.mjs';
+
+const fixturePassword = randomBytes(18).toString('base64url');
+const rawFile = Buffer.from('5 人时，400 元/人时', 'utf8');
+
+function seedThread(store, username) {
+  const id = randomUUID();
+  const materialId = randomUUID();
+  const thread = {
+    id, kind: 'requirement-analysis', title: '导出数据分析', updatedAt: '2026-11-18T08:00:00.000Z',
+    messages: [
+      { id: randomUUID(), role: 'user', content: '客户希望每天自动导出数据' },
+      { id: randomUUID(), role: 'assistant', content: '待确认导出格式和验收口径' },
+    ],
+    materials: [
+      { id: materialId, name: '当前测算.txt', excerpts: [{ id: 'quote-1', location: '第 1 行', text: rawFile.toString('utf8') }] },
+      { id: randomUUID(), name: '早期需求资料.pdf', excerpts: [{ id: 'quote-2', location: '第 3 页', text: '导出文件可在常用表格应用打开' }] },
+    ],
+    analysis: {
+      summary: '初步范围',
+      requirements: [{
+        id: 'export-daily', title: '定时导出', description: '每天生成导出文件', scope: '导出当日记录',
+        acceptanceCriteria: '生成正确的 CSV', hours: '5 人时', cost: '2000 元',
+        evidence: [{
+          sourceId: 'quote-1', sourceName: '当前测算.txt', locator: '第 1 行',
+          quote: rawFile.toString('utf8'), fields: ['hours', 'cost'],
+        }],
+      }],
+    },
+  };
+  store.saveThread(username, thread);
+  store.saveAnalysisMaterial(id, materialId, rawFile);
+  return thread;
+}
+
+async function login(base, username) {
+  const session = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password: fixturePassword }),
+  });
+  assert.equal(session.status, 200);
+  await session.json();
+  const cookie = session.headers.get('set-cookie').split(';')[0];
+  return async (path, method = 'GET', body) => {
+    const response = await fetch(base + path, {
+      method, headers: { Cookie: cookie, ...(body && { 'Content-Type': 'application/json' }) },
+      body: body && JSON.stringify(body),
+    });
+    const json = response.headers.get('content-type').includes('application/json');
+    return { status: response.status, data: json ? await response.json() : Buffer.from(await response.arrayBuffer()) };
+  };
+}
+
+test('HTTP确认需求、重试、回看依据和原对话，并保护权限与版本', async t => {
+  const app = createApp({ filename: ':memory:', initialPassword: fixturePassword });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const [manager, viewer, admin] = await Promise.all(['manager', 'viewer', 'admin'].map(username => login(base, username)));
+  const thread = seedThread(app.store, 'manager');
+  const viewerThread = seedThread(app.store, 'viewer');
+  const fields = { title: '自动导出每日数据', scope: '每日导出新增记录', hours: '6 人时', estimateBasis: '另计 1 人时完成定时任务验证' };
+  const input = { threadId: thread.id, itemId: 'export-daily', updatedAt: thread.updatedAt, fields };
+  const confirmUrl = '/api/requirement-analysis/confirm';
+
+  assert.equal((await viewer(confirmUrl, 'POST', { ...input, threadId: viewerThread.id })).status, 403);
+  const created = await manager(confirmUrl, 'POST', input);
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const recordId = created.data.recordId;
+  const recordUrl = `/api/records/${recordId}`;
+  const savedThread = created.data.thread;
+  assert.equal(savedThread.savedItems[input.itemId].recordId, recordId);
+  assert.equal(savedThread.analysis.requirements[0].id, input.itemId);
+  assert.equal(savedThread.analysis.requirements[0].hours, fields.hours);
+
+  const retry = await manager(confirmUrl, 'POST', input);
+  assert.equal(retry.status, 200);
+  assert.equal(retry.data.recordId, recordId);
+  const record = (await manager(recordUrl)).data.record;
+  assert.equal(record.type, 'Requirement');
+  assert.equal(record.data.nameZh, fields.title);
+  assert.match(record.data.description, /每日导出新增记录/);
+  assert.equal(record.data.acceptanceCriteria, '生成正确的 CSV');
+
+  const origin = (await manager(recordUrl + '/analysis-origin')).data.origin;
+  assert.equal(origin.customerText, '客户希望每天自动导出数据');
+  assert.equal(origin.threadId, thread.id);
+  assert.equal(origin.assessment.hours, fields.hours);
+  assert.equal(origin.assessment.estimateBasis, fields.estimateBasis);
+  assert.deepEqual(origin.assessment.evidence[0].fields, ['cost']);
+  assert.equal(origin.assessment.evidence[0].quote, rawFile.toString('utf8'));
+  assert.equal(origin.materials[1].excerpts[0].location, '第 3 页');
+  assert.equal(Object.hasOwn(origin.materials[1], 'downloadUrl'), false);
+  const download = await manager(origin.materials[0].downloadUrl);
+  assert.equal(download.status, 200);
+  assert.deepEqual(download.data, rawFile);
+  assert.equal((await manager(recordUrl + '/files')).data.files.length, 1);
+
+  const returnUrl = `/api/requirement-analysis/${thread.id}`;
+  assert.equal((await manager(returnUrl)).data.thread.messages[0].content, origin.customerText);
+  assert.equal((await viewer(returnUrl)).status, 404);
+  assert.equal(Object.hasOwn((await viewer(recordUrl + '/analysis-origin')).data.origin, 'threadId'), false);
+
+  const edited = await manager(confirmUrl, 'POST', {
+    ...input, updatedAt: savedThread.updatedAt, fields: { title: '按日自动导出记录' },
+  });
+  assert.equal(edited.status, 200, JSON.stringify(edited.data));
+  assert.equal(edited.data.recordId, recordId);
+  assert.equal((await manager(recordUrl + '/files')).data.files.length, 1);
+  const latest = (await manager(recordUrl)).data.record;
+  assert.equal(latest.data.nameZh, '按日自动导出记录');
+  assert.equal(latest.version, record.version + 1);
+  const editedOrigin = (await manager(recordUrl + '/analysis-origin')).data.origin;
+  assert.ok(editedOrigin.assessment.editedFields.includes('hours'));
+  assert.equal(editedOrigin.assessment.estimateBasis, fields.estimateBasis);
+
+  const manual = await admin(recordUrl, 'PUT', {
+    version: latest.version,
+    data: { ...latest.data, nameZh: '需求详情二次修改', securityLevel: 'restricted' },
+  });
+  assert.equal(manual.status, 200, JSON.stringify(manual.data));
+  assert.equal((await viewer(recordUrl + '/analysis-origin')).status, 404);
+  assert.equal((await viewer(origin.materials[0].downloadUrl)).status, 404);
+  const conflict = await manager(confirmUrl, 'POST', {
+    ...input, updatedAt: edited.data.thread.updatedAt, fields: { title: '分析中的旧草稿' },
+  });
+  assert.equal(conflict.status, 409);
+  assert.equal((await manager(recordUrl)).data.record.data.nameZh, '需求详情二次修改');
+});

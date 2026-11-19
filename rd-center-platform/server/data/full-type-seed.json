@@ -1,0 +1,1383 @@
+{
+  "entity_records": [
+    {
+      "entityId": "TYPE-Entity",
+      "nameZh": "业务实体结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "agent_records": [
+    {
+      "entityId": "TYPE-Agent",
+      "nameZh": "行动主体结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "resource_records": [
+    {
+      "entityId": "TYPE-Resource",
+      "nameZh": "资源结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "physical_resource_records": [
+    {
+      "entityId": "TYPE-PhysicalResource",
+      "nameZh": "物理资源结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "digital_resource_records": [
+    {
+      "entityId": "TYPE-DigitalResource",
+      "nameZh": "数字资源结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "information_object_records": [
+    {
+      "entityId": "TYPE-InformationObject",
+      "nameZh": "信息对象结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "specification_records": [
+    {
+      "entityId": "TYPE-Specification",
+      "nameZh": "规范与定义结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "record_records": [
+    {
+      "entityId": "TYPE-Record",
+      "nameZh": "业务记录结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "activity_records": [
+    {
+      "entityId": "TYPE-Activity",
+      "nameZh": "业务活动结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "place_records": [
+    {
+      "entityId": "TYPE-Place",
+      "nameZh": "地点结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "time_period_records": [
+    {
+      "entityId": "TYPE-TimePeriod",
+      "nameZh": "时间区间结构测试",
+      "isSynthetic": true,
+      "periodStart": "2026-11-01",
+      "periodEnd": "2026-12-01"
+    }
+  ],
+  "controlled_concept_records": [
+    {
+      "entityId": "TYPE-ControlledConcept",
+      "nameZh": "受控概念结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "person_records": [
+    {
+      "entityId": "TYPE-Person",
+      "nameZh": "人员结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "organization_records": [
+    {
+      "entityId": "TYPE-Organization",
+      "nameZh": "组织结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "organizational_unit_records": [
+    {
+      "entityId": "TYPE-OrganizationalUnit",
+      "nameZh": "组织单元结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "team_records": [
+    {
+      "entityId": "TYPE-Team",
+      "nameZh": "团队结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "position_records": [
+    {
+      "entityId": "TYPE-Position",
+      "nameZh": "岗位结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "role_definition_records": [
+    {
+      "entityId": "TYPE-RoleDefinition",
+      "nameZh": "角色定义结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "role_assignment_records": [
+    {
+      "entityId": "TYPE-RoleAssignment",
+      "nameZh": "角色任命记录结构测试",
+      "isSynthetic": true,
+      "assignmentAgent": "TYPE-Agent",
+      "assignmentRole": "TYPE-RoleDefinition",
+      "assignmentScope": "TYPE-Entity"
+    }
+  ],
+  "work_allocation_records": [
+    {
+      "entityId": "TYPE-WorkAllocation",
+      "nameZh": "人员工作安排结构测试",
+      "isSynthetic": true,
+      "workAssignee": "TYPE-Person",
+      "workFor": "TYPE-Activity"
+    }
+  ],
+  "work_log_records": [
+    {
+      "entityId": "TYPE-WorkLog",
+      "nameZh": "工时记录结构测试",
+      "isSynthetic": true,
+      "workAssignee": "TYPE-Person",
+      "workFor": "TYPE-Activity"
+    }
+  ],
+  "employment_records": [
+    {
+      "entityId": "TYPE-Employment",
+      "nameZh": "任职记录结构测试",
+      "isSynthetic": true,
+      "assignmentAgent": "TYPE-Agent",
+      "employmentUnit": "TYPE-OrganizationalUnit"
+    }
+  ],
+  "skill_records": [
+    {
+      "entityId": "TYPE-Skill",
+      "nameZh": "技能定义结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "qualification_records": [
+    {
+      "entityId": "TYPE-Qualification",
+      "nameZh": "资质定义结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "capability_assessment_records": [
+    {
+      "entityId": "TYPE-CapabilityAssessment",
+      "nameZh": "能力与资质评价结构测试",
+      "isSynthetic": true,
+      "assessesAgent": "TYPE-Agent",
+      "assessesCapability": "TYPE-Skill",
+      "assessedBy": [
+        "TYPE-Person"
+      ]
+    }
+  ],
+  "training_activity_records": [
+    {
+      "entityId": "TYPE-TrainingActivity",
+      "nameZh": "培训活动结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "performance_assessment_records": [
+    {
+      "entityId": "TYPE-PerformanceAssessment",
+      "nameZh": "绩效评价结构测试",
+      "isSynthetic": true,
+      "assessesAgent": "TYPE-Agent",
+      "assessedBy": [
+        "TYPE-Person"
+      ]
+    }
+  ],
+  "compensation_record_records": [
+    {
+      "entityId": "TYPE-CompensationRecord",
+      "nameZh": "奖励记录结构测试",
+      "isSynthetic": true,
+      "amountFor": "TYPE-Entity",
+      "amount": 1,
+      "currency": "CNY",
+      "amountKind": "示例值"
+    }
+  ],
+  "leave_request_records": [
+    {
+      "entityId": "TYPE-LeaveRequest",
+      "nameZh": "请假申请结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "attendance_summary_records": [
+    {
+      "entityId": "TYPE-AttendanceSummary",
+      "nameZh": "出勤汇总结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "career_level_records": [
+    {
+      "entityId": "TYPE-CareerLevel",
+      "nameZh": "职业等级结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "career_event_records": [
+    {
+      "entityId": "TYPE-CareerEvent",
+      "nameZh": "职业发展事件记录结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "culture_assessment_records": [
+    {
+      "entityId": "TYPE-CultureAssessment",
+      "nameZh": "协作行为评价结构测试",
+      "isSynthetic": true,
+      "assessesAgent": "TYPE-Agent",
+      "assessedBy": [
+        "TYPE-Person"
+      ]
+    }
+  ],
+  "product_line_records": [
+    {
+      "entityId": "TYPE-ProductLine",
+      "nameZh": "产品线结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "product_records": [
+    {
+      "entityId": "TYPE-Product",
+      "nameZh": "产品定义结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "platform_records": [
+    {
+      "entityId": "TYPE-Platform",
+      "nameZh": "技术平台定义结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "product_version_records": [
+    {
+      "entityId": "TYPE-ProductVersion",
+      "nameZh": "产品版本结构测试",
+      "isSynthetic": true,
+      "versionOf": "TYPE-Product"
+    }
+  ],
+  "module_records": [
+    {
+      "entityId": "TYPE-Module",
+      "nameZh": "模块定义结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "module_version_records": [
+    {
+      "entityId": "TYPE-ModuleVersion",
+      "nameZh": "模块版本结构测试",
+      "isSynthetic": true,
+      "moduleVersionOf": "TYPE-Module"
+    }
+  ],
+  "technology_records": [
+    {
+      "entityId": "TYPE-Technology",
+      "nameZh": "技术定义结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "capability_records": [
+    {
+      "entityId": "TYPE-Capability",
+      "nameZh": "能力定义结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "standard_records": [
+    {
+      "entityId": "TYPE-Standard",
+      "nameZh": "标准与规范结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "bom_records": [
+    {
+      "entityId": "TYPE-BOM",
+      "nameZh": "物料清单版本结构测试",
+      "isSynthetic": true,
+      "bomForVersion": "TYPE-ProductVersion"
+    }
+  ],
+  "bom_line_records": [
+    {
+      "entityId": "TYPE-BOMLine",
+      "nameZh": "BOM明细结构测试",
+      "isSynthetic": true,
+      "bomLineOf": "TYPE-BOM",
+      "componentItem": "TYPE-ProductVersion"
+    }
+  ],
+  "baseline_records": [
+    {
+      "entityId": "TYPE-Baseline",
+      "nameZh": "配置基线结构测试",
+      "isSynthetic": true,
+      "baselineContains": [
+        "TYPE-Specification"
+      ],
+      "baselineFor": [
+        "TYPE-ProductVersion"
+      ]
+    }
+  ],
+  "requirement_records": [
+    {
+      "entityId": "TYPE-Requirement",
+      "nameZh": "需求结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "requirement_revision_records": [
+    {
+      "entityId": "TYPE-RequirementRevision",
+      "nameZh": "需求修订结构测试",
+      "isSynthetic": true,
+      "revisionOfRequirement": "TYPE-Requirement"
+    }
+  ],
+  "market_requirement_records": [
+    {
+      "entityId": "TYPE-MarketRequirement",
+      "nameZh": "市场需求结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "customer_requirement_records": [
+    {
+      "entityId": "TYPE-CustomerRequirement",
+      "nameZh": "客户需求结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "technical_requirement_records": [
+    {
+      "entityId": "TYPE-TechnicalRequirement",
+      "nameZh": "技术需求结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "feedback_records": [
+    {
+      "entityId": "TYPE-Feedback",
+      "nameZh": "反馈记录结构测试",
+      "isSynthetic": true,
+      "feedbackAbout": [
+        "TYPE-Product"
+      ]
+    }
+  ],
+  "product_plan_records": [
+    {
+      "entityId": "TYPE-ProductPlan",
+      "nameZh": "产品规划结构测试",
+      "isSynthetic": true,
+      "plansFor": [
+        "TYPE-Product"
+      ]
+    }
+  ],
+  "technology_roadmap_records": [
+    {
+      "entityId": "TYPE-TechnologyRoadmap",
+      "nameZh": "技术路线图结构测试",
+      "isSynthetic": true,
+      "plansFor": [
+        "TYPE-Product"
+      ]
+    }
+  ],
+  "roadmap_item_records": [
+    {
+      "entityId": "TYPE-RoadmapItem",
+      "nameZh": "路线图条目结构测试",
+      "isSynthetic": true,
+      "roadmapItemOf": "TYPE-ProductPlan",
+      "plansFor": [
+        "TYPE-Product"
+      ]
+    }
+  ],
+  "business_goal_records": [
+    {
+      "entityId": "TYPE-BusinessGoal",
+      "nameZh": "业务目标结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "project_records": [
+    {
+      "entityId": "TYPE-Project",
+      "nameZh": "项目结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "poc_project_records": [
+    {
+      "entityId": "TYPE-POCProject",
+      "nameZh": "概念验证项目结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "task_records": [
+    {
+      "entityId": "TYPE-Task",
+      "nameZh": "任务结构测试",
+      "isSynthetic": true,
+      "taskInProject": "TYPE-Project"
+    }
+  ],
+  "sprint_records": [
+    {
+      "entityId": "TYPE-Sprint",
+      "nameZh": "迭代结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "milestone_records": [
+    {
+      "entityId": "TYPE-Milestone",
+      "nameZh": "里程碑记录结构测试",
+      "isSynthetic": true,
+      "milestoneOf": "TYPE-ProductVersion"
+    }
+  ],
+  "deliverable_records": [
+    {
+      "entityId": "TYPE-Deliverable",
+      "nameZh": "交付项结构测试",
+      "isSynthetic": true,
+      "deliverableOf": [
+        "TYPE-Project"
+      ]
+    }
+  ],
+  "risk_records": [
+    {
+      "entityId": "TYPE-Risk",
+      "nameZh": "风险记录结构测试",
+      "isSynthetic": true,
+      "affects": [
+        "TYPE-Entity"
+      ]
+    }
+  ],
+  "issue_records": [
+    {
+      "entityId": "TYPE-Issue",
+      "nameZh": "问题记录结构测试",
+      "isSynthetic": true,
+      "affects": [
+        "TYPE-Entity"
+      ]
+    }
+  ],
+  "defect_records": [
+    {
+      "entityId": "TYPE-Defect",
+      "nameZh": "缺陷结构测试",
+      "isSynthetic": true,
+      "affects": [
+        "TYPE-Entity"
+      ]
+    }
+  ],
+  "change_request_records": [
+    {
+      "entityId": "TYPE-ChangeRequest",
+      "nameZh": "变更请求结构测试",
+      "isSynthetic": true,
+      "affects": [
+        "TYPE-Entity"
+      ]
+    }
+  ],
+  "decision_records": [
+    {
+      "entityId": "TYPE-Decision",
+      "nameZh": "决策记录结构测试",
+      "isSynthetic": true,
+      "decisionAbout": [
+        "TYPE-Entity"
+      ]
+    }
+  ],
+  "process_definition_records": [
+    {
+      "entityId": "TYPE-ProcessDefinition",
+      "nameZh": "流程定义结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "process_step_records": [
+    {
+      "entityId": "TYPE-ProcessStep",
+      "nameZh": "流程步骤定义结构测试",
+      "isSynthetic": true,
+      "stepOf": "TYPE-ProcessDefinition"
+    }
+  ],
+  "process_execution_records": [
+    {
+      "entityId": "TYPE-ProcessExecution",
+      "nameZh": "流程执行结构测试",
+      "isSynthetic": true,
+      "executesDefinition": "TYPE-ProcessDefinition"
+    }
+  ],
+  "stage_definition_records": [
+    {
+      "entityId": "TYPE-StageDefinition",
+      "nameZh": "阶段定义结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "stage_execution_records": [
+    {
+      "entityId": "TYPE-StageExecution",
+      "nameZh": "阶段执行结构测试",
+      "isSynthetic": true,
+      "stageDefinition": "TYPE-StageDefinition",
+      "stageFor": "TYPE-Project"
+    }
+  ],
+  "review_records": [
+    {
+      "entityId": "TYPE-Review",
+      "nameZh": "评审结构测试",
+      "isSynthetic": true,
+      "reviews": [
+        "TYPE-Entity"
+      ]
+    }
+  ],
+  "approval_records": [
+    {
+      "entityId": "TYPE-Approval",
+      "nameZh": "审批结构测试",
+      "isSynthetic": true,
+      "reviews": [
+        "TYPE-Entity"
+      ]
+    }
+  ],
+  "test_case_records": [
+    {
+      "entityId": "TYPE-TestCase",
+      "nameZh": "测试用例结构测试",
+      "isSynthetic": true,
+      "coversRequirement": [
+        "TYPE-RequirementRevision"
+      ],
+      "testCaseKey": "示例值"
+    }
+  ],
+  "test_execution_records": [
+    {
+      "entityId": "TYPE-TestExecution",
+      "nameZh": "测试执行结构测试",
+      "isSynthetic": true,
+      "executesCase": [
+        "TYPE-TestCase"
+      ],
+      "executionPlan": "TYPE-TestPlan",
+      "testedIn": "TYPE-Environment"
+    }
+  ],
+  "test_result_records": [
+    {
+      "entityId": "TYPE-TestResult",
+      "nameZh": "测试结果结构测试",
+      "isSynthetic": true,
+      "resultOfExecution": "TYPE-TestExecution",
+      "resultForCase": "TYPE-TestCase"
+    }
+  ],
+  "inspection_records": [
+    {
+      "entityId": "TYPE-Inspection",
+      "nameZh": "质量巡检结构测试",
+      "isSynthetic": true,
+      "inspectionOf": [
+        "TYPE-Resource"
+      ]
+    }
+  ],
+  "inspection_finding_records": [
+    {
+      "entityId": "TYPE-InspectionFinding",
+      "nameZh": "巡检发现结构测试",
+      "isSynthetic": true,
+      "foundDuring": "TYPE-Inspection",
+      "affects": [
+        "TYPE-Entity"
+      ]
+    }
+  ],
+  "release_records": [
+    {
+      "entityId": "TYPE-Release",
+      "nameZh": "发布活动结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "retrospective_records": [
+    {
+      "entityId": "TYPE-Retrospective",
+      "nameZh": "复盘活动结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "meeting_records": [
+    {
+      "entityId": "TYPE-Meeting",
+      "nameZh": "会议结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "notification_record_records": [
+    {
+      "entityId": "TYPE-NotificationRecord",
+      "nameZh": "通知记录结构测试",
+      "isSynthetic": true,
+      "notifies": [
+        "TYPE-Agent"
+      ]
+    }
+  ],
+  "equipment_records": [
+    {
+      "entityId": "TYPE-Equipment",
+      "nameZh": "设备结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "compute_node_records": [
+    {
+      "entityId": "TYPE-ComputeNode",
+      "nameZh": "计算节点结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "virtual_resource_records": [
+    {
+      "entityId": "TYPE-VirtualResource",
+      "nameZh": "虚拟资源结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "network_resource_records": [
+    {
+      "entityId": "TYPE-NetworkResource",
+      "nameZh": "网络资源结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "cluster_records": [
+    {
+      "entityId": "TYPE-Cluster",
+      "nameZh": "集群结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "software_tool_records": [
+    {
+      "entityId": "TYPE-SoftwareTool",
+      "nameZh": "软件工具结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "dataset_records": [
+    {
+      "entityId": "TYPE-Dataset",
+      "nameZh": "数据集结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "material_spec_records": [
+    {
+      "entityId": "TYPE-MaterialSpec",
+      "nameZh": "物料定义结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "material_lot_records": [
+    {
+      "entityId": "TYPE-MaterialLot",
+      "nameZh": "物料批次结构测试",
+      "isSynthetic": true,
+      "materialOfLot": "TYPE-MaterialSpec"
+    }
+  ],
+  "inventory_record_records": [
+    {
+      "entityId": "TYPE-InventoryRecord",
+      "nameZh": "库存记录结构测试",
+      "isSynthetic": true,
+      "inventoryOf": "TYPE-MaterialLot",
+      "inventoryAt": "TYPE-Place"
+    }
+  ],
+  "resource_allocation_records": [
+    {
+      "entityId": "TYPE-ResourceAllocation",
+      "nameZh": "资源分配结构测试",
+      "isSynthetic": true,
+      "allocatedResource": "TYPE-Resource",
+      "allocatedTo": "TYPE-Agent"
+    }
+  ],
+  "asset_record_records": [
+    {
+      "entityId": "TYPE-AssetRecord",
+      "nameZh": "资产台账记录结构测试",
+      "isSynthetic": true,
+      "assetRepresents": [
+        "TYPE-Resource"
+      ]
+    }
+  ],
+  "credential_reference_records": [
+    {
+      "entityId": "TYPE-CredentialReference",
+      "nameZh": "凭据引用结构测试",
+      "isSynthetic": true,
+      "credentialFor": [
+        "TYPE-DigitalResource"
+      ],
+      "secretRef": "vault-item:example-001"
+    }
+  ],
+  "procurement_order_records": [
+    {
+      "entityId": "TYPE-ProcurementOrder",
+      "nameZh": "采购单结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "procurement_line_records": [
+    {
+      "entityId": "TYPE-ProcurementLine",
+      "nameZh": "采购明细结构测试",
+      "isSynthetic": true,
+      "procurementLineOf": "TYPE-ProcurementOrder",
+      "purchasesItem": "TYPE-Product",
+      "amountFor": "TYPE-Entity",
+      "amount": 1,
+      "currency": "CNY",
+      "amountKind": "示例值"
+    }
+  ],
+  "laboratory_records": [
+    {
+      "entityId": "TYPE-Laboratory",
+      "nameZh": "实验场所结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "seat_records": [
+    {
+      "entityId": "TYPE-Seat",
+      "nameZh": "座位结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "calibration_record_records": [
+    {
+      "entityId": "TYPE-CalibrationRecord",
+      "nameZh": "校准记录结构测试",
+      "isSynthetic": true,
+      "calibrationOf": "TYPE-Equipment"
+    }
+  ],
+  "document_records": [
+    {
+      "entityId": "TYPE-Document",
+      "nameZh": "文档结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "document_version_records": [
+    {
+      "entityId": "TYPE-DocumentVersion",
+      "nameZh": "文档版本结构测试",
+      "isSynthetic": true,
+      "documentVersionOf": "TYPE-Document"
+    }
+  ],
+  "knowledge_item_records": [
+    {
+      "entityId": "TYPE-KnowledgeItem",
+      "nameZh": "知识条目结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "lesson_learned_records": [
+    {
+      "entityId": "TYPE-LessonLearned",
+      "nameZh": "经验教训结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "ip_record_records": [
+    {
+      "entityId": "TYPE-IPRecord",
+      "nameZh": "知识产权事项结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "patent_record_records": [
+    {
+      "entityId": "TYPE-PatentRecord",
+      "nameZh": "专利事项结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "software_copyright_records": [
+    {
+      "entityId": "TYPE-SoftwareCopyright",
+      "nameZh": "软件著作权事项结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "license_agreement_records": [
+    {
+      "entityId": "TYPE-LicenseAgreement",
+      "nameZh": "许可协议结构测试",
+      "isSynthetic": true,
+      "hasParty": [
+        "TYPE-Agent",
+        "TYPE-Person"
+      ]
+    }
+  ],
+  "content_item_records": [
+    {
+      "entityId": "TYPE-ContentItem",
+      "nameZh": "传播内容结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "engagement_record_records": [
+    {
+      "entityId": "TYPE-EngagementRecord",
+      "nameZh": "内容参与记录结构测试",
+      "isSynthetic": true,
+      "engagementContent": "TYPE-ContentItem",
+      "engagementBy": "TYPE-Person"
+    }
+  ],
+  "source_code_artifact_records": [
+    {
+      "entityId": "TYPE-SourceCodeArtifact",
+      "nameZh": "代码成果结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "opportunity_records": [
+    {
+      "entityId": "TYPE-Opportunity",
+      "nameZh": "商机结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "quote_records": [
+    {
+      "entityId": "TYPE-Quote",
+      "nameZh": "报价方案结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "quote_line_records": [
+    {
+      "entityId": "TYPE-QuoteLine",
+      "nameZh": "报价项结构测试",
+      "isSynthetic": true,
+      "quotedItem": "TYPE-Resource",
+      "quoteLineOf": "TYPE-Quote",
+      "amountFor": "TYPE-Entity",
+      "amount": 1,
+      "currency": "CNY",
+      "amountKind": "示例值"
+    }
+  ],
+  "contract_records": [
+    {
+      "entityId": "TYPE-Contract",
+      "nameZh": "合同约定结构测试",
+      "isSynthetic": true,
+      "hasParty": [
+        "TYPE-Agent",
+        "TYPE-Person"
+      ]
+    }
+  ],
+  "contract_obligation_records": [
+    {
+      "entityId": "TYPE-ContractObligation",
+      "nameZh": "合同义务结构测试",
+      "isSynthetic": true,
+      "obligationOf": "TYPE-LicenseAgreement"
+    }
+  ],
+  "customer_interaction_records": [
+    {
+      "entityId": "TYPE-CustomerInteraction",
+      "nameZh": "客户沟通结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "support_activity_records": [
+    {
+      "entityId": "TYPE-SupportActivity",
+      "nameZh": "业务支撑结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "promotion_activity_records": [
+    {
+      "entityId": "TYPE-PromotionActivity",
+      "nameZh": "推广活动结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "financial_record_records": [
+    {
+      "entityId": "TYPE-FinancialRecord",
+      "nameZh": "金额记录结构测试",
+      "isSynthetic": true,
+      "amountFor": "TYPE-Entity",
+      "amount": 1,
+      "currency": "CNY",
+      "amountKind": "示例值"
+    }
+  ],
+  "budget_records": [
+    {
+      "entityId": "TYPE-Budget",
+      "nameZh": "预算记录结构测试",
+      "isSynthetic": true,
+      "amountFor": "TYPE-Entity",
+      "amount": 1,
+      "currency": "CNY",
+      "amountKind": "示例值"
+    }
+  ],
+  "cost_record_records": [
+    {
+      "entityId": "TYPE-CostRecord",
+      "nameZh": "成本记录结构测试",
+      "isSynthetic": true,
+      "amountFor": "TYPE-Entity",
+      "amount": 1,
+      "currency": "CNY",
+      "amountKind": "示例值"
+    }
+  ],
+  "cost_allocation_records": [
+    {
+      "entityId": "TYPE-CostAllocation",
+      "nameZh": "成本分摊结构测试",
+      "isSynthetic": true,
+      "allocatedFromCost": "TYPE-CostRecord",
+      "amountFor": "TYPE-Entity",
+      "amount": 1,
+      "currency": "CNY",
+      "amountKind": "示例值"
+    }
+  ],
+  "value_claim_records": [
+    {
+      "entityId": "TYPE-ValueClaim",
+      "nameZh": "研发价值确认记录结构测试",
+      "isSynthetic": true,
+      "valueAttributedTo": [
+        "TYPE-Product"
+      ],
+      "amountFor": "TYPE-Entity",
+      "amount": 1,
+      "currency": "CNY",
+      "amountKind": "示例值"
+    }
+  ],
+  "metric_definition_records": [
+    {
+      "entityId": "TYPE-MetricDefinition",
+      "nameZh": "指标定义结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "metric_observation_records": [
+    {
+      "entityId": "TYPE-MetricObservation",
+      "nameZh": "指标观测结构测试",
+      "isSynthetic": true,
+      "metricDefinition": "TYPE-MetricDefinition",
+      "observes": "TYPE-Entity"
+    }
+  ],
+  "objective_records": [
+    {
+      "entityId": "TYPE-Objective",
+      "nameZh": "目标结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "key_result_records": [
+    {
+      "entityId": "TYPE-KeyResult",
+      "nameZh": "关键结果结构测试",
+      "isSynthetic": true,
+      "metricDefinition": "TYPE-MetricDefinition",
+      "keyResultOf": "TYPE-Objective"
+    }
+  ],
+  "evaluation_rule_records": [
+    {
+      "entityId": "TYPE-EvaluationRule",
+      "nameZh": "判定规则结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "data_source_records": [
+    {
+      "entityId": "TYPE-DataSource",
+      "nameZh": "数据源定义结构测试",
+      "isSynthetic": true,
+      "sourceNamespace": "示例值"
+    }
+  ],
+  "source_record_records": [
+    {
+      "entityId": "TYPE-SourceRecord",
+      "nameZh": "源记录定位结构测试",
+      "isSynthetic": true,
+      "sourceOfRecord": "TYPE-DataSource"
+    }
+  ],
+  "entity_reference_records": [
+    {
+      "entityId": "TYPE-EntityReference",
+      "nameZh": "外部标识映射结构测试",
+      "isSynthetic": true,
+      "mapsToEntity": "TYPE-Entity",
+      "sourceNamespace": "示例值",
+      "mappingStatus": "Proposed"
+    }
+  ],
+  "state_record_records": [
+    {
+      "entityId": "TYPE-StateRecord",
+      "nameZh": "状态历史结构测试",
+      "isSynthetic": true,
+      "stateOf": "TYPE-Entity",
+      "stateValue": "TYPE-ControlledConcept"
+    }
+  ],
+  "permission_policy_records": [
+    {
+      "entityId": "TYPE-PermissionPolicy",
+      "nameZh": "权限策略结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "access_grant_records": [
+    {
+      "entityId": "TYPE-AccessGrant",
+      "nameZh": "授权记录结构测试",
+      "isSynthetic": true,
+      "assignmentAgent": "TYPE-Agent",
+      "assignmentScope": "TYPE-Entity",
+      "policyOfGrant": [
+        "TYPE-PermissionPolicy"
+      ]
+    }
+  ],
+  "action_definition_records": [
+    {
+      "entityId": "TYPE-ActionDefinition",
+      "nameZh": "业务动作定义结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "action_execution_records": [
+    {
+      "entityId": "TYPE-ActionExecution",
+      "nameZh": "业务动作执行结构测试",
+      "isSynthetic": true,
+      "executesAction": "TYPE-ActionDefinition",
+      "idempotencyKey": "示例值"
+    }
+  ],
+  "audit_record_records": [
+    {
+      "entityId": "TYPE-AuditRecord",
+      "nameZh": "审计记录结构测试",
+      "isSynthetic": true,
+      "auditFor": [
+        "TYPE-Entity"
+      ]
+    }
+  ],
+  "test_plan_records": [
+    {
+      "entityId": "TYPE-TestPlan",
+      "nameZh": "测试计划结构测试",
+      "isSynthetic": true,
+      "planRequirement": [
+        "TYPE-RequirementRevision"
+      ],
+      "testScope": "示例值",
+      "entryCriteria": "示例值",
+      "exitCriteria": "示例值"
+    }
+  ],
+  "test_request_records": [
+    {
+      "entityId": "TYPE-TestRequest",
+      "nameZh": "版本提测记录结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "report_records": [
+    {
+      "entityId": "TYPE-Report",
+      "nameZh": "业务报告结构测试",
+      "isSynthetic": true,
+      "reportKind": "示例值"
+    }
+  ],
+  "delivery_batch_records": [
+    {
+      "entityId": "TYPE-DeliveryBatch",
+      "nameZh": "交付批次结构测试",
+      "isSynthetic": true,
+      "batchOf": "TYPE-Deliverable",
+      "scopeKey": "示例值"
+    }
+  ],
+  "acceptance_record_records": [
+    {
+      "entityId": "TYPE-AcceptanceRecord",
+      "nameZh": "验收记录结构测试",
+      "isSynthetic": true,
+      "acceptanceOf": "TYPE-DeliveryBatch",
+      "acceptedQuantity": 1,
+      "acceptanceScopeKey": "示例值"
+    }
+  ],
+  "version_usage_record_records": [
+    {
+      "entityId": "TYPE-VersionUsageRecord",
+      "nameZh": "版本使用记录结构测试",
+      "isSynthetic": true,
+      "usedVersion": "TYPE-ProductVersion",
+      "usageFor": "TYPE-Activity"
+    }
+  ],
+  "price_record_records": [
+    {
+      "entityId": "TYPE-PriceRecord",
+      "nameZh": "价格与费率记录结构测试",
+      "isSynthetic": true,
+      "priceFor": "TYPE-Entity",
+      "currency": "CNY",
+      "scopeKey": "示例值"
+    }
+  ],
+  "value_calculation_records": [
+    {
+      "entityId": "TYPE-ValueCalculation",
+      "nameZh": "价值测算记录结构测试",
+      "isSynthetic": true,
+      "calculationFor": "TYPE-Project",
+      "calculationRule": "TYPE-EvaluationRule",
+      "calculationInput": [
+        "TYPE-Record"
+      ],
+      "currency": "CNY",
+      "scopeKey": "示例值",
+      "inputBindings": "示例值",
+      "calculationStatus": "示例值"
+    }
+  ],
+  "environment_records": [
+    {
+      "entityId": "TYPE-Environment",
+      "nameZh": "运行环境结构测试",
+      "isSynthetic": true,
+      "environmentKind": "示例值",
+      "networkZone": "示例值"
+    }
+  ],
+  "deployment_activity_records": [
+    {
+      "entityId": "TYPE-DeploymentActivity",
+      "nameZh": "部署任务结构测试",
+      "isSynthetic": true,
+      "deploysVersion": "TYPE-ProductVersion",
+      "deploysTo": "TYPE-Environment",
+      "taskInProject": "TYPE-Project"
+    }
+  ],
+  "external_work_order_records": [
+    {
+      "entityId": "TYPE-ExternalWorkOrder",
+      "nameZh": "客户工单结构测试",
+      "isSynthetic": true,
+      "externalTicketCode": "示例值"
+    }
+  ],
+  "dataset_version_records": [
+    {
+      "entityId": "TYPE-DatasetVersion",
+      "nameZh": "数据集版本结构测试",
+      "isSynthetic": true,
+      "datasetVersionOf": "TYPE-Dataset"
+    }
+  ],
+  "artwork_copyright_records": [
+    {
+      "entityId": "TYPE-ArtworkCopyright",
+      "nameZh": "美术作品著作权事项结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "trademark_record_records": [
+    {
+      "entityId": "TYPE-TrademarkRecord",
+      "nameZh": "商标事项结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "research_paper_records": [
+    {
+      "entityId": "TYPE-ResearchPaper",
+      "nameZh": "论文结构测试",
+      "isSynthetic": true
+    }
+  ],
+  "application_case_records": [
+    {
+      "entityId": "TYPE-ApplicationCase",
+      "nameZh": "申报事项结构测试",
+      "isSynthetic": true,
+      "applicationSubject": "TYPE-ProductVersion",
+      "applicationKind": "示例值",
+      "procedureKind": "示例值"
+    }
+  ],
+  "filing_submission_records": [
+    {
+      "entityId": "TYPE-FilingSubmission",
+      "nameZh": "材料提交批次结构测试",
+      "isSynthetic": true,
+      "submissionFor": "TYPE-ApplicationCase",
+      "submittedMaterial": [
+        "TYPE-DocumentVersion"
+      ]
+    }
+  ],
+  "examination_round_records": [
+    {
+      "entityId": "TYPE-ExaminationRound",
+      "nameZh": "审查与补正轮次结构测试",
+      "isSynthetic": true,
+      "examinationCase": "TYPE-ApplicationCase",
+      "noticeVersion": "TYPE-DocumentVersion",
+      "roundNumber": 1,
+      "noticeKind": "示例值",
+      "noticeReceivedOn": "2026-11-04"
+    }
+  ],
+  "certificate_record_records": [
+    {
+      "entityId": "TYPE-CertificateRecord",
+      "nameZh": "证书与认定记录结构测试",
+      "isSynthetic": true,
+      "certificateFor": [
+        "TYPE-Agent"
+      ],
+      "certificateHolder": [
+        "TYPE-Agent"
+      ],
+      "certificateIssuer": [
+        "TYPE-Organization"
+      ],
+      "certificateNumber": "示例值",
+      "issuedOn": "2026-11-04"
+    }
+  ],
+  "publication_record_records": [
+    {
+      "entityId": "TYPE-PublicationRecord",
+      "nameZh": "正式发表与发布记录结构测试",
+      "isSynthetic": true,
+      "publicationOf": "TYPE-Standard",
+      "publicationText": "TYPE-DocumentVersion",
+      "publishedBy": [
+        "TYPE-Organization"
+      ],
+      "publishedOn": "2026-11-04",
+      "publicationReference": "示例值",
+      "publicationChannel": "示例值"
+    }
+  ],
+  "funding_program_records": [
+    {
+      "entityId": "TYPE-FundingProgram",
+      "nameZh": "资金与荣誉计划结构测试",
+      "isSynthetic": true,
+      "programIssuer": [
+        "TYPE-Organization"
+      ],
+      "programBatch": "示例值"
+    }
+  ],
+  "fee_obligation_records": [
+    {
+      "entityId": "TYPE-FeeObligation",
+      "nameZh": "应缴费用结构测试",
+      "isSynthetic": true,
+      "feeCase": "TYPE-ApplicationCase",
+      "feePayee": "TYPE-Agent",
+      "feeKind": "示例值",
+      "amountFor": "TYPE-ApplicationCase",
+      "amount": 1,
+      "currency": "CNY",
+      "amountKind": "示例值"
+    }
+  ]
+}

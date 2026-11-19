@@ -1,0 +1,111 @@
+import { randomUUID } from 'node:crypto';
+import { catalog, isA } from './catalog.mjs';
+import { shanghaiDate } from './time.mjs';
+
+const definitions = [
+  { id: 'requirement.draft', label: '整理需求草稿', description: '整理客户需求与验收条件。', contextTypes: ['Project'], optionalContext: true, fields: [{ key: 'nameZh', label: '需求名称（留空使用描述首行）', type: 'text', required: false }, { key: 'acceptanceCriteria', label: '验收条件', type: 'textarea', required: true }] },
+  { id: 'project.tasks', label: '编排项目任务', description: '为项目批量建立任务草稿。', contextTypes: ['Project'], fields: [{ key: 'taskTitles', label: '任务名称，每行一项', type: 'textarea', required: true }] },
+  { id: 'daily.compose', label: '整理工作日报', description: '按任务填写工作内容和实际投入。', contextTypes: ['Task'], fields: [{ key: 'effortValue', label: '实际投入工时', type: 'number', required: true }, { key: 'reportedDate', label: '工作日期（留空使用今天）', type: 'date', required: false }] },
+  { id: 'version.check', label: '核对版本进展', description: '查看版本的需求、测试、缺陷与任务。', contextTypes: ['ProductVersion'], fields: [], readOnly: true },
+  { id: 'requirement.impact', label: '查看需求关联', description: '查看需求及修订的两层关联。', contextTypes: ['Requirement', 'RequirementRevision'], fields: [], readOnly: true },
+];
+const list = value => value == null ? [] : Array.isArray(value) ? value : [value];
+const name = item => item?.data.nameZh || item?.id;
+const error = (status, message) => { const value = new Error(message); value.status = status; throw value; };
+const text = (value, label, required = true, maximum = 6000) => {
+  if ((value === undefined || value === null || value === '') && !required) return '';
+  if (typeof value !== 'string' || !value.trim() || value.length > maximum) error(400, `${label}须为1至${maximum}个字符`);
+  return value.trim();
+};
+const reference = record => ({ id: record.id, name: name(record), type: record.type });
+export const assistantCapabilities = user => definitions.filter(item => item.readOnly || user.role !== 'viewer');
+
+export function assistantReply({ records, user, capabilityId, contextId, message, fields = {}, canRead, canWrite }) {
+  const capability = definitions.find(item => item.id === capabilityId);
+  if (!capability || (!capability.readOnly && user.role === 'viewer')) error(403, '请选择当前账号可以办理的事项');
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields)) error(400, '办理字段格式无效');
+  const messageText = text(message, '消息');
+  const visible = records.filter(item => !item.deleted && !item.archived && canRead(user, item, records));
+  const context = contextId && visible.find(item => item.id === contextId);
+  if (contextId && (!context || !capability.contextTypes.some(type => isA(context.type, type)))) error(404, '请从列表重新选择适用的业务对象');
+  if (!context && !capability.optionalContext) error(400, '请选择业务对象');
+  if (!capability.readOnly && context && !canWrite(user, context, records)) error(403, '当前对象为只读，请选择可编辑的对象');
+  const references = context ? [reference(context)] : [];
+  const steps = [{ label: '核对角色与业务范围', status: 'completed' }, { label: '读取当前业务记录', status: 'completed' }];
+  let content, summary, operations = [];
+  const draft = (type, data) => ({ kind: 'create', type, data: { entityId: `${type}-${randomUUID()}`, ownedBy: user.personId, ...data } });
+  if (capabilityId === 'requirement.draft') {
+    const title = text(fields.nameZh, '需求名称', false, 120) || messageText.split(/\r?\n/)[0].slice(0, 120);
+    const acceptanceCriteria = text(fields.acceptanceCriteria, '验收条件');
+    operations = [draft('Requirement', { nameZh: title, description: messageText, acceptanceCriteria, ...(context ? { aboutEntity: [context.id] } : {}) })];
+    summary = '需求草稿';
+    content = `已整理「${title}」的需求内容和验收条件。`;
+  } else if (capabilityId === 'project.tasks') {
+    const lines = text(fields.taskTitles || messageText, '任务名称').split(/\r?\n/).map(line => line.trim().replace(/^(?:[-*•]\s+|\d+[.)、]\s*)/, '')).filter(Boolean);
+    if (!lines.length || lines.length > 20 || lines.some(line => line.length > 120)) error(400, '一次可编排1至20项任务，每个名称不超过120个字符');
+    if (new Set(lines).size !== lines.length) error(400, '任务名称有重复，请先核对逐行任务清单');
+    operations = lines.map(title => draft('Task', { nameZh: title, taskInProject: context.id, description: `项目任务：${title}` }));
+    summary = `${lines.length} 项任务草稿`;
+    content = `已为「${name(context)}」整理 ${lines.length} 项任务草稿。`;
+  } else if (capabilityId === 'daily.compose') {
+    const effort = Number(fields.effortValue);
+    if (fields.effortValue === '' || fields.effortValue == null || !Number.isFinite(effort) || effort <= 0 || effort > 24) error(400, '实际投入须为大于0且不超过24的小时数');
+    const reportedDate = fields.reportedDate || shanghaiDate();
+    if (typeof reportedDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(reportedDate) || !Number.isFinite(Date.parse(`${reportedDate}T00:00:00Z`)) || new Date(`${reportedDate}T00:00:00Z`).toISOString().slice(0, 10) !== reportedDate) error(400, '工作日期无效');
+    operations = [draft('WorkLog', { nameZh: `${reportedDate} · ${name(context)}`, description: messageText, workAssignee: user.personId, workFor: context.id, effortValue: effort, effortUnit: 'person-hour', reportedDate })];
+    summary = '日报草稿';
+    content = `已整理「${name(context)}」${reportedDate} 的工作日报，实际投入 ${effort} 小时。`;
+  } else if (capabilityId === 'version.check') {
+    const has = (record, field, value) => list(record.data[field]).includes(value);
+    const revisions = visible.filter(item => item.type === 'RequirementRevision' && has(item, 'targetsVersion', context.id));
+    const requirements = visible.filter(item => isA(item.type, 'Requirement') && (has(item, 'targetsVersion', context.id) || revisions.some(revision => revision.data.revisionOfRequirement === item.id)));
+    const plans = visible.filter(item => item.type === 'TestPlan' && has(item, 'targetsVersion', context.id));
+    const executions = visible.filter(item => item.type === 'TestExecution' && has(item, 'targetsVersion', context.id));
+    const results = visible.filter(item => item.type === 'TestResult' && executions.some(execution => execution.id === item.data.resultOfExecution));
+    const status = item => name(visible.find(candidate => candidate.id === item.data.currentStatus)) || '未记录';
+    const blockers = visible.filter(item => item.type === 'Defect' && (has(item, 'blocks', context.id) || has(item, 'affects', context.id)) && !['已关闭', '已完成'].includes(status(item)));
+    const tasks = visible.filter(item => isA(item.type, 'Task') && (has(item, 'targetsVersion', context.id) || has(item, 'deploysVersion', context.id) || requirements.some(requirement => has(item, 'addressesRequirement', requirement.id))));
+    const rows = [...requirements, ...revisions, ...plans, ...executions, ...results, ...blockers, ...tasks];
+    references.push(...rows.slice(0, 40).map(reference));
+    content = `「${name(context)}」当前状态：${status(context)}。\n关联需求 ${requirements.length} 项、测试计划 ${plans.length} 项、测试执行 ${executions.length} 次、历次测试结果 ${results.length} 条、未关闭的相关缺陷 ${blockers.length} 项、实施任务 ${tasks.length} 项。${rows.length > 40 ? '\n下方列出前 40 条关联记录。' : ''}`;
+  } else {
+    const byId = new Map(visible.map(item => [item.id, item]));
+    const edges = visible.flatMap(item => Object.entries(item.data).flatMap(([key, value]) => catalog.relations[key] ? list(value).filter(id => byId.has(id)).map(id => ({ from: item.id, to: id, label: catalog.relations[key].name })) : []));
+    const seen = new Set([context.id]), paths = [], queue = [{ id: context.id, depth: 0, path: [] }];
+    while (queue.length && paths.length < 30) {
+      const current = queue.shift(); if (current.depth >= 2) continue;
+      for (const edge of edges.filter(item => item.from === current.id || item.to === current.id)) {
+        const id = edge.from === current.id ? edge.to : edge.from;
+        if (seen.has(id) || paths.length >= 30) continue;
+        seen.add(id); const path = [...current.path, `${edge.from === current.id ? '正向' : '反向'}·${edge.label}`];
+        paths.push({ id, path }); queue.push({ id, path, depth: current.depth + 1 });
+      }
+    }
+    references.push(...paths.map(item => reference(byId.get(item.id))));
+    content = paths.length
+      ? `「${name(context)}」两层内的关联记录如下，下方提供 ${paths.length} 条记录的入口。\n${paths.slice(0, 12).map(item => `• ${name(byId.get(item.id))}：${item.path.join(' → ')}`).join('\n')}`
+      : `「${name(context)}」暂无关联记录。`;
+  }
+  const result = { id: randomUUID(), role: 'assistant', content, steps, references: [...new Map(references.map(item => [item.id, item])).values()] };
+  if (operations.length) {
+    const targetIds = new Set(context ? [context.id] : []);
+    for (const operation of operations) for (const [field, value] of Object.entries(operation.data)) if (catalog.relations[field]) list(value).forEach(id => targetIds.add(id));
+    result.proposal = { id: randomUUID(), status: 'pending', summary, operations, catalogVersion: catalog.version, preconditions: [...targetIds].map(id => { const item = visible.find(record => record.id === id); if (!item) error(403, '草稿引用的对象不可访问'); return { id, version: item.version }; }), contextId: context?.id || null, recordIds: [] };
+    steps.push({ label: '按填写内容整理业务草稿', status: 'completed' }, { label: '等待你确认保存', status: 'pending' });
+  } else steps.push({ label: '汇总记录与引用出处', status: 'completed' });
+  return result;
+}
+
+export function visibleThread(thread, records, user, canRead) {
+  let restricted = false;
+  const messages = thread.messages.map(message => {
+    const references = [...(message.references || []), ...(message.proposal?.preconditions || [])];
+    if (references.some(ref => { const record = records.find(item => item.id === ref.id); return !record || !canRead(user, record, records); })) {
+      restricted = true;
+      return { id: message.id, role: message.role, content: '相关对象的访问权限已变更，请选择当前有权限的对象重新查询。', references: [], steps: [] };
+    }
+    return message;
+  });
+  const context = records.find(item => item.id === thread.contextId);
+  return { ...thread, title: restricted ? '访问范围已变更的对话' : thread.title, contextId: context && canRead(user, context, records) ? context.id : null, messages };
+}

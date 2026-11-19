@@ -1,0 +1,189 @@
+import { useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, BookOpen, FileText, Sparkles, X } from 'lucide-react';
+import { api } from './api';
+import './analysis-learning.css';
+
+const path = '/requirement-analysis/learning';
+
+function editOf(draft) {
+  return {
+    knowledge: draft.knowledge,
+    skill: draft.skill,
+    keywords: draft.keywords.join('、'),
+  };
+}
+
+function TextField({ label, value, onChange, rows, maxLength }) {
+  const props = { value, onChange: event => onChange(event.target.value), required: true, maxLength };
+  return <label className="field">
+    <span>{label}</span>
+    {rows ? <textarea {...props} rows={rows} /> : <input {...props} />}
+  </label>;
+}
+
+function LearningDialog({ thread, onClose }) {
+  const dialog = useRef(null);
+  const saved = Object.entries(thread.savedItems || {}).map(([itemId, value]) => ({
+    id: value.recordId,
+    title: thread.analysis?.requirements.find(item => item.id === itemId)?.title || value.recordId,
+  }));
+  const [recordId, setRecordId] = useState(saved[0]?.id || '');
+  const [published, setPublished] = useState([]);
+  const [draft, setDraft] = useState(null);
+  const [edits, setEdits] = useState(null);
+  const [busy, setBusy] = useState('正在查看已发布知识');
+  const [error, setError] = useState('');
+
+  function editDraft(next) {
+    setDraft(next);
+    setEdits(next ? editOf(next) : null);
+    if (next) setRecordId(next.recordId);
+  }
+
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    let active = true;
+    api(`${path}?threadId=${encodeURIComponent(thread.id)}`).then(result => {
+      if (!active) return;
+      setPublished(result.published);
+      editDraft(result.draft);
+    }).catch(err => {
+      if (active) setError(err.message);
+    }).finally(() => {
+      if (active) setBusy('');
+    });
+    return () => {
+      active = false;
+      element.close();
+    };
+  }, [thread.id]);
+
+  async function generate() {
+    setError('');
+    setBusy('正在整理知识和办理方法');
+    try {
+      const result = await api(`${path}/draft`, { threadId: thread.id, recordId });
+      editDraft(result.draft);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function publish(event) {
+    event.preventDefault();
+    setError('');
+    setBusy('正在发布');
+    try {
+      const result = await api(`${path}/publish`, {
+        draftId: draft.id,
+        ...edits,
+        keywords: edits.keywords.split(/[、，,\n]/u).map(keyword => keyword.trim()).filter(Boolean),
+      });
+      const entry = result.publication;
+      setPublished(items => [entry, ...items.filter(item => item.recordId !== entry.recordId)]);
+      editDraft(null);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  function update(group, field) {
+    return value => setEdits(current => ({ ...current, [group]: { ...current[group], [field]: value } }));
+  }
+
+  return <dialog ref={dialog} className="dialog aln-dialog" aria-labelledby="aln-title" onCancel={event => {
+    event.preventDefault();
+    if (!busy) onClose();
+  }}>
+    <header>
+      <h2 id="aln-title">整理知识与办理方法</h2>
+      <button type="button" className="icon-button" aria-label="关闭" disabled={!!busy} onClick={onClose}><X size={19} /></button>
+    </header>
+    <form onSubmit={publish}>
+      <div className="dialog-content aln-content">
+        <div className="aln-choose">
+          <label className="field">
+            <span>来源需求</span>
+            <select value={recordId} disabled={!!busy} onChange={event => {
+              setRecordId(event.target.value);
+              setDraft(null);
+              setEdits(null);
+              setError('');
+            }}>
+              {saved.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+            </select>
+          </label>
+          <button type="button" disabled={!recordId || !!busy} onClick={generate}>{draft ? '重新提炼' : '生成草稿'}</button>
+        </div>
+        {busy && <p className="muted" role="status">{busy}…</p>}
+        {error && <p className="rna-input-error" role="alert">{error}</p>}
+        {edits && <fieldset className="aln-review" disabled={!!busy}>
+          <div className="aln-fields">
+            <section aria-label="知识">
+              <h3><BookOpen size={16} />知识</h3>
+              <TextField label="标题" value={edits.knowledge.title} onChange={update('knowledge', 'title')} maxLength={100} />
+              <TextField label="可复用内容" value={edits.knowledge.body} onChange={update('knowledge', 'body')} rows={4} maxLength={3600} />
+              <TextField label="适用范围" value={edits.knowledge.scope} onChange={update('knowledge', 'scope')} rows={2} maxLength={900} />
+              <details className="aln-evidence" open>
+                <summary>查看原文依据（{draft.knowledge.evidence.length} 条）</summary>
+                {draft.knowledge.evidence.map((item, index) => <blockquote key={index}>
+                  <b>{item.sourceName}{item.locator && ` · ${item.locator}`}</b>
+                  <p>{item.quote}</p>
+                </blockquote>)}
+              </details>
+            </section>
+            <section aria-label="办理方法">
+              <h3><Sparkles size={16} />办理方法</h3>
+              <TextField label="名称" value={edits.skill.name} onChange={update('skill', 'name')} maxLength={100} />
+              <TextField label="何时使用" value={edits.skill.description} onChange={update('skill', 'description')} rows={2} maxLength={500} />
+              <TextField label="办理步骤与验收要求" value={edits.skill.body} onChange={update('skill', 'body')} rows={6} maxLength={5400} />
+            </section>
+          </div>
+          <TextField label="复用关键词（用顿号分隔）" value={edits.keywords} onChange={keywords => setEdits(current => ({ ...current, keywords }))} maxLength={180} />
+        </fieldset>}
+        {published.length > 0 && <section className="aln-published" aria-label="已发布">
+          <h3>已发布</h3>
+          {published.map(entry => <article key={entry.id}>
+            <div><BookOpen size={15} /><strong>{entry.knowledge.title}</strong><span>知识 v{entry.version}</span></div>
+            <div><Sparkles size={15} /><strong>{entry.skill.name}</strong><span>办理方法 v{entry.skill.version}</span></div>
+            <p>{entry.knowledge.scope}</p>
+            <small>适用关键词 · {entry.keywords.join('、')}</small>
+          </article>)}
+        </section>}
+      </div>
+      <footer className="form-footer aln-footer">
+        {edits && <p className="muted">发布范围为有权查看来源需求的同事。</p>}
+        <button type="button" disabled={!!busy} onClick={onClose}>完成</button>
+        {edits && <button type="submit" className="primary" disabled={!!busy}>确认发布</button>}
+      </footer>
+    </form>
+  </dialog>;
+}
+
+export function AnalysisLearning({ thread, user, openRecord }) {
+  const [open, setOpen] = useState(false);
+  const knowledge = thread?.reuse?.knowledge || [];
+  const skills = thread?.reuse?.skills || [];
+  const canLearn = user?.role !== 'viewer' && Object.keys(thread?.savedItems || {}).length > 0;
+  if (!canLearn && !knowledge.length && !skills.length) return null;
+  return <section className="aln-entry" aria-label="知识与办理方法">
+    {(knowledge.length > 0 || skills.length > 0) && <details className="aln-reuse" open>
+      <summary><FileText size={15} />本轮引用的知识和采用的办法</summary>
+      <ul>
+        {knowledge.map(item => <li key={item.id}><BookOpen size={14} /><span>引用知识 v{item.version}</span>
+          {item.recordId && openRecord
+            ? <button type="button" className="text-button" onClick={() => openRecord(item.recordId)}>{item.title || item.sourceName}<ArrowUpRight size={13} /></button>
+            : <strong>{item.title || item.sourceName}</strong>}
+        </li>)}
+        {skills.map(item => <li key={item.id}><Sparkles size={14} /><span>办理方法 v{item.version}</span><strong>{item.name}</strong></li>)}
+      </ul>
+    </details>}
+    {canLearn && <button type="button" className="aln-open" onClick={() => setOpen(true)}><BookOpen size={16} />整理知识与办理方法</button>}
+    {open && canLearn && <LearningDialog key={thread.id} thread={thread} onClose={() => setOpen(false)} />}
+  </section>;
+}

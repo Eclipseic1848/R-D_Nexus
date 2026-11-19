@@ -1,0 +1,37 @@
+{
+  "id": "rd-requirements-demo",
+  "version": "0.1.0",
+  "label": "需求管理本体演示子集",
+  "description": "统一业务对象、关系类型与验收依据。全部数据为合成示例，不代表生产审批或完整 OWL 推理。",
+  "classes": [
+    { "id": "SourceRecord", "label": "需求来源", "description": "提出诉求的原始记录。" },
+    { "id": "Requirement", "label": "需求", "description": "跨修订保持稳定身份的业务需求。" },
+    { "id": "RequirementRevision", "label": "需求修订", "description": "冻结一版需求内容及验收条件。" },
+    { "id": "ProductVersion", "label": "产品版本", "description": "需求计划纳入的确定产品版本，不等同于已发布。" },
+    { "id": "Project", "label": "项目", "description": "组织实施工作的交付项目。" },
+    { "id": "Task", "label": "实施任务", "description": "实现指定需求修订的工作，完成不等同于验收通过。" },
+    { "id": "WorkRecord", "label": "工作记录", "description": "员工提交的工作反馈及成果引用。" },
+    { "id": "TestEvidence", "label": "验收证据", "description": "针对确定需求修订及条件的验证结果。" },
+    { "id": "ReuseDecision", "label": "证据复用确认", "description": "由负责人明确确认未变化条件可以复用的旧证据。" },
+    { "id": "Acceptance", "label": "验收确认", "description": "负责人依据当前修订及证据作出的演示验收决定。" },
+    { "id": "EvidenceSummary", "label": "验收证据汇总", "description": "展示当前证据状态的视图对象，待补充状态不是一条真实证据。", "viewOnly": true }
+  ],
+  "relations": [
+    { "id": "proposes", "label": "提出", "from": ["SourceRecord"], "to": ["RequirementRevision"], "description": "需求修订所追溯的原始诉求。" },
+    { "id": "revisionOf", "label": "修订属于", "from": ["RequirementRevision"], "to": ["Requirement"], "description": "将内容修订关联到稳定需求身份。" },
+    { "id": "targetsVersion", "label": "计划纳入", "from": ["RequirementRevision"], "to": ["ProductVersion"], "description": "计划承载该需求的产品版本。" },
+    { "id": "implements", "label": "实现", "from": ["Task"], "to": ["RequirementRevision"], "description": "任务实现的确定需求修订。" },
+    { "id": "taskInProject", "label": "属于", "from": ["Task"], "to": ["Project"], "description": "组织该任务实施的项目。" },
+    { "id": "reportsOn", "label": "反馈", "from": ["WorkRecord"], "to": ["Task"], "description": "工作记录反馈任务执行情况。" },
+    { "id": "verifies", "label": "验证", "from": ["TestEvidence"], "to": ["RequirementRevision"], "description": "验证记录只直接适用于其绑定的需求修订。" },
+    { "id": "reusesEvidence", "label": "确认复用", "from": ["ReuseDecision"], "to": ["TestEvidence"], "description": "复用决定明确引用一份已有证据。" },
+    { "id": "appliesTo", "label": "适用于", "from": ["ReuseDecision"], "to": ["RequirementRevision"], "description": "复用确认的目标修订。" },
+    { "id": "accepts", "label": "确认验收", "from": ["Acceptance"], "to": ["RequirementRevision"], "description": "验收决定绑定当时的修订及证据集合。" }
+  ],
+  "rules": [
+    { "id": "R-01", "label": "证据适用范围", "description": "当前修订的每项验收条件都需要通过证据；旧证据只有在条件不变且存在明确复用确认时才可使用。" },
+    { "id": "R-02", "label": "执行与验收分离", "description": "任务完成不自动表示需求通过验收；任务重新评估完成、条件证据齐全后，仍需负责人确认。" },
+    { "id": "R-03", "label": "变更保留历史", "description": "批准变更生成新修订，旧证据和旧验收保留，但不能自动证明新修订满足。" },
+    { "id": "R-04", "label": "关系类型一致", "description": "每条事实关系的起点和终点必须符合本模型中的类型定义。" }
+  ]
+}

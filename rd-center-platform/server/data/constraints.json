@@ -1,0 +1,6065 @@
+[
+  {
+    "id": "classifiedAs",
+    "name": "归类为",
+    "kind": "properties",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "连接受控分类条目；多个分类轴须属于不同概念方案。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "ControlledConcept"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "currentStatus",
+    "name": "当前状态",
+    "kind": "properties",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "当前快照状态；历史以StateRecord为准，状态词表按实体类型区分。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "ControlledConcept"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "ownedBy",
+    "name": "当前责任主体",
+    "kind": "properties",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "当前主责快照；正式任命、代理和协同责任使用RoleAssignment。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "Agent"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "belongsToOrg",
+    "name": "归属组织",
+    "kind": "properties",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "业务归属而非物理组成；同一对象可涉及多个组织范围。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Organization"
+        },
+        {
+          "range": "OrganizationalUnit"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "inPeriod",
+    "name": "归属期间",
+    "kind": "properties",
+    "domains": [
+      "Record"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "记录的核算或评价期间；金额、评价和指标场景要求恰好一个。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "TimePeriod"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "aboutEntity",
+    "name": "涉及对象",
+    "kind": "properties",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "说明记录、文档或活动涉及的业务对象，不替代更明确的业务关系。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Entity"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "sourcedFrom",
+    "name": "来源于",
+    "kind": "properties",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "事实或定义的源证据定位；生产事实至少有一个可访问来源。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "SourceRecord"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "supportedBy",
+    "name": "依据证据",
+    "kind": "properties",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "关联可核验的说明、记录或不可变成果；有证据不自动等于结论为真。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "InformationObject"
+        },
+        {
+          "range": "Resource"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "locatedAt",
+    "name": "位于",
+    "kind": "properties",
+    "domains": [
+      "Resource",
+      "Agent"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "当前地点快照；跨期位置变化以分配或状态记录保存。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Place"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "governedBy",
+    "name": "受规则约束",
+    "kind": "properties",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "引用适用规则版本，规则适用范围必须匹配。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "EvaluationRule"
+        },
+        {
+          "range": "PermissionPolicy"
+        },
+        {
+          "range": "Standard"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "collaboratesWith",
+    "name": "协作于",
+    "kind": "properties",
+    "domains": [
+      "Agent"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "表示已确认的协作关联，不传递、不证明责任归属。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Agent",
+      "symmetric": true,
+      "inverse": "collaboratesWith"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "orgUnitOf",
+    "name": "直接隶属组织",
+    "kind": "properties",
+    "domains": [
+      "OrganizationalUnit"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "正式组织层级当前快照；矩阵协作另用任命记录，禁止环。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Organization"
+        },
+        {
+          "range": "OrganizationalUnit"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "organizationWithin",
+    "name": "间接或直接隶属",
+    "kind": "properties",
+    "domains": [
+      "Agent"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "由orgUnitOf传递闭包生成；只在同一有效时间快照内推导。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Agent",
+      "transitive": true
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "subOrganizationOf",
+    "name": "组织集团隶属",
+    "kind": "properties",
+    "domains": [
+      "Organization"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "确认后的法人或集团层级；一级客户和二级客户不能未经确认直接映射。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "Organization"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "assignmentAgent",
+    "name": "任命主体",
+    "kind": "properties",
+    "domains": [
+      "RoleAssignment",
+      "Employment",
+      "AccessGrant"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一个任命记录恰好指向一个主体；多人分别建立任命。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Agent"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "assignmentRole",
+    "name": "任命角色",
+    "kind": "properties",
+    "domains": [
+      "RoleAssignment"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一个任命记录恰好承担一个角色。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "RoleDefinition"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "assignmentScope",
+    "name": "任命范围",
+    "kind": "properties",
+    "domains": [
+      "RoleAssignment",
+      "AccessGrant"
+    ],
+    "source_cardinality": "1",
+    "source_text": "角色或授权生效的项目、组织、合同或其他业务对象。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "employmentUnit",
+    "name": "任职组织单元",
+    "kind": "properties",
+    "domains": [
+      "Employment"
+    ],
+    "source_cardinality": "1",
+    "source_text": "任职记录所属组织单元；兼职创建独立任职记录。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "OrganizationalUnit"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "holdsPosition",
+    "name": "任职岗位",
+    "kind": "properties",
+    "domains": [
+      "Employment"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "任职记录对应岗位；岗位空缺不生成虚构人员。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "Position"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "workAssignee",
+    "name": "工作投入人员",
+    "kind": "properties",
+    "domains": [
+      "WorkAllocation",
+      "WorkLog"
+    ],
+    "source_cardinality": "1",
+    "source_text": "人员计划投入或实际工时的贡献人。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Person"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "workFor",
+    "name": "工作投入对象",
+    "kind": "properties",
+    "domains": [
+      "WorkAllocation",
+      "WorkLog"
+    ],
+    "source_cardinality": "1",
+    "source_text": "投入的任务、项目或业务支撑；工时须避免父子工作重复记账。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Activity"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "mentoredBy",
+    "name": "导师",
+    "kind": "properties",
+    "domains": [
+      "Employment"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "实习或培养任职的导师，变更需保存有效期。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Person"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "referredBy",
+    "name": "介绍主体",
+    "kind": "properties",
+    "domains": [
+      "Employment"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "招聘或实习来源的介绍人或机构；与导师职责分开。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "Agent"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "educatedAt",
+    "name": "毕业或就读院校",
+    "kind": "properties",
+    "domains": [
+      "Person"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "有来源支持的教育机构信息，不据院校自动推断能力。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Organization"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "assessesAgent",
+    "name": "评价对象",
+    "kind": "properties",
+    "domains": [
+      "CapabilityAssessment",
+      "PerformanceAssessment"
+    ],
+    "source_cardinality": "1",
+    "source_text": "单次评价的人员、团队或组织对象。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Agent"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "assessesCapability",
+    "name": "评价能力条目",
+    "kind": "properties",
+    "domains": [
+      "CapabilityAssessment"
+    ],
+    "source_cardinality": "1",
+    "source_text": "本次评价所依据的能力、技能或资质定义。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Skill"
+        },
+        {
+          "range": "Capability"
+        },
+        {
+          "range": "Qualification"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "assessedBy",
+    "name": "评价人",
+    "kind": "properties",
+    "domains": [
+      "CapabilityAssessment",
+      "PerformanceAssessment"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "对评价结论负责且有授权的人工评价者。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Person"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "targetsSkill",
+    "name": "所需或培养技能",
+    "kind": "properties",
+    "domains": [
+      "TrainingActivity",
+      "Position",
+      "Task"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "培训培养、岗位要求或任务所需的技能定义。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Skill"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "hasCareerLevel",
+    "name": "职业等级",
+    "kind": "properties",
+    "domains": [
+      "Employment",
+      "CareerEvent"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "序列、职级等多个轴用概念方案区分，历史变化保留事件。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "CareerLevel"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "inProductLine",
+    "name": "属于产品线",
+    "kind": "properties",
+    "domains": [
+      "Product"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "产品归属产品线；交叉分类允许多值。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "ProductLine"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "versionOf",
+    "name": "版本所属产品",
+    "kind": "properties",
+    "domains": [
+      "ProductVersion"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一个产品版本仅属于一个产品定义。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Product",
+      "inverse": "hasVersion"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "hasVersion",
+    "name": "拥有产品版本",
+    "kind": "properties",
+    "domains": [
+      "Product"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "versionOf的逆关系；产品早期可尚无版本。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "ProductVersion",
+      "inverse": "versionOf"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "usesModule",
+    "name": "使用模块",
+    "kind": "properties",
+    "domains": [
+      "ProductVersion"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "版本使用模块的摘要边；有数量或配置时以BOMLine为准。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Module"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "moduleVersionOf",
+    "name": "模块版本所属",
+    "kind": "properties",
+    "domains": [
+      "ModuleVersion"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一个模块修订仅属于一个模块定义。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Module"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "usesTechnology",
+    "name": "采用技术",
+    "kind": "properties",
+    "domains": [
+      "Product",
+      "ProductVersion",
+      "Module",
+      "Capability"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "产品或能力的实现技术，不表示技术从属组织。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Technology"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "supportsCapability",
+    "name": "支撑能力定义",
+    "kind": "properties",
+    "domains": [
+      "Product",
+      "Module",
+      "Technology",
+      "Resource"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "设计或声明支撑的能力；实际达到程度另需评价与测试。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Capability"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "bomForVersion",
+    "name": "清单对应版本",
+    "kind": "properties",
+    "domains": [
+      "BOM"
+    ],
+    "source_cardinality": "1",
+    "source_text": "BOM确定适用的产品版本，制造与工程口径由分类区分。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "ProductVersion"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "bomLineOf",
+    "name": "所属BOM",
+    "kind": "properties",
+    "domains": [
+      "BOMLine"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一条明细只归属于一份确定BOM。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "BOM"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "componentItem",
+    "name": "组成项",
+    "kind": "properties",
+    "domains": [
+      "BOMLine"
+    ],
+    "source_cardinality": "1",
+    "source_text": "BOM项指向物料定义、模块版本或子产品版本，数量与单位在明细上。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "MaterialSpec"
+        },
+        {
+          "range": "ModuleVersion"
+        },
+        {
+          "range": "ProductVersion"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "baselineContains",
+    "name": "基线包含",
+    "kind": "properties",
+    "domains": [
+      "Baseline"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "冻结可定位的修订引用；不可用浮动latest代替版本。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Specification"
+        },
+        {
+          "range": "DocumentVersion"
+        },
+        {
+          "range": "SourceCodeArtifact"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "baselineFor",
+    "name": "基线适用对象",
+    "kind": "properties",
+    "domains": [
+      "Baseline"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "一份基线适用的版本或项目范围。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Project"
+        },
+        {
+          "range": "ProductVersion"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "competesWith",
+    "name": "竞争于",
+    "kind": "properties",
+    "domains": [
+      "Product"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "产品间的已确认竞品关系，非传递。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Product",
+      "symmetric": true,
+      "inverse": "competesWith"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "parentRequirement",
+    "name": "父需求",
+    "kind": "properties",
+    "domains": [
+      "Requirement"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "需求分解关系，可多父但禁止环；不是类继承。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Requirement"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "revisionOfRequirement",
+    "name": "需求修订所属",
+    "kind": "properties",
+    "domains": [
+      "RequirementRevision"
+    ],
+    "source_cardinality": "1",
+    "source_text": "每份不可变修订只属于一个需求身份。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Requirement"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "derivedFromRequirement",
+    "name": "派生自需求",
+    "kind": "properties",
+    "domains": [
+      "Requirement"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "需求来源或推导关联，不自动传递验收结论。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Requirement"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "requestedBy",
+    "name": "需求提出方",
+    "kind": "properties",
+    "domains": [
+      "Requirement",
+      "Feedback"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "需求或反馈的提出主体。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Agent"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "targetsVersion",
+    "name": "目标版本",
+    "kind": "properties",
+    "domains": [
+      "Requirement",
+      "RequirementRevision",
+      "Task",
+      "TestExecution",
+      "Release",
+      "TestPlan",
+      "TestRequest"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "需求计划、任务实现、测试或发布所针对的版本；正式测试批次限定一个。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "ProductVersion"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "addressesRequirement",
+    "name": "落实需求",
+    "kind": "properties",
+    "domains": [
+      "Project",
+      "Task",
+      "ContractObligation"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "项目、任务或义务承接需求；承接不等于已满足。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Requirement"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "feedbackAbout",
+    "name": "反馈对象",
+    "kind": "properties",
+    "domains": [
+      "Feedback"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "客户反馈涉及的产品或项目。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Product"
+        },
+        {
+          "range": "ProductVersion"
+        },
+        {
+          "range": "Project"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "convertedToRequirement",
+    "name": "转化为需求",
+    "kind": "properties",
+    "domains": [
+      "Feedback",
+      "Opportunity"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "经过评估形成需求，保留转换证据。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Requirement"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "roadmapItemOf",
+    "name": "归属路线图",
+    "kind": "properties",
+    "domains": [
+      "RoadmapItem"
+    ],
+    "source_cardinality": "1",
+    "source_text": "条目所属的一份确定规划。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "ProductPlan"
+        },
+        {
+          "range": "TechnologyRoadmap"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "plansFor",
+    "name": "规划对象",
+    "kind": "properties",
+    "domains": [
+      "RoadmapItem",
+      "ProductPlan",
+      "TechnologyRoadmap"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "规划覆盖的业务对象。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Product"
+        },
+        {
+          "range": "ProductVersion"
+        },
+        {
+          "range": "Technology"
+        },
+        {
+          "range": "Capability"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "contributesTo",
+    "name": "贡献目标",
+    "kind": "properties",
+    "domains": [
+      "Activity",
+      "ProductPlan",
+      "TechnologyRoadmap"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "工作对目标的贡献关联，价值贡献需另有证据。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "BusinessGoal"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "subprojectOf",
+    "name": "所属父项目",
+    "kind": "properties",
+    "domains": [
+      "Project"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "项目分解关系，禁止自指与循环。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "Project"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "taskInProject",
+    "name": "任务所属项目",
+    "kind": "properties",
+    "domains": [
+      "Task"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一项可核算任务属于一个主项目；跨项目成本使用分摊。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Project"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "parentTask",
+    "name": "父任务",
+    "kind": "properties",
+    "domains": [
+      "Task"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "WBS直接父项；父子任务必须属于同一项目，禁止环。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "Task"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "inSprint",
+    "name": "纳入迭代",
+    "kind": "properties",
+    "domains": [
+      "Task",
+      "TestExecution",
+      "TestPlan",
+      "TestRequest"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "任务、测试计划、提测或执行所属的迭代；一次执行只归属一个迭代，跨迭代另建执行并保留原结果。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "Sprint"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "dependsOn",
+    "name": "依赖",
+    "kind": "properties",
+    "domains": [
+      "Activity",
+      "Requirement",
+      "ProductVersion"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "直接业务依赖；不设传递，不把间接依赖当直接依赖。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Entity"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "milestoneOf",
+    "name": "里程碑所属",
+    "kind": "properties",
+    "domains": [
+      "Milestone"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一个里程碑记录对应一个主要管理对象。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Project"
+        },
+        {
+          "range": "ProductVersion"
+        },
+        {
+          "range": "StageExecution"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "deliverableOf",
+    "name": "交付承诺所属",
+    "kind": "properties",
+    "domains": [
+      "Deliverable"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "交付项承接的项目、任务或合同义务。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Project"
+        },
+        {
+          "range": "Task"
+        },
+        {
+          "range": "ContractObligation"
+        },
+        {
+          "range": "StageExecution"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "hasArtifact",
+    "name": "交付成果",
+    "kind": "properties",
+    "domains": [
+      "Deliverable",
+      "DeliveryBatch"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "交付项的实际成果；完成状态要求至少一个且有验收证据。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "InformationObject"
+        },
+        {
+          "range": "Resource"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "produces",
+    "name": "产出",
+    "kind": "properties",
+    "domains": [
+      "Activity"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "执行产生的记录、成果或资源；不替代验证与验收关系。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Entity"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "usesResource",
+    "name": "使用资源",
+    "kind": "properties",
+    "domains": [
+      "Activity"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "摘要关联；占用数量和时段以资源分配为准。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Resource"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "participatedBy",
+    "name": "参与主体",
+    "kind": "properties",
+    "domains": [
+      "Activity"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "实际或计划参与者；主责、审批等职责单独建角色。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Agent"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "affects",
+    "name": "影响对象",
+    "kind": "properties",
+    "domains": [
+      "Risk",
+      "Issue",
+      "ChangeRequest"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "风险、问题或变更的受影响对象。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Entity"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "blocks",
+    "name": "阻塞",
+    "kind": "properties",
+    "domains": [
+      "Issue"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "已确认阻塞目标的完成或发布，不从所有问题自动推导。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Activity"
+        },
+        {
+          "range": "ProductVersion"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "resolvedBy",
+    "name": "由任务解决",
+    "kind": "properties",
+    "domains": [
+      "Issue"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "问题的处理工作，闭环还需复核结果。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Task"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "executesDefinition",
+    "name": "执行定义",
+    "kind": "properties",
+    "domains": [
+      "ProcessExecution"
+    ],
+    "source_cardinality": "1",
+    "source_text": "流程或步骤的一次执行只绑定一个定义版本。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "ProcessDefinition"
+        },
+        {
+          "range": "ProcessStep"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "stepOf",
+    "name": "步骤所属流程",
+    "kind": "properties",
+    "domains": [
+      "ProcessStep"
+    ],
+    "source_cardinality": "1",
+    "source_text": "步骤属于一个流程定义；复用时引用通用子流程。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "ProcessDefinition"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "nextStep",
+    "name": "后续步骤",
+    "kind": "properties",
+    "domains": [
+      "ProcessStep"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "有条件流程流转；可存在循环，不能用通用无环规则禁止返工。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "ProcessStep"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "stageDefinition",
+    "name": "阶段定义引用",
+    "kind": "properties",
+    "domains": [
+      "StageExecution"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一次阶段执行对应一个阶段定义。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "StageDefinition"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "stageFor",
+    "name": "阶段执行对象",
+    "kind": "properties",
+    "domains": [
+      "StageExecution"
+    ],
+    "source_cardinality": "1",
+    "source_text": "阶段运行所管理的项目或商机。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Project"
+        },
+        {
+          "range": "Opportunity"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "reviews",
+    "name": "评审对象",
+    "kind": "properties",
+    "domains": [
+      "Review",
+      "Approval"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "评审或审批的明确对象与版本。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Entity"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "hasDecision",
+    "name": "形成决策",
+    "kind": "properties",
+    "domains": [
+      "Review",
+      "Approval"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "完成的评审审批须有结论记录。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Decision"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "decisionAbout",
+    "name": "决策针对",
+    "kind": "properties",
+    "domains": [
+      "Decision"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "决策结论适用对象，范围外不自动生效。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Entity"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "coversRequirement",
+    "name": "覆盖需求修订",
+    "kind": "properties",
+    "domains": [
+      "TestCase"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "正式测试用例修订覆盖具体需求修订；可由该修订追溯业务需求，但不代表已经执行或通过。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "RequirementRevision"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "executesCase",
+    "name": "执行用例",
+    "kind": "properties",
+    "domains": [
+      "TestExecution"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "测试批次包含的用例。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "TestCase"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "resultOfExecution",
+    "name": "结果对应执行",
+    "kind": "properties",
+    "domains": [
+      "TestResult"
+    ],
+    "source_cardinality": "1",
+    "source_text": "每条结果绑定一次测试执行。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "TestExecution"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "resultForCase",
+    "name": "结果对应用例",
+    "kind": "properties",
+    "domains": [
+      "TestResult"
+    ],
+    "source_cardinality": "1",
+    "source_text": "每条结果对应一个测试用例；重复执行需独立执行ID。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "TestCase"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "revealsDefect",
+    "name": "发现缺陷",
+    "kind": "properties",
+    "domains": [
+      "TestResult"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "测试结果发现或重现的缺陷。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Defect"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "inspectionOf",
+    "name": "巡检对象",
+    "kind": "properties",
+    "domains": [
+      "Inspection"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "巡检的工作或成果对象。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Project"
+        },
+        {
+          "range": "Activity"
+        },
+        {
+          "range": "InformationObject"
+        },
+        {
+          "range": "Resource"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "foundDuring",
+    "name": "发现于巡检",
+    "kind": "properties",
+    "domains": [
+      "InspectionFinding"
+    ],
+    "source_cardinality": "1",
+    "source_text": "巡检发现所属巡检活动。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Inspection"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "validatedBy",
+    "name": "由结果验证",
+    "kind": "properties",
+    "domains": [
+      "RequirementRevision",
+      "Deliverable"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "验证证据引用；通过与否需检查证据结论、对象版本与有效性。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "TestResult"
+        },
+        {
+          "range": "Decision"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "notifies",
+    "name": "通知接收主体",
+    "kind": "properties",
+    "domains": [
+      "NotificationRecord"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "通知接收主体；是否送达由结果和回执证据确认。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Agent"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "allocatedResource",
+    "name": "所分配资源",
+    "kind": "properties",
+    "domains": [
+      "ResourceAllocation"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一次分配记录仅对应一个资源或座位。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Resource"
+        },
+        {
+          "range": "Seat"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "allocatedTo",
+    "name": "分配给",
+    "kind": "properties",
+    "domains": [
+      "ResourceAllocation"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一次分配的受益主体或工作对象；共享分配分别记量。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Agent"
+        },
+        {
+          "range": "Activity"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "hostedOn",
+    "name": "运行于主机",
+    "kind": "properties",
+    "domains": [
+      "VirtualResource",
+      "SoftwareTool"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "运行或部署位置，允许迁移和多节点；禁止部署循环。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "ComputeNode"
+        },
+        {
+          "range": "VirtualResource"
+        },
+        {
+          "range": "Cluster"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "memberOfCluster",
+    "name": "归属集群",
+    "kind": "properties",
+    "domains": [
+      "ComputeNode",
+      "VirtualResource"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "集群成员关系不是设备与资产账目之间的关系。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Cluster"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "assetRepresents",
+    "name": "台账对应资源",
+    "kind": "properties",
+    "domains": [
+      "AssetRecord"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "资产卡片登记的实物或数字资源；批量卡片不得虚构唯一设备。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Resource"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "credentialFor",
+    "name": "凭据用于",
+    "kind": "properties",
+    "domains": [
+      "CredentialReference"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "非秘密引用对应的资源；访问凭据值须在图谱外授权。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "DigitalResource"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "materialOfLot",
+    "name": "批次物料定义",
+    "kind": "properties",
+    "domains": [
+      "MaterialLot"
+    ],
+    "source_cardinality": "1",
+    "source_text": "实物批次对应物料规格。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "MaterialSpec"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "inventoryOf",
+    "name": "库存对象",
+    "kind": "properties",
+    "domains": [
+      "InventoryRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "库存记录对应物料批次。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "MaterialLot"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "inventoryAt",
+    "name": "库存地点",
+    "kind": "properties",
+    "domains": [
+      "InventoryRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "库存数量的库位范围。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Place"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "procurementLineOf",
+    "name": "采购明细所属",
+    "kind": "properties",
+    "domains": [
+      "ProcurementLine"
+    ],
+    "source_cardinality": "1",
+    "source_text": "每条采购明细归属一张采购单。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "ProcurementOrder"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "purchasesItem",
+    "name": "采购标的",
+    "kind": "properties",
+    "domains": [
+      "ProcurementLine"
+    ],
+    "source_cardinality": "1",
+    "source_text": "采购规格或已识别实物；到货前不制造设备序列号。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "MaterialSpec"
+        },
+        {
+          "range": "Product"
+        },
+        {
+          "range": "Equipment"
+        },
+        {
+          "range": "SoftwareTool"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "suppliedBy",
+    "name": "供应方",
+    "kind": "properties",
+    "domains": [
+      "ProcurementOrder",
+      "MaterialSpec"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "采购单或合格物料的供应主体，供应商身份另由角色表达。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Agent"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "calibrationOf",
+    "name": "校准对象",
+    "kind": "properties",
+    "domains": [
+      "CalibrationRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "校准记录关联确定设备。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Equipment"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "documentVersionOf",
+    "name": "文档版本所属",
+    "kind": "properties",
+    "domains": [
+      "DocumentVersion"
+    ],
+    "source_cardinality": "1",
+    "source_text": "每个修订仅属于一个文档身份。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Document"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "supersedes",
+    "name": "替代修订",
+    "kind": "properties",
+    "domains": [
+      "Specification",
+      "DocumentVersion"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "经确认的版本替代；不是等同关系，不自动迁移验收结论。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Specification"
+        },
+        {
+          "range": "DocumentVersion"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "capturesKnowledge",
+    "name": "沉淀知识",
+    "kind": "properties",
+    "domains": [
+      "Retrospective",
+      "Project",
+      "Issue"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "工作或问题处理形成的可复用知识。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "KnowledgeItem"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "protects",
+    "name": "保护对象",
+    "kind": "properties",
+    "domains": [
+      "IPRecord"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "知识产权事项拟保护或已确认保护的技术、作品或产品版本范围；是否存在有效权利以对应法域、期间和证据核验。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Technology"
+        },
+        {
+          "range": "Product"
+        },
+        {
+          "range": "SourceCodeArtifact"
+        },
+        {
+          "range": "Document"
+        },
+        {
+          "range": "ProductVersion"
+        },
+        {
+          "range": "ModuleVersion"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "licensedBy",
+    "name": "适用许可",
+    "kind": "properties",
+    "domains": [
+      "Resource",
+      "Product"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "资源或产品使用、传播所受的许可约束。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "LicenseAgreement"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "engagementContent",
+    "name": "参与内容",
+    "kind": "properties",
+    "domains": [
+      "EngagementRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一条参与记录仅针对一个内容。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "ContentItem"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "engagementBy",
+    "name": "参与人员",
+    "kind": "properties",
+    "domains": [
+      "EngagementRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "实际参与者，统计用途与权限需限定。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Person"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "hasCustomer",
+    "name": "面向客户",
+    "kind": "properties",
+    "domains": [
+      "Opportunity",
+      "Project",
+      "Quote",
+      "Contract",
+      "CustomerInteraction",
+      "SupportActivity",
+      "PromotionActivity",
+      "ExternalWorkOrder"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "业务对象关联的客户主体；潜客未知时允许缺失，正式合同需明确当事方。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Agent"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "hasParty",
+    "name": "协议当事方",
+    "kind": "properties",
+    "domains": [
+      "Contract"
+    ],
+    "source_cardinality": "2..*",
+    "source_text": "合同的当事方，客户、承包商等角色通过任命记录表达。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 2,
+      "range": "Agent"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "forOpportunity",
+    "name": "服务商机",
+    "kind": "properties",
+    "domains": [
+      "Quote",
+      "Project",
+      "SupportActivity",
+      "CustomerInteraction",
+      "PromotionActivity"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "活动、项目或报价支撑的商机。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Opportunity"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "quotedItem",
+    "name": "报价标的",
+    "kind": "properties",
+    "domains": [
+      "QuoteLine"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一项明确产品、能力服务或资源。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Product"
+        },
+        {
+          "range": "Capability"
+        },
+        {
+          "range": "Resource"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "quoteLineOf",
+    "name": "报价明细所属",
+    "kind": "properties",
+    "domains": [
+      "QuoteLine"
+    ],
+    "source_cardinality": "1",
+    "source_text": "报价明细所属报价版本。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Quote"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "contractFrom",
+    "name": "形成于商机",
+    "kind": "properties",
+    "domains": [
+      "Contract"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "有签约证据后建立来源关联，不由商机阶段文本直接认定签约。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Opportunity"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "obligationOf",
+    "name": "义务所属合同",
+    "kind": "properties",
+    "domains": [
+      "ContractObligation"
+    ],
+    "source_cardinality": "1",
+    "source_text": "单项可验收义务对应合同。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Contract"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "supportsProduct",
+    "name": "支撑产品或能力",
+    "kind": "properties",
+    "domains": [
+      "SupportActivity",
+      "Project",
+      "PromotionActivity"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "业务支撑使用的产品或能力；需拆分多值并识别真实对象。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Product"
+        },
+        {
+          "range": "Capability"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "promotesContent",
+    "name": "推广内容",
+    "kind": "properties",
+    "domains": [
+      "PromotionActivity"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "推广活动传播的内容，传播量以指标观测表达。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "ContentItem"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "hasAmount",
+    "name": "拥有金额记录",
+    "kind": "properties",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "对象的预算、成本、报价或价值金额；必须按金额类型筛选汇总。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "FinancialRecord"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "amountFor",
+    "name": "金额归属对象",
+    "kind": "properties",
+    "domains": [
+      "FinancialRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "金额记录的主要核算对象；同一成本不得按多个对象重复全额计入。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "allocatedFromCost",
+    "name": "分摊来源",
+    "kind": "properties",
+    "domains": [
+      "CostAllocation"
+    ],
+    "source_cardinality": "1",
+    "source_text": "分摊明细对应原始成本记录，分摊总额须与来源核对。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "CostRecord"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "valueAttributedTo",
+    "name": "价值归因对象",
+    "kind": "properties",
+    "domains": [
+      "ValueClaim"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "贡献来源，多个来源需明确归因分配与去重键。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Project"
+        },
+        {
+          "range": "Product"
+        },
+        {
+          "range": "SupportActivity"
+        },
+        {
+          "range": "IPRecord"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "confirmedBy",
+    "name": "确认主体",
+    "kind": "properties",
+    "domains": [
+      "ValueClaim",
+      "Budget",
+      "FinancialRecord"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "业务或核算口径确认主体；正式确认需时间与证据。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Agent"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "metricDefinition",
+    "name": "指标定义引用",
+    "kind": "properties",
+    "domains": [
+      "MetricObservation",
+      "KeyResult"
+    ],
+    "source_cardinality": "1",
+    "source_text": "指标观测或目标引用一个确定版本的口径。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "MetricDefinition"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "observes",
+    "name": "观测对象",
+    "kind": "properties",
+    "domains": [
+      "MetricObservation"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一条观测仅对应一个聚合范围或对象。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "keyResultOf",
+    "name": "所属目标",
+    "kind": "properties",
+    "domains": [
+      "KeyResult"
+    ],
+    "source_cardinality": "1",
+    "source_text": "关键结果所属目标；共享指标可产生多个目标记录。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Objective"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "sourceOfRecord",
+    "name": "源记录来自",
+    "kind": "properties",
+    "domains": [
+      "SourceRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "源定位属于一个登记的数据源。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "DataSource"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "mapsToEntity",
+    "name": "映射为实体",
+    "kind": "properties",
+    "domains": [
+      "EntityReference"
+    ],
+    "source_cardinality": "1",
+    "source_text": "外部标识映射的统一实体；歧义映射保持待确认不落主图。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "stateOf",
+    "name": "状态属于",
+    "kind": "properties",
+    "domains": [
+      "StateRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "状态历史对应的业务对象。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "stateValue",
+    "name": "状态值",
+    "kind": "properties",
+    "domains": [
+      "StateRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "该时段的一个状态，状态维度由词表方案区分。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "ControlledConcept"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "policyOfGrant",
+    "name": "授权依据",
+    "kind": "properties",
+    "domains": [
+      "AccessGrant"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "授权所依据的权限策略版本。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "PermissionPolicy"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "executesAction",
+    "name": "执行动作定义",
+    "kind": "properties",
+    "domains": [
+      "ActionExecution"
+    ],
+    "source_cardinality": "1",
+    "source_text": "本次动作调用的确定定义版本。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "ActionDefinition"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "auditFor",
+    "name": "审计对象",
+    "kind": "properties",
+    "domains": [
+      "AuditRecord"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "审计操作作用的对象与执行记录。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Entity"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "planRequirement",
+    "name": "计划覆盖需求修订",
+    "kind": "properties",
+    "domains": [
+      "TestPlan"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "测试计划明确覆盖哪些已经确定的需求修订。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "RequirementRevision"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "planCase",
+    "name": "计划纳入用例",
+    "kind": "properties",
+    "domains": [
+      "TestPlan"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "计划范围包含的具体用例修订；计划通过评审后应形成可核对清单。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "TestCase"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "requestPlan",
+    "name": "提测依据计划",
+    "kind": "properties",
+    "domains": [
+      "TestRequest"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "提测记录依据的测试计划修订；正式受理前应明确计划。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "TestPlan"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "executionPlan",
+    "name": "执行依据计划",
+    "kind": "properties",
+    "domains": [
+      "TestExecution"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一轮正式测试执行依据一份确定测试计划；计划外测试需记录扩展范围。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "TestPlan"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "executionRequest",
+    "name": "执行对应提测",
+    "kind": "properties",
+    "domains": [
+      "TestExecution"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "关联触发本轮执行的提测记录；周期性测试可无单独提测。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "TestRequest"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "tracesRequirement",
+    "name": "追溯业务需求",
+    "kind": "properties",
+    "domains": [
+      "TestCase"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "由覆盖需求修订与需求修订所属两步推导，仅用于业务导航；验收依据仍是具体修订。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Requirement"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "reportPlan",
+    "name": "报告依据计划",
+    "kind": "properties",
+    "domains": [
+      "DocumentVersion"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "测试报告修订引用确定计划，以核对计划范围、实际执行与未覆盖项。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "TestPlan"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "reportEvidence",
+    "name": "报告引用记录",
+    "kind": "properties",
+    "domains": [
+      "DocumentVersion"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "每个报告修订冻结所引用的结果、问题、观测或决策，保留统计截止时间。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Record"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "batchOf",
+    "name": "批次所属交付项",
+    "kind": "properties",
+    "domains": [
+      "DeliveryBatch"
+    ],
+    "source_cardinality": "1",
+    "source_text": "每个提交批次属于一个交付承诺，多个交付项应拆分批次。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Deliverable"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "batchStage",
+    "name": "批次归属阶段",
+    "kind": "properties",
+    "domains": [
+      "DeliveryBatch"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "记录交付发生在哪次阶段执行；分阶段核算时必须明确。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "StageExecution"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "acceptanceOf",
+    "name": "验收对应批次",
+    "kind": "properties",
+    "domains": [
+      "AcceptanceRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "每份验收记录仅覆盖一个批次中的明确范围。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "DeliveryBatch"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "acceptanceDecision",
+    "name": "验收结论依据",
+    "kind": "properties",
+    "domains": [
+      "AcceptanceRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "关联验收决定、签收或复核结论；未确认时不得计入正式通过量。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "Decision"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "acceptedBy",
+    "name": "验收确认主体",
+    "kind": "properties",
+    "domains": [
+      "AcceptanceRecord"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "对验收数量与结论负责的主体；正式验收记录至少有一位授权确认主体。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Agent"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "usedVersion",
+    "name": "实际使用版本",
+    "kind": "properties",
+    "domains": [
+      "VersionUsageRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一次使用记录只指向一个确定版本；产品版本与算法模块版本可以分别记录。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "ProductVersion"
+        },
+        {
+          "range": "ModuleVersion"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "usageFor",
+    "name": "版本使用对象",
+    "kind": "properties",
+    "domains": [
+      "VersionUsageRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "明确实际使用版本的工作或交付批次，不能用计划目标版本代替。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Activity"
+        },
+        {
+          "range": "DeliveryBatch"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "usageEnvironment",
+    "name": "版本使用环境",
+    "kind": "properties",
+    "domains": [
+      "VersionUsageRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "记录实际运行环境；跨环境运行分别记录。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "Environment"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "datasetVersionOf",
+    "name": "数据版本所属",
+    "kind": "properties",
+    "domains": [
+      "DatasetVersion"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一个内容快照只属于一个数据集身份。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Dataset"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "deliveredData",
+    "name": "批次交付数据版本",
+    "kind": "properties",
+    "domains": [
+      "DeliveryBatch"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "数据交付批次引用冻结的数据内容，保证验收与再次加工可追溯。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "DatasetVersion"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "priceFor",
+    "name": "价格适用对象",
+    "kind": "properties",
+    "domains": [
+      "PriceRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "价格的主要适用项目、交付范围或资源；还需核对期间、单位与条件。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "priceSupplier",
+    "name": "价格提供主体",
+    "kind": "properties",
+    "domains": [
+      "PriceRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "供应商、内部核算主体等价格或费率提供方。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "Agent"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "replacesPrice",
+    "name": "替代价格记录",
+    "kind": "properties",
+    "domains": [
+      "PriceRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "在同一可比范围内替代的旧价格；保留旧记录及各自有效期，禁止循环。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "PriceRecord"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "calculationFor",
+    "name": "测算归属对象",
+    "kind": "properties",
+    "domains": [
+      "ValueCalculation"
+    ],
+    "source_cardinality": "1",
+    "source_text": "测算的主要核算范围；项目、阶段、批次不可重复累计同一金额。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "Project"
+        },
+        {
+          "range": "StageExecution"
+        },
+        {
+          "range": "DeliveryBatch"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "calculationRule",
+    "name": "测算采用规则",
+    "kind": "properties",
+    "domains": [
+      "ValueCalculation"
+    ],
+    "source_cardinality": "1",
+    "source_text": "引用已确定的计算公式、变量、适用范围和缺失处理规则版本。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "EvaluationRule"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "calculationInput",
+    "name": "测算输入记录",
+    "kind": "properties",
+    "domains": [
+      "ValueCalculation"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "引用成本、验收、工时、价格和指标观测等输入；变量映射明确使用哪个字段。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Record"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "baselinePrice",
+    "name": "测算基准价格",
+    "kind": "properties",
+    "domains": [
+      "ValueCalculation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "基准条件下适用于同一可比范围的单价或人工费率。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "PriceRecord"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "actualPrice",
+    "name": "测算实际价格",
+    "kind": "properties",
+    "domains": [
+      "ValueCalculation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "实际条件下生效的单价或费率，必须与基准统一单位、税口径和质量范围。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "PriceRecord"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "calculationChange",
+    "name": "测算关联变更",
+    "kind": "properties",
+    "domains": [
+      "ValueCalculation"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "关联算法、规则、供应商报价或范围变更；关联本身不证明因果。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "ChangeRequest"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "calculationUsage",
+    "name": "测算使用依据",
+    "kind": "properties",
+    "domains": [
+      "ValueCalculation"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "证明测算范围确实使用了相关版本；价值归因还需排除其他变化因素。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "VersionUsageRecord"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "valueCalculatedFrom",
+    "name": "价值依据测算",
+    "kind": "properties",
+    "domains": [
+      "ValueClaim"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "降本类价值确认必须关联可复算的测算记录，计入比例由确认依据确定。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "ValueCalculation"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "plannedEnvironment",
+    "name": "计划使用环境",
+    "kind": "properties",
+    "domains": [
+      "TestPlan",
+      "TestRequest",
+      "Task"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "计划中准备使用的环境，与实际测试或部署环境分开记录。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Environment"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "testedIn",
+    "name": "测试实际环境",
+    "kind": "properties",
+    "domains": [
+      "TestExecution"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一次正式测试执行只对应一个确定环境，跨环境测试拆分执行记录。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Environment"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "deploysVersion",
+    "name": "部署产品版本",
+    "kind": "properties",
+    "domains": [
+      "DeploymentActivity"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一项部署任务对应一个确定产品版本，多产品交付按子任务组织。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "ProductVersion"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "deploysTo",
+    "name": "部署目标环境",
+    "kind": "properties",
+    "domains": [
+      "DeploymentActivity"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一项部署任务的目标环境，完成状态须具备验证结果与回执。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Environment"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "environmentResource",
+    "name": "环境包含资源",
+    "kind": "properties",
+    "domains": [
+      "Environment"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "环境使用的主机、软件、网络等资源；禁止环境循环包含自身。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Resource"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "ticketProject",
+    "name": "工单关联项目",
+    "kind": "properties",
+    "domains": [
+      "ExternalWorkOrder"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "客户工单的主要承接项目；跨项目事项以内部任务分别承接。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "Project"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "ticketTask",
+    "name": "工单处理任务",
+    "kind": "properties",
+    "domains": [
+      "ExternalWorkOrder"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "客户工单对应的实施、部署或修复任务，外部状态与内部任务状态分别保留。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Task"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "ticketIssue",
+    "name": "工单关联问题",
+    "kind": "properties",
+    "domains": [
+      "ExternalWorkOrder"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "工单关联已识别问题或缺陷，避免每次反馈重复创建同一缺陷。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Issue"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "replicatesProject",
+    "name": "复用已有项目成果",
+    "kind": "properties",
+    "domains": [
+      "Opportunity"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "新商机引用已有项目的可复用成果，范围、版本、许可和客户差异仍需评估。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Project"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "applicationSubject",
+    "name": "申报主对象",
+    "kind": "properties",
+    "domains": [
+      "ApplicationCase"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一次申报明确一个主对象；同一成果在不同机构、批次或法域的办理分别建档。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "IPRecord"
+        },
+        {
+          "range": "ProductVersion"
+        },
+        {
+          "range": "ResearchPaper"
+        },
+        {
+          "range": "Standard"
+        },
+        {
+          "range": "FundingProgram"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "applicationOffice",
+    "name": "申报受理机构",
+    "kind": "properties",
+    "domains": [
+      "ApplicationCase"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "准备阶段可未选定，正式提交前必须明确接收机构；代理机构以角色任命另行表达。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "Organization"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "applicationProject",
+    "name": "关联研发项目",
+    "kind": "properties",
+    "domains": [
+      "ApplicationCase"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "关联产生该成果或承接办理工作的研发项目，费用分摊另行记账。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "Project"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "submissionFor",
+    "name": "提交所属申报",
+    "kind": "properties",
+    "domains": [
+      "FilingSubmission"
+    ],
+    "source_cardinality": "1",
+    "source_text": "每个材料提交批次只属于一个申报事项。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "ApplicationCase"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "submittedMaterial",
+    "name": "提交材料版本",
+    "kind": "properties",
+    "domains": [
+      "FilingSubmission"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "冻结本批次所用材料修订；已提交后追加修订必须另建批次。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "DocumentVersion"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "codeEvidence",
+    "name": "材料对应代码",
+    "kind": "properties",
+    "domains": [
+      "DocumentVersion"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "软著代码材料关联不可变代码提交或构建版本，和用户手册适用的软件版本一致。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "SourceCodeArtifact"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "examinationCase",
+    "name": "审查所属申报",
+    "kind": "properties",
+    "domains": [
+      "ExaminationRound"
+    ],
+    "source_cardinality": "1",
+    "source_text": "每轮审查或补正只属于一个申报事项。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "ApplicationCase"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "noticeVersion",
+    "name": "审查通知原文",
+    "kind": "properties",
+    "domains": [
+      "ExaminationRound"
+    ],
+    "source_cardinality": "1",
+    "source_text": "关联本轮通知的确定版本，作为问题、收到日期和答复期限的依据。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "DocumentVersion"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "replySubmission",
+    "name": "本轮答复批次",
+    "kind": "properties",
+    "domains": [
+      "ExaminationRound"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "关联针对本轮意见提交的答复或补正批次；须与本轮审查属于同一申报。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "FilingSubmission"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "certificateFor",
+    "name": "证书对应对象",
+    "kind": "properties",
+    "domains": [
+      "CertificateRecord"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "明确证书证明的事项、产品版本、资质或主体范围；关联证书本身不替代当前有效性核验。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "IPRecord"
+        },
+        {
+          "range": "ProductVersion"
+        },
+        {
+          "range": "Qualification"
+        },
+        {
+          "range": "Agent"
+        },
+        {
+          "range": "ApplicationCase"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "certificateCase",
+    "name": "证书取得申报",
+    "kind": "properties",
+    "domains": [
+      "CertificateRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "关联取得本证书的办理事项；导入已有证书时允许历史申报尚未补齐。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "ApplicationCase"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "certificateHolder",
+    "name": "证书持有人",
+    "kind": "properties",
+    "domains": [
+      "CertificateRecord"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "登记证书记载的一个或多个持有人，后续主体变化按有效期间与证据记录。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Agent"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "certificateIssuer",
+    "name": "证书出具机构",
+    "kind": "properties",
+    "domains": [
+      "CertificateRecord"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "关联证书实际出具机构；联合出具时分别关联各机构。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Organization"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "publicationOf",
+    "name": "正式发布对象",
+    "kind": "properties",
+    "domains": [
+      "PublicationRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "每条正式发表或发布记录只对应一篇论文或一项确定版本的标准。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Entity",
+      "any_of": [
+        {
+          "range": "ResearchPaper"
+        },
+        {
+          "range": "Standard"
+        }
+      ]
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "publicationText",
+    "name": "正式发布文本",
+    "kind": "properties",
+    "domains": [
+      "PublicationRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "每条记录固定引用一个实际发表或发布的文本版本，多语种或其他形式另行关联。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "DocumentVersion"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "publishedBy",
+    "name": "正式发布主体",
+    "kind": "properties",
+    "domains": [
+      "PublicationRecord"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "记录期刊出版、会议出版或标准发布机构，多个联合主体分别关联。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Organization"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "standardText",
+    "name": "标准文本修订",
+    "kind": "properties",
+    "domains": [
+      "Standard"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "保留起草、征求意见、审查及发布过程中的确定文本版本。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "DocumentVersion"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "programIssuer",
+    "name": "申报计划发布机构",
+    "kind": "properties",
+    "domains": [
+      "FundingProgram"
+    ],
+    "source_cardinality": "1..*",
+    "source_text": "明确资金、荣誉或资质申报计划的发布机构及其通知依据。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": true,
+      "minimum_cardinality": 1,
+      "range": "Organization"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "feeCase",
+    "name": "应缴归属申报",
+    "kind": "properties",
+    "domains": [
+      "FeeObligation"
+    ],
+    "source_cardinality": "1",
+    "source_text": "一笔应缴费用只归属一件申请、登记或维护申报，跨事项费用拆分核对。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "ApplicationCase"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "feePrice",
+    "name": "采用收费标准",
+    "kind": "properties",
+    "domains": [
+      "FeeObligation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "关联适用的标准或报价版本；无法匹配时保留实际缴费依据，不套用其他事项的价格。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "PriceRecord"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "feePayee",
+    "name": "应缴收款主体",
+    "kind": "properties",
+    "domains": [
+      "FeeObligation"
+    ],
+    "source_cardinality": "1",
+    "source_text": "明确本笔费用实际收取主体；官方收费与代理服务分别建项。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "Agent"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "paymentFor",
+    "name": "缴付对应应缴",
+    "kind": "properties",
+    "domains": [
+      "FinancialRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "付款或退款记录关联对应应缴项；一笔凭证涉及多项应缴时按明细拆分且保留共同凭证号。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "FeeObligation"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "fundingDecision",
+    "name": "资金核定依据",
+    "kind": "properties",
+    "domains": [
+      "FinancialRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "资金核定或到账记录关联入选、拨付等决定；到账仍需日期、流水及收款证据。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "Decision"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "entityId",
+    "name": "统一标识",
+    "kind": "attributes",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "1",
+    "source_text": "注册表分配的稳定ID；全局唯一由数据校验保证，不用名称作为主键。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S",
+      "identifier": true
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "businessCode",
+    "name": "业务编号",
+    "kind": "attributes",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "保留项目编号、资产编号、申请号等；必须连同命名空间解释。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "nameZh",
+    "name": "中文名称",
+    "kind": "attributes",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "人类可读名称，可重名；用中文词典保持一致。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "nameEn",
+    "name": "英文名称",
+    "kind": "attributes",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "对应英文名称，不机器猜测源表缺失的实体名称。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "description",
+    "name": "说明",
+    "kind": "attributes",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "业务定义、内容或备注；正式事实不得仅依赖备注推理。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "versionLabel",
+    "name": "版本标签",
+    "kind": "attributes",
+    "domains": [
+      "Specification",
+      "DocumentVersion"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "例如2.0；与所属产品或文档ID组合定位，不作全局唯一键。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "revisionId",
+    "name": "修订标识",
+    "kind": "attributes",
+    "domains": [
+      "InformationObject"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "不可变修订或内容摘要，区分业务对象身份与一次修订。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "reportedDate",
+    "name": "业务日期",
+    "kind": "attributes",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "来源只有日期时保留日期精度，不补造时区和时分秒。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "plannedStart",
+    "name": "计划开始日期",
+    "kind": "attributes",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "未确认计划或实际含义的源日期先保留待确认，不自动写入此字段。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "plannedEnd",
+    "name": "计划结束日期",
+    "kind": "attributes",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "与计划开始一致口径，结束不得早于开始。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "actualStart",
+    "name": "实际开始日期",
+    "kind": "attributes",
+    "domains": [
+      "Activity"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "发生事实的日期，不与计划日期混用。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "actualEnd",
+    "name": "实际结束日期",
+    "kind": "attributes",
+    "domains": [
+      "Activity"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "完成事实的日期；状态完成并不自动补当前日期。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "effectiveFrom",
+    "name": "生效日期",
+    "kind": "attributes",
+    "domains": [
+      "Record"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "关系或状态有效期起点；约定半开区间。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "effectiveTo",
+    "name": "失效日期",
+    "kind": "attributes",
+    "domains": [
+      "Record"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "有效期结束边界不含该日，空值表示尚未确定结束。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "recordedAt",
+    "name": "登记时间",
+    "kind": "attributes",
+    "domains": [
+      "Record"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "系统登记时间，带时区；与业务发生时间分开。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "datetime"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "securityLevel",
+    "name": "敏感级别",
+    "kind": "attributes",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "建议public、internal、confidential、restricted；强制执行由权限层承担。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "isSynthetic",
+    "name": "是否合成示例",
+    "kind": "attributes",
+    "domains": [
+      "Entity"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "仅合成示例为true；业务事实须有来源与核验状态，未核验的材料陈述不自动进入已确认事实。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "boolean"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "isComplete",
+    "name": "范围是否已核对完整",
+    "kind": "attributes",
+    "domains": [
+      "Record"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "只有明确覆盖范围和负责人核对后才能为true，不由未发现问题推断。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "boolean"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "periodStart",
+    "name": "期间开始",
+    "kind": "attributes",
+    "domains": [
+      "TimePeriod"
+    ],
+    "source_cardinality": "1",
+    "source_text": "期间采用[start,end)半开区间。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "periodEnd",
+    "name": "期间结束",
+    "kind": "attributes",
+    "domains": [
+      "TimePeriod"
+    ],
+    "source_cardinality": "1",
+    "source_text": "例如2026年10月结束边界为2026-11-01。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "calendarCode",
+    "name": "日历口径",
+    "kind": "attributes",
+    "domains": [
+      "TimePeriod"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "自然月、财年、工作日历等，禁止猜测工作日数。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "timeZone",
+    "name": "业务时区",
+    "kind": "attributes",
+    "domains": [
+      "TimePeriod"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "由业务负责人确认；报告编制日期不决定公司的业务时区。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "acceptanceCriteria",
+    "name": "验收条件",
+    "kind": "attributes",
+    "domains": [
+      "Requirement",
+      "RequirementRevision",
+      "Milestone",
+      "Deliverable",
+      "ContractObligation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "可观察、可核验的完成标准，正式基线要求非空。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "priorityRank",
+    "name": "优先级",
+    "kind": "attributes",
+    "domains": [
+      "Requirement",
+      "Task",
+      "Issue"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "须绑定优先级词典，例如1最高；不与缺陷严重度混用。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "integer"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "severityCode",
+    "name": "严重度",
+    "kind": "attributes",
+    "domains": [
+      "Defect",
+      "InspectionFinding"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "源表严重、一般、轻微仅是汇总维度；实例级严重度需证据。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "likelihood",
+    "name": "发生概率",
+    "kind": "attributes",
+    "domains": [
+      "Risk"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "0到1；定性风险等级保留为受控分类，不能自动换算。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal",
+      "minimum_value": 0,
+      "maximum_value": 1
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "impactScore",
+    "name": "影响评分",
+    "kind": "attributes",
+    "domains": [
+      "Risk"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "评分须关联EvaluationRule的量表版本。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "trackingInterval",
+    "name": "跟踪间隔",
+    "kind": "attributes",
+    "domains": [
+      "Risk"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "例如P7D；原表文本频率需确认后转换。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "duration",
+      "pattern": "^-?P(?:(?:[0-9]+Y(?:[0-9]+M)?(?:[0-9]+D)?|[0-9]+M(?:[0-9]+D)?|[0-9]+D)(?:T(?:[0-9]+H(?:[0-9]+M)?(?:[0-9]+(?:\\.[0-9]+)?S)?|[0-9]+M(?:[0-9]+(?:\\.[0-9]+)?S)?|[0-9]+(?:\\.[0-9]+)?S))?|T(?:[0-9]+H(?:[0-9]+M)?(?:[0-9]+(?:\\.[0-9]+)?S)?|[0-9]+M(?:[0-9]+(?:\\.[0-9]+)?S)?|[0-9]+(?:\\.[0-9]+)?S))$"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "resultCode",
+    "name": "结果代码",
+    "kind": "attributes",
+    "domains": [
+      "TestResult",
+      "Decision",
+      "CapabilityAssessment",
+      "AcceptanceRecord",
+      "TestRequest"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "按对象类型独立词典；例如测试Pass、Fail、Blocked、NotRun。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "decisionReason",
+    "name": "决定或计入理由",
+    "kind": "attributes",
+    "domains": [
+      "Decision",
+      "ValueClaim"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "必须能连接支持该理由的证据。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "effortValue",
+    "name": "工时数值",
+    "kind": "attributes",
+    "domains": [
+      "Activity",
+      "Record"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "与effortUnit成对记录，非负；人日与人时不直接相加。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal",
+      "minimum_value": 0
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "effortUnit",
+    "name": "工时单位",
+    "kind": "attributes",
+    "domains": [
+      "Activity",
+      "Record"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "person-hour或person-day；每日工时换算率需独立确认。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "stepOrder",
+    "name": "步骤顺序",
+    "kind": "attributes",
+    "domains": [
+      "ProcessStep"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "同一流程内的展示次序，分支逻辑通过nextStep及规则表达。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "integer"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "amount",
+    "name": "规范金额",
+    "kind": "attributes",
+    "domains": [
+      "FinancialRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "示例统一以元存储；无币种或源单位不能进入可汇总金额图。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "decimal"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "currency",
+    "name": "币种代码",
+    "kind": "attributes",
+    "domains": [
+      "FinancialRecord",
+      "PriceRecord",
+      "ValueCalculation"
+    ],
+    "source_cardinality": "1",
+    "source_text": "CNY等大写三字母代码；原表元和万元只确定尺度，不自动证明币种。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "^[A-Z]{3}$"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "amountKind",
+    "name": "金额类别",
+    "kind": "attributes",
+    "domains": [
+      "FinancialRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "区分合同额、阶段结算收入、已确认收入、预算、预测成本、实际成本、价值主张；合同额、结算与收入不得混算。 知识产权与成果办理另分应缴、实际付款、退款、资金核定和实际到账，不能相互替代或重复累计。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "recordBasis",
+    "name": "记录口径",
+    "kind": "attributes",
+    "domains": [
+      "Record"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "Budget、Forecast、Actual、DeclaredSummary、Observation等；汇总快照不得与明细重复求和。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "originalAmount",
+    "name": "原始金额",
+    "kind": "attributes",
+    "domains": [
+      "FinancialRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "保留导入前原始数值供审计，不直接参与跨单位汇总。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "originalUnit",
+    "name": "原始单位",
+    "kind": "attributes",
+    "domains": [
+      "Record"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "例如元、万元、TB、GB、人日；与标准化值同时保留。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "accountingBasis",
+    "name": "核算口径",
+    "kind": "attributes",
+    "domains": [
+      "FinancialRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "现金、权责或管理估算等；成本和支出不能不加区别相加。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "taxBasis",
+    "name": "税口径",
+    "kind": "attributes",
+    "domains": [
+      "FinancialRecord",
+      "PriceRecord",
+      "ValueCalculation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "含税、不含税或Unknown；毛利比较前必须统一。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "allocationRatio",
+    "name": "分摊比例",
+    "kind": "attributes",
+    "domains": [
+      "CostAllocation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "0到1；同一来源同一分摊方案不得合计大于1。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal",
+      "minimum_value": 0,
+      "maximum_value": 1
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "attributionKey",
+    "name": "归因去重键",
+    "kind": "attributes",
+    "domains": [
+      "ValueClaim"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "由合同或支撑证据、期间、价值类型与确认版本组成，不能仅用名称。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "confirmedDate",
+    "name": "确认日期",
+    "kind": "attributes",
+    "domains": [
+      "FinancialRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "未确认的价值不得用生成日期填充。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "numericValue",
+    "name": "观测数值",
+    "kind": "attributes",
+    "domains": [
+      "MetricObservation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "只有已知数值才填写；未知用缺失原因，不用0替代。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "textValue",
+    "name": "非数值观测",
+    "kind": "attributes",
+    "domains": [
+      "MetricObservation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "定性评价或源表未经归一的结果；同一次观测不与numericValue并用。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "unitCode",
+    "name": "单位代码",
+    "kind": "attributes",
+    "domains": [
+      "MetricObservation",
+      "BOMLine",
+      "FinancialRecord",
+      "ResourceAllocation",
+      "InventoryRecord",
+      "AssetRecord",
+      "Deliverable",
+      "ContractObligation",
+      "DeliveryBatch",
+      "AcceptanceRecord",
+      "PriceRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "例如count、ratio、hour、GB、each；金额币种单独记录。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "missingReason",
+    "name": "缺失原因",
+    "kind": "attributes",
+    "domains": [
+      "Record"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "Unknown、NotApplicable、NotCollected等，不能将缺失解读为失败或成功。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "formulaText",
+    "name": "指标公式",
+    "kind": "attributes",
+    "domains": [
+      "MetricDefinition",
+      "EvaluationRule"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "明确分子分母、去重、时点、样本范围和缺失处理；必须版本化。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "populationDefinition",
+    "name": "统计范围",
+    "kind": "attributes",
+    "domains": [
+      "MetricDefinition"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "例如指定期间完成验收的任务，不以所有任务代替。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "targetValue",
+    "name": "目标值",
+    "kind": "attributes",
+    "domains": [
+      "KeyResult"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "与所引用指标同单位；方向和阈值见规则。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "weight",
+    "name": "权重",
+    "kind": "attributes",
+    "domains": [
+      "KeyResult"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "0到1；同目标权重和的要求由组织确认。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal",
+      "minimum_value": 0,
+      "maximum_value": 1
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "modelText",
+    "name": "设备或产品型号",
+    "kind": "attributes",
+    "domains": [
+      "Resource",
+      "MaterialSpec"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "型号只描述规格，不作为实体唯一身份。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "serialNumber",
+    "name": "序列号",
+    "kind": "attributes",
+    "domains": [
+      "Equipment",
+      "MaterialLot"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "仅在制造商和命名空间内确认唯一。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "quantity",
+    "name": "数量",
+    "kind": "attributes",
+    "domains": [
+      "BOMLine",
+      "ProcurementLine",
+      "QuoteLine",
+      "InventoryRecord",
+      "ResourceAllocation",
+      "AssetRecord",
+      "Deliverable",
+      "ContractObligation",
+      "DeliveryBatch"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "须有单位；BOM和采购行要求正数，库存允许0。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "unitPrice",
+    "name": "单位价格",
+    "kind": "attributes",
+    "domains": [
+      "ProcurementLine",
+      "QuoteLine",
+      "PriceRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "与币种、计价数量和税口径成套记录；续保万元每年是费率。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "purchaseDate",
+    "name": "购入日期",
+    "kind": "attributes",
+    "domains": [
+      "AssetRecord",
+      "Equipment"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "采购日期、到货日期和入账日期须分清；源表口径未确认时不自动等同。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "depreciationRate",
+    "name": "折旧率",
+    "kind": "attributes",
+    "domains": [
+      "AssetRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "0到1，必须说明年率或月率、方法和残值；不是直接算成本的完整条件。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal",
+      "minimum_value": 0,
+      "maximum_value": 1
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "depreciationYears",
+    "name": "折旧年限",
+    "kind": "attributes",
+    "domains": [
+      "AssetRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "正数；与折旧方法一起由资产管理口径确认。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "cpuCores",
+    "name": "CPU核数",
+    "kind": "attributes",
+    "domains": [
+      "ComputeNode",
+      "VirtualResource"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "非负；物理核、逻辑核、vCPU含义须标注。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "integer",
+      "minimum_value": 0
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "memoryGB",
+    "name": "内存容量GB",
+    "kind": "attributes",
+    "domains": [
+      "ComputeNode",
+      "VirtualResource"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "非负；GB与GiB不隐式互换。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal",
+      "minimum_value": 0
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "storageGB",
+    "name": "存储容量GB",
+    "kind": "attributes",
+    "domains": [
+      "ComputeNode",
+      "VirtualResource"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "TB转GB需确认十进制1000或二进制1024口径。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "gpuModel",
+    "name": "显卡型号",
+    "kind": "attributes",
+    "domains": [
+      "ComputeNode"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "异构显卡不能靠一个型号字段表达；需要时扩展独立GPU资源。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "gpuMemoryGB",
+    "name": "显存容量GB",
+    "kind": "attributes",
+    "domains": [
+      "ComputeNode"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "单卡或总量口径待确认，不能直接乘显卡数量。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "gpuCount",
+    "name": "显卡数量",
+    "kind": "attributes",
+    "domains": [
+      "ComputeNode"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "非负整数。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "integer",
+      "minimum_value": 0
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "gpuSlots",
+    "name": "有效显卡槽位",
+    "kind": "attributes",
+    "domains": [
+      "ComputeNode"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "有效槽位非负；是否包含已占用槽位待确认。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "integer",
+      "minimum_value": 0
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "ipAddress",
+    "name": "网络地址",
+    "kind": "attributes",
+    "domains": [
+      "Resource"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "仅作属性，需网络范围和有效期；禁止以IP判定同一实体。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "macAddress",
+    "name": "MAC地址",
+    "kind": "attributes",
+    "domains": [
+      "NetworkResource",
+      "Equipment"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "允许设备多网卡；网络硬件变化不得改变业务实体ID。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "cidr",
+    "name": "网络段",
+    "kind": "attributes",
+    "domains": [
+      "NetworkResource"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "使用合法CIDR字符串，由接入校验器解析。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "osName",
+    "name": "操作系统",
+    "kind": "attributes",
+    "domains": [
+      "VirtualResource",
+      "ComputeNode"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "系统名称或版本；需要时对接软件清单。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "accountName",
+    "name": "管理账号名称",
+    "kind": "attributes",
+    "domains": [
+      "CredentialReference"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "仅授权管理员可见；不得附带密码或Token。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "secretRef",
+    "name": "凭据保管引用",
+    "kind": "attributes",
+    "domains": [
+      "CredentialReference"
+    ],
+    "source_cardinality": "1",
+    "source_text": "只保存不含秘密值的引用，例如vault-item:demo-001；不是带Token的URL。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "locationDetail",
+    "name": "位置描述",
+    "kind": "attributes",
+    "domains": [
+      "Place"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "楼宇、房间、区域等。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "rowNumber",
+    "name": "座位排号",
+    "kind": "attributes",
+    "domains": [
+      "Seat"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "第一排至第十一排转为1至11；仍需座位号定位。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "integer"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "seatNumber",
+    "name": "座位号",
+    "kind": "attributes",
+    "domains": [
+      "Seat"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "与地点及排号组合定位，不能仅用姓名作座位ID。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "contactReference",
+    "name": "联系方式引用",
+    "kind": "attributes",
+    "domains": [
+      "Person"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "优先指向受控人员台账；公开图不存私人联系方式。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "educationText",
+    "name": "学历说明",
+    "kind": "attributes",
+    "domains": [
+      "Person"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "来源原文或确认词表，按人事权限访问。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "sexCode",
+    "name": "源登记性别",
+    "kind": "attributes",
+    "domains": [
+      "Person"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "仅在明确人事用途时受限保存，不参与能力或绩效推断。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "ratingCode",
+    "name": "人工评价等级",
+    "kind": "attributes",
+    "domains": [
+      "PerformanceAssessment"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "A、B+、C、D等只是候选字典；不把空白算最低等级。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "fileLocation",
+    "name": "成果位置",
+    "kind": "attributes",
+    "domains": [
+      "DocumentVersion",
+      "Resource",
+      "KnowledgeItem"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "文件路径或受控链接，不上传正文；链接可达不证明内容正确。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "questionText",
+    "name": "问题文本",
+    "kind": "attributes",
+    "domains": [
+      "KnowledgeItem"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "FAQ的问题。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "answerText",
+    "name": "答案文本",
+    "kind": "attributes",
+    "domains": [
+      "KnowledgeItem"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "答案必须能链接来源与适用范围。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "jurisdiction",
+    "name": "法域",
+    "kind": "attributes",
+    "domains": [
+      "IPRecord",
+      "ApplicationCase",
+      "PriceRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "知识产权、申报及收费所适用的国家或地区；跨法域分别核对，不由语言或名称推断。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "customizable",
+    "name": "支持定制",
+    "kind": "attributes",
+    "domains": [
+      "QuoteLine"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "未知保持缺失，不将空白当false。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "boolean"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "warrantyYears",
+    "name": "质保年限",
+    "kind": "attributes",
+    "domains": [
+      "QuoteLine"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "非负，起算日和适用范围由条款规定。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal",
+      "minimum_value": 0
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "serviceTerm",
+    "name": "服务期限",
+    "kind": "attributes",
+    "domains": [
+      "QuoteLine",
+      "ContractObligation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "例如P1Y；费用须说明每年还是全期。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "duration",
+      "pattern": "^-?P(?:(?:[0-9]+Y(?:[0-9]+M)?(?:[0-9]+D)?|[0-9]+M(?:[0-9]+D)?|[0-9]+D)(?:T(?:[0-9]+H(?:[0-9]+M)?(?:[0-9]+(?:\\.[0-9]+)?S)?|[0-9]+M(?:[0-9]+(?:\\.[0-9]+)?S)?|[0-9]+(?:\\.[0-9]+)?S))?|T(?:[0-9]+H(?:[0-9]+M)?(?:[0-9]+(?:\\.[0-9]+)?S)?|[0-9]+M(?:[0-9]+(?:\\.[0-9]+)?S)?|[0-9]+(?:\\.[0-9]+)?S))$"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "clauseText",
+    "name": "条款文本",
+    "kind": "attributes",
+    "domains": [
+      "QuoteLine",
+      "ContractObligation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "报价或合同义务的原文，审批后才能作为承诺。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "sourceFile",
+    "name": "源文件名",
+    "kind": "attributes",
+    "domains": [
+      "SourceRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "保存本地源文件名，不包含敏感凭据。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "sourceSheet",
+    "name": "源工作表",
+    "kind": "attributes",
+    "domains": [
+      "SourceRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "精确工作表名称。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "sourceCell",
+    "name": "源单元格",
+    "kind": "attributes",
+    "domains": [
+      "SourceRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "例如E1，字段定义来源与业务记录来源须区分。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "sourceField",
+    "name": "源字段名",
+    "kind": "attributes",
+    "domains": [
+      "SourceRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "源列名，保留原始拼写和空格。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "sourceKey",
+    "name": "源记录键",
+    "kind": "attributes",
+    "domains": [
+      "SourceRecord",
+      "EntityReference"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "源系统ID或导入批次行标识；行号不能跨导出充当稳定业务键。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "sourceNamespace",
+    "name": "源命名空间",
+    "kind": "attributes",
+    "domains": [
+      "DataSource",
+      "EntityReference"
+    ],
+    "source_cardinality": "1",
+    "source_text": "用来源加表标识限定外部编号，避免不同系统同号合并。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "sourceDigest",
+    "name": "源内容摘要",
+    "kind": "attributes",
+    "domains": [
+      "SourceRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "SHA-256，用于确认读取的文件版本。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "^[A-Fa-f0-9]{64}$"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "mappingStatus",
+    "name": "映射确认状态",
+    "kind": "attributes",
+    "domains": [
+      "EntityReference"
+    ],
+    "source_cardinality": "1",
+    "source_text": "Proposed、Confirmed、Rejected；只有Confirmed进入统一身份映射。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "^(Proposed|Confirmed|Rejected)$"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "idempotencyKey",
+    "name": "幂等键",
+    "kind": "attributes",
+    "domains": [
+      "ActionExecution"
+    ],
+    "source_cardinality": "1",
+    "source_text": "同一业务请求稳定复用，失败重试先查结果。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "executionResult",
+    "name": "动作执行结果",
+    "kind": "attributes",
+    "domains": [
+      "ActionExecution",
+      "AuditRecord",
+      "NotificationRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "分别记录本体写入、源写回、回读或通知送达结果；缺失不能算成功。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "testCaseKey",
+    "name": "用例系列编号",
+    "kind": "attributes",
+    "domains": [
+      "TestCase"
+    ],
+    "source_cardinality": "1",
+    "source_text": "同一用例设计系列的稳定编号；与不可变修订标识组合定位具体测试设计。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "testScope",
+    "name": "测试范围",
+    "kind": "attributes",
+    "domains": [
+      "TestPlan"
+    ],
+    "source_cardinality": "1",
+    "source_text": "明确覆盖功能、测试类型、范围外事项及计划用例集合。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "entryCriteria",
+    "name": "测试进入条件",
+    "kind": "attributes",
+    "domains": [
+      "TestPlan"
+    ],
+    "source_cardinality": "1",
+    "source_text": "描述版本、环境、资料与阻塞问题达到何种条件后可以开始测试。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "exitCriteria",
+    "name": "测试退出条件",
+    "kind": "attributes",
+    "domains": [
+      "TestPlan"
+    ],
+    "source_cardinality": "1",
+    "source_text": "描述覆盖、结果、缺陷与报告满足何种条件后可以结束测试。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "reportKind",
+    "name": "报告类型",
+    "kind": "attributes",
+    "domains": [
+      "Report"
+    ],
+    "source_cardinality": "1",
+    "source_text": "测试报告、周报、巡检报告等受控分类；同一报告的修订使用文档版本。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "reportCutoff",
+    "name": "报告统计截止时间",
+    "kind": "attributes",
+    "domains": [
+      "DocumentVersion"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "报告修订冻结证据范围的截止时间，含业务时区，迟到数据需生成新修订。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "datetime"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "acceptedQuantity",
+    "name": "验收通过数量",
+    "kind": "attributes",
+    "domains": [
+      "AcceptanceRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "本次验收范围内通过的数量，非负；不得超过对应范围的提交量。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "decimal",
+      "minimum_value": 0
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "acceptanceScopeKey",
+    "name": "验收范围去重键",
+    "kind": "attributes",
+    "domains": [
+      "AcceptanceRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "由批次、验收范围、有效修订构成，返工与重复上传不得重复累计。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "costCategory",
+    "name": "成本类别",
+    "kind": "attributes",
+    "domains": [
+      "CostRecord",
+      "ValueCalculation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "人员、供应商标注、清洗、管理、差旅、设备等，按统一词表逐项核算。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "costOrigin",
+    "name": "成本来源",
+    "kind": "attributes",
+    "domains": [
+      "CostRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "内部研发、实施、外部供应商等来源分类，与费用类别分开。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "scopeKey",
+    "name": "核算范围键",
+    "kind": "attributes",
+    "domains": [
+      "PriceRecord",
+      "ValueCalculation",
+      "DeliveryBatch"
+    ],
+    "source_cardinality": "1",
+    "source_text": "标识项目或阶段、任务类型、计量单位和质量条件等可比范围。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "inputBindings",
+    "name": "计算变量映射",
+    "kind": "attributes",
+    "domains": [
+      "ValueCalculation"
+    ],
+    "source_cardinality": "1",
+    "source_text": "逐一记录公式变量对应的输入记录、字段、单位和取值；缺项不能按零计算。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "baselineCost",
+    "name": "可比基准成本",
+    "kind": "attributes",
+    "domains": [
+      "ValueCalculation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "在同一数量、期间与质量口径下计算的基准成本，必须可追溯到输入。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "actualComparableCost",
+    "name": "可比实际成本",
+    "kind": "attributes",
+    "domains": [
+      "ValueCalculation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "同一比较范围的实际成本，不得与预测成本混用。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "incrementalCost",
+    "name": "增量投入成本",
+    "kind": "attributes",
+    "domains": [
+      "ValueCalculation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "采用新方案新增的算法、算力、工具等投入；若已计入实际成本，不得再次扣减。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "calculatedSaving",
+    "name": "测算节约金额",
+    "kind": "attributes",
+    "domains": [
+      "ValueCalculation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "按规则得到的有符号差额，允许为负；未复核结果不直接计入已确认研发价值。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "calculationStatus",
+    "name": "测算状态",
+    "kind": "attributes",
+    "domains": [
+      "ValueCalculation"
+    ],
+    "source_cardinality": "1",
+    "source_text": "待补数据、已测算、待复核、复核通过、退回；正式价值另由价值确认记录表达。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "attributionShare",
+    "name": "确认归因比例",
+    "kind": "attributes",
+    "domains": [
+      "ValueClaim"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "0到1，表示同一降本结果分配给该贡献方的比例；所有贡献方合计不得大于1。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal",
+      "minimum_value": 0,
+      "maximum_value": 1
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "environmentKind",
+    "name": "环境用途",
+    "kind": "attributes",
+    "domains": [
+      "Environment"
+    ],
+    "source_cardinality": "1",
+    "source_text": "开发、测试、演示、生产等用途；不同用途可以使用独立环境。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "networkZone",
+    "name": "网络区域",
+    "kind": "attributes",
+    "domains": [
+      "Environment"
+    ],
+    "source_cardinality": "1",
+    "source_text": "内网、外网或隔离区等，实际访问仍需权限校验。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "executionMode",
+    "name": "办理方式",
+    "kind": "attributes",
+    "domains": [
+      "Task",
+      "CustomerInteraction"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "现场或远程；不同地点和时段的实际执行分别留痕。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "externalTicketCode",
+    "name": "客户工单编号",
+    "kind": "attributes",
+    "domains": [
+      "ExternalWorkOrder"
+    ],
+    "source_cardinality": "1",
+    "source_text": "与客户及来源命名空间组合定位，不能仅凭工单号全局合并。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "verificationResult",
+    "name": "部署验证结果",
+    "kind": "attributes",
+    "domains": [
+      "DeploymentActivity"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "未验证、通过、失败；部署完成需要明确通过结论和对应证据。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "applicationKind",
+    "name": "申报类型",
+    "kind": "attributes",
+    "domains": [
+      "ApplicationCase"
+    ],
+    "source_cardinality": "1",
+    "source_text": "按专利、软著、美术作品、商标、论文投稿、软件产品评估、标准、资金荣誉区分；新申请、续期或变更另设办理子类型。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "procedureKind",
+    "name": "办理子类型",
+    "kind": "attributes",
+    "domains": [
+      "ApplicationCase"
+    ],
+    "source_cardinality": "1",
+    "source_text": "新申请、登记、维护缴费、续期、变更、转让、投稿、评估等按申报类型建立独立词表。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "filingRoute",
+    "name": "申请路径",
+    "kind": "attributes",
+    "domains": [
+      "ApplicationCase"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "专利区分国内申请、国际阶段、国家阶段；不同法域分别建档，不把一国结果覆盖为全部结果。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "handlingMode",
+    "name": "办理方式",
+    "kind": "attributes",
+    "domains": [
+      "ApplicationCase"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "自行办理或委托代理；不与线上、线下等提交渠道混为同一分类。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "externalCaseNumber",
+    "name": "受理或申请编号",
+    "kind": "attributes",
+    "domains": [
+      "ApplicationCase"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "与受理机构、编号类型和法域组合识别，正式编号未取得时保留内部统一标识。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "patentType",
+    "name": "专利类型",
+    "kind": "attributes",
+    "domains": [
+      "PatentRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "发明、实用新型、外观设计按确定类型登记，关联各自适用材料、流程和费用。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "trademarkClass",
+    "name": "商标注册类别",
+    "kind": "attributes",
+    "domains": [
+      "TrademarkRecord"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "记录类别编号及适用分类版本；与商品服务明细一起核对注册及收费范围。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "trademarkItems",
+    "name": "商品服务明细",
+    "kind": "attributes",
+    "domains": [
+      "TrademarkRecord"
+    ],
+    "source_cardinality": "0..*",
+    "source_text": "每条明确所属类别和项目内容，实际选定项目数量独立核对。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": true,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "roundNumber",
+    "name": "审查轮次序号",
+    "kind": "attributes",
+    "domains": [
+      "ExaminationRound"
+    ],
+    "source_cardinality": "1",
+    "source_text": "在同一申报内从1开始递增；第一轮、第二轮至第N轮各自保留通知与答复。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "integer",
+      "minimum_value": 1
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "noticeKind",
+    "name": "通知类型",
+    "kind": "attributes",
+    "domains": [
+      "ExaminationRound"
+    ],
+    "source_cardinality": "1",
+    "source_text": "审查意见、补正、修改等分类按业务类型定义；单纯受理或授权通知作为申报证据归档。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "noticeReceivedOn",
+    "name": "通知收到日期",
+    "kind": "attributes",
+    "domains": [
+      "ExaminationRound"
+    ],
+    "source_cardinality": "1",
+    "source_text": "按实际接收证据登记，不用通知签发日期代替收到日期。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "replyDueOn",
+    "name": "答复截止日期",
+    "kind": "attributes",
+    "domains": [
+      "ExaminationRound"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "以通知和适用依据核定；展期保留新旧期限及批准依据，未核实不得推定统一天数。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "internalDueOn",
+    "name": "内部办理截止",
+    "kind": "attributes",
+    "domains": [
+      "ApplicationCase",
+      "ExaminationRound",
+      "FeeObligation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "用于分工和提醒，与正式答复或缴费截止日期分别记录。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "submittedAt",
+    "name": "实际提交时间",
+    "kind": "attributes",
+    "domains": [
+      "FilingSubmission"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "保留业务时区及实际提交证据；草稿没有提交时间，提交失败不能标记完成。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "datetime"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "submissionChannel",
+    "name": "材料提交渠道",
+    "kind": "attributes",
+    "domains": [
+      "FilingSubmission"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "线上平台、邮寄、现场等；正式提交时明确渠道与接收结果。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "receiptNumber",
+    "name": "提交回执编号",
+    "kind": "attributes",
+    "domains": [
+      "FilingSubmission"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "与接收机构、渠道和提交批次组合定位；无编号时关联其他可核验接收凭据。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "certificateNumber",
+    "name": "证书编号",
+    "kind": "attributes",
+    "domains": [
+      "CertificateRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "与证书类型及出具机构组合识别；扫描件文件名不充当正式证书编号。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "certificateScope",
+    "name": "证书适用范围",
+    "kind": "attributes",
+    "domains": [
+      "CertificateRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "记录产品、版本、类别、资质或荣誉适用范围；无法确认范围时不自动扩大适用对象。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "issuedOn",
+    "name": "证书出具日期",
+    "kind": "attributes",
+    "domains": [
+      "CertificateRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "按证书或出具记录登记；出具日期、生效日期与截止日期分别核对。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "validThrough",
+    "name": "证载有效截止日",
+    "kind": "attributes",
+    "domains": [
+      "CertificateRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "保留证书原文记载的含当日截止日期；转换到effectiveTo的半开区间时取次日，不改变原文。无明确期限时不补造。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "publishedOn",
+    "name": "正式发表或发布日期",
+    "kind": "attributes",
+    "domains": [
+      "PublicationRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "使用正式发表或发布依据中的日期，不能以录用、上传或内部定稿日期替代。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "publicationReference",
+    "name": "出版或公告标识",
+    "kind": "attributes",
+    "domains": [
+      "PublicationRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "期刊卷期页码、出版标识或标准发布公告编号等，至少能定位正式出处。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "publicationChannel",
+    "name": "正式发布渠道",
+    "kind": "attributes",
+    "domains": [
+      "PublicationRecord"
+    ],
+    "source_cardinality": "1",
+    "source_text": "期刊、会议、标准发布等分类；预印本或征求意见稿不归入正式发表数量。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "feeKind",
+    "name": "费用类别",
+    "kind": "attributes",
+    "domains": [
+      "FeeObligation"
+    ],
+    "source_cardinality": "1",
+    "source_text": "区分申请费、代理服务费、年费、登记评估费、出版费、审计费及现场审核等实际费用类别。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "feeDueOn",
+    "name": "缴费截止日期",
+    "kind": "attributes",
+    "domains": [
+      "FeeObligation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "依据缴费通知、合同或适用规则记录；期限未核实的应缴项不能参与已确认到期清单。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "maintenanceYear",
+    "name": "维护年次",
+    "kind": "attributes",
+    "domains": [
+      "FeeObligation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "年费等按适用规则记录所属年次，不能直接用自然年度替代。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "integer"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "feeBaseAmount",
+    "name": "减缴前基准金额",
+    "kind": "attributes",
+    "domains": [
+      "FeeObligation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "与币种、适用费率和计价数量成套保存；用于复核减缴计算，不与应缴额重复汇总。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "feeReductionRatio",
+    "name": "费用减缴比例",
+    "kind": "attributes",
+    "domains": [
+      "FeeObligation"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "取值0至1，表示减去的比例；只有适用规则及资格证据齐备时才能据此计算应缴额。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "decimal",
+      "minimum_value": 0,
+      "maximum_value": 1
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "paymentOn",
+    "name": "实际收付款日期",
+    "kind": "attributes",
+    "domains": [
+      "FinancialRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "仅对实际付款、退款或资金到账记录填写，核定金额或应缴记录不填此字段。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "paymentReference",
+    "name": "收付款凭证编号",
+    "kind": "attributes",
+    "domains": [
+      "FinancialRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "保留流水或凭证标识；同凭证按事项拆分时以明细号去重，并核对明细合计。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "programBatch",
+    "name": "计划年度或批次",
+    "kind": "attributes",
+    "domains": [
+      "FundingProgram"
+    ],
+    "source_cardinality": "1",
+    "source_text": "同名计划不同年度或批次分别管理，通知版本变更保留替代关系。",
+    "linkml_constraints": {
+      "required": true,
+      "multivalued": false,
+      "range": "string",
+      "pattern": "\\S"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "programDeadline",
+    "name": "计划申报截止日",
+    "kind": "attributes",
+    "domains": [
+      "FundingProgram"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "按该批次通知或正式延期公告登记，内部提交计划单独管理。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "date"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "stateDimension",
+    "name": "状态维度",
+    "kind": "attributes",
+    "domains": [
+      "StateRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "区分办理、审查、权利有效性、证书有效性和缴费核对；同一对象同维度状态期间不得冲突。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  },
+  {
+    "id": "originalStateText",
+    "name": "来源状态原文",
+    "kind": "attributes",
+    "domains": [
+      "StateRecord"
+    ],
+    "source_cardinality": "0..1",
+    "source_text": "保留如初审合格、一通出案待答复、等待领证公告等原始措辞，映射词表后仍可回看原文。",
+    "linkml_constraints": {
+      "required": false,
+      "multivalued": false,
+      "range": "string"
+    },
+    "note": "文字中的条件、审批、证据有效性和复杂核算要求不因字段检查通过而视为满足。"
+  }
+]

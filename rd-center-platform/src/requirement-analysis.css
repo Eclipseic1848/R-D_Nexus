@@ -1,0 +1,480 @@
+.rna-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 18px;
+  min-height: 540px;
+  height: calc(100svh - 202px);
+}
+
+.rna-panel {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #fff;
+}
+
+.rna-panel-header {
+  min-height: 58px;
+  padding: 12px 17px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.rna-panel-header h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.rna-panel-header h2 svg,
+.rna-updating {
+  color: var(--primary);
+}
+
+.rna-updating {
+  font-size: 12px;
+}
+
+.rna-thread-actions {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rna-thread-actions button,
+.rna-composer-actions button {
+  padding: 6px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.rna-thread-actions select {
+  width: min(18vw, 190px);
+  min-width: 70px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 7px 8px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+.rna-messages,
+.rna-assessment-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px;
+}
+
+.rna-welcome {
+  margin: 18px auto;
+  max-width: 400px;
+  color: var(--ink-soft);
+}
+
+.rna-welcome h3 {
+  margin: 0 0 8px;
+  color: var(--ink);
+  font-size: 19px;
+}
+
+.rna-message {
+  max-width: 92%;
+  margin: 0 0 17px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.rna-message strong {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 12px;
+}
+
+.rna-message p {
+  white-space: pre-wrap;
+}
+
+.rna-message small {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink-soft);
+}
+
+.rna-message-user {
+  margin-left: auto;
+  padding: 10px 13px;
+  border: 1px solid var(--primary-border);
+  border-radius: 8px 0 8px 8px;
+  background: var(--primary-tint);
+}
+
+.rna-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--primary);
+  font-size: 13px;
+}
+
+.rna-progress svg {
+  animation: rna-spin 900ms linear infinite;
+}
+
+@keyframes rna-spin {
+  to { transform: rotate(360deg); }
+}
+
+.rna-load-error,
+.rna-input-error {
+  color: #a14a3f;
+  font-size: 13px;
+}
+
+.rna-load-error button {
+  margin-top: 8px;
+}
+
+.rna-material-history {
+  margin: 0 16px 8px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.rna-material-history summary,
+.rna-evidence summary {
+  width: fit-content;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  color: var(--primary);
+}
+
+.rna-material-history summary::-webkit-details-marker,
+.rna-evidence summary::-webkit-details-marker {
+  display: none;
+}
+
+.rna-material-history ul {
+  max-height: 90px;
+  overflow: auto;
+  padding-left: 21px;
+  overflow-wrap: anywhere;
+}
+
+.rna-composer {
+  margin: 0 16px 16px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.rna-composer:focus-within {
+  border-color: var(--primary);
+}
+
+.rna-composer textarea {
+  display: block;
+  width: 100%;
+  min-height: 58px;
+  max-height: 22vh;
+  padding: 6px;
+  resize: vertical;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  line-height: 1.65;
+}
+
+.rna-composer textarea:focus {
+  outline: none;
+}
+
+.rna-composer-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 7px;
+}
+
+.rna-input-error {
+  padding: 4px 6px;
+}
+
+.rna-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.rna-attachments > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: var(--primary-soft);
+  color: var(--ink);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.rna-attachments button {
+  border: 0;
+  background: transparent;
+  padding: 2px;
+}
+
+.rna-assessment-body {
+  background: var(--surface-soft);
+  border-radius: 0 0 9px 9px;
+}
+
+.rna-empty-assessment {
+  margin: 18px 2px;
+  color: var(--ink-soft);
+}
+
+.rna-empty-assessment small {
+  display: block;
+  margin-top: 4px;
+  line-height: 1.65;
+}
+
+.rna-summary,
+.rna-requirement {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  padding: 13px 14px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+
+.rna-summary {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+  color: var(--ink);
+}
+
+.rna-requirement h3 {
+  margin: 0 0 5px;
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.rna-requirement-heading,
+.rna-saved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+
+.rna-requirement-heading > button,
+.rna-saved > button {
+  padding: 2px 0;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.rna-saved {
+  justify-content: flex-start;
+  margin: 2px 0 8px;
+  color: var(--primary);
+  font-size: 12px;
+}
+
+.rna-requirement-description {
+  color: var(--ink-soft);
+  line-height: 1.65;
+}
+
+.rna-fields {
+  margin: 13px 0 0;
+  display: grid;
+  gap: 7px;
+}
+
+.rna-fields > .rna-field {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 6px;
+}
+
+.rna-field {
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.rna-field dt {
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.rna-field dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.rna-field ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.rna-estimates {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  margin: 13px 0 0;
+  padding-top: 10px;
+}
+
+.rna-estimates dd {
+  margin-top: 4px;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.rna-missing {
+  border-radius: 5px;
+  padding: 8px;
+  background: #fbf6e9;
+  color: #5f4d30;
+}
+
+.rna-evidence {
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 9px;
+  font-size: 12px;
+}
+
+.rna-evidence summary span {
+  color: var(--ink-soft);
+}
+
+.rna-evidence details[open] summary svg:last-child {
+  transform: rotate(90deg);
+}
+
+.rna-evidence ul {
+  list-style: none;
+  margin: 9px 0 0;
+  padding: 0;
+}
+
+.rna-evidence li {
+  padding: 8px 9px;
+  border-left: 2px solid var(--focus);
+  margin-top: 7px;
+  background: var(--primary-tint);
+}
+
+.rna-evidence small {
+  display: block;
+  margin-top: 3px;
+  color: var(--ink-soft);
+}
+
+.rna-evidence blockquote {
+  margin: 6px 0 0;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.rna-review-dialog[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(700px, calc(100vw - 24px));
+  max-height: 90svh;
+}
+
+.rna-review-dialog form {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.rna-review-content {
+  min-height: 0;
+  overflow: auto;
+}
+
+.rna-review-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 13px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.rna-review-wide {
+  grid-column: 1 / -1;
+}
+
+.rna-review-dialog .rna-review-footer {
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 880px) {
+  .rna-workspace {
+    height: auto;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rna-conversation {
+    min-height: 410px;
+  }
+
+  .rna-messages {
+    max-height: 48svh;
+  }
+
+  .rna-thread-actions select {
+    width: min(28vw, 170px);
+  }
+}
+
+@media (max-width: 420px) {
+  .rna-panel-header,
+  .rna-messages,
+  .rna-assessment-body {
+    padding: 11px;
+  }
+
+  .rna-composer {
+    margin: 0 9px 9px;
+  }
+
+  .rna-review-fields {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rna-progress svg {
+    animation: none;
+  }
+}

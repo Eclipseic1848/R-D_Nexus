@@ -1,0 +1,65 @@
+export async function api(path, body, method = 'POST') {
+  const response = await fetch(`/api${path}`, body === undefined ? { credentials: 'same-origin' } : {
+    method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (!response.ok) { const error = new Error(data.error?.message || data.error || data.message || '办理失败，请重试'); error.status = response.status; error.details = data.details; throw error; }
+  return data;
+}
+
+export function download(name, content, type = 'application/json;charset=utf-8') {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([content], { type })); link.download = name; link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+export function csv(rows) {
+  return '\ufeff' + rows.map(row => row.map(value => {
+    let text = String(value ?? '');
+    if (/^[=+@-]/.test(text)) text = `'${text}`;
+    return `"${text.replaceAll('"', '""')}"`;
+  }).join(',')).join('\r\n');
+}
+
+export function isA(catalog, type, expected) {
+  const seen = new Set();
+  while (type && !seen.has(type)) { if (type === expected) return true; seen.add(type); type = catalog.classes[type]?.parent; }
+  return false;
+}
+
+export const titleOf = record => record?.data?.nameZh || record?.id || '未填写';
+const shanghaiClock = new Intl.DateTimeFormat('en', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
+
+export function shanghaiDateTime(value) {
+  if (value == null || value === '') return '';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  const parts = Object.fromEntries(shanghaiClock.formatToParts(date).map(part => [part.type, part.value]));
+  const milliseconds = date.getUTCMilliseconds();
+  return `${parts.year.padStart(4, '0')}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}${milliseconds ? `.${String(milliseconds).padStart(3, '0')}` : ''}`;
+}
+
+export function shanghaiDate(value = new Date()) {
+  return typeof value === 'string' && dateOnly.test(value) ? value : shanghaiDateTime(value).slice(0, 10);
+}
+
+export function shanghaiInstant(value) {
+  const wallTime = Date.parse(`${value}Z`);
+  const offsetAt = instant => Date.parse(`${shanghaiDateTime(instant)}Z`) - instant;
+  const estimate = wallTime - offsetAt(wallTime);
+  return new Date(wallTime - offsetAt(estimate)).toISOString();
+}
+
+export function dateText(value) {
+  if (typeof value === 'string' && dateOnly.test(value)) return value;
+  return shanghaiDateTime(value).slice(0, 19).replace('T', ' ') || '未填写';
+}
+export function edgesOf(records, catalog) {
+  const visible = new Set(records.map(r => r.id));
+  return records.flatMap(record => Object.entries(record.data).flatMap(([key, value]) => !catalog.relations[key] ? [] :
+    (Array.isArray(value) ? value : value ? [value] : []).filter(id => visible.has(id)).map(target => ({ source: record.id, target, key, label: catalog.relations[key].name }))));
+}

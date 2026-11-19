@@ -1,0 +1,355 @@
+[
+  {
+    "id": "R01",
+    "name": "身份与修订分别记录",
+    "subjects": [
+      "Entity"
+    ],
+    "definition": "同一人员、产品、项目采用统一身份；内容修订、使用记录、执行结果保留独立标识。历史证据不得随新版本覆盖。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "C01",
+    "platform_work": "建立主数据去重和版本历史，禁止已冻结证据被新版本覆盖。"
+  },
+  {
+    "id": "R02",
+    "name": "正式测试明确计划与环境",
+    "subjects": [
+      "TestPlan",
+      "TestRequest",
+      "TestExecution"
+    ],
+    "definition": "正式测试执行必须绑定确定计划、产品版本、环境和用例修订。跨版本、环境或迭代执行分别记录；计划外测试单独标记范围。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查、C09",
+    "platform_work": "正式测试绑定唯一适用版本和用例修订，明确计划外范围，分别记录跨版本、跨环境执行。"
+  },
+  {
+    "id": "R03",
+    "name": "需求变更保留影响依据",
+    "subjects": [
+      "RequirementRevision",
+      "TestCase",
+      "ChangeRequest"
+    ],
+    "definition": "用例覆盖具体需求修订，并可沿该修订追溯需求身份。变更后评估受影响的用例与结果，记录继续有效、需修订或需重测的结论；历史结果保留。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查",
+    "platform_work": "沿需求修订查找用例和结果，保存影响评估、继续有效或重测决定及历史证据。"
+  },
+  {
+    "id": "R04",
+    "name": "报告核对计划范围与实际证据",
+    "subjects": [
+      "Report",
+      "DocumentVersion",
+      "TestPlan",
+      "TestResult"
+    ],
+    "definition": "测试报告冻结计划和截止时间，以用例修订去重，分别展示计划数、有效执行数、未执行或阻塞数、通过数和遗留缺陷。同一用例多次执行不重复增加覆盖数。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查",
+    "platform_work": "冻结报告范围和截止时点，按用例修订去重，计算未执行、阻塞、通过及缺陷等指标。"
+  },
+  {
+    "id": "R05",
+    "name": "巡检与软件测试分别留痕",
+    "subjects": [
+      "Inspection",
+      "InspectionFinding",
+      "TestExecution"
+    ],
+    "definition": "巡检可检查测试计划、软件测试执行与报告的完整性；测试结果证明功能表现。巡检发现与测试缺陷分别关联处理任务和复核结果。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查",
+    "platform_work": "分别维护巡检发现和测试缺陷的整改任务、复核人与复核结果。"
+  },
+  {
+    "id": "R06",
+    "name": "阶段总量与合同范围对账",
+    "subjects": [
+      "StageExecution",
+      "Deliverable",
+      "DeliveryBatch",
+      "ContractObligation"
+    ],
+    "definition": "阶段数量必须注明口径与单位，再与合同总范围核对。案例中517万帧加582万帧为1099万帧，与1100万帧相差1万帧；差异未关闭前不认定总量已对齐。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查、C06",
+    "platform_work": "按统一口径和单位汇总阶段量，与合同范围对账，关闭差异后才能认定对齐。"
+  },
+  {
+    "id": "R07",
+    "name": "提交量与验收量分别统计",
+    "subjects": [
+      "DeliveryBatch",
+      "AcceptanceRecord"
+    ],
+    "definition": "实际提交与验收通过分别记录。按批次和验收范围去重，累计通过量不得超过提交量；返工、重复上传和旧验收修订不得重复计量。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查、C12",
+    "platform_work": "按批次和有效验收修订去重，执行累计验收上限检查，处理返工与重复上传。"
+  },
+  {
+    "id": "R08",
+    "name": "计量单位与计价单位一致",
+    "subjects": [
+      "PriceRecord",
+      "ValueCalculation",
+      "DeliveryBatch",
+      "AcceptanceRecord"
+    ],
+    "definition": "帧、框、点分别记录；按框或按点计价时必须取得相应数量，禁止直接用帧数乘单价。人日与人时转换须有明确换算规则。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查、C06",
+    "platform_work": "维护计量和计价单位的换算规则，取得实际计价数量后再计算金额。"
+  },
+  {
+    "id": "R09",
+    "name": "金额按类别和期间核算",
+    "subjects": [
+      "FinancialRecord",
+      "PriceRecord",
+      "ValueCalculation"
+    ],
+    "definition": "合同额、阶段结算收入、已确认收入、预算、预测成本和实际成本分别统计。汇总前统一币种、税口径、期间及范围，原始成本与分摊不得重复相加。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查",
+    "platform_work": "统一币种、税口径、期间和范围，区分收入、预算和成本，避免原始成本与分摊重复。"
+  },
+  {
+    "id": "R10",
+    "name": "测算保留可复算输入",
+    "subjects": [
+      "ValueCalculation",
+      "EvaluationRule"
+    ],
+    "definition": "每项测算记录规则版本、变量映射、基准与实际输入、增量费用及可比范围。缺失量、价格或费率时返回待补数据，不用零填补，不生成已确认节约金额。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查",
+    "platform_work": "实现规则版本、变量绑定和可复算公式；缺数据返回待补充，不用零替代未知值。"
+  },
+  {
+    "id": "R11",
+    "name": "同一成本项只采用一种主测算路径",
+    "subjects": [
+      "ValueCalculation",
+      "ValueClaim"
+    ],
+    "definition": "同一成本项采用价格差法或效率换算法之一；同一收益不得两次计入。共同费用按规则分摊，已包含在实际成本中的增量投入不得再次扣减。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "无专项预检查",
+    "platform_work": "以成本项和收益范围建立唯一主测算路径，复核共同费用和增量投入是否重复。"
+  },
+  {
+    "id": "R12",
+    "name": "提效关联与研发归因分开",
+    "subjects": [
+      "VersionUsageRecord",
+      "MetricObservation",
+      "ValueCalculation",
+      "ValueClaim"
+    ],
+    "definition": "实际版本使用、可比前后观测与变更证据用于支持归因。单价下降或效率上升不能单独证明全部来自研发；正式计入须有业务与核算确认。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查",
+    "platform_work": "核对版本使用和可比观测，执行归因比例审批，区分相关性与经确认的研发贡献。"
+  },
+  {
+    "id": "R13",
+    "name": "价值主张经复核后计入",
+    "subjects": [
+      "ValueClaim"
+    ],
+    "definition": "案例中的20万元管理成本与17万元标注成本合计37万元，属于待复核主张。核对期间、计算输入、归因比例和重叠范围后方可确认。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查",
+    "platform_work": "复核价值主张的期间、输入、归因比例与重叠范围，再批准计入正式结果。"
+  },
+  {
+    "id": "R14",
+    "name": "客户工单与内部任务保持对应",
+    "subjects": [
+      "ExternalWorkOrder",
+      "Task"
+    ],
+    "definition": "客户工单保存外部编号和状态，内部任务保存执行人、时间及办理方式。任务完成不自动等同客户工单关闭，关闭需客户反馈或约定的确认依据。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查",
+    "platform_work": "同步外部工单编号和状态，保留客户反馈或关闭依据，不以内部任务完成替代客户确认。"
+  },
+  {
+    "id": "R15",
+    "name": "部署完成需要验证与回执",
+    "subjects": [
+      "DeploymentActivity",
+      "Environment",
+      "ActionExecution"
+    ],
+    "definition": "部署绑定产品版本和目标环境，完成须有验证结果和回执；不同网络区域按授权访问。动作超时先查执行结果，禁止因状态未知而盲目重复执行。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查",
+    "platform_work": "实现环境授权、部署验证、回执、幂等控制和超时查证，未知执行结果不得盲目重试。"
+  },
+  {
+    "id": "R16",
+    "name": "推广复制保持新商机身份",
+    "subjects": [
+      "Opportunity",
+      "CustomerInteraction",
+      "PromotionActivity"
+    ],
+    "definition": "复用已有项目的产品、数据或经验时，仍需独立记录新客户、新需求、适用版本和许可范围。演示、商机推进与成交分别记录。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查",
+    "platform_work": "独立管理新商机、新客户、新需求和许可范围，区分演示、推进与成交。"
+  },
+  {
+    "id": "R17",
+    "name": "报告草稿与正式结论分别管理",
+    "subjects": [
+      "Report",
+      "DocumentVersion",
+      "Decision",
+      "ActionDefinition"
+    ],
+    "definition": "智能助手可以汇编证据和生成草稿；测试定稿、验收、价值确认和对外操作由授权人员审批，保留确认主体与最终执行记录。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查",
+    "platform_work": "配置授权审批、正式定稿与对外动作流程，保存确认人及最终执行审计。"
+  },
+  {
+    "id": "R18",
+    "name": "办理进度与成果认定分别记录",
+    "subjects": [
+      "IPRecord",
+      "ApplicationCase",
+      "StateRecord"
+    ],
+    "definition": "专利、软著、美术作品、商标、论文、产品评估、标准和资金荣誉使用各自状态词表。已受理、待审查、已登记或授权分别保存依据；内部办理状态不能替代权利或证书有效状态。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查、C02",
+    "platform_work": "按办理类别维护独立状态词表和允许流转，分别维护办理进度、权利状态与证书状态。"
+  },
+  {
+    "id": "R19",
+    "name": "提交材料冻结具体版本",
+    "subjects": [
+      "FilingSubmission",
+      "DocumentVersion",
+      "SourceCodeArtifact",
+      "SoftwareCopyright"
+    ],
+    "definition": "每次提交固定材料清单和修订，初次、补正、答复分别保留批次及接收凭据。用户手册、代码和产品版本保持对应。格式、代码数量等要求按适用机构及规则版本检查，材料更新不覆盖历史提交。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查",
+    "platform_work": "冻结提交材料的具体修订和接收凭据，核对手册、代码与产品版本，按适用规则检查材料。"
+  },
+  {
+    "id": "R20",
+    "name": "审查通知与答复逐轮对应",
+    "subjects": [
+      "ExaminationRound",
+      "FilingSubmission",
+      "ApplicationCase"
+    ],
+    "definition": "每轮意见保留通知、收到日期、问题及对应答复批次；答复批次必须属于同一申报。正式答复期限与内部提醒分开，延期有依据并保留历史；提交动作完成不等于审查已经通过。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查、C10",
+    "platform_work": "逐轮保存通知与答复，分开正式期限与内部提醒，保存延期依据及审查结果。"
+  },
+  {
+    "id": "R21",
+    "name": "申请主体与权利归属有依据",
+    "subjects": [
+      "IPRecord",
+      "RoleAssignment",
+      "ArtworkCopyright",
+      "CertificateRecord"
+    ],
+    "definition": "申请人、发明人、作者、权利人、代理机构和经办人分别建角色关系。共同主体分别登记，归属协议、委托和转让保留有效期间及证明；负责人和发明人不自动成为权利人。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查",
+    "platform_work": "以角色分开申请人、作者、发明人、权利人与代理人，核验协议、委托、转让及有效期间。"
+  },
+  {
+    "id": "R22",
+    "name": "费用标准与减缴条件按范围生效",
+    "subjects": [
+      "FeeObligation",
+      "PriceRecord",
+      "EvaluationRule",
+      "Decision"
+    ],
+    "definition": "按机构、法域、办理类别、专利类型、年次、计价单位和有效期间选择收费依据；官方费用与代理报价分项。减缴比例需有适用规则及资格确认，源材料中的示例金额和比例不得直接作为所有事项的固定费率。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查",
+    "platform_work": "按机构、法域、类别、年次和有效期间匹配收费规则，核验减缴资格，区分官费与代理报价。"
+  },
+  {
+    "id": "R23",
+    "name": "应缴、付款和成本分别核对",
+    "subjects": [
+      "FeeObligation",
+      "FinancialRecord",
+      "CostRecord"
+    ],
+    "definition": "应缴归属申报与金额归属对象保持一致。应缴项关联实际缴付或退款明细，核对币种、凭证和期间。分笔缴付按唯一明细累计，一次付款分摊到多项时总额须对平；应缴、付款与费用成本不得重复相加。缺少付款依据保持待核对，不标记已缴清。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查、C11",
+    "platform_work": "按唯一付款明细累计，核对币种、凭证、退款和分摊总额，区分应缴、付款与成本。"
+  },
+  {
+    "id": "R24",
+    "name": "论文与标准按正式文本确认发布",
+    "subjects": [
+      "ResearchPaper",
+      "Standard",
+      "PublicationRecord"
+    ],
+    "definition": "论文修改、录用和正式发表分别留存；标准起草、征求意见、审查和正式发布分别留存。正式记录绑定具体文本、发布机构及可定位出处；录用稿、草稿和待公告状态不计入正式发布结果。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查",
+    "platform_work": "核验正式文本、发布机构和可定位出处，仅正式发布结果进入相应成果统计。"
+  },
+  {
+    "id": "R25",
+    "name": "软件产品评估核对同一版本",
+    "subjects": [
+      "ApplicationCase",
+      "ProductVersion",
+      "CertificateRecord",
+      "Report"
+    ],
+    "definition": "软件产品评估材料核对申报表、适用的软件著作权证书及第三方测试报告。报告覆盖的产品版本、检测机构在适用期间的认可范围及材料规则一致；过期证书或不匹配报告不能直接用于当前版本认定。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查",
+    "platform_work": "核对申报、著作权证书和报告的同一产品版本，核验检测机构认可范围和适用期间。"
+  },
+  {
+    "id": "R26",
+    "name": "资金核定与实际到账分别确认",
+    "subjects": [
+      "FundingProgram",
+      "ApplicationCase",
+      "FinancialRecord",
+      "Decision"
+    ],
+    "definition": "资金荣誉按计划批次、条件及申报窗口办理。提交、入选、未入选保留决定依据；荣誉证书、资质证书、核定资金和实际到账分别记录。只有核实到账日期及收款凭证后才统计实际到账。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查",
+    "platform_work": "核对申报窗口和决定依据，分开荣誉、资质、核定资金与到账，仅凭有效收款证据统计到账。"
+  },
+  {
+    "id": "R27",
+    "name": "证书与期限持续维护",
+    "subjects": [
+      "CertificateRecord",
+      "IPRecord",
+      "FeeObligation"
+    ],
+    "definition": "证书记录出具主体、持有人、适用范围及明确期限。原文含当日的有效截止日与系统半开区间分别保存并正确转换；权利转让、撤回、驳回、终止或证书失效分别依据证据更新历史，保存旧文件不表示仍然有效。",
+    "implementation_status": "保留完整原文，未完整自动实现",
+    "automated_prechecks": "结构检查、C04、C05",
+    "platform_work": "维护证书和权利状态历史、转让及终止依据，执行有效期核验和到期提醒。"
+  }
+]

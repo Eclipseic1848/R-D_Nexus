@@ -1,0 +1,310 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join, dirname, resolve } from 'node:path';
+import { createApp, canWrite } from '../server/index.mjs';
+import { validateAll } from '../server/validate.mjs';
+import { seedRecords } from '../server/seed.mjs';
+
+const fixturePassword = randomBytes(18).toString('base64url');
+const row = (type, id, data = {}, frozen = false) => ({ id, type, data: { entityId: id, nameZh: id, isSynthetic: true, ...data }, version: 1, frozen, archived: false, createdAt: '2026-11-11T09:00:00Z', updatedAt: '2026-11-11T09:00:00Z' });
+function fixture() {
+  const records = [
+    ...['ADMIN', 'MANAGER', 'CHEN', 'VIEWER'].map(name => row('Person', `PERSON-${name}`)),
+    row('ControlledConcept', 'STATUS-DRAFT', { nameZh: '草稿' }),
+    row('ControlledConcept', 'STATUS-PENDING', { nameZh: '待处理' }),
+    row('Project', 'PRJ-A', { ownedBy: 'PERSON-MANAGER', nameZh: '报告平台交付' }),
+    row('Project', 'PRJ-B', { ownedBy: 'PERSON-ADMIN', nameZh: '数据分析项目' }),
+    row('Task', 'TASK-A', { taskInProject: 'PRJ-A', ownedBy: 'PERSON-CHEN', currentStatus: 'STATUS-PENDING', nameZh: '编写验收报告' }),
+    row('Task', 'TASK-B', { taskInProject: 'PRJ-B', ownedBy: 'PERSON-ADMIN', currentStatus: 'STATUS-PENDING' }),
+    row('Entity', 'PRIVATE-001', { securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN', nameZh: '受限合同信息' }),
+    row('Entity', 'FROZEN-001', { ownedBy: 'PERSON-MANAGER' }, true),
+  ];
+  validateAll(records); return records;
+}
+async function start(filename, seed = fixture, initialPassword = fixturePassword) {
+  const app = createApp({ filename, seed, initialPassword });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${app.server.address().port}`;
+  function client() {
+    let cookie = '';
+    return async (path, method = 'GET', body, extra = {}) => {
+      const response = await fetch(url + path, { method, headers: { ...(cookie ? { Cookie: cookie } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), ...extra }, body: body ? JSON.stringify(body) : undefined });
+      if (response.headers.has('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0];
+      const type = response.headers.get('content-type');
+      return { status: response.status, headers: response.headers, body: type?.includes('json') ? await response.json() : Buffer.from(await response.arrayBuffer()) };
+    };
+  }
+  return { app, client };
+}
+async function login(client, username, password = fixturePassword) {
+  const response = await client('/api/login', 'POST', { username, password });
+  assert.equal(response.status, 200); assert.match(response.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/); return response.body.user;
+}
+
+test('空库生成首次登录密码，重启后仍使用原密码', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'rd-platform-initial-'));
+  const filename = join(directory, 'workspace.sqlite');
+  const passwordFile = `${filename}.initial-password.txt`;
+  let running;
+  try {
+    running = await start(filename, fixture, '');
+    const password = (await readFile(passwordFile, 'utf8')).trim();
+    assert.ok(password.length >= 16);
+    const admin = await login(running.client(), 'admin', password);
+    assert.equal(admin.role, 'admin');
+    await running.app.close();
+    running = undefined;
+    running = await start(filename, fixture, randomBytes(18).toString('base64url'));
+    assert.equal((await login(running.client(), 'admin', password)).role, 'admin');
+    assert.ok((await readFile(passwordFile, 'utf8')).trim() === password);
+  } finally {
+    if (running) await running.app.close();
+    assert.equal(dirname(resolve(directory)), resolve(tmpdir()));
+    assert.ok(directory.includes('rd-platform-initial-'));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('业务办理日期在上海零点切换，记录时间保留实际时点', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-18T15:59:59.999Z') });
+  const running = await start(':memory:');
+  try {
+    const member = running.client();
+    await login(member, 'member');
+    const draft = await member('/api/records', 'POST', { type: 'Task', data: { entityId: 'TASK-NIGHT', nameZh: '夜间发布核对', taskInProject: 'PRJ-A' } });
+    assert.equal(draft.status, 201);
+    assert.equal(running.app.store.records().find(record => record.id === draft.body.executionId).data.actualStart, '2026-11-18');
+
+    t.mock.timers.setTime(Date.parse('2026-11-18T16:00:00.000Z'));
+    const started = await member('/api/records/TASK-NIGHT/actions/task.start', 'POST', { version: 1, requestId: 'task-night-start', input: {} });
+    assert.equal(started.status, 200);
+    assert.equal(started.body.record.data.actualStart, '2026-11-19');
+    assert.equal(started.body.record.updatedAt, '2026-11-18T16:00:00.000Z');
+    const records = running.app.store.records();
+    const state = records.find(record => record.type === 'StateRecord' && record.data.stateOf === 'TASK-NIGHT');
+    assert.equal(state.data.effectiveFrom, '2026-11-19');
+    assert.equal(state.data.recordedAt, '2026-11-18T16:00:00.000Z');
+    assert.equal(records.find(record => record.id === started.body.executionId).data.actualEnd, '2026-11-19');
+  } finally {
+    await running.app.close();
+  }
+});
+
+test('HTTP权限、持久化、版本冲突、幂等、失败回滚及附件同源权限', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'rd-platform-'));
+  const filename = join(directory, 'workspace.sqlite');
+  let running;
+  try {
+    running = await start(filename);
+    const admin = running.client(), manager = running.client(), member = running.client(), viewer = running.client();
+    assert.equal((await viewer('/api/state')).status, 401);
+    assert.equal((await viewer('/api/session')).body.user, null);
+    await login(admin, 'admin'); await login(manager, 'manager'); await login(member, 'member'); await login(viewer, 'viewer');
+    assert.equal((await admin('/api/records', 'POST', { type: 'Entity', data: { nameZh: '越站请求' } }, { Origin: 'https://external.example' })).status, 403);
+    const vState = (await viewer('/api/state')).body;
+    assert.ok(!vState.records.some(r => r.id === 'PRIVATE-001'));
+    assert.ok(!(await viewer('/api/export')).body.records.some(r => r.id === 'PRIVATE-001'));
+    assert.equal((await viewer('/api/records/PRIVATE-001')).status, 404);
+    assert.equal((await viewer('/api/records', 'POST', { type: 'Entity', data: { nameZh: '越权新增' } })).status, 403);
+    const foreign = (await manager('/api/records/TASK-B')).body.record;
+    assert.equal(foreign.canEdit, false);
+    const foreignActions = (await manager('/api/records/TASK-B/actions')).body.actions;
+    assert.ok(foreignActions.length && foreignActions.every(action => !action.applicable && !action.enabled));
+    assert.equal((await manager('/api/records/TASK-B', 'PUT', { version: 1, data: { ...foreign.data, nameZh: '非法修改' } })).status, 403);
+    assert.equal((await member('/api/records/TASK-B/actions/task.start', 'POST', { version: 1, requestId: 'foreign-request-1', input: {} })).status, 403);
+    assert.equal((await manager('/api/records', 'POST', { type: 'Project', data: { nameZh: '代建未授权项目', ownedBy: 'PERSON-ADMIN' } })).status, 403);
+    assert.equal((await manager('/api/records', 'POST', { type: 'Task', data: { nameZh: '跨项目新建任务', taskInProject: 'PRJ-B', ownedBy: 'PERSON-MANAGER' } })).status, 403);
+    const created = await member('/api/records', 'POST', { type: 'Task', data: { entityId: 'TASK-NEW', nameZh: '补齐验收材料', taskInProject: 'PRJ-A' } });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const initial = created.body.record;
+    assert.equal(initial.data.ownedBy, 'PERSON-CHEN');
+    const updated = await member('/api/records/TASK-NEW', 'PUT', { version: 1, data: { ...initial.data, description: '关联产品版本' } });
+    assert.equal(updated.status, 200); assert.equal(updated.body.record.version, 2);
+    assert.equal((await member('/api/records/TASK-NEW', 'PUT', { version: 1, data: initial.data })).status, 409);
+    assert.equal((await member('/api/records/TASK-NEW', 'PUT', { version: 2, data: { ...updated.body.record.data, currentStatus: 'STATUS-PENDING' } })).status, 403);
+    const concurrent = await member('/api/records', 'POST', { type: 'Entity', data: { entityId: 'CONCURRENT-001', nameZh: '并发校验记录' } });
+    const competing = await Promise.all(['第一项', '第二项'].map(description => member('/api/records/CONCURRENT-001', 'PUT', { version: 1, data: { ...concurrent.body.record.data, description } })));
+    assert.deepEqual(competing.map(r => r.status).sort(), [200, 409]);
+    const beforeFailure = running.app.store.records().length;
+    const invalid = await admin('/api/records', 'POST', { type: 'Task', data: { entityId: 'BAD-TASK', nameZh: '缺少项目' } });
+    assert.equal(invalid.status, 422); assert.equal(running.app.store.records().length, beforeFailure);
+    assert.ok(!running.app.store.records().some(r => r.id === 'BAD-TASK'));
+    const meeting = await manager('/api/records', 'POST', { type: 'Meeting', data: { entityId: 'MEETING-A', nameZh: '项目例会' } });
+    assert.equal(meeting.status, 201);
+    const countBeforeCrossScope = running.app.store.records().length;
+    const crossScope = await manager('/api/records/MEETING-A/actions/meeting.finish', 'POST', { version: 1, requestId: 'meeting-cross-scope-001', input: { projectId: 'PRJ-B', taskName: '不能创建的任务', ownerId: 'PERSON-CHEN', evidence: '会议决定' } });
+    assert.equal(crossScope.status, 403, JSON.stringify(crossScope.body));
+    assert.equal(running.app.store.records().length, countBeforeCrossScope);
+    const startInput = { version: 1, requestId: 'task-start-request-001', input: {} };
+    const started = await member('/api/records/TASK-A/actions/task.start', 'POST', startInput);
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    const firstCount = running.app.store.records().length;
+    const replay = await member('/api/records/TASK-A/actions/task.start', 'POST', startInput);
+    assert.equal(replay.status, 200); assert.equal(replay.body.replayed, true); assert.equal(replay.body.executionId, started.body.executionId);
+    assert.equal(running.app.store.records().length, firstCount);
+    assert.equal((await member('/api/records/TASK-A/actions/task.start', 'POST', { ...startInput, input: { reason: '改变请求内容' } })).status, 409);
+    assert.equal((await member('/api/records/TASK-A/actions/task.start', 'POST', { ...startInput, requestId: 'task-start-request-002' })).status, 409);
+    const upload = await member('/api/files', 'POST', { recordId: 'TASK-A', name: '需求说明.txt', mediaType: 'text/plain', content: Buffer.from('验收记录', 'utf8').toString('base64') });
+    assert.equal(upload.status, 201, JSON.stringify(upload.body));
+    const download = await viewer(`/api/files/${upload.body.file.id}`);
+    assert.equal(download.status, 200); assert.equal(download.body.toString('utf8'), '验收记录');
+    const secretUpload = await admin('/api/files', 'POST', { recordId: 'PRIVATE-001', name: '范围.txt', mediaType: 'text/plain', content: Buffer.from('受限内容', 'utf8').toString('base64') });
+    assert.equal(secretUpload.status, 201); assert.equal((await viewer(`/api/files/${secretUpload.body.file.id}`)).status, 404);
+    assert.equal((await manager('/api/files', 'POST', { recordId: 'FROZEN-001', name: '追加.txt', content: 'YQ==' })).status, 409);
+    assert.equal((await manager('/api/files', 'POST', { recordId: 'TASK-A', name: '错误.txt', content: 'invalid!' })).status, 400);
+    assert.equal((await manager('/api/records/PRJ-A/archive', 'POST', { version: 1 })).status, 409);
+    assert.equal((await admin('/api/records', 'POST', { type: 'Approval', data: { nameZh: '绕过审批' } })).status, 403);
+    const source = (await admin('/api/export')).body;
+    const repeated = await admin('/api/import/preview', 'POST', source);
+    assert.equal(repeated.body.valid, true); assert.equal(repeated.body.added, 0); assert.equal(repeated.body.duplicates, source.records.length);
+    const conflict = structuredClone(source.records.find(r => r.id === 'TASK-NEW')); conflict.data.nameZh = '冲突内容';
+    assert.equal((await admin('/api/import/preview', 'POST', { records: [conflict] })).body.valid, false);
+    const countBeforeImport = running.app.store.records().length;
+    const rejectedImport = await admin('/api/import', 'POST', { records: [conflict, {}] });
+    assert.equal(rejectedImport.status, 422);
+    assert.deepEqual(rejectedImport.body.details.map(({ row, id }) => ({ row, id })), [{ row: 1, id: 'TASK-NEW' }, { row: 2, id: undefined }]);
+    assert.equal(running.app.store.records().length, countBeforeImport);
+    assert.equal((await manager('/api/accounts')).status, 403);
+    const account = await admin('/api/accounts', 'POST', { username: 'collaborator', name: '外协观察员', role: 'viewer', personId: 'PERSON-VIEWER', password: fixturePassword, active: true });
+    assert.equal(account.status, 201); assert.equal(account.body.account.password, undefined);
+    assert.equal(account.body.account.hash, undefined);
+    const oldAuditDetail = '调整账号collaborator，角色viewer，启用，授权截止2026-11-18T16:00:00.000Z';
+    running.app.store.audit('admin', 'account.update', 'PERSON-VIEWER', '成功', oldAuditDetail);
+    running.app.store.audit('admin', 'record.update', 'PERSON-VIEWER', '成功', oldAuditDetail);
+    const audit = (await admin('/api/state')).body.audit;
+    assert.match(audit.find(item => item.action === 'account.update').detail, /授权截止2026\/11\/19\s+00:00:00$/);
+    assert.equal(audit.find(item => item.action === 'record.update').detail, oldAuditDetail);
+    const savedAudit = running.app.store.db.prepare("SELECT detail FROM audit WHERE action='account.update' ORDER BY id DESC LIMIT 1").get();
+    assert.equal(savedAudit.detail, oldAuditDetail);
+    const collaborator = running.client(); await login(collaborator, 'collaborator');
+    assert.equal((await collaborator('/api/state')).status, 200);
+    assert.equal((await admin('/api/accounts', 'POST', { username: 'collaborator', active: false })).status, 200);
+    assert.equal((await collaborator('/api/state')).status, 401);
+    assert.equal((await admin('/api/accounts', 'POST', { username: 'admin', active: false })).status, 409);
+    assert.equal((await admin('/api/accounts', 'POST', { username: 'collaborator', active: true, expiresAt: new Date(Date.now() + 1200).toISOString() })).status, 200);
+    await login(collaborator, 'collaborator');
+    assert.equal((await collaborator('/api/state')).status, 200);
+    await new Promise(resolve => setTimeout(resolve, 1300));
+    assert.equal((await collaborator('/api/state')).status, 401);
+    assert.equal((await admin('/api/accounts', 'POST', { username: 'collaborator', active: false })).status, 200);
+    await running.app.close(); running = await start(filename);
+    const again = running.client(); await login(again, 'member');
+    assert.equal((await again('/api/records/TASK-NEW')).body.record.data.description, '关联产品版本');
+    assert.equal((await again(`/api/files/${upload.body.file.id}`)).body.toString('utf8'), '验收记录');
+    await again('/api/logout', 'POST'); assert.equal((await again('/api/state')).status, 401);
+  } finally { if (running) await running.app.close(); assert.equal(dirname(resolve(directory)), resolve(tmpdir())); assert.ok(directory.includes('rd-platform-')); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('真实账号经理可完成主需求发布链，共用产品的其他项目保持只读', async () => {
+  const records = seedRecords();
+  const managerIdentity = { role: 'manager', personId: 'PERSON-MANAGER' };
+  for (const id of ['REQ-017', 'REV-017-2', 'CASE-017-2', 'DEFECT-017', 'PLAN-017', 'BASELINE-012', 'VER-012', 'PRJ-A']) {
+    assert.equal(canWrite(managerIdentity, records.find(record => record.id === id), records), true, `${id}不能被同产品的其他项目牵连`);
+  }
+  assert.equal(canWrite(managerIdentity, records.find(record => record.id === 'PRJ-C'), records), false);
+  const running = await start(':memory:', seedRecords);
+  try {
+    const client = running.client();
+    const user = await login(client, 'manager');
+    assert.equal(user.personId, 'PERSON-MANAGER');
+    let sequence = 0;
+    const action = async (id, actionId, input) => {
+      const record = (await client(`/api/records/${id}`)).body.record;
+      const actions = (await client(`/api/records/${id}/actions`)).body.actions;
+      const available = actions.find(item => item.id === actionId);
+      assert.equal(available?.enabled, true, `${actionId}：${available?.reason}`);
+      const response = await client(`/api/records/${id}/actions/${actionId}`, 'POST', { version: record.version, requestId: `release-http-${++sequence}`, input });
+      assert.equal(response.status, 200, `${actionId}：${JSON.stringify(response.body)}`);
+      return response.body;
+    };
+    await action('BASELINE-012', 'baseline.freeze', { reason: '核对本次主需求与测试范围' });
+    await action('CASE-017-1', 'test.execute', { planId: 'PLAN-017', versionId: 'VER-012', environmentId: 'ENV-UAT', resultCode: 'Pass', evidence: '需求与证据检索验证通过' });
+    const regression = await action('CASE-017-2', 'test.execute', { planId: 'PLAN-017', versionId: 'VER-012', environmentId: 'ENV-UAT', resultCode: 'Pass', evidence: '跨版本历史证据筛选回归通过' });
+    await action('DEFECT-017', 'defect.close', { resultId: regression.details.resultId, evidence: '复核目标用例回归结果与原缺陷一致' });
+    await action('PLAN-017', 'test.report', { evidence: '冻结当前计划范围及全部有效测试结果' });
+    await action('REQ-017', 'requirement.accept', { versionId: 'VER-012', reason: '需求验收条件逐项满足' });
+    await action('VER-012', 'version.review', { reason: '发布基线、测试报告与缺陷记录已复核' });
+    await action('VER-012', 'version.approve', { reason: '批准当前版本和确定证据范围' });
+    await action('VER-012', 'version.release', { outcome: '成功', evidence: '核对办理回执和发布验证结果' });
+    const finalState = (await client('/api/state')).body;
+    const version = finalState.records.find(record => record.id === 'VER-012');
+    assert.equal(finalState.records.find(record => record.id === version.data.currentStatus).data.nameZh, '已发布');
+    const foreign = finalState.records.find(record => record.id === 'PRJ-C');
+    assert.equal(foreign.canEdit, false);
+    assert.equal((await client('/api/records/PRJ-C', 'PUT', { version: foreign.version, data: { ...foreign.data, description: '跨范围修改' } })).status, 403);
+    const change = await action('REQ-017', 'requirement.change', { acceptanceCriteria: '跨版本检索在一秒内完成，并保留完整证据定位', reason: '增加可量化性能验收要求' });
+    assert.ok(change.details.createdId);
+    assert.equal((await client(`/api/records/${change.details.createdId}`)).body.record.type, 'ChangeRequest');
+  } finally { await running.app.close(); }
+});
+
+test('软删除和回收站恢复保留附件审计，拒绝冻结、引用、越权、过期版本及导入绕过', async () => {
+  const running = await start(':memory:');
+  try {
+    const manager = running.client(), admin = running.client(), member = running.client(), viewer = running.client();
+    await login(manager, 'manager'); await login(admin, 'admin'); await login(member, 'member'); await login(viewer, 'viewer');
+    const managerState = (await manager('/api/state')).body;
+    assert.ok(managerState.createTypes.includes('Task'));
+    assert.ok(!managerState.createTypes.includes('Approval'));
+    assert.ok(!managerState.createTypes.includes('PermissionPolicy'));
+    assert.deepEqual((await viewer('/api/state')).body.createTypes, []);
+    const make = async (type, id, data = {}) => {
+      const response = await manager('/api/records', 'POST', { type, data: { entityId: id, nameZh: '可恢复的业务档案', ...data } });
+      assert.equal(response.status, 201, JSON.stringify(response.body)); return response.body.record;
+    };
+    const item = await make('Task', 'TRASH-TASK', { taskInProject: 'PRJ-A', ownedBy: 'PERSON-MANAGER' });
+    const attachment = await manager('/api/files', 'POST', { recordId: item.id, name: '原始凭据.txt', content: Buffer.from('保留原始内容', 'utf8').toString('base64') });
+    assert.equal(attachment.status, 201);
+    assert.equal((await viewer(`/api/records/${item.id}`, 'DELETE', { version: 1 })).status, 403);
+    assert.equal((await manager('/api/records/FROZEN-001', 'DELETE', { version: 1 })).status, 403);
+    const audit = running.app.store.records().find(r => r.type === 'AuditRecord');
+    assert.equal((await admin(`/api/records/${audit.id}`, 'DELETE', { version: audit.version })).status, 403);
+    const referenced = await manager('/api/records/PRJ-A', 'DELETE', { version: 1 });
+    assert.equal(referenced.status, 409); assert.match(referenced.body.error, /编写验收报告/);
+    const removed = await manager(`/api/records/${item.id}`, 'DELETE', { version: 1 });
+    assert.equal(removed.status, 200, JSON.stringify(removed.body));
+    assert.equal(removed.body.record.version, 2); assert.equal(removed.body.record.deleted, true);
+    assert.equal(removed.body.record.deletedBy, 'manager'); assert.ok(Date.parse(removed.body.record.deletedAt));
+    const tombstone = (await manager('/api/state')).body.records.find(r => r.id === item.id);
+    assert.equal(tombstone.canEdit, false); assert.equal(tombstone.canDelete, false); assert.equal(tombstone.canRestore, true);
+    assert.equal((await member(`/api/records/${item.id}/restore`, 'POST', { version: 2 })).status, 403);
+    assert.equal((await manager(`/api/records/${item.id}`, 'PUT', { version: 2, data: item.data })).status, 409);
+    assert.equal((await manager('/api/files', 'POST', { recordId: item.id, name: '追加.txt', content: 'YQ==' })).status, 409);
+    assert.deepEqual((await manager(`/api/records/${item.id}/actions`)).body.actions, []);
+    assert.equal((await manager(`/api/records/${item.id}/actions/task.start`, 'POST', { version: 2, requestId: 'deleted-task-action', input: {} })).status, 409);
+    assert.equal((await viewer(`/api/files/${attachment.body.file.id}`)).body.toString('utf8'), '保留原始内容');
+    assert.equal((await manager('/api/records', 'POST', { type: 'Entity', data: { entityId: 'REF-DELETED', nameZh: '非法引用', aboutEntity: [item.id] } })).status, 409);
+    const imported = row('Entity', 'IMPORTED-REF', { aboutEntity: [item.id] });
+    assert.equal((await admin('/api/import/preview', 'POST', { records: [imported] })).body.valid, false);
+    assert.equal((await admin('/api/import', 'POST', { records: [imported] })).status, 422);
+    assert.equal((await admin('/api/import/preview', 'POST', { records: [{ ...item, deleted: false }] })).body.valid, false);
+    assert.equal((await manager(`/api/records/${item.id}/restore`, 'POST', { version: 1 })).status, 409);
+    const restored = await manager(`/api/records/${item.id}/restore`, 'POST', { version: 2 });
+    assert.equal(restored.status, 200); assert.equal(restored.body.record.version, 3); assert.equal(restored.body.record.deleted, false);
+    const restoredState = (await manager('/api/state')).body;
+    assert.equal(restoredState.records.find(r => r.id === item.id).canEdit, true);
+    assert.ok(restoredState.audit.some(a => a.action === 'record.delete' && a.subject === item.id));
+    assert.ok(restoredState.audit.some(a => a.action === 'record.restore' && a.subject === item.id));
+    assert.equal((await manager(`/api/records/${item.id}/actions/task.start`, 'POST', { version: 3, requestId: 'restored-task-start', input: {} })).status, 200);
+    const parent = await make('Entity', 'TRASH-PARENT');
+    const child = await make('Entity', 'TRASH-CHILD', { aboutEntity: [parent.id] });
+    assert.equal((await manager(`/api/records/${parent.id}`, 'DELETE', { version: 1 })).status, 409);
+    assert.equal((await manager(`/api/records/${child.id}`, 'DELETE', { version: 1 })).status, 200);
+    assert.equal((await manager(`/api/records/${parent.id}`, 'DELETE', { version: 1 })).status, 200);
+    assert.equal((await manager(`/api/records/${child.id}/restore`, 'POST', { version: 2 })).status, 409);
+    assert.equal((await manager(`/api/records/${parent.id}/restore`, 'POST', { version: 2 })).status, 200);
+    assert.equal((await manager(`/api/records/${child.id}/restore`, 'POST', { version: 2 })).status, 200);
+    const self = await make('Entity', 'TRASH-SELF', { aboutEntity: ['TRASH-SELF'] });
+    assert.equal((await manager(`/api/records/${self.id}`, 'DELETE', { version: 1 })).status, 200);
+    assert.equal((await manager(`/api/records/${self.id}/restore`, 'POST', { version: 2 })).status, 200);
+    const archived = await make('Entity', 'TRASH-ARCHIVED');
+    assert.equal((await manager(`/api/records/${archived.id}/archive`, 'POST', { version: 1 })).status, 200);
+    assert.equal((await manager(`/api/records/${archived.id}`, 'DELETE', { version: 2 })).status, 200);
+    const restoredArchive = await manager(`/api/records/${archived.id}/restore`, 'POST', { version: 3 });
+    assert.equal(restoredArchive.status, 200); assert.equal(restoredArchive.body.record.archived, true);
+    assert.ok(running.app.store.records().some(r => r.id === item.id));
+  } finally { await running.app.close(); }
+});

@@ -5,7 +5,7 @@
 **把客户原话变成可确认的需求，让研发协作有据可查。**
 
 [![状态：原型已验证](https://img.shields.io/badge/status-Prototype%20validated-d97706)](#原型已验证的流程)
-[![CoreMind：计划接入](https://img.shields.io/badge/CoreMind-Integration%20planned-2563eb)](#路线图)
+[![CoreMind：已接入](https://img.shields.io/badge/CoreMind-Integrated-2563eb)](#路线图)
 [![流程：人工确认](https://img.shields.io/badge/workflow-Human%20review-2f855a)](#原型已验证的流程)
 [![文档：中文和英文](https://img.shields.io/badge/docs-%E4%B8%AD%E6%96%87%20%7C%20English-7c3aed)](#english)
 
@@ -21,7 +21,7 @@
 
 业务助手帮助员工读材料、补问缺失信息、拟订方案和估算投入。员工可以查看原文与计算依据，修改结果，再把确认后的内容保存为正式业务记录。
 
-> **当前阶段**已走通需求分析、人工确认入池和会话续办。CoreMind 接入、知识与 Skill 复用、项目计划助手列在建设路线图中。
+> **当前阶段**已用 CoreMind 和真实模型验证需求分析、人工确认入池、知识与 Skill 复用以及项目计划。下一项是产品能力与版本规划。
 
 ## 原型已验证的流程
 
@@ -39,12 +39,12 @@
 
 | 阶段 | 交付 |
 | --- | --- |
-| 已验证原型 | 需求分析、多轮追问、依据查看、人工确认入池和原会话续办 |
-| 当前规划 | 将需求分析接入 [CoreMind](https://github.com/Eclipseic1848/CoreMind)，验证运行恢复、工具调用及现有业务流程 |
-| 下一步 | 让确认过的知识与 Skill 在新需求中复用，从需求详情发起项目计划，生成可确认的任务与里程碑 |
-| 后续扩展 | 产品与版本规划、需求变更影响、测试与发布检查、交付验收、工作填报及研发经营分析 |
+| 已验证 | 需求分析、确认入池和原会话续办 |
+| 已验证 | [CoreMind](https://github.com/Eclipseic1848/CoreMind) 接入、知识与 Skill 复用、项目计划确认 |
+| 下一项 | 产品能力与版本规划 |
+| 后续扩展 | 日报与工时、需求变更影响、测试与发布检查、交付验收及研发经营分析 |
 
-本仓库当前提供产品介绍与路线图。
+[本机启动和开发说明](rd-center-platform/README.md) · [建设 Issue](../../issues)
 
 ## English
 
@@ -60,8 +60,8 @@ It links requirements, projects, product versions, tests, and delivery records s
 
 ### Engineering direction
 
-The business ontology links records and their evidence across workflows. The platform owns business permissions and confirmation. [CoreMind](https://github.com/Eclipseic1848/CoreMind) is the planned runtime for assistant execution, session recovery, and tool calls. Reviewed knowledge and versioned Skills will carry forward reusable facts and methods.
+The business ontology links records and their evidence across workflows. The platform owns business permissions and confirmation. [CoreMind](https://github.com/Eclipseic1848/CoreMind) runs assistant sessions and tool calls. Published knowledge and versioned Skills have been reused in a fresh conversation.
 
-The next milestones are CoreMind integration, reuse of reviewed knowledge and Skills in a fresh conversation, and a project planning assistant that turns confirmed requirements into tasks and milestones for review.
+The project planning assistant turns confirmed requirements into reviewable tasks and milestones. Product capability and release planning is the next feature.
 
-This repository currently contains the product overview and roadmap.
+[Local setup and development](rd-center-platform/README.md) · [Issues](../../issues)

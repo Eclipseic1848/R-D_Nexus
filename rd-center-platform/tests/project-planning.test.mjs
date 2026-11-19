@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import test from 'node:test';
+import { createApp } from '../server/index.mjs';
+import { generateProjectPlan, prepareProjectPlan } from '../server/project-planning.mjs';
+import { seedRecords } from '../server/seed.mjs';
+import { validateAll } from '../server/validate.mjs';
+
+const seeded = seedRecords();
+const revision = seeded.find(record => record.type === 'RequirementRevision' && record.data.revisionOfRequirement === 'REQ-017');
+const source = {
+  requirement: { id: 'REQ-017', title: '图像浏览', version: 3, description: '支持预览图像。', acceptanceCriteria: '展示当前图片。' },
+  revision: { id: revision.id, title: '已确认修订', version: 2, versionLabel: 'R2', acceptanceCriteria: '展示当前图片并保留原尺寸。' },
+  versions: [{ id: 'VER-012', title: '产品 1.2' }],
+  assessment: { scope: '图像预览，不含编辑。', hours: '预计 8 人时。' },
+  attachments: [{ id: 'a-1', title: '确认说明', excerpts: [{ id: 'e-1', location: '第 1 页', text: '验收仅涵盖原尺寸图像预览。' }] }],
+};
+const thread = { id: 'plan-1', messages: [{ id: 'm-1', role: 'user', content: '交付日期为 2026-12-01。' }] };
+
+test('项目计划通过受控工具读取交接资料，并只采纳可核验的引文、日期与人时', async () => {
+  const output = await generateProjectPlan({ source, thread, sessionId: 'manager:plan-1' }, {
+    run: async ({ assistantId, sessionId, tools, input }) => {
+      assert.equal(assistantId, 'project-planning');
+      assert.equal(sessionId, 'manager:plan-1');
+      assert.equal(tools[0].name, 'read_requirement_source');
+      const supplied = await tools[0].execute({});
+      assert.equal(supplied.requirementId, source.requirement.id);
+      assert.equal(supplied.revisionId, source.revision.id);
+      assert.ok(supplied.documents.some(document => document.id === 'e-1' && document.text.includes('原尺寸')));
+      assert.equal(input.turns[0].content, '交付日期为 2026-12-01。');
+      return {
+        value: {
+          reply: '请确认测试负责人。',
+          plan: {
+            tasks: [
+              { key: 'deliver', title: '实现图像预览', ownerId: '不应由模型分派', plannedEnd: '2026-12-01', hours: 8, evidence: [
+                { sourceId: 'm-1', quote: '交付日期为 2026-12-01。' },
+                { sourceId: 'confirmed-estimate', quote: '预计 8 人时。' },
+                { sourceId: 'e-1', quote: '支持批量删除。' },
+              ] },
+              { key: 'test', title: '验收预览', dependsOn: ['deliver', '不存在'], plannedStart: '2026-11-27', hours: 12, evidence: [] },
+            ],
+            milestones: [],
+          },
+        },
+        runtime: { framework: 'CoreMind', version: '1.4.0' },
+      };
+    },
+  });
+  assert.equal(output.runtime.version, '1.4.0');
+  assert.equal(output.plan.tasks[0].evidence.length, 2);
+  assert.equal(output.plan.tasks[0].ownerId, '');
+  assert.equal(output.plan.tasks[0].plannedEnd, '2026-12-01');
+  assert.equal(output.plan.tasks[0].hours, 8);
+  assert.deepEqual(output.plan.tasks[1].dependsOn, ['deliver']);
+  assert.equal(output.plan.tasks[1].plannedStart, '');
+  assert.equal(output.plan.tasks[1].hours, null);
+});
+
+test('人工确认后生成真实项目任务和里程碑，并保留修订、产品版本及依赖', () => {
+  const draft = {
+    tasks: [{ key: 'design', evidence: [{ sourceId: 'e-1', sourceName: '确认说明', locator: '第 1 页', quote: '验收仅涵盖原尺寸图像预览。' }] }],
+  };
+  const plan = {
+    tasks: [
+      { key: 'test', title: '执行验收', dependsOn: ['design'], plannedEnd: '2026-12-01' },
+      { key: 'design', title: '实现预览', hours: 8, ownerId: 'PERSON-CHEN', acceptanceCriteria: '原尺寸预览可复查。', evidence: [{ quote: '浏览器提交的伪造证据' }] },
+    ],
+    milestones: [{ key: 'finish', title: '验收通过', acceptanceCriteria: '三种图片均为原尺寸。' }],
+  };
+  const output = prepareProjectPlan({ source, plan, draft, projectId: 'PRJ-A', people: [{ id: 'PERSON-CHEN' }] });
+  const [design, verify] = output.tasks.map(item => item.data);
+  assert.ok(verify.dependsOn.includes(design.entityId));
+  assert.deepEqual(design.addressesRequirement, ['REQ-017']);
+  assert.deepEqual(design.supportedBy, ['REQ-017', revision.id]);
+  assert.deepEqual(design.targetsVersion, ['VER-012']);
+  assert.equal(design.effortUnit, 'person-hour');
+  assert.equal(verify.ownedBy, undefined);
+  assert.ok(design.description.includes('展示当前图片并保留原尺寸。'));
+  assert.ok(design.description.includes('验收仅涵盖原尺寸图像预览。'));
+  assert.ok(!design.description.includes('伪造证据'));
+  assert.equal(output.milestones[0].data.milestoneOf, 'PRJ-A');
+
+  const at = '2026-11-18T09:00:00Z';
+  const created = [...output.tasks, ...output.milestones].map((item, index) => {
+    const id = item.data.entityId || `NEW-${index}`;
+    return { id, type: item.type, version: 1, createdAt: at, updatedAt: at, archived: false, frozen: false, data: { ...item.data, entityId: id, isSynthetic: true } };
+  });
+  assert.doesNotThrow(() => validateAll([...seeded, ...created]));
+});
+
+test('确认拒绝循环依赖、未授权负责人和无法成立的计划日期', () => {
+  const save = tasks => prepareProjectPlan({ source, plan: { tasks, milestones: [] }, projectId: 'PRJ-A', people: [] });
+  assert.throws(() => save([{ key: 'one', title: '工作项', dependsOn: ['one'] }]), { status: 400, message: /循环/ });
+  assert.throws(() => save([{ key: 'one', title: '工作项', dependsOn: ['missing'] }]), { status: 400, message: /未纳入计划/ });
+  assert.throws(() => save([{ key: 'one', title: '工作项', ownerId: '越权用户' }]), { status: 403 });
+  assert.throws(() => save([{ key: 'one', title: '工作项', plannedEnd: '2026-02-31' }]), { status: 400 });
+});
+
+test('HTTP 确认写入修改后的计划，与需求修订关联并保存可重试的回执', async t => {
+  const app = createApp({ filename: ':memory:' });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const client = (username) => {
+    const token = app.store.createSession({ id: username });
+    return async (path, body) => {
+      const result = await fetch(base + path, {
+        method: body ? 'POST' : 'GET', headers: { Cookie: `rd_session=${token}`, ...(body && { 'Content-Type': 'application/json' }) },
+        body: body && JSON.stringify(body),
+      });
+      return { status: result.status, data: await result.json() };
+    };
+  };
+  const manager = client('manager');
+  const viewer = client('viewer');
+  const endpoint = '/api/project-planning/REQ-017';
+  const handoff = (await manager(endpoint)).data;
+  assert.equal(handoff.source.requirement.id, 'REQ-017');
+  assert.ok(handoff.source.revision?.id, '种子需求具备已批准修订');
+  assert.ok(handoff.projects.some(item => item.id === 'PRJ-A'));
+  const canonical = JSON.stringify(handoff.source, (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+  const draft = {
+    id: 'project-plan-http-test', kind: 'project-planning', requirementId: 'REQ-017', messages: [],
+    sourceFingerprint: createHash('sha256').update(canonical).digest('hex'), updatedAt: '2026-11-18T09:00:00.000Z',
+    plan: { tasks: [{ key: 'deliver', title: '旧草稿标题' }], milestones: [] },
+  };
+  app.store.saveThread('manager', draft);
+  const confirm = {
+    threadId: draft.id, updatedAt: draft.updatedAt, projectId: 'PRJ-A',
+    plan: { tasks: [{ key: 'deliver', title: '人工确认的实现任务' }], milestones: [{ key: 'delivery', title: '人工确认的交付里程碑' }] },
+  };
+  assert.equal((await viewer(endpoint + '/confirm', confirm)).status, 403);
+  const saved = await manager(endpoint + '/confirm', confirm);
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  const receipt = saved.data.receipt;
+  assert.deepEqual(receipt.taskTitles, ['人工确认的实现任务']);
+  assert.deepEqual(receipt.milestoneTitles, ['人工确认的交付里程碑']);
+  assert.equal(saved.data.thread.plan.tasks[0].title, '人工确认的实现任务');
+  const task = (await manager(`/api/records/${receipt.taskIds[0]}`)).data.record;
+  const milestone = (await manager(`/api/records/${receipt.milestoneIds[0]}`)).data.record;
+  assert.deepEqual(task.data.addressesRequirement, ['REQ-017']);
+  assert.ok(task.data.supportedBy.includes(handoff.source.revision.id));
+  assert.ok(task.data.description.includes(handoff.source.revision.acceptanceCriteria));
+  assert.equal(milestone.data.milestoneOf, 'PRJ-A');
+  assert.deepEqual((await manager(endpoint + '/confirm', confirm)).data.receipt, receipt);
+  assert.equal(app.store.records().filter(record => record.data.nameZh === '人工确认的实现任务').length, 1);
+});

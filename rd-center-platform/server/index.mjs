@@ -1,0 +1,552 @@
+import { createServer as httpServer } from 'node:http';
+import { randomUUID, createHash } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve, extname, sep } from 'node:path';
+import { catalog, isA } from './catalog.mjs';
+import { validateAll } from './validate.mjs';
+import { seedRecords } from './seed.mjs';
+import { workflowCatalog, getActions, runAction } from './workflows.mjs';
+import { openStore } from './store.mjs';
+import { assistantCapabilities, assistantReply, visibleThread } from './assistant.mjs';
+import { createAnalysisWorkspace } from './analysis-workspace.mjs';
+import { prepareAnalysisConfirmation } from './analysis-confirmation.mjs';
+import { createAnalysisLearning } from './analysis-learning.mjs';
+import { createProjectPlanningWorkspace } from './project-planning-workspace.mjs';
+import { shanghaiDate, shanghaiDateTime } from './time.mjs';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const systemRecords = new Set(['ActionExecution', 'AuditRecord', 'StateRecord', 'Approval', 'Decision']);
+const governanceRecords = new Set(['ControlledConcept', 'PermissionPolicy', 'ActionDefinition', 'EvaluationRule']);
+const sensitiveRecords = new Set(['CompensationRecord', 'PerformanceAssessment', 'CultureAssessment']);
+const date = () => new Date().toISOString();
+const fail = (status, message, details) => { throw Object.assign(new Error(message), { status, details }); };
+const canonical = value => JSON.stringify(value, (key, val) => val && typeof val === 'object' && !Array.isArray(val) ? Object.fromEntries(Object.keys(val).sort().map(k => [k, val[k]])) : val);
+const digest = value => createHash('sha256').update(typeof value === 'string' ? value : canonical(value)).digest('hex');
+const tokenOf = req => /(?:^|;\s*)rd_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1] || '';
+const values = value => value == null ? [] : Array.isArray(value) ? value : [value];
+
+export function canRead(user, record, records = [], visited = new Set()) {
+  if (!record) return false;
+  if (user.role === 'admin') return true;
+  if (sensitiveRecords.has(record.type)) return false;
+  if (record.data.securityLevel === 'restricted') return record.data.ownedBy === user.personId;
+  if (record.data.securityLevel === 'confidential' && user.role === 'viewer') return false;
+  if (systemRecords.has(record.type) && !visited.has(record.id)) {
+    visited.add(record.id);
+    const targets = ['auditFor', 'aboutEntity', 'stateOf', 'reviews', 'decisionAbout'].flatMap(key => values(record.data[key]));
+    if (targets.some(id => { const target = records.find(r => r.id === id); return target && !canRead(user, target, records, visited); })) return false;
+  }
+  return true;
+}
+const scopeRelations = new Set(['revisionOfRequirement', 'coversRequirement', 'tracesRequirement', 'planRequirement', 'targetsVersion', 'resultOfExecution', 'resultForCase', 'executionPlan', 'batchOf', 'deliverableOf', 'baselineFor', 'workFor', 'amountFor', 'allocatedFromCost', 'calculationFor', 'usageFor', 'usedVersion', 'submissionFor', 'examinationCase', 'feeCase', 'documentVersionOf', 'reviews', 'decisionAbout', 'versionOf', 'affects', 'blocks', 'aboutEntity']);
+function projectScope(record, records, visited = new Set()) {
+  if (visited.has(record.id)) return [];
+  visited.add(record.id);
+  const ids = new Set();
+  if (isA(record.type, 'Project')) ids.add(record.id);
+  for (const [field, value] of Object.entries(record.data)) {
+    if (!catalog.relations[field]) continue;
+    for (const id of values(value)) {
+      const target = records.find(r => r.id === id);
+      if (target && isA(target.type, 'Project')) ids.add(id);
+      if (target?.type === 'Task' && target.data.taskInProject) ids.add(target.data.taskInProject);
+      if (target && scopeRelations.has(field)) for (const project of projectScope(target, records, visited)) ids.add(project);
+    }
+  }
+  const identities = [record.id, record.data.revisionOfRequirement].filter(Boolean);
+  for (const related of records) {
+    if (!(isA(related.type, 'Project') || related.type === 'Task')) continue;
+    if (values(related.data.addressesRequirement).some(id => identities.includes(id))) ids.add(related.type === 'Task' ? related.data.taskInProject : related.id);
+    // 项目使用同一产品不代表共享项目归属，不能据此传播其他项目的写入限制。
+  }
+  return [...ids].filter(Boolean);
+}
+export function canWrite(user, record, records) {
+  if (user.expiresAt && Date.parse(user.expiresAt) <= Date.now()) return false;
+  if (!canRead(user, record, records) || user.role === 'viewer') return false;
+  if (user.role === 'admin') return true;
+  if (governanceRecords.has(record.type)) return false;
+  const projects = projectScope(record, records).map(id => records.find(r => r.id === id));
+  if (user.role === 'manager') return !projects.length || projects.every(p => p?.data.ownedBy === user.personId);
+  return !sensitiveRecords.has(record.type) && (record.data.ownedBy === user.personId || record.data.workAssignee === user.personId);
+}
+function visibleRecords(user, records) {
+  const readable = records.filter(r => canRead(user, r, records));
+  const readableIds = new Set(readable.map(r => r.id));
+  const visible = readable.filter(r => !systemRecords.has(r.type) || [...values(r.data.auditFor), ...values(r.data.aboutEntity), ...values(r.data.stateOf)].every(id => readableIds.has(id)));
+  const allowed = new Set(visible.map(r => r.id));
+  return visible.map(record => {
+    const data = { ...record.data };
+    for (const key of Object.keys(data)) if (catalog.relations[key]) data[key] = Array.isArray(data[key]) ? data[key].filter(id => allowed.has(id)) : allowed.has(data[key]) ? data[key] : null;
+    const maintain = !record.frozen && !systemRecords.has(record.type) && canWrite(user, record, records);
+    return { ...record, data, canEdit: maintain && !record.archived && !record.deleted, canDelete: maintain && !record.deleted, canRestore: maintain && !!record.deleted };
+  });
+}
+function recordOf(records, id, user) {
+  const record = records.find(r => r.id === id);
+  if (!canRead(user, record, records)) fail(404, '记录不存在或无访问权限');
+  return record;
+}
+function checkVersion(record, version) { if (!Number.isInteger(version) || record.version !== version) fail(409, '记录已被更新，请刷新后重新操作'); }
+function editable(record, user, records) {
+  if (!canWrite(user, record, records)) fail(403, '无权维护此对象');
+  if (systemRecords.has(record.type)) fail(403, '正式办理与审计记录只能由业务动作生成');
+  if (record.deleted) fail(409, '记录已删除，请先在回收站恢复');
+  if (record.archived) fail(409, '记录已归档');
+  if (record.frozen) fail(409, '记录已冻结，请通过业务变更形成新修订');
+}
+function checkReferences(data, records, user) {
+  for (const [key, value] of Object.entries(data)) {
+    if (!catalog.relations[key]) continue;
+    for (const id of values(value)) {
+      const target = records.find(r => r.id === id);
+      if (target && !canRead(user, target, records)) fail(403, '关联对象不在授权范围内');
+      if (target?.deleted) fail(409, `关联对象「${target.data.nameZh || target.id}」已删除，请先恢复`);
+    }
+  }
+}
+function record(type, id, data) { const now = date(); return { id, type, data: { entityId: id, isSynthetic: true, ...data }, version: 1, frozen: false, archived: false, deleted: false, createdAt: now, updatedAt: now }; }
+function prepareCreate(input, records, user) {
+  if (typeof input.type !== 'string' || !Object.hasOwn(catalog.classes, input.type) || !input.data || typeof input.data !== 'object' || Array.isArray(input.data)) fail(400, '对象类型或内容无效');
+  if (systemRecords.has(input.type)) fail(403, '正式办理与审计记录只能由业务动作生成');
+  const id = input.data.entityId || `${input.type}-${randomUUID()}`;
+  if (typeof id !== 'string' || id.length > 160 || !/^[\p{L}\p{N}_.:-]+$/u.test(id)) fail(400, '统一标识只能包含文字、数字、点、横线、下划线或冒号');
+  if (records.some(r => r.id === id)) fail(409, '统一标识已存在');
+  const owner = records.some(r => r.id === user.personId && !r.deleted) ? user.personId : undefined;
+  const draft = records.find(r => !r.deleted && r.type === 'ControlledConcept' && r.data.nameZh === '草稿');
+  if (input.data.currentStatus && input.data.currentStatus !== draft?.id) fail(403, '新对象须从草稿开始，通过业务动作变更状态');
+  const created = record(input.type, id, { ...input.data, entityId: id, isSynthetic: true, ownedBy: input.data.ownedBy || owner, ...(draft ? { currentStatus: draft.id } : {}) });
+  const scope = [...records, created];
+  if (!canWrite(user, created, scope)) fail(403, '无权在此范围新建对象');
+  checkReferences(created.data, scope, user);
+  return created;
+}
+function addActionAudit(records, user, action, subjectIds, requestId, description) {
+  const definitionId = `ACTION-${action.replace(/[^a-zA-Z0-9-]/g, '-')}`;
+  if (!records.some(r => r.id === definitionId)) records.push({ ...record('ActionDefinition', definitionId, { nameZh: description, versionLabel: '1.0' }), frozen: true });
+  const id = `EXEC-${randomUUID()}`;
+  const owner = records.some(r => r.id === user.personId) ? { ownedBy: user.personId } : {};
+  const businessDay = shanghaiDate();
+  records.push({ ...record('ActionExecution', id, { nameZh: description, executesAction: definitionId, idempotencyKey: requestId, executionResult: '成功', aboutEntity: subjectIds, description: `${user.name}：${description}`, actualStart: businessDay, actualEnd: businessDay, ...owner }), frozen: true });
+  records.push({ ...record('AuditRecord', `AUDIT-${randomUUID()}`, { nameZh: description, auditFor: [...subjectIds, id], recordedAt: date(), executionResult: '成功', description: `${user.name}：${description}`, ...owner }), frozen: true });
+  return id;
+}
+function withVersions(before, after) {
+  const old = new Map(before.map(r => [r.id, r]));
+  const now = date();
+  return after.map(r => {
+    const previous = old.get(r.id);
+    if (!previous) return { ...r, version: 1, createdAt: r.createdAt || now, updatedAt: now };
+    if (canonical([previous.data, previous.frozen, previous.archived, !!previous.deleted, previous.deletedAt, previous.deletedBy]) === canonical([r.data, r.frozen, r.archived, !!r.deleted, r.deletedAt, r.deletedBy])) return previous;
+    return { ...r, version: previous.version + 1, createdAt: previous.createdAt, updatedAt: now };
+  });
+}
+async function bodyOf(req) {
+  if (!String(req.headers['content-type'] || '').startsWith('application/json')) fail(415, '提交内容无法识别，请刷新页面后重试');
+  let size = 0; const chunks = [];
+  for await (const chunk of req) { size += chunk.length; if (size > 8 * 1024 * 1024) fail(413, '请求内容超过8MB限制'); chunks.push(chunk); }
+  try { const data = JSON.parse(Buffer.concat(chunks).toString('utf8')); if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(); return data; } catch { fail(400, '提交内容无法识别，请刷新页面后重试'); }
+}
+
+export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), seed = seedRecords, initialPassword } = {}) {
+  const store = openStore(filename, seed, initialPassword);
+  const attempts = new Map();
+  function learningAccess(user, recordId, write) {
+    const records = store.records();
+    const record = records.find(item => item.id === recordId);
+    return !!record && !record.archived && !record.deleted && (write ? canWrite(user, record, records) : canRead(user, record, records));
+  }
+  const learning = createAnalysisLearning(store, {
+    canReadRecord: (user, id) => learningAccess(user, id, false),
+    canPublishRecord: (user, id) => learningAccess(user, id, true),
+  });
+  const analysisWorkspace = createAnalysisWorkspace(store, learning);
+  function commit(before, after, user, action, ids, requestId, message) {
+    const account = store.accounts().find(item => item.username === user.id);
+    if (!account?.active || account.role !== user.role || account.personId !== user.personId || (account.expiresAt && Date.parse(account.expiresAt) <= Date.now())) fail(401, '当前授权已失效，请重新登录');
+    const executionId = addActionAudit(after, user, action, ids, requestId, message);
+    const updated = withVersions(before, after);
+    validateAll(updated);
+    store.save(updated);
+    store.audit(user.id, action, ids[0] || '', '成功', message);
+    return { message, executionId, record: updated.find(r => r.id === ids[0]) };
+  }
+  const planning = createProjectPlanningWorkspace({ store, canRead, canWrite, prepareCreate, commit, digest });
+  const server = httpServer(async (req, res) => {
+    const send = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' }); res.end(JSON.stringify(data)); };
+    let user, route;
+    try {
+      const host = req.headers.host || '';
+      if (!/^(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(host)) fail(403, '仅允许本机访问');
+      const requestUrl = new URL(req.url, `http://${host}`);
+      route = requestUrl.pathname;
+      const token = tokenOf(req);
+      user = store.session(token);
+      if (!['GET', 'HEAD'].includes(req.method)) {
+        const origin = req.headers.origin;
+        if (req.headers['sec-fetch-site'] === 'cross-site') fail(403, '拒绝跨站请求');
+        if (origin) { let url; try { url = new URL(origin); } catch { fail(403, '请求来源无效'); } if (url.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || !['4187', '4188', host.split(':').at(-1)].includes(url.port)) fail(403, '请求来源无效'); }
+      }
+      if (route === '/api/session' && req.method === 'GET') return send(200, { user: user || null });
+      if (route === '/api/login' && req.method === 'POST') {
+        const data = await bodyOf(req);
+        if (typeof data.username !== 'string' || typeof data.password !== 'string' || data.username.length > 100 || data.password.length > 200) fail(400, '请输入有效的账号与密码');
+        const key = req.socket.remoteAddress;
+        let limit = attempts.get(key); if (!limit || limit.until < Date.now()) { limit = { count: 0, until: Date.now() + 60_000 }; attempts.set(key, limit); }
+        if (limit.count >= 8) fail(429, '尝试次数过多，请一分钟后重试');
+        const authenticated = store.authenticate(data.username, data.password);
+        if (!authenticated) { limit.count++; store.audit(data.username, 'login', '', '失败', '登录未通过'); fail(401, '账号或密码错误'); }
+        attempts.delete(key); if (token) store.logout(token);
+        res.setHeader('Set-Cookie', `rd_session=${store.createSession(authenticated)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`);
+        store.audit(authenticated.id, 'login', '', '成功', '登录系统');
+        return send(200, { user: authenticated });
+      }
+      if (route.startsWith('/api/') && !user) fail(401, '请先登录');
+      if (route === '/api/logout' && req.method === 'POST') {
+        store.logout(token); res.setHeader('Set-Cookie', 'rd_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'); return send(200, { message: '已退出登录' });
+      }
+      if (route === '/api/catalog' && req.method === 'GET') return send(200, catalog);
+      if (route === '/api/requirement-analysis' && req.method === 'GET') {
+        return send(200, { threads: analysisWorkspace.threads(user.id) });
+      }
+      if (route === '/api/requirement-analysis/chat' && req.method === 'POST') {
+        return send(200, { thread: await analysisWorkspace.chat(user, await bodyOf(req)) });
+      }
+      if (route === '/api/requirement-analysis/learning' && req.method === 'GET') {
+        const options = { threadId: requestUrl.searchParams.get('threadId') || undefined };
+        return send(200, { published: learning.published(user, options), draft: learning.latestDraft(user, options) });
+      }
+      if (route === '/api/requirement-analysis/learning/draft' && req.method === 'POST') {
+        return send(201, { draft: await learning.draft(user, await bodyOf(req)) });
+      }
+      if (route === '/api/requirement-analysis/learning/publish' && req.method === 'POST') {
+        return send(200, { publication: learning.publish(user, await bodyOf(req)) });
+      }
+      const projectPlanRoute = /^\/api\/project-planning\/([^/]+)(?:\/(chat|confirm))?$/.exec(route);
+      if (projectPlanRoute) {
+        const requirementId = decodeURIComponent(projectPlanRoute[1]);
+        const action = projectPlanRoute[2];
+        if (!action && req.method === 'GET') return send(200, planning.get(user, requirementId));
+        if (action === 'chat' && req.method === 'POST') return send(200, { thread: await planning.chat(user, requirementId, await bodyOf(req)) });
+        if (action === 'confirm' && req.method === 'POST') return send(200, planning.confirm(user, requirementId, await bodyOf(req)));
+      }
+      const analysisRoute = /^\/api\/requirement-analysis\/([a-f0-9-]+)$/.exec(route);
+      if (analysisRoute && req.method === 'GET') {
+        return send(200, { thread: analysisWorkspace.thread(user.id, analysisRoute[1]) });
+      }
+      if (route === '/api/requirement-analysis/confirm' && req.method === 'POST') {
+        if (user.role === 'viewer') fail(403, '请由需求经办人确认保存');
+        const input = await bodyOf(req);
+        if (typeof input.threadId !== 'string' || typeof input.itemId !== 'string') fail(400, '请先选择要确认的需求');
+        const thread = analysisWorkspace.forConfirmation(user.id, input.threadId);
+        const fingerprint = digest({ updatedAt: input.updatedAt, fields: input.fields });
+        const previous = store.analysisConfirmation(thread.id, input.itemId);
+        const before = store.records();
+        const target = previous && recordOf(before, previous.recordId, user);
+        if (target && previous.fingerprint === fingerprint && !target.deleted && !target.archived) {
+          return send(200, { recordId: target.id, thread: analysisWorkspace.thread(user.id, thread.id) });
+        }
+        const { recordInput, snapshot } = prepareAnalysisConfirmation(thread, input, user.id);
+        let next;
+        if (target) {
+          editable(target, user, before);
+          const status = before.find(record => record.id === target.data.currentStatus)?.data.nameZh;
+          if (status !== '草稿' || before.some(record => !record.deleted && record.data.revisionOfRequirement === target.id)) {
+            fail(409, '需求已进入评审流程，请打开需求详情办理后续变更');
+          }
+          if (target.version !== previous.recordVersion) fail(409, '需求详情已更新，请打开需求核对最新内容');
+          next = { ...target, data: { ...target.data, ...recordInput.data } };
+        } else {
+          next = prepareCreate(recordInput, before, user);
+        }
+        const confirmedAt = date();
+        store.transaction(() => {
+          const after = target ? before.map(record => record.id === next.id ? next : record) : [...before, next];
+          const outcome = commit(before, after, user, 'requirement.analysis.confirm', [next.id], randomUUID(), target ? '更新需求评估草稿' : '确认分析并保存需求');
+          const materials = snapshot.materials.map(material => {
+            const fileId = store.copyAnalysisMaterial(thread.id, material, next.id, user.id);
+            return { ...material, ...(fileId && { downloadUrl: `/api/files/${fileId}` }) };
+          });
+          store.saveAnalysisOrigin(next.id, { ...snapshot, materials, confirmedAt, recordVersion: outcome.record.version, fingerprint });
+          store.saveThread(user.id, {
+            ...thread,
+            updatedAt: confirmedAt,
+            savedItems: { ...thread.savedItems, [input.itemId]: { recordId: next.id, savedAt: confirmedAt } },
+            analysis: {
+              ...thread.analysis,
+              requirements: thread.analysis.requirements.map(item => item.id === input.itemId ? snapshot.assessment : item),
+            },
+          });
+        });
+        return send(target ? 200 : 201, { recordId: next.id, thread: analysisWorkspace.thread(user.id, thread.id) });
+      }
+      const originRoute = /^\/api\/records\/([^/]+)\/analysis-origin$/.exec(route);
+      if (originRoute && req.method === 'GET') {
+        const record = recordOf(store.records(), decodeURIComponent(originRoute[1]), user);
+        const snapshot = store.analysisOrigin(record.id);
+        if (!snapshot) return send(200, { origin: null });
+        const { username, threadId, customerText, assessment, materials, confirmedAt } = snapshot;
+        return send(200, {
+          origin: { customerText, assessment, materials, confirmedAt, ...(username === user.id && { threadId }) },
+        });
+      }
+      if (route === '/api/assistant' && req.method === 'GET') {
+        const records = store.records();
+        return send(200, { mode: 'workflow', capabilities: assistantCapabilities(user), threads: store.threads(user.id).map(thread => visibleThread(thread, records, user, canRead)) });
+      }
+      if (route === '/api/assistant/chat' && req.method === 'POST') {
+        const input = await bodyOf(req), records = store.records();
+        const thread = input.threadId ? store.thread(user.id, input.threadId) : { id: randomUUID(), title: '', messages: [], createdAt: date() };
+        if (!thread || (thread.kind && thread.kind !== 'workflow')) fail(404, '对话不存在或无访问权限');
+        const reply = assistantReply({ records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, canRead, canWrite });
+        if (!thread.title) thread.title = input.message.trim().split(/\r?\n/)[0].slice(0, 48);
+        thread.capabilityId = input.capabilityId; thread.contextId = input.contextId || null; thread.updatedAt = date();
+        if (reply.proposal) reply.proposal.personId = user.personId;
+        thread.messages.push({ id: randomUUID(), role: 'user', content: input.message.trim(), createdAt: date(), steps: [], references: [] }, { ...reply, createdAt: date() });
+        store.transaction(() => { store.saveThread(user.id, thread); store.audit(user.id, 'assistant.chat', input.contextId || '', '成功', `工作流查询与草稿：${input.capabilityId}`); });
+        return send(200, { thread: visibleThread(thread, records, user, canRead) });
+      }
+      const assistantAction = /^\/api\/assistant\/proposals\/([a-f0-9-]+)\/(confirm|cancel)$/.exec(route);
+      if (assistantAction && req.method === 'POST') {
+        const input = await bodyOf(req);
+        if (typeof input.threadId !== 'string') fail(400, '请重新打开对话后操作');
+        const thread = store.thread(user.id, input.threadId);
+        const message = thread?.messages.find(item => item.proposal?.id === assistantAction[1]);
+        if (!thread || !message) fail(404, '找不到待确认的草稿，请重新打开对话');
+        const proposal = message.proposal, records = store.records();
+        if (assistantAction[2] === 'cancel') {
+          if (proposal.status === 'applied') fail(409, '草稿已保存，请打开记录继续办理');
+          if (proposal.status !== 'cancelled') {
+            proposal.status = 'cancelled'; thread.updatedAt = date();
+            message.steps = message.steps.map(step => step.status === 'pending' ? { label: '已取消本次保存', status: 'cancelled' } : step);
+            store.transaction(() => { store.saveThread(user.id, thread); store.audit(user.id, 'assistant.cancel', proposal.contextId || '', '成功', '取消业务草稿提案'); });
+          }
+          return send(200, { thread: visibleThread(thread, records, user, canRead), message: '已取消保存', recordIds: [] });
+        }
+        if (proposal.status === 'cancelled') fail(409, '已取消保存，请重新整理草稿');
+        if (proposal.status === 'applied') return send(200, { thread: visibleThread(thread, records, user, canRead), message: '草稿已保存', recordIds: proposal.recordIds.filter(id => canRead(user, records.find(r => r.id === id), records)) });
+        if (user.role === 'viewer') fail(403, '请由业务经办人确认保存');
+        if (proposal.personId !== user.personId) fail(409, '经办人已变更，请重新整理草稿');
+        if (proposal.catalogVersion !== catalog.version) fail(409, '业务表单已更新，请重新整理草稿');
+        for (const condition of proposal.preconditions) {
+          const current = recordOf(records, condition.id, user);
+          if (current.deleted || current.archived || current.version !== condition.version) fail(409, `关联记录「${current.data.nameZh || current.id}」已变更，请重新整理草稿`);
+        }
+        if (proposal.contextId && !canWrite(user, recordOf(records, proposal.contextId, user), records)) fail(403, '当前对象的办理权限已变化');
+        const result = store.transaction(() => {
+          const after = [...records], created = [];
+          for (const operation of proposal.operations) {
+            if (operation.kind !== 'create') fail(403, '助手只允许创建已确认的业务草稿');
+            const next = prepareCreate(operation, after, user); after.push(next); created.push(next);
+          }
+          const recordIds = created.map(item => item.id);
+          const outcome = commit(records, after, user, 'assistant.confirm', recordIds, `assistant-${proposal.id}`, `确认保存${created.length}项业务草稿`);
+          proposal.status = 'applied'; proposal.recordIds = recordIds; thread.updatedAt = date();
+          message.steps = message.steps.map(step => step.status === 'pending' ? { label: '业务草稿已保存', status: 'completed' } : step);
+          thread.messages.push({ id: randomUUID(), role: 'assistant', content: `已保存${created.length}项草稿。打开记录可继续办理。`, createdAt: date(), steps: [], references: created.map(item => ({ id: item.id, name: item.data.nameZh, type: item.type })) });
+          store.saveThread(user.id, thread);
+          return { thread: visibleThread(thread, after, user, canRead), message: outcome.message, recordIds };
+        });
+        return send(200, result);
+      }
+      if (route === '/api/accounts') {
+        if (user.role !== 'admin') fail(403, '仅系统管理员可以管理账号');
+        if (req.method === 'GET') return send(200, { accounts: store.accounts() });
+        if (req.method === 'POST') {
+          const input = await bodyOf(req);
+          if (typeof input.username !== 'string' || !/^[a-zA-Z0-9_.-]{3,40}$/.test(input.username)) fail(400, '账号须为3至40位字母、数字、点、横线或下划线');
+          const existing = store.accounts().find(account => account.username === input.username);
+          if (existing && input.password !== undefined) fail(400, '此入口不修改已有账号密码');
+          const next = { ...existing, ...input, active: input.active ?? existing?.active ?? true };
+          if (typeof next.name !== 'string' || !next.name.trim() || next.name.length > 80) fail(400, '请输入有效姓名');
+          if (!['admin', 'manager', 'member', 'viewer'].includes(next.role)) fail(400, '账号角色无效');
+          if (typeof next.active !== 'boolean') fail(400, '请选择启用或停用');
+          const before = store.records();
+          if (!before.some(r => r.id === next.personId && isA(r.type, 'Person') && !r.archived && !r.deleted)) fail(400, '账号必须关联有效人员档案');
+          if (!existing && (typeof next.password !== 'string' || next.password.length < 10 || next.password.length > 200)) fail(400, '新账号密码须为10至200个字符');
+          if (next.expiresAt != null && next.expiresAt !== '' && (!/^\d{4}-\d{2}-\d{2}T.+(?:Z|[+-]\d{2}:\d{2})$/.test(next.expiresAt) || !Number.isFinite(Date.parse(next.expiresAt)))) fail(400, '请选择有效的授权到期时间');
+          const expiresAt = next.expiresAt ? Date.parse(next.expiresAt) : null;
+          if (input.username === user.id && (!next.active || next.role !== 'admin' || expiresAt)) fail(409, '不能停用当前管理员或使当前管理授权失效');
+          const result = store.transaction(() => {
+            store.saveAccount({ ...next, expiresAt });
+            return commit(before, [...before], user, existing ? 'account.update' : 'account.create', [next.personId], randomUUID(), `${existing ? '调整' : '创建'}账号${next.username}，角色${next.role}，${next.active ? '启用' : '停用'}${expiresAt ? `，授权截止${shanghaiDateTime(expiresAt)}` : ''}`);
+          });
+          return send(existing ? 200 : 201, { ...result, account: store.accounts().find(account => account.username === next.username) });
+        }
+      }
+      if (route === '/api/state' && req.method === 'GET') {
+        const all = store.records(), records = visibleRecords(user, all), ids = new Set(records.map(r => r.id));
+        const pending = records.filter(r => !r.deleted && !r.archived && !r.frozen && /待|阻塞|已提交|风险|退回/.test(all.find(s => s.id === r.data.currentStatus)?.data.nameZh || '') && (user.role !== 'member' || r.data.ownedBy === user.personId || r.data.workAssignee === user.personId));
+        const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type) && (user.role === 'admin' || (!governanceRecords.has(type) && !sensitiveRecords.has(type))));
+        return send(200, { records, user, createTypes, audit: store.audits().filter(a => user.role === 'admin' || a.actor === user.id || ids.has(a.subject)), notifications: pending.map(r => ({ id: r.id, title: r.data.nameZh, status: all.find(s => s.id === r.data.currentStatus)?.data.nameZh })), workflowCatalog });
+      }
+      if (route === '/api/export' && req.method === 'GET') {
+        const records = visibleRecords(user, store.records()).map(({ canEdit, canDelete, canRestore, ...r }) => r);
+        store.audit(user.id, 'export', '', '成功', `导出授权范围内${records.length}条记录`);
+        return send(200, { version: catalog.version, exportedAt: date(), exportedBy: user.name, records });
+      }
+      if (['/api/import/preview', '/api/import'].includes(route) && req.method === 'POST') {
+        if (user.role !== 'admin') fail(403, '仅数据管理员可以导入');
+        const input = await bodyOf(req);
+        if (!Array.isArray(input.records) || input.records.length > 10000) fail(400, '请按导入模板填写记录，单次最多导入10,000条');
+        const before = store.records(), existing = new Map(before.map(r => [r.id, r]));
+        const added = [], duplicates = [], errors = [], seen = new Set();
+        for (const [index, item] of input.records.entries()) {
+          if (!item || typeof item.id !== 'string' || !item.type || !item.data) { errors.push({ row: index + 1, error: '缺少记录编号、业务类型或内容' }); continue; }
+          if (seen.has(item.id)) { errors.push({ row: index + 1, id: item.id, error: '导入文件内编号重复' }); continue; } seen.add(item.id);
+          const old = existing.get(item.id);
+          if (old?.deleted) { errors.push({ row: index + 1, id: item.id, error: '记录已删除，请在回收站恢复原记录' }); continue; }
+          if (old) { if (old.type === item.type && canonical(old.data) === canonical(item.data)) duplicates.push(item.id); else errors.push({ row: index + 1, id: item.id, error: '编号已存在且内容冲突，请在对象档案办理更正' }); continue; }
+          const importedState = before.find(r => r.id === item.data.currentStatus);
+          if (systemRecords.has(item.type) || item.frozen || item.archived || item.deleted || item.deletedAt || item.deletedBy || (item.data.currentStatus && importedState?.data.nameZh !== '草稿')) { errors.push({ row: index + 1, id: item.id, error: '请选择草稿记录导入，审批等已办记录请在对应业务中查询' }); continue; }
+          added.push(record(item.type, item.id, item.data));
+        }
+        try { const combined = [...before, ...added]; validateAll(combined); for (const addedRecord of added) checkReferences(addedRecord.data, combined, user); } catch (error) { errors.push({ id: error.recordId, field: error.field, error: error.message }); }
+        const summary = { added: added.length, duplicates: duplicates.length, rejected: errors.length, errors, records: added, valid: errors.length === 0 };
+        if (route.endsWith('/preview')) return send(200, summary);
+        if (errors.length) fail(422, `导入未完成：${errors[0].error}`, errors);
+        if (!added.length) return send(200, { ...summary, message: '没有新增记录，重复记录已跳过' });
+        const result = store.transaction(() => commit(before, [...before, ...added], user, 'import', added.map(r => r.id), randomUUID(), `导入${added.length}条记录`));
+        return send(200, { ...summary, ...result });
+      }
+      if (route === '/api/records' && req.method === 'POST') {
+        const input = await bodyOf(req), before = store.records();
+        const created = prepareCreate(input, before, user);
+        const result = store.transaction(() => commit(before, [...before, created], user, 'record.create', [created.id], randomUUID(), `新建${created.data.nameZh || catalog.classes[created.type].name}`));
+        return send(201, result);
+      }
+      const objectRoute = /^\/api\/records\/([^/]+)(?:\/(archive|restore|actions|files)(?:\/([^/]+))?)?$/.exec(route);
+      if (objectRoute) {
+        const id = decodeURIComponent(objectRoute[1]), section = objectRoute[2], actionId = objectRoute[3] && decodeURIComponent(objectRoute[3]);
+        const input = ['POST', 'PUT', 'DELETE'].includes(req.method) ? await bodyOf(req) : null;
+        const before = store.records(), target = recordOf(before, id, user);
+        if (section === 'actions' && req.method === 'GET') {
+          const canOperate = canWrite(user, target, before);
+          const actions = target.deleted ? [] : getActions(target, before.filter(r => !r.deleted), user);
+          return send(200, { actions: canOperate ? actions : actions.map(action => ({ ...action, applicable: false, enabled: false, reason: '无此对象的办理权限' })) });
+        }
+        if (section === 'files' && req.method === 'GET') return send(200, { files: store.db.prepare('SELECT id,recordId,name,mediaType,size,sha256,createdAt,createdBy FROM files WHERE recordId=?').all(id) });
+        if (!section && req.method === 'GET') return send(200, { record: visibleRecords(user, before).find(r => r.id === id) });
+        if ((!section && req.method === 'DELETE') || (section === 'restore' && req.method === 'POST')) {
+          if (!canWrite(user, target, before)) fail(403, '无权删除或恢复此对象');
+          checkVersion(target, input.version);
+          if (systemRecords.has(target.type) || target.frozen) fail(403, '正式办理、审计及冻结记录不能删除或恢复');
+          const restoring = section === 'restore';
+          if (restoring ? !target.deleted : target.deleted) fail(409, restoring ? '记录不在回收站，无需恢复' : '记录已在回收站');
+          if (restoring) checkReferences(target.data, before.map(r => r.id === id ? { ...r, deleted: false } : r), user);
+          else {
+            const referencing = before.filter(r => !r.deleted && !r.archived && r.id !== id && !systemRecords.has(r.type) && Object.entries(r.data).some(([key, value]) => catalog.relations[key] && values(value).includes(id)));
+            if (referencing.length) {
+              const names = referencing.slice(0, 3).map(r => canRead(user, r, before) ? `「${r.data.nameZh || r.id}」` : '受限业务记录').join('、');
+              fail(409, `仍被${names}${referencing.length > 3 ? `等${referencing.length}条记录` : ''}引用，请先处理关联后删除`);
+            }
+            if (store.accounts().some(account => account.personId === id)) fail(409, '该人员仍关联登录账号，请保留人员身份和办理历史');
+          }
+          const next = { ...target, deleted: !restoring, deletedAt: restoring ? null : date(), deletedBy: restoring ? null : user.id };
+          const result = store.transaction(() => commit(before, before.map(r => r.id === id ? next : r), user, restoring ? 'record.restore' : 'record.delete', [id], randomUUID(), `${restoring ? '恢复' : '删除'}${target.data.nameZh || id}`));
+          return send(200, result);
+        }
+        if (!section && req.method === 'PUT') {
+          checkVersion(target, input.version); editable(target, user, before);
+          if (!input.data || Array.isArray(input.data)) fail(400, '缺少对象内容');
+          if (input.data.entityId !== id) fail(400, '统一标识不可修改');
+          if (input.data.currentStatus !== target.data.currentStatus) fail(403, '状态只能通过业务动作变更');
+          if (user.role !== 'admin' && (input.data.securityLevel !== target.data.securityLevel || input.data.isSynthetic !== target.data.isSynthetic)) fail(403, '不能修改数据访问级别或来源性质');
+          const next = { ...target, data: input.data };
+          if (!canWrite(user, next, before)) fail(403, '不能把记录转移到未获授权的对象范围');
+          checkReferences(next.data, before, user);
+          const result = store.transaction(() => commit(before, before.map(r => r.id === id ? next : r), user, 'record.update', [id], randomUUID(), `更新${target.data.nameZh || id}`));
+          return send(200, result);
+        }
+        if (section === 'archive' && req.method === 'POST') {
+          checkVersion(target, input.version); editable(target, user, before);
+          const referencing = before.filter(r => !r.deleted && !r.archived && r.id !== id && !systemRecords.has(r.type) && Object.entries(r.data).some(([k, v]) => catalog.relations[k] && values(v).includes(id)));
+          if (referencing.length) fail(409, `仍有${referencing.length}条有效记录引用此对象，请先处理关联`);
+          const result = store.transaction(() => commit(before, before.map(r => r.id === id ? { ...r, archived: true } : r), user, 'record.archive', [id], randomUUID(), `归档${target.data.nameZh || id}`));
+          return send(200, result);
+        }
+        if (section === 'actions' && actionId && req.method === 'POST') {
+          if (target.deleted) fail(409, '记录已删除，请先在回收站恢复');
+          if (typeof input.requestId !== 'string' || !/^[a-zA-Z0-9_.:-]{8,160}$/.test(input.requestId)) fail(400, '请刷新记录后重新办理');
+          if (!canWrite(user, target, before)) fail(403, '无此对象的办理权限');
+          const fingerprint = digest({ id, actionId, input: input.input || {} });
+          const existing = store.db.prepare('SELECT * FROM requests WHERE id=?').get(input.requestId);
+          if (existing) {
+            if (existing.username !== user.id || existing.fingerprint !== fingerprint) fail(409, '办理内容已变更，请刷新记录后重试');
+            return send(200, { ...JSON.parse(existing.response), replayed: true });
+          }
+          checkVersion(target, input.version);
+          if (target.archived) fail(409, '已归档对象不可办理');
+          const live = before.filter(r => !r.deleted);
+          const available = getActions(target, live, user).find(a => a.id === actionId);
+          if (!available?.enabled) fail(403, available?.reason || '此对象不支持此操作');
+          for (const field of available.fields || []) if (field.type === 'reference' && input.input?.[field.key]) recordOf(live, input.input[field.key], user);
+          const result = store.transaction(() => {
+            // 回收站记录保留编号占位，业务引擎按归档态忽略，返回后还原原始历史元数据。
+            const outcome = runAction(before.map(r => r.deleted ? { ...r, archived: true } : r), id, actionId, input.input || {}, user);
+            outcome.records = outcome.records.map(r => before.find(old => old.id === r.id && old.deleted) || r);
+            for (const changed of outcome.records) {
+              const old = before.find(r => r.id === changed.id);
+              if (old && canonical([old.data, old.frozen, old.archived]) === canonical([changed.data, changed.frozen, changed.archived])) continue;
+              if (old && !systemRecords.has(old.type) && !canWrite(user, old, before)) fail(403, `动作涉及无权维护的对象：${old.id}`);
+              if (!old && user.role === 'manager' && projectScope(changed, outcome.records).some(projectId => outcome.records.find(r => r.id === projectId)?.data.ownedBy !== user.personId)) fail(403, '动作不能在只读项目中生成业务记录');
+              checkReferences(changed.data, outcome.records, user);
+            }
+            const response = commit(before, outcome.records, user, actionId, [id], input.requestId, outcome.message || available.label);
+            if (outcome.details) response.details = outcome.details;
+            store.db.prepare('INSERT INTO requests VALUES(?,?,?,?)').run(input.requestId, user.id, fingerprint, JSON.stringify(response));
+            return response;
+          });
+          return send(200, result);
+        }
+      }
+      if (route === '/api/files' && req.method === 'POST') {
+        const input = await bodyOf(req), before = store.records(), target = recordOf(before, input.recordId, user);
+        editable(target, user, before);
+        if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 240 || /[\r\n\x00]/.test(input.name)) fail(400, '文件名称无效');
+        if (typeof input.content !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(input.content)) fail(400, '无法读取附件，请重新选择文件');
+        const content = Buffer.from(input.content, 'base64');
+        if (!content.length || content.length > 5 * 1024 * 1024) fail(413, '文件须为1字节至5MB');
+        const sha256 = createHash('sha256').update(content).digest('hex');
+        const old = store.db.prepare('SELECT id,name,size,sha256 FROM files WHERE recordId=? AND sha256=?').get(target.id, sha256);
+        if (old) return send(200, { file: old, message: '相同内容已存在' });
+        const file = { id: randomUUID(), recordId: target.id, name: input.name.replace(/[\\/]/g, '_'), mediaType: typeof input.mediaType === 'string' ? input.mediaType.slice(0, 100) : 'application/octet-stream', size: content.length, sha256, createdAt: date(), createdBy: user.id };
+        store.transaction(() => { store.db.prepare('INSERT INTO files VALUES(?,?,?,?,?,?,?,?,?)').run(file.id, file.recordId, file.name, file.mediaType, file.size, file.sha256, file.createdAt, file.createdBy, content); commit(before, [...before], user, 'file.upload', [target.id], randomUUID(), `上传附件：${file.name}`); });
+        return send(201, { file, message: '附件已保存' });
+      }
+      const fileRoute = /^\/api\/files\/([a-f0-9-]+)$/.exec(route);
+      if (fileRoute && req.method === 'GET') {
+        const file = store.db.prepare('SELECT * FROM files WHERE id=?').get(fileRoute[1]);
+        if (!file) fail(404, '附件不存在'); recordOf(store.records(), file.recordId, user);
+        store.audit(user.id, 'file.download', file.recordId, '成功', `下载附件：${file.name}`);
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.size, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' }); return res.end(Buffer.from(file.content));
+      }
+      if (route.startsWith('/api/')) fail(404, '接口不存在');
+      if (!['GET', 'HEAD'].includes(req.method)) fail(405, '不支持此请求方法');
+      const clientRoot = resolve(root, 'dist/client');
+      let path = resolve(clientRoot, `.${decodeURIComponent(route)}`);
+      if (path !== clientRoot && !path.startsWith(clientRoot + sep)) fail(403, '路径不可访问');
+      try { if (!(await stat(path)).isFile()) path = resolve(clientRoot, 'index.html'); } catch { path = resolve(clientRoot, 'index.html'); }
+      const content = await readFile(path);
+      const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2' };
+      res.writeHead(200, { 'Content-Type': types[extname(path)] || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache' }); res.end(req.method === 'HEAD' ? undefined : content);
+    } catch (error) {
+      const missingFile = error.code === 'ENOENT';
+      const status = error.status || (missingFile ? 404 : error.name === 'ValidationError' ? 422 : 500);
+      const message = missingFile ? '暂时无法打开该页面，请稍后重试' : status === 500 ? '操作未完成，请稍后重试' : error.message;
+      if (status === 500) console.error(error);
+      if (user && !['GET', 'HEAD'].includes(req.method)) store.audit(user.id, route || req.url, '', '失败', message);
+      send(status, { error: message, ...(error.details && { details: error.details }), ...(error.recordId && { recordId: error.recordId, field: error.field }) });
+    }
+  });
+  return { server, store, close: () => new Promise(resolveClose => server.close(() => { store.close(); resolveClose(); })) };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const app = createApp();
+  app.server.listen(4188, '127.0.0.1', () => console.log('研发管理服务：http://127.0.0.1:4188'));
+  app.server.on('error', error => { console.error(error.message); app.store.close(); process.exitCode = 1; });
+  let closing = false;
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { if (!closing) { closing = true; app.close().then(() => { process.exitCode = 0; }); } });
+}

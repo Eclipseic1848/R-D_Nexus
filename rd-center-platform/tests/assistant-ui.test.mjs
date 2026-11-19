@@ -1,0 +1,151 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { createElement } from 'react';
+import { renderToString } from 'react-dom/server';
+import { createRequire } from 'node:module';
+import { catalog } from '../server/catalog.mjs';
+import { seedRecords } from '../server/seed.mjs';
+import { assistantCapabilities, assistantReply } from '../server/assistant.mjs';
+
+const built = await build({ entryPoints: ['src/AssistantWorkspace.jsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react'], loader: { '.css': 'empty' } });
+const module = { exports: {} };
+new Function('require', 'module', 'exports', built.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports);
+const { AssistantWorkspace, AssistantProposal, AssistantMessage, assistantContexts, initialAssistantCapability, prepareAssistantRequest, proposalAdjustment } = module.exports;
+const user = { id: 'manager', name: '研发经理', role: 'manager', personId: 'PERSON-MANAGER' };
+const records = seedRecords().map(record => ({ ...record, canEdit: true }));
+const capabilities = assistantCapabilities(user);
+const capability = id => capabilities.find(item => item.id === id);
+const record = id => records.find(item => item.id === id);
+const render = (Component, props) => renderToString(createElement(Component, { catalog, records, user, open() {}, refresh() {}, notify() {}, ...props }));
+const reply = (capabilityId, contextId, message, fields) => assistantReply({ records, user, capabilityId, contextId, message, fields, canRead: () => true, canWrite: () => true });
+const taskProposal = () => reply('project.tasks', 'PRJ-A', '落实本周迭代', { taskTitles: '核对需求\n补充验收用例' }).proposal;
+const find = (node, predicate) => {
+  if (!node || typeof node !== 'object') return undefined;
+  if (predicate(node)) return node;
+  for (const child of [node.props?.children].flat(Infinity)) { const result = find(child, predicate); if (result) return result; }
+};
+
+test('工作助手显示业务任务入口和历史，不展示内部运行说明', () => {
+  const html = render(AssistantWorkspace, { contextId: 'PRJ-A' });
+  assert.match(html, /研发工作助手/);
+  assert.match(html, /历史对话/);
+  assert.match(html, /业务对象/);
+  assert.doesNotMatch(html, /模型待接入|工作流模式|保存前再次校验/);
+});
+
+test('上下文按继承类型、当前权限与存续状态过滤，默认能力对应业务对象', () => {
+  const input = [...records, { ...record('PRJ-A'), id: 'ARCHIVED', archived: true }, { ...record('PRJ-A'), id: 'DENIED', canEdit: false }, { ...record('PRJ-A'), id: 'DELETED', deleted: true }];
+  const contexts = assistantContexts(capability('project.tasks'), input, catalog);
+  assert.ok(contexts.some(item => item.id === 'PRJ-A'));
+  for (const id of ['ARCHIVED', 'DENIED', 'DELETED', 'REQ-017']) assert.ok(!contexts.some(item => item.id === id));
+  const readOnly = assistantContexts(capability('requirement.impact'), [{ ...record('REQ-017'), canEdit: false }, record('REV-017-2')], catalog);
+  assert.equal(readOnly.length, 2);
+  for (const [id, expected] of [['PRJ-A', 'project.tasks'], ['TASK-031', 'daily.compose'], ['REQ-017', 'requirement.impact'], ['VER-012', 'version.check']]) assert.equal(initialAssistantCapability(capabilities, record(id), catalog).id, expected);
+  assert.ok(assistantCapabilities({ role: 'viewer' }).every(item => item.readOnly));
+});
+
+test('发送前校验必填、业务范围和逐行任务，失败不改写输入', () => {
+  const fields = { taskTitles: '核对需求\n补充验收用例' };
+  const request = prepareAssistantRequest(capability('project.tasks'), 'PRJ-A', '  本周迭代  ', fields, records, catalog);
+  assert.deepEqual(request, { capabilityId: 'project.tasks', contextId: 'PRJ-A', message: '本周迭代', fields });
+  assert.throws(() => prepareAssistantRequest(capability('project.tasks'), '', '本周', fields, records, catalog), /选择.*业务对象/);
+  assert.throws(() => prepareAssistantRequest(capability('project.tasks'), 'REQ-017', '本周', fields, records, catalog), /重新选择/);
+  assert.equal(prepareAssistantRequest(capability('project.tasks'), 'PRJ-A', '', fields, records, catalog).message, '编排项目任务');
+  assert.equal(prepareAssistantRequest(capability('version.check'), 'VER-012', '', {}, records, catalog).message, '核对版本进展');
+  assert.equal(prepareAssistantRequest(capability('requirement.impact'), 'REQ-017', '', {}, records, catalog).message, '查看需求关联');
+  assert.throws(() => prepareAssistantRequest(capability('project.tasks'), 'PRJ-A', '本周', { taskTitles: '1. 核对需求\n- 核对需求' }, records, catalog), /重复/);
+  assert.throws(() => prepareAssistantRequest(capability('requirement.draft'), '', '建立需求', {}, records, catalog), /验收条件/);
+  assert.deepEqual(fields, { taskTitles: '核对需求\n补充验收用例' });
+});
+
+test('日报字段规范化且拒绝越界工时和无效日期，需求允许不关联项目', () => {
+  const fields = { effortValue: '2.5', reportedDate: '2026-11-11' };
+  const request = prepareAssistantRequest(capability('daily.compose'), 'TASK-031', '完成文档整理', fields, records, catalog);
+  assert.equal(request.fields.effortValue, 2.5); assert.equal(fields.effortValue, '2.5');
+  for (const effortValue of ['0', '-1', '25', 'NaN']) assert.throws(() => prepareAssistantRequest(capability('daily.compose'), 'TASK-031', '工作内容', { effortValue }, records, catalog));
+  assert.throws(() => prepareAssistantRequest(capability('daily.compose'), 'TASK-031', '工作内容', { effortValue: 2, reportedDate: '2026-02-30' }, records, catalog), /有效日期/);
+  const requirement = prepareAssistantRequest(capability('requirement.draft'), '', '明确需求', { acceptanceCriteria: '可核对关联链路' }, records, catalog);
+  assert.equal(requirement.contextId, undefined);
+  assert.throws(() => prepareAssistantRequest(capability('daily.compose'), 'TASK-031', '', fields, records, catalog), /填写工作内容/);
+});
+
+test('工作助手对话和默认日报日期使用上海时间，手动日期优先', t => {
+  const oldTimezone = process.env.TZ;
+  process.env.TZ = 'America/Los_Angeles';
+  t.after(() => {
+    if (oldTimezone === undefined) delete process.env.TZ;
+    else process.env.TZ = oldTimezone;
+  });
+  const createdAt = '2026-11-18T23:30:00Z';
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(createdAt) });
+  const report = fields => prepareAssistantRequest(capability('daily.compose'), 'TASK-031', '晚间联调', { effortValue: 2, ...fields }, records, catalog).fields.reportedDate;
+  assert.equal(report({ reportedDate: '' }), '2026-11-19');
+  assert.equal(report({ reportedDate: '2026-11-17' }), '2026-11-17');
+  const proposal = reply('daily.compose', 'TASK-031', '晚间联调', { effortValue: 2 }).proposal;
+  assert.equal(proposal.operations[0].data.reportedDate, '2026-11-19');
+  const html = render(AssistantMessage, { message: { id: 'LOCAL-DATE', role: 'user', content: '晚间联调', createdAt } });
+  assert.match(html, /2026[/-]11[/-]19[^<]*0?7:30/);
+});
+
+test('真实后端提案显示中文业务字段和关联名称，待确认前不声明保存成功', () => {
+  const proposal = taskProposal();
+  const html = render(AssistantProposal, { proposal, confirm() {}, cancel() {}, adjust() {} });
+  for (const text of ['待确认', '保存草稿', '调整内容', '取消', '所属项目', '负责人', '核对需求', '补充验收用例', record('PRJ-A').data.nameZh]) assert.ok(html.includes(text), text);
+  assert.ok(!html.includes('taskInProject'));
+  assert.doesNotMatch(html, /已保存|保存草稿不等于/);
+  const viewer = render(AssistantProposal, { proposal, canConfirm: false, cancel() {} });
+  assert.ok(!viewer.includes('data-confirm-proposal'));
+});
+
+test('提案确认和取消只由用户点击触发，保存及取消后不再显示确认入口', () => {
+  const proposal = taskProposal(), calls = [];
+  const tree = AssistantProposal({ proposal, catalog, records, open: id => calls.push(['open', id]), confirm: value => calls.push(['confirm', value.id]), cancel: value => calls.push(['cancel', value.id]), adjust() {} });
+  assert.equal(calls.length, 0);
+  find(tree, node => node.props?.['data-confirm-proposal'] === proposal.id).props.onClick();
+  find(tree, node => node.props?.['data-cancel-proposal'] === proposal.id).props.onClick();
+  assert.deepEqual(calls, [['confirm', proposal.id], ['cancel', proposal.id]]);
+  const saved = { ...proposal, status: 'applied', recordIds: ['TASK-031'] };
+  const html = render(AssistantProposal, { proposal: saved });
+  assert.ok(html.includes('已保存')); assert.ok(!html.includes('data-confirm-proposal'));
+  const savedTree = AssistantProposal({ proposal: saved, catalog, records, open: id => calls.push(['open', id]) });
+  const savedList = find(savedTree, node => node.props?.className === 'aw-saved-records');
+  find(savedList, node => node.type === 'button').props.onClick();
+  assert.deepEqual(calls.at(-1), ['open', 'TASK-031']);
+  const cancelled = render(AssistantProposal, { proposal: { ...proposal, status: 'cancelled' } });
+  assert.ok(cancelled.includes('已取消')); assert.ok(!cancelled.includes('data-confirm-proposal'));
+});
+
+test('调整方案还原明确业务字段，不依赖自然语言推断或丢失原始条件', () => {
+  const tasks = proposalAdjustment(taskProposal(), '本周迭代');
+  assert.deepEqual(tasks, { capabilityId: 'project.tasks', contextId: 'PRJ-A', message: '', fields: { taskTitles: '核对需求\n补充验收用例' } });
+  const requirement = reply('requirement.draft', 'PRJ-A', '原始需求内容', { nameZh: '验证链路', acceptanceCriteria: '关联均可追踪' }).proposal;
+  const restored = proposalAdjustment(requirement);
+  assert.equal(restored.message, '原始需求内容'); assert.deepEqual(restored.fields, { nameZh: '验证链路', acceptanceCriteria: '关联均可追踪' });
+  const daily = reply('daily.compose', 'TASK-031', '整理证据', { effortValue: 3, reportedDate: '2026-11-11' }).proposal;
+  assert.deepEqual(proposalAdjustment(daily).fields, { effortValue: 3, reportedDate: '2026-11-11' });
+});
+
+test('消息展示业务结果和资料引用，历史处理步骤收录在记录中', () => {
+  const result = reply('version.check', 'VER-012', '核对当前进展', {});
+  const html = render(AssistantMessage, { message: { ...result, id: 'READ-1', role: 'assistant', createdAt: '2026-11-11T10:00:00Z' }, proposalHandlers: {} });
+  assert.ok(html.includes('引用资料'));
+  assert.match(html, /历次测试结果/);
+  assert.doesNotMatch(html, /实际处理步骤|本次仅查询|不代表/);
+  for (const step of result.steps) assert.ok(!html.includes(step.label));
+  assert.ok(!html.includes('data-confirm-proposal'));
+  const plain = render(AssistantMessage, { message: { id: 'USER-1', role: 'user', content: '<script>未经处理的输入</script>' }, proposalHandlers: {} });
+  assert.ok(plain.includes('&lt;script&gt;')); assert.ok(!plain.includes('<script>'));
+  assert.ok(!plain.includes('实际处理步骤'));
+});
+
+test('大量引用默认折叠以优先显示正文，少量引用可直接核对', () => {
+  const references = Array.from({ length: 5 }, (_, index) => ({ id: `REF-${index}`, name: `证据${index}`, type: 'Task' }));
+  for (const count of [1, 4, 5]) {
+    const tree = AssistantMessage({ message: { id: 'REFERENCES', role: 'assistant', content: '核对结果', references: references.slice(0, count) }, catalog, records, open() {}, user, proposalHandlers: {} });
+    const section = find(tree, node => node.props?.className === 'aw-references');
+    assert.equal(section.type, 'details'); assert.equal(section.props.open, count <= 4);
+    const html = render(AssistantMessage, { message: { id: 'REFERENCES', role: 'assistant', content: '核对结果', references: references.slice(0, count) }, proposalHandlers: {} });
+    assert.ok(html.includes(`>${count}<!-- -->项`));
+  }
+});

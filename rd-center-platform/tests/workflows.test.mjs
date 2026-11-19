@@ -1,0 +1,339 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { seedRecords } from '../server/seed.mjs';
+import { validateAll } from '../server/validate.mjs';
+import { workflowCatalog, getActions, runAction } from '../server/workflows.mjs';
+
+const manager = { id: 'manager', name: '周经理', role: 'manager', personId: 'PERSON-ZHOU' };
+const member = { id: 'member', name: '陈工', role: 'member', personId: 'PERSON-CHEN' };
+const record = (records, id) => records.find(item => item.id === id);
+const state = (records, id) => record(records, record(records, id)?.data.currentStatus)?.data.nameZh || '草稿';
+function add(records, type, id, data) {
+  const item = { id, type, data: { entityId: id, nameZh: id, ...data }, version: 1, archived: false, frozen: false, createdAt: '2026-11-11T00:00:00Z', updatedAt: '2026-11-11T00:00:00Z' };
+  records.push(item); return item;
+}
+function setStatus(records, item, label) {
+  let concept = records.find(row => row.type === 'ControlledConcept' && row.data.nameZh === label);
+  if (!concept) concept = add(records, 'ControlledConcept', `TEST-STATUS-${records.length}`, { nameZh: label });
+  item.data.currentStatus = concept.id;
+}
+function act(records, id, action, input = {}, user = manager) {
+  const result = runAction(records, id, action, input, user);
+  validateAll(result.records);
+  return result;
+}
+function ready(records = seedRecords()) {
+  records = act(records, 'BASELINE-012', 'baseline.freeze', { reason: '确认本次版本需求与测试计划范围。' }).records;
+  records = act(records, 'CASE-017-1', 'test.execute', { planId: 'PLAN-017', versionId: 'VER-012', environmentId: 'ENV-UAT', resultCode: 'Pass', evidence: '正式重新验证需求证据查询功能。' }).records;
+  const result = act(records, 'CASE-017-2', 'test.execute', { planId: 'PLAN-017', versionId: 'VER-012', environmentId: 'ENV-UAT', resultCode: 'Pass', evidence: '回归验证跨版本证据查询和结果定位均通过。' });
+  records = act(result.records, 'DEFECT-017', 'defect.close', { resultId: result.details.resultId, evidence: '复核对应缺陷已被回归结果覆盖。' }).records;
+  records = act(records, 'PLAN-017', 'test.report', { evidence: '按冻结计划和截止时点汇编正式测试结果。' }).records;
+  return records;
+}
+
+test('动作定义具有唯一编号、输入和规则，覆盖全部27条业务规则', () => {
+  assert.equal(new Set(workflowCatalog.map(item => item.id)).size, workflowCatalog.length);
+  for (let index = 1; index <= 27; index++) assert.ok(workflowCatalog.some(item => item.rules.includes(`R${String(index).padStart(2, '0')}`)));
+  assert.ok(workflowCatalog.length >= 60);
+});
+
+test('缺证与未关闭缺陷禁止发布，失败不改变原始对象', () => {
+  const records = seedRecords(); const snapshot = JSON.stringify(records);
+  assert.throws(() => runAction(records, 'VER-012', 'version.review', { reason: '申请评审' }, manager), /证据|缺陷/);
+  assert.equal(JSON.stringify(records), snapshot);
+  const actions = getActions(record(records, 'VER-012'), records, manager);
+  const review = actions.find(item => item.id === 'version.review');
+  assert.equal(review.applicable, true);
+  assert.equal(review.enabled, false);
+  assert.match(review.reason, /证据|缺陷/);
+  assert.equal(actions.find(item => item.id === 'version.release').applicable, false);
+});
+
+test('测试、缺陷复核、评审、批准、实际发布是独立状态和证据', () => {
+  let records = ready();
+  assert.equal(state(records, 'VER-012'), '验证中');
+  records = act(records, 'VER-012', 'version.review', { reason: '当前基线与测试范围完整。' }).records;
+  assert.equal(state(records, 'VER-012'), '待批准');
+  records = act(records, 'VER-012', 'version.approve', { reason: '按当前版本与证据批准。' }).records;
+  assert.equal(state(records, 'VER-012'), '已批准发布');
+  const approved = records;
+  const failed = act(records, 'VER-012', 'version.release', { outcome: '失败', evidence: '人工登记：发布窗口执行失败，回执编号REL-ERR-001。' }).records;
+  assert.equal(state(failed, 'VER-012'), '发布失败');
+  records = act(approved, 'VER-012', 'version.release', { outcome: '成功', evidence: '人工登记：已核对执行结果和回执REL-001。' }).records;
+  assert.equal(state(records, 'VER-012'), '已发布');
+  assert.ok(records.some(item => item.type === 'Release' && item.data.targetsVersion.includes('VER-012')));
+  assert.ok(records.some(item => item.type === 'StateRecord' && item.data.stateOf === 'VER-012'));
+});
+
+test('测试报告按绝对时点核对上海零点前后的测试证据', () => {
+  const records = ready();
+  const report = records.findLast(item => item.data.reportPlan === 'PLAN-017');
+  report.data.reportCutoff = '2026-11-18T16:01:00.000Z';
+  for (const id of report.data.reportEvidence) record(records, id).data.recordedAt = '2026-11-19T00:00:00+08:00';
+  const review = () => getActions(record(records, 'VER-012'), records, manager).find(action => action.id === 'version.review');
+  assert.equal(review().enabled, true);
+  record(records, report.data.reportEvidence[0]).data.recordedAt = '2026-11-19T00:02:00+08:00';
+  assert.equal(review().enabled, false);
+});
+
+test('管理员不具备业务批准权限，普通成员不能越权办理他人任务', () => {
+  const records = ready();
+  assert.throws(() => runAction(records, 'VER-012', 'version.review', { reason: '越权申请' }, { ...manager, role: 'admin' }), /权限/);
+  const task = add(records, 'Task', 'TASK-OTHER', { taskInProject: 'PRJ-A', ownedBy: 'PERSON-ZHOU' }); setStatus(records, task, '待处理');
+  assert.throws(() => runAction(records, task.id, 'task.start', {}, member), /负责人/);
+});
+
+test('变更创建独立修订、用例与计划，旧测试不能使新要求通过', () => {
+  let records = ready(); const old = structuredClone(record(records, 'REV-017-2'));
+  const request = act(records, 'REQ-017', 'requirement.change', { acceptanceCriteria: '全部证据定位耗时低于1秒且保留版本上下文。', reason: '客户对检索性能提出更严格要求。' });
+  records = act(request.records, request.details.createdId, 'change.approve', { reason: '确认变更影响及重新验证范围。' }).records;
+  assert.deepEqual(record(records, 'REV-017-2'), old);
+  assert.ok(records.filter(item => item.type === 'RequirementRevision').length > 1);
+  assert.throws(() => runAction(records, 'VER-012', 'version.review', { reason: '尝试沿用旧结果。' }, manager), /缺少有效测试证据/);
+  assert.ok(records.some(item => item.type === 'TestResult' && item.id === 'RESULT-017-1'));
+});
+
+test('测试版本、计划或环境不匹配时原子拒绝', () => {
+  const records = seedRecords(); const snapshot = structuredClone(records);
+  add(records, 'Environment', 'OTHER-ENV', { environmentKind: '测试', networkZone: '内网' });
+  assert.throws(() => runAction(records, 'CASE-017-2', 'test.execute', { planId: 'PLAN-017', versionId: 'VER-012', environmentId: 'OTHER-ENV', resultCode: 'Pass', evidence: '不匹配环境' }, manager), /环境不在计划范围/);
+  assert.deepEqual(records.slice(0, snapshot.length), snapshot);
+});
+
+test('日报只能汇总实际工时，不自动完成任务或工单', () => {
+  const records = seedRecords();
+  const task = add(records, 'Task', 'DAILY-TASK', { taskInProject: 'PRJ-A', ownedBy: member.personId }); setStatus(records, task, '进行中');
+  const log = add(records, 'WorkLog', 'DAILY-LOG', { workAssignee: member.personId, workFor: task.id, effortValue: 3, effortUnit: 'person-hour', reportedDate: '2026-11-11', description: '完成实现并提交代码，尚待独立测试。' });
+  const next = act(records, log.id, 'worklog.submit', {}, member).records;
+  assert.equal(state(next, task.id), '进行中'); assert.equal(state(next, log.id), '已提交');
+  assert.equal(record(next, log.id).data.description, log.data.description);
+  assert.throws(() => runAction(next, log.id, 'worklog.confirm', { reason: '自行确认' }, member), /权限/);
+});
+
+test('人员可承接部分日期重叠的工作安排，已批准请假仍阻止安排', () => {
+  const records = seedRecords();
+  const fields = { workAssignee: member.personId, workFor: 'TASK-031', effortUnit: 'person-hour' };
+  const ongoing = add(records, 'WorkAllocation', 'ALLOC-ONGOING', { ...fields, effortValue: 20, effectiveFrom: '2026-11-12', effectiveTo: '2026-11-16' });
+  setStatus(records, ongoing, '已生效');
+  const upcoming = add(records, 'WorkAllocation', 'ALLOC-UPCOMING', { ...fields, effortValue: 3, effectiveFrom: '2026-11-15', effectiveTo: '2026-11-16' });
+  const input = { reason: '负责人已核对本次安排。' };
+  const result = act(records, upcoming.id, 'work.assign', input);
+  assert.equal(state(result.records, upcoming.id), '已生效');
+  const leave = add(records, 'LeaveRequest', 'ALLOC-LEAVE', { ownedBy: member.personId, effectiveFrom: '2026-11-15', effectiveTo: '2026-11-17' });
+  setStatus(records, leave, '已批准');
+  assert.throws(() => runAction(records, upcoming.id, 'work.assign', input, manager), /已批准请假/);
+});
+
+test('交付重复范围与超量验收均被阻止', () => {
+  let records = seedRecords();
+  const deliverable = add(records, 'Deliverable', 'DEL-TEST', { deliverableOf: ['PRJ-A'], quantity: 100, unitCode: 'each' });
+  const batch = add(records, 'DeliveryBatch', 'BATCH-TEST', { batchOf: deliverable.id, scopeKey: '批次A', quantity: 100, unitCode: 'each' }); setStatus(records, batch, '待验收');
+  records = act(records, batch.id, 'delivery.accept', { quantity: '80', scopeKey: 'A-001至A-080', reason: '该80项逐项通过。' }).records;
+  assert.equal(state(records, batch.id), '部分通过');
+  assert.throws(() => runAction(records, batch.id, 'delivery.accept', { quantity: 80, scopeKey: 'A-001至A-080', reason: '重复确认。' }, manager), /重复确认/);
+  assert.throws(() => runAction(records, batch.id, 'delivery.accept', { quantity: 30, scopeKey: 'A-081至A-110', reason: '超额确认。' }, manager), /不能超过/);
+  records = act(records, batch.id, 'delivery.accept', { quantity: 20, scopeKey: 'A-081至A-100', reason: '剩余20项通过。' }).records;
+  assert.equal(state(records, batch.id), '已验收'); assert.equal(state(records, deliverable.id), '已验收');
+});
+
+test('资源重叠预约按相同单位检查容量', () => {
+  const records = seedRecords();
+  const resource = add(records, 'ComputeNode', 'GPU-TEST', {});
+  const first = add(records, 'ResourceAllocation', 'ALLOC-FIRST', { allocatedResource: resource.id, allocatedTo: 'TASK-031', quantity: 1, unitCode: 'each', effectiveFrom: '2026-11-12', effectiveTo: '2026-11-14' }); setStatus(records, first, '已分配');
+  const next = add(records, 'ResourceAllocation', 'ALLOC-NEXT', { allocatedResource: resource.id, allocatedTo: 'TASK-031', quantity: 1, unitCode: 'each', effectiveFrom: '2026-11-13', effectiveTo: '2026-11-15' });
+  assert.throws(() => runAction(records, next.id, 'resource.reserve', { capacity: 1, reason: '申请独占资源' }, manager), /超出确认容量/);
+  const result = act(records, next.id, 'resource.reserve', { capacity: 2, reason: '确认资源允许2份共享容量。' });
+  assert.equal(state(result.records, next.id), '已分配');
+});
+
+test('价值计算保留输入，10000框价格差减40元得到160元且确认独立', () => {
+  const records = seedRecords();
+  const period = records.find(item => item.type === 'TimePeriod');
+  const rule = records.find(item => item.type === 'EvaluationRule');
+  const baseline = add(records, 'PriceRecord', 'PRICE-BASE', { priceFor: 'PRJ-A', currency: 'CNY', scopeKey: '测试可比范围', unitPrice: 0.10, unitCode: 'box', taxBasis: '不含税' });
+  const actual = add(records, 'PriceRecord', 'PRICE-ACT', { priceFor: 'PRJ-A', currency: 'CNY', scopeKey: '测试可比范围', unitPrice: 0.08, unitCode: 'box', taxBasis: '不含税' });
+  const calculation = add(records, 'ValueCalculation', 'VALUE-TEST', { calculationFor: 'PRJ-A', calculationRule: rule.id, calculationInput: [baseline.id, actual.id], currency: 'CNY', scopeKey: '测试可比范围', inputBindings: '待计算', calculationStatus: '待计算', baselinePrice: baseline.id, actualPrice: actual.id, costCategory: '测试标注', inPeriod: period.id });
+  const result = act(records, calculation.id, 'value.calculate', { method: '价格差法', quantity: 10000, actualQuantity: 10000, quantityUnit: 'box', incrementalCost: 40, evidence: '同质量范围同工作量，新增投入40元未计入实际成本。' });
+  assert.equal(record(result.records, calculation.id).data.calculatedSaving, 160);
+  assert.equal(result.records.filter(item => item.type === 'ValueClaim').length, records.filter(item => item.type === 'ValueClaim').length);
+  assert.equal(state(result.records, calculation.id), '已测算');
+});
+
+test('跨申报审查答复被拒绝，证书含当日到期转为次日排他边界', () => {
+  let records = seedRecords();
+  const application = records.find(item => item.type === 'ApplicationCase');
+  const submission = records.find(item => item.type === 'FilingSubmission');
+  const round = records.find(item => item.type === 'ExaminationRound');
+  const other = add(records, 'ApplicationCase', 'OTHER-APPLICATION', { applicationSubject: application.data.applicationSubject, applicationKind: '软件著作权', procedureKind: '登记' });
+  submission.data.submissionFor = other.id; setStatus(records, round, '待答复');
+  assert.throws(() => runAction(records, round.id, 'examination.reply', { submissionId: submission.id, evidence: '跨申报答复' }, manager), /同一申报/);
+  records = seedRecords();
+  const certificate = records.find(item => item.type === 'CertificateRecord');
+  certificate.data.issuedOn = '2026-01-01'; certificate.data.validThrough = '2026-10-31'; certificate.data.certificateScope = '指定产品与范围'; setStatus(records, certificate, '待核对');
+  records = act(records, certificate.id, 'certificate.confirm', { evidence: '核对原文有效截止日含2026年10月31日。' }).records;
+  assert.equal(record(records, certificate.id).data.effectiveTo, '2026-11-01');
+});
+
+test('费用分笔付款不会重复计量，应缴与付款独立', () => {
+  let records = seedRecords(); const fee = records.find(item => item.type === 'FeeObligation');
+  fee.data.amount = 100; setStatus(records, fee, '待缴费');
+  records = act(records, fee.id, 'fee.pay', { amount: 60, paymentReference: 'PAY-TEST-1', paymentOn: '2026-11-11', evidence: '银行付款明细60元。' }).records;
+  assert.equal(state(records, fee.id), '部分缴付'); assert.equal(record(records, fee.id).data.amount, 100);
+  assert.throws(() => runAction(records, fee.id, 'fee.pay', { amount: 40, paymentReference: 'PAY-TEST-1', paymentOn: '2026-11-11', evidence: '重复流水。' }, manager), /重复计入/);
+  records = act(records, fee.id, 'fee.pay', { amount: 40, paymentReference: 'PAY-TEST-2', paymentOn: '2026-11-11', evidence: '第二笔银行付款明细40元。' }).records;
+  assert.equal(state(records, fee.id), '已缴清');
+});
+
+test('任务提交成果后必须由经理独立验收，退回后可以返工重提', () => {
+  let records = seedRecords();
+  const task = add(records, 'Task', 'ACCEPT-TASK', { taskInProject: 'PRJ-A', ownedBy: member.personId }); setStatus(records, task, '进行中');
+  records = act(records, task.id, 'task.complete', { evidence: '提交第一版实现与文档。' }, member).records;
+  assert.equal(state(records, task.id), '待验收');
+  assert.throws(() => runAction(records, task.id, 'task.accept', { reason: '自行通过' }, member), /权限/);
+  records = act(records, task.id, 'task.return', { reason: '补充异常输入处理说明。' }).records;
+  assert.equal(state(records, task.id), '待返工');
+  records = act(records, task.id, 'task.complete', { evidence: '提交补充异常处理后的成果。' }, member).records;
+  records = act(records, task.id, 'task.accept', { reason: '核对任务成果已符合完成条件。' }).records;
+  assert.equal(state(records, task.id), '已完成');
+});
+
+test('冻结用例不被测试动作修改，伪造结果不能覆盖正式测试结论', () => {
+  let records = ready();
+  const before = structuredClone(record(records, 'CASE-017-2'));
+  const fail = act(records, 'CASE-017-2', 'test.execute', { planId: 'PLAN-017', versionId: 'VER-012', environmentId: 'ENV-UAT', resultCode: 'Fail', evidence: '最新正式执行发现问题。' });
+  records = fail.records;
+  assert.deepEqual(record(records, 'CASE-017-2'), before);
+  const fake = add(records, 'TestResult', 'FAKE-PASS', { resultOfExecution: fail.details.executionId, resultForCase: 'CASE-017-2', resultCode: 'Pass' }); fake.frozen = true;
+  assert.throws(() => runAction(records, 'VER-012', 'version.review', { reason: '试图使用伪造结果' }, manager), /未通过/);
+  assert.equal(record(records, fail.details.executionId).frozen, true);
+  assert.deepEqual(record(records, fail.details.executionId).data.produces, [fail.details.resultId]);
+});
+
+test('同版本其他用例通过不能关闭不相关缺陷', () => {
+  let records = seedRecords();
+  records = act(records, 'BASELINE-012', 'baseline.freeze', { reason: '冻结测试范围。' }).records;
+  const result = act(records, 'CASE-017-1', 'test.execute', { planId: 'PLAN-017', versionId: 'VER-012', environmentId: 'ENV-UAT', resultCode: 'Pass', evidence: '只验证第一条用例。' });
+  assert.throws(() => runAction(result.records, 'DEFECT-017', 'defect.close', { resultId: result.details.resultId, evidence: '错误选择其他用例。' }, manager), /明确影响的用例/);
+});
+
+test('评审后同编号内容变化使原审批依据失效', () => {
+  let records = ready();
+  records = act(records, 'VER-012', 'version.review', { reason: '审核当时的完整证据。' }).records;
+  record(records, 'PLAN-017').data.testScope += '新增范围';
+  assert.throws(() => runAction(records, 'VER-012', 'version.approve', { reason: '继续批准' }, manager), /已变化/);
+});
+
+test('正式成本分摊冻结并以分币对平，不能超额或降低已确认金额', () => {
+  let records = seedRecords(); const period = records.find(item => item.type === 'TimePeriod');
+  const cost = add(records, 'CostRecord', 'COST-CENTS', { amountFor: 'PRJ-A', amount: 0.3, currency: 'CNY', amountKind: '实际成本', inPeriod: period.id, taxBasis: '不含税', accountingBasis: '权责' }); setStatus(records, cost, '已确认'); cost.frozen = true;
+  const first = act(records, cost.id, 'cost.allocate', { targetId: 'PRJ-A', amount: 0.1, reason: '第一次分摊。' });
+  assert.equal(record(first.records, first.details.allocationId).frozen, true);
+  records = act(first.records, cost.id, 'cost.allocate', { targetId: 'PRJ-A', amount: 0.2, reason: '第二次分摊。' }).records;
+  assert.throws(() => runAction(records, cost.id, 'cost.allocate', { targetId: 'PRJ-A', amount: 0.01, reason: '再次分摊。' }, manager), /不得超过/);
+});
+
+test('新需求可建立初始修订、送审、批准并安排版本', () => {
+  let records = seedRecords();
+  const requirement = add(records, 'CustomerRequirement', 'NEW-REQ', { ownedBy: member.personId, requestedBy: ['PERSON-VIEWER'] });
+  const draft = act(records, requirement.id, 'requirement.revise', { acceptanceCriteria: '批量导出100条记录且字段保持一致。', versionId: 'VER-012', evidence: '客户访谈原文确定范围与可验收条件。' }, member);
+  const actions = getActions(record(draft.records, requirement.id), draft.records, member);
+  assert.equal(actions.find(action => action.id === 'requirement.revise').applicable, false);
+  const nextAction = actions.find(action => action.applicable && action.enabled);
+  assert.equal(nextAction.id, 'requirement.submit');
+  records = act(draft.records, requirement.id, 'requirement.submit', { evidence: '确认验收条件与来源，提交评审。' }, member).records;
+  assert.equal(state(records, draft.details.revisionId), '待评审');
+  records = act(records, draft.details.revisionId, 'requirement.approve', { reason: '产品与研发确认范围可实现。' }).records;
+  records = act(records, requirement.id, 'requirement.plan', { versionId: 'VER-012', reason: '纳入本次版本计划。' }).records;
+  assert.equal(state(records, requirement.id), '已纳入版本'); assert.equal(record(records, draft.details.revisionId).frozen, true);
+});
+
+test('材料审核、外部回执、审查与答复保留独立批次及冻结文本', () => {
+  let records = seedRecords();
+  const application = records.find(item => item.type === 'ApplicationCase');
+  application.data.applicationOffice = 'ORG-HUASU'; setStatus(records, application, '草稿');
+  const role = records.find(item => item.type === 'RoleAssignment');
+  role.data.assignmentScope = application.id; role.data.supportedBy = ['DOC-012-2'];
+  records = act(records, application.id, 'application.prepare', { materialIds: 'DOC-012-2', evidence: '按本次机构规则核对材料和申报主体。' }).records;
+  records = act(records, application.id, 'application.approve', { reason: '核对材料范围与权属依据。' }).records;
+  const submitted = act(records, application.id, 'application.submit', { receiptNumber: 'TEST-RECEIPT-1', materialIds: 'DOC-012-2', evidence: '人工登记接收凭据。' });
+  const examined = act(submitted.records, application.id, 'application.examine', { noticeId: 'DOC-012-2', receivedOn: '2026-11-11', replyDueOn: '2026-12-10', internalDueOn: '2026-12-01', noticeKind: '补正通知' });
+  const reply = act(examined.records, application.id, 'application.submit', { receiptNumber: 'TEST-RECEIPT-2', materialIds: 'DOC-012-2', evidence: '人工登记补正批次接收凭据。' });
+  records = act(reply.records, examined.details.examinationId, 'examination.reply', { submissionId: reply.details.submissionId, evidence: '确认本次答复对应本轮补正通知。' }).records;
+  assert.equal(state(records, application.id), '审查中');
+  assert.equal(record(records, submitted.details.submissionId).frozen, true);
+  assert.equal(record(records, reply.details.submissionId).frozen, true);
+  assert.notEqual(submitted.details.submissionId, reply.details.submissionId);
+});
+
+test('资金核定不会产生到账，到账按独立流水计量', () => {
+  let records = seedRecords(); const program = records.find(item => item.type === 'FundingProgram');
+  const application = add(records, 'ApplicationCase', 'FUND-CASE', { applicationSubject: program.id, applicationKind: '资金荣誉', procedureKind: '申报' }); setStatus(records, application, '已提交');
+  records = act(records, application.id, 'funding.approve', { programId: program.id, amount: 10000, currency: 'CNY', reason: '核对入选通知和核定金额。' }).records;
+  assert.equal(records.filter(item => item.data.amountFor === application.id && item.data.amountKind === '实际到账').length, 0);
+  records = act(records, application.id, 'funding.receive', { amount: 10000, paymentReference: 'FUND-BANK-001', paymentOn: '2026-11-11', evidence: '银行收款凭证与核定事项对应。' }).records;
+  assert.equal(state(records, application.id), '已到账');
+});
+
+test('采购审批、分批验收入库和订单完成可连续办理', () => {
+  let records = seedRecords();
+  const order = records.find(item => item.type === 'ProcurementOrder'); const line = records.find(item => item.type === 'ProcurementLine');
+  const lot = records.find(item => item.type === 'MaterialLot'); const place = records.find(item => item.type === 'Place');
+  records = act(records, order.id, 'procurement.submit', { evidence: '核对8块主控板规格与预算。' }).records;
+  records = act(records, order.id, 'procurement.approve', { reason: '同意按明细采购。' }).records;
+  records = act(records, line.id, 'procurement.receive', { quantity: 3, lotId: lot.id, locationId: place.id, evidence: '首批3块主控板经检验入库。' }).records;
+  assert.equal(state(records, order.id), '部分到货');
+  records = act(records, line.id, 'procurement.receive', { quantity: 5, lotId: lot.id, locationId: place.id, evidence: '余下5块主控板经检验入库。' }).records;
+  assert.equal(state(records, order.id), '已完成');
+});
+
+test('合同签约、交付提交、验收和范围对账保持独立结论', () => {
+  let records = seedRecords(); const contract = records.find(item => item.type === 'Contract'); const obligation = records.find(item => item.type === 'ContractObligation');
+  const deliverable = records.find(item => item.type === 'Deliverable'); const batch = records.find(item => item.type === 'DeliveryBatch');
+  batch.data.batchOf = deliverable.id;
+  records = act(records, contract.id, 'contract.activate', { evidence: '合同双方签约依据已核对。' }).records;
+  records = act(records, batch.id, 'delivery.submit', { evidence: '提交8项功能及冻结验证材料。' }).records;
+  records = act(records, batch.id, 'delivery.accept', { quantity: 8, scopeKey: 'PRJ-A-TEST-全部8项', reason: '8项功能逐项核对通过。' }).records;
+  records = act(records, obligation.id, 'contract.reconcile', { deliverableId: deliverable.id, reason: '实际交付范围与合同8项功能一致。' }).records;
+  assert.equal(state(records, contract.id), '已生效'); assert.equal(state(records, obligation.id), '已对齐');
+});
+
+test('指标从项目事实计算，复核后发布可追溯快照', () => {
+  let records = seedRecords(); const metric = records.find(item => item.type === 'MetricDefinition'); const period = records.find(item => item.type === 'TimePeriod');
+  const calculated = act(records, metric.id, 'metric.calculate', { scopeId: 'PRJ-A', periodId: period.id, method: '任务完成率', evidence: '按项目任务ID去重，只有已验收完成任务计入分子。' });
+  assert.ok(calculated.details.denominator > 0); assert.equal(calculated.details.numerator, 1);
+  records = act(calculated.records, calculated.details.observationId, 'metric.publish', { reason: '核对统计范围与任务验收状态。' }).records;
+  const observation = record(records, calculated.details.observationId);
+  assert.equal(observation.frozen, true); assert.ok(observation.data.supportedBy.length); assert.equal(state(records, observation.id), '已发布');
+});
+
+test('治理可登记授权与撤销依据，但不改变账户实际权限', () => {
+  let records = seedRecords(); const grant = records.find(item => item.type === 'AccessGrant'); const admin = { ...manager, id: 'admin', role: 'admin', personId: 'PERSON-ADMIN' };
+  const authorized = act(records, grant.id, 'governance.authorize', { reason: '登记经核对的项目协作授权依据，账号另行配置。' }, admin);
+  assert.match(authorized.message, /登记授权依据/); assert.equal(admin.role, 'admin');
+  records = act(authorized.records, grant.id, 'governance.revoke', { reason: '登记授权撤销依据，账号权限另行配置。' }, admin).records;
+  assert.equal(state(records, grant.id), '已撤销');
+});
+
+test('草稿验收和草稿付款不进入正式累计', () => {
+  let records = seedRecords();
+  const deliverable = add(records, 'Deliverable', 'FAKE-DEL', { deliverableOf: ['PRJ-A'] });
+  const batch = add(records, 'DeliveryBatch', 'FAKE-BATCH', { batchOf: deliverable.id, scopeKey: '独立100项', quantity: 100, unitCode: 'each' }); setStatus(records, batch, '待验收');
+  add(records, 'AcceptanceRecord', 'DRAFT-ACCEPT', { acceptanceOf: batch.id, acceptedQuantity: 80, acceptanceScopeKey: '尚未确认的范围', resultCode: 'Pass' });
+  records = act(records, batch.id, 'delivery.accept', { quantity: 20, scopeKey: '正式20项', reason: '本次只核验20项。' }).records;
+  assert.equal(state(records, batch.id), '部分通过');
+  const fee = records.find(item => item.type === 'FeeObligation'); fee.data.amount = 100; setStatus(records, fee, '待缴费');
+  add(records, 'FinancialRecord', 'DRAFT-PAY', { amountFor: fee.data.feeCase, amount: 80, currency: fee.data.currency, amountKind: '实际付款', paymentFor: fee.id });
+  records = act(records, fee.id, 'fee.pay', { amount: 20, paymentReference: 'OFFICIAL-PAY-20', paymentOn: '2026-11-11', evidence: '实际付款20元凭据。' }).records;
+  assert.equal(state(records, fee.id), '部分缴付');
+});
+
+test('同一用例覆盖多个需求修订时报告按用例去重', () => {
+  const records = seedRecords();
+  add(records, 'Requirement', 'SHARED-REQ', {});
+  const revision = add(records, 'RequirementRevision', 'SHARED-REV', { revisionOfRequirement: 'SHARED-REQ', acceptanceCriteria: '共享用例同时证明关联要求。', targetsVersion: ['VER-012'] }); setStatus(records, revision, '已批准');
+  record(records, 'BASELINE-012').data.baselineContains.push(revision.id);
+  record(records, 'PLAN-017').data.planRequirement.push(revision.id);
+  for (const id of ['CASE-017-1', 'CASE-017-2']) record(records, id).data.coversRequirement.push(revision.id);
+  const result = act(ready(records), 'VER-012', 'version.review', { reason: '按用例修订去重核对两条需求的共同证据。' });
+  assert.equal(state(result.records, 'VER-012'), '待批准');
+});

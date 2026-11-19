@@ -1,0 +1,101 @@
+import { useEffect, useState } from 'react';
+import { ArrowDownToLine, ArrowRight, FileText, Paperclip } from 'lucide-react';
+import { api } from './api';
+import './requirement-analysis-origin.css';
+
+const estimateFields = [
+  ['people', '人员投入'],
+  ['hours', '预计工时'],
+  ['cost', '预计成本'],
+];
+const judgmentFields = [
+  ['capability', '已有能力'],
+  ['feasibility', '能否承接'],
+  ['missingInformation', '待确认事项'],
+];
+
+function Attachment({ material }) {
+  return <li className="rao-attachment">
+    <div className="rao-attachment-heading">
+      <span><Paperclip size={15} aria-hidden="true" />{material.name}</span>
+      {material.downloadUrl && <a href={material.downloadUrl} download aria-label={`打开附件 ${material.name}`}><ArrowDownToLine size={14} aria-hidden="true" />打开附件</a>}
+    </div>
+    {material.excerpts?.length > 0 && <details>
+      <summary>查看提取内容{material.truncated && <small> · 部分内容</small>}</summary>
+      <ul className="rao-quotes">{material.excerpts.map(excerpt => <li key={excerpt.id}>
+        <small>{excerpt.location}</small>
+        <blockquote>{excerpt.text}</blockquote>
+      </li>)}</ul>
+    </details>}
+  </li>;
+}
+
+function Estimate({ assessment, field, label }) {
+  const edited = assessment.editedFields?.includes(field);
+  const evidence = edited ? [] : (assessment.evidence || []).filter(item => item.fields?.includes(field));
+  return <div className="rao-estimate">
+    <dt>{label}{edited && <small>人工确认</small>}</dt>
+    <dd>
+      <p>{assessment[field] || '待补充'}</p>
+      {evidence.length > 0 && <details>
+        <summary>{`查看${label}依据`}</summary>
+        <ul className="rao-quotes">{evidence.map((item, index) => <li key={`${item.sourceId}-${index}`}>
+          <small>{[item.sourceName, item.locator].filter(Boolean).join(' · ')}</small>
+          <blockquote>{item.quote}</blockquote>
+        </li>)}</ul>
+      </details>}
+    </dd>
+  </div>;
+}
+
+export function RequirementAnalysisOrigin({ recordId }) {
+  const [result, setResult] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let current = true;
+    api(`/records/${encodeURIComponent(recordId)}/analysis-origin`)
+      .then(({ origin }) => { if (current) setResult({ recordId, origin }); })
+      .catch(() => { if (current) setResult({ recordId, error: true }); });
+    return () => { current = false; };
+  }, [recordId, attempt]);
+
+  if (result?.recordId !== recordId || (!result.origin && !result.error)) return null;
+  const { origin } = result;
+  const judgments = judgmentFields.filter(([field]) => origin?.assessment?.[field]);
+
+  return <section className="bd-section rao-panel" aria-label="需求来源与估算依据">
+    <header className="bd-section-heading">
+      <h2><FileText size={17} aria-hidden="true" />需求来源与估算依据</h2>
+      {origin?.threadId && <a className="button" href={`#${encodeURIComponent(`analysis/${origin.threadId}`)}`}>继续追问<ArrowRight size={15} aria-hidden="true" /></a>}
+    </header>
+    {result.error ? <div className="rao-content rao-error">
+      <span role="alert">暂时无法读取分析来源</span>
+      <button type="button" onClick={() => setAttempt(value => value + 1)}>重试</button>
+    </div> : <div className="rao-content">
+      {origin.customerText && <div>
+        <h3>客户原话</h3>
+        <blockquote className="rao-customer">{origin.customerText}</blockquote>
+      </div>}
+      {origin.materials?.length > 0 && <div>
+        <h3>附件</h3>
+        <ul className="rao-attachments">{origin.materials.map(material => <Attachment key={material.id} material={material} />)}</ul>
+      </div>}
+      {origin.assessment && <div>
+        <h3>投入估算</h3>
+        <dl className="rao-estimates">{estimateFields.map(([field, label]) => <Estimate key={field} field={field} label={label} assessment={origin.assessment} />)}</dl>
+        {origin.assessment.estimateBasis && <div className="rao-manual-basis">
+          <h4>人工估算依据</h4>
+          <p>{origin.assessment.estimateBasis}</p>
+        </div>}
+      </div>}
+      {judgments.length > 0 && <div>
+        <h3>承接判断</h3>
+        <dl className="rao-judgments">{judgments.map(([field, label]) => <div key={field}>
+          <dt>{label}</dt>
+          <dd>{origin.assessment[field]}</dd>
+        </div>)}</dl>
+      </div>}
+    </div>}
+  </section>;
+}

@@ -1,0 +1,13 @@
+node_modules/
+dist/
+/rd-center-platform/data/
+/rd-center-platform/verification/
+/rd-center-platform/tests/browser-scenario.json
+.env
+.env.*
+!.env.example
+*.dpapi
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.initial-password.txt

@@ -1,0 +1,24 @@
+import { useState } from 'react';
+import { ArrowRight, CheckCircle2, FileText, Flag } from 'lucide-react';
+import { qualitySummary, financialGroups } from './metrics';
+import { titleOf } from './api';
+
+export function DomainInsights({ route, record, records, status, open, catalog }) {
+  const plans = records.filter(r => r.type === 'TestPlan' && (!record || !['ProductVersion', 'Requirement'].includes(record.type) || [].concat(r.data.targetsVersion || []).includes(record.id) || record.type === 'Requirement'));
+  const [planId, setPlanId] = useState('');
+  const summary = qualitySummary(records, plans.find(p => p.id === planId)?.id || plans[0]?.id);
+  if ((route === 'D05' || record?.type === 'ProductVersion') && summary) return <section className="panel quality-overview"><div className="panel-title"><div><h2>版本质量工作台</h2><p>按计划用例去重，采用每个用例的最新结果</p></div><select aria-label="质量统计计划" value={summary.plan.id} onChange={e => setPlanId(e.target.value)}>{plans.map(p => <option value={p.id} key={p.id}>{titleOf(p)}</option>)}</select></div><div className="quality-stats">{[['计划用例', summary.total], ['已执行', summary.executed], ['通过', summary.passed], ['失败', summary.failed], ['阻塞', summary.blocked], ['未执行', summary.notRun], ['执行覆盖率', summary.coverage == null ? '不适用' : `${(summary.coverage * 100).toFixed(1)}%`], ['执行通过率', summary.passRate == null ? '不适用' : `${(summary.passRate * 100).toFixed(1)}%`]].map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}</div><div className="quality-cases">{summary.rows.map(row => <button key={row.id} onClick={() => open(row.result?.id || row.id)}><span className={`result-dot ${row.code}`} /><span>{titleOf(records.find(r => r.id === row.id))}</span><b>{{ pass: '通过', fail: '失败', blocked: '阻塞', notrun: '未执行' }[row.code] || '待核对'}</b><ArrowRight size={13} /></button>)}</div></section>;
+  if (route === 'D04') {
+    const tasks = records.filter(r => r.type === 'Task');
+    const columns = [['待安排', ['草稿', '待处理', '待开始', '已安排']], ['进行中', ['进行中', '执行中', '处理中']], ['待处理异常', ['已阻塞', '待返工', '待验收']], ['已完成', ['已完成', '已关闭']]];
+    return <section className="panel"><div className="panel-title"><div><h2>项目执行看板</h2></div><Flag size={20} /></div><div className="kanban-board">{columns.map(([name, states]) => <div key={name}><h3>{name}<span>{tasks.filter(t => states.includes(status(t))).length}</span></h3>{tasks.filter(t => states.includes(status(t))).map(t => <button key={t.id} onClick={() => open(t.id)}><small>{t.id}</small><b>{titleOf(t)}</b><span>{t.data.plannedEnd || '期限待安排'}<ArrowRight size={12} /></span></button>)}</div>)}</div></section>;
+  }
+  if (route === 'D09') return <section className="panel"><div className="panel-title"><div><h2>投入与核算口径</h2><p>原始成本、分摊、预算分别展示；不同币种和税口径分组</p></div></div><div className="finance-groups">{financialGroups(records).map(g => <button key={g.key} onClick={() => open(g.records[0].id)}><span>{catalog.classes[g.type]?.name}<ArrowRight size={14} /></span><b>{g.amount.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}<small>{g.currency}</small></b><small>{g.tax} · {g.records.length} 条组成记录</small></button>)}</div></section>;
+  if (route === 'D07') return <section className="panel"><div className="panel-title"><div><h2>成果办理进展</h2><p>材料、审查、费用及证书沿同一申报事项追溯</p></div></div><div className="case-overview">{records.filter(r => r.type === 'ApplicationCase').map(r => <button key={r.id} onClick={() => open(r.id)}><FileText size={25} /><div><b>{titleOf(r)}</b><p>{r.data.applicationKind || '成果申报'} · 内部期限 {r.data.internalDueOn || '待安排'}</p></div><span>{status(r)}</span><ArrowRight size={15} /></button>)}</div></section>;
+  if (route === 'work') {
+    const logs = records.filter(r => r.type === 'WorkLog');
+    const hours = logs.filter(r => ['hour', 'person-hour'].includes(r.data.effortUnit)).reduce((sum, r) => sum + (r.data.effortValue || 0), 0);
+    return <section className="work-summary"><CheckCircle2 size={23} /><div><b>工作记录与任务关联</b><p>{logs.length} 份记录 · 已登记 {hours} 小时实际投入</p></div></section>;
+  }
+  return null;
+}

@@ -1,0 +1,92 @@
+[
+  {
+    "id": "C01",
+    "name": "统一标识不重复",
+    "implemented": "同一数据包内entityId唯一；一个对象只登记一次。",
+    "limits": "不识别两个不同编号是否实际指向同一人或同一项目。"
+  },
+  {
+    "id": "C02",
+    "name": "引用对象存在且类型正确",
+    "implemented": "检查全部189种关联；接受允许类别的子类，拒绝不存在、类型错误或重复的关联。",
+    "limits": "仅查询当前数据包；正式接口需要从数据库取得关联对象。"
+  },
+  {
+    "id": "C03",
+    "name": "单值逆关系不矛盾",
+    "implemented": "双方都填写时，检查hasVersion与versionOf等单值逆关系是否冲突。",
+    "limits": "不自动补齐逆关系、对称边或传递路径。"
+  },
+  {
+    "id": "C04",
+    "name": "日期先后正确",
+    "implemented": "检查计划、实际、生效日期的先后；期间终点必须晚于起点。",
+    "limits": "不计算工作日、节假日或法定期限。"
+  },
+  {
+    "id": "C05",
+    "name": "含当日截止日期转换正确",
+    "implemented": "validThrough与effectiveTo同时填写时，后者应为前者次日。",
+    "limits": "未填写边界时不推断；不判断权利或证书当前法律效力。"
+  },
+  {
+    "id": "C06",
+    "name": "数量与单位配套",
+    "implemented": "检查工时数值与单位成对；数量有单位；BOM和采购数量为正、库存非负、折旧年限为正。",
+    "limits": "不换算单位，不计算价格或累计金额。"
+  },
+  {
+    "id": "C07",
+    "name": "观测结果形式不矛盾",
+    "implemented": "同一MetricObservation不能同时填写numericValue和textValue。",
+    "limits": "未自动判断测量方法、结果真实性或指标达标。"
+  },
+  {
+    "id": "C08",
+    "name": "父子任务属于同一项目",
+    "implemented": "parentTask指向的任务与当前任务具有相同taskInProject。",
+    "limits": "不检查人员权限、工作量或任务排期可行性。"
+  },
+  {
+    "id": "C09",
+    "name": "测试结果属于本次执行",
+    "implemented": "resultForCase必须包含在对应执行的executesCase列表中。",
+    "limits": "不完成正式测试的全套版本、范围、覆盖率和审批核验。"
+  },
+  {
+    "id": "C10",
+    "name": "审查答复不串申报",
+    "implemented": "replySubmission与examinationCase必须属于同一ApplicationCase。",
+    "limits": "不自动核算法定答复期，也不认定审查通过。"
+  },
+  {
+    "id": "C11",
+    "name": "应缴费用归属一致",
+    "implemented": "FeeObligation的amountFor必须与feeCase指向同一申报。",
+    "limits": "不核实付款凭证，不完成分摊、退款或累计对账。"
+  },
+  {
+    "id": "C12",
+    "name": "单条验收数量不超批次",
+    "implemented": "提交数量存在且单位一致时，acceptedQuantity不得超过批次quantity。",
+    "limits": "缺少可比数量或单位时提示待核对；不处理跨记录累计和验收修订去重。"
+  },
+  {
+    "id": "C13",
+    "name": "网络段格式有效",
+    "implemented": "cidr必须是有效且规范的IPv4或IPv6网络段。",
+    "limits": "不判断该网络是否可访问或是否获准访问。"
+  },
+  {
+    "id": "C14",
+    "name": "非合成数据有来源关联",
+    "implemented": "isSynthetic=false时必须有sourcedFrom；未标明且无来源时给出提示。",
+    "limits": "仅检查来源关联，不验证凭证内容、链接可达性或证据真实性。"
+  },
+  {
+    "id": "C15",
+    "name": "明确要求的上下级关系无循环",
+    "implemented": "检查orgUnitOf、parentRequirement、subprojectOf、parentTask、hostedOn、replacesPrice、environmentResource。",
+    "limits": "不禁止nextStep返工路径，不把dependsOn擅自解释为传递关系。"
+  }
+]

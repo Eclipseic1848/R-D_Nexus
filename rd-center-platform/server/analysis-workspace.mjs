@@ -1,0 +1,131 @@
+import { randomUUID } from 'node:crypto';
+import { analyzeRequirement } from './requirement-analysis.mjs';
+import { parseAnalysisMaterial } from './analysis-materials.mjs';
+
+const kind = 'requirement-analysis';
+const maxUploadBytes = 5 * 1024 * 1024;
+const confirmedFields = [
+  ['title', '需求名称'], ['scope', '确认范围'], ['acceptanceCriteria', '验收条件'],
+  ['people', '人员估算'], ['hours', '工时估算'], ['cost', '成本估算'], ['estimateBasis', '人工估算依据'],
+];
+
+function fail(status, message) {
+  throw Object.assign(new Error(message), { status });
+}
+
+function view(thread) {
+  return {
+    ...thread,
+    materials: thread.materials.map(material => ({
+      id: material.id,
+      name: material.name,
+      truncated: material.truncated,
+      excerpts: material.excerpts.map(({ id, location }) => ({ id, location })),
+    })),
+  };
+}
+
+export function createAnalysisWorkspace(store, learning) {
+  const busyUsers = new Set();
+  function findThread(username, id) {
+    const thread = store.thread(username, id);
+    if (thread?.kind !== kind) fail(404, '找不到这次需求分析，请重新选择会话');
+    return thread;
+  }
+  return {
+    threads: username => store.threads(username, kind).map(view),
+    thread: (username, id) => view(findThread(username, id)),
+    forConfirmation(username, id) {
+      if (busyUsers.has(username)) fail(409, '等本轮分析完成后再确认结果');
+      return findThread(username, id);
+    },
+    async chat(user, input) {
+      const username = user.id;
+      const message = typeof input.message === 'string' ? input.message.trim() : '';
+      const files = input.materials ?? [];
+      if (!Array.isArray(files) || files.some(file => typeof file?.name !== 'string' || typeof file.content !== 'string')) {
+        fail(400, '请重新选择资料并上传');
+      }
+      if (!message && files.length === 0) fail(400, '请输入客户原话、补充条件或上传资料');
+      if (message.length > 24_000) fail(400, '这段文字较长，可以保存为文档上传');
+      if (files.length > 10 || files.reduce((bytes, file) => bytes + Buffer.byteLength(file.content, 'base64'), 0) > maxUploadBytes) {
+        fail(413, '每次最多上传 10 份文件，合计不超过 5 MB');
+      }
+      if (input.threadId != null && typeof input.threadId !== 'string') fail(400, '请重新选择分析会话');
+      if (busyUsers.has(username)) fail(409, '正在分析上一条消息，请等结果更新后继续');
+
+      const thread = input.threadId ? findThread(username, input.threadId) : {
+        id: randomUUID(), kind, title: '', messages: [], materials: [], createdAt: new Date().toISOString(),
+      };
+
+      busyUsers.add(username);
+      try {
+        const materials = [...thread.materials];
+        const addedMaterials = [];
+        for (const file of files) {
+          const parsed = await parseAnalysisMaterial(file);
+          const material = {
+            ...parsed,
+            id: randomUUID(),
+            excerpts: parsed.excerpts.map(excerpt => ({ ...excerpt, id: randomUUID() })),
+          };
+          materials.push(material);
+          addedMaterials.push(material);
+        }
+        const userMessage = {
+          id: randomUUID(),
+          role: 'user',
+          content: message,
+          materialIds: addedMaterials.map(material => material.id),
+          createdAt: new Date().toISOString(),
+        };
+        const messages = [...thread.messages, userMessage];
+        const sources = materials.flatMap(material => material.excerpts.map(excerpt => ({
+          id: excerpt.id, sourceName: material.name, locator: excerpt.location, text: excerpt.text,
+        })));
+        for (const { recordId } of Object.values(thread.savedItems || {})) {
+          const origin = store.analysisOrigin(recordId);
+          if (origin?.threadId !== thread.id) continue;
+          const text = confirmedFields.filter(([field]) => origin.assessment[field])
+            .map(([field, label]) => `${label}：${origin.assessment[field]}`).join('\n');
+          sources.push({
+            id: `confirmed-${recordId}`, sourceType: 'confirmed-assessment',
+            sourceName: '上次确认的需求评估', locator: origin.assessment.title, text,
+          });
+        }
+        const topics = [
+          ...messages.filter(item => item.role === 'user').slice(-3).map(item => item.content),
+          ...addedMaterials.flatMap(material => material.excerpts.map(excerpt => excerpt.text)),
+        ].join('\n');
+        const { skills, knowledge } = learning.retrieve(user, topics);
+        const { reply, analysis, model, runtime } = await analyzeRequirement({
+          messages, materials: sources, previousAnalysis: thread.analysis,
+          sessionId: `requirement:${username}:${thread.id}`, skills, knowledge,
+        });
+        const cited = new Set(analysis.requirements.flatMap(item => item.evidence.map(evidence => evidence.sourceId)));
+        const reuse = {
+          knowledge: knowledge.filter(entry => cited.has(entry.id)).map(entry => ({
+            id: entry.id, title: entry.sourceName, version: entry.version, recordId: entry.recordId,
+          })),
+          skills: runtime.skillLoads,
+        };
+        const updatedAt = new Date().toISOString();
+        const updated = {
+          ...thread,
+          title: thread.title || (message ? message.split(/\r?\n/)[0].slice(0, 46) : addedMaterials[0].name),
+          messages: [...messages, { id: randomUUID(), role: 'assistant', content: reply, createdAt: updatedAt }],
+          materials, analysis, model, runtime, reuse, updatedAt,
+        };
+        store.transaction(() => {
+          store.saveThread(username, updated);
+          addedMaterials.forEach((material, index) => store.saveAnalysisMaterial(
+            updated.id, material.id, Buffer.from(files[index].content, 'base64'),
+          ));
+        });
+        return view(updated);
+      } finally {
+        busyUsers.delete(username);
+      }
+    },
+  };
+}

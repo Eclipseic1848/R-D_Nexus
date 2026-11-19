@@ -1,0 +1,163 @@
+.aln-entry {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 14px 0 0;
+}
+
+.aln-open {
+  margin-left: auto;
+  color: var(--primary);
+  background: var(--primary-tint);
+  border-color: var(--primary-border);
+}
+
+.aln-reuse {
+  flex: 1 1 350px;
+  padding: 10px 13px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.aln-reuse summary,
+.aln-published article div,
+.aln-fields h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.aln-reuse summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.aln-reuse ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.aln-reuse li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.aln-reuse span,
+.aln-published span {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.aln-dialog {
+  width: min(850px, calc(100vw - 22px));
+}
+
+.aln-choose {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.aln-choose .field {
+  margin: 0;
+}
+
+.aln-content > p {
+  margin: 10px 0;
+}
+
+.aln-review {
+  min-width: 0;
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.aln-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.aln-fields section,
+.aln-published article {
+  padding: 12px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-soft);
+}
+
+.aln-fields h3 {
+  margin: 0 0 12px;
+  color: var(--primary);
+}
+
+.aln-evidence {
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.aln-evidence summary {
+  cursor: pointer;
+  color: var(--primary);
+  font-size: 12px;
+}
+
+.aln-evidence blockquote {
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  border-left: 2px solid var(--primary-border);
+  background: #fff;
+  font-size: 12px;
+}
+
+.aln-evidence p {
+  white-space: pre-wrap;
+}
+
+.aln-published article + article {
+  margin-top: 8px;
+}
+
+.aln-published article div {
+  flex-wrap: wrap;
+}
+
+.aln-published article p,
+.aln-footer p {
+  font-size: 12px;
+}
+
+.aln-footer {
+  padding: 12px 20px;
+  margin: 0;
+}
+
+.aln-footer p {
+  margin-right: auto;
+}
+
+@media (max-width: 700px) {
+  .aln-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .aln-footer p {
+    flex: 1 0 100%;
+  }
+}
