@@ -81,6 +81,20 @@ test('设备与任务详情回查资源预约和校准资料，预约日期以�
   for (const item of [equipment, task, calibration]) assert.ok(reservationHtml.includes(item.data.nameZh));
 });
 
+test('采购申请详情沿原明细显示采购标的、数量和预算，并回查询价依据', () => {
+  const records = seed();
+  const order = records.find(item => item.type === 'ProcurementOrder');
+  const source = records.find(item => item.type === 'MaterialSpec');
+  const line = records.find(item => item.type === 'ProcurementLine' && item.data.procurementLineOf === order.id);
+  line.data.supportedBy = [source.id];
+  const html = render(order, records);
+  assert.match(html, /aria-label="采购明细"[\s\S]*8 each[\s\S]*100 CNY[\s\S]*800 CNY/u);
+  assert.ok(html.includes(source.data.nameZh));
+  assert.ok(render(line, records).includes(order.data.nameZh));
+  const section = buildBusinessDetail(order, records, catalog, user).sections.find(item => item.id === 'procurement-lines');
+  assert.deepEqual([section.initialData.procurementLineOf, section.initialData.amountFor], [order.id, order.id]);
+});
+
 test('需求、修订和测试用例可回查同一条验收条件，普通用例保留原描述', () => {
   const records = seed();
   const source = id => records.find(item => item.id === id);

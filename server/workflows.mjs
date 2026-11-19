@@ -534,6 +534,7 @@ define('resource.release', '归还并释放资源', 'ResourceAllocation', '已�
 define('calibration.confirm', '确认校准结果', 'CalibrationRecord', '草稿|待确认', '已确认', [approval], '', context => { dateRange(context.record.data.effectiveFrom, context.record.data.effectiveTo); simpleApproval(context); });
 define('procurement.submit', '提交采购申请', 'ProcurementOrder', '草稿', '待审批', [note], '', context => {
   assert(typed(context.records, 'ProcurementLine').some(item => item.data.procurementLineOf === context.record.id), '请先填写采购明细'); saveEvidence(context);
+  context.record.frozen = true;
 }, work);
 define('procurement.approve', '批准采购订单', 'ProcurementOrder', '待审批', '已批准', [approval], 'R17', context => {
   const lines = typed(context.records, 'ProcurementLine').filter(item => item.data.procurementLineOf === context.record.id);

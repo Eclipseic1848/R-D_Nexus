@@ -36,10 +36,12 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
   const finding = records.find(r => r.type === 'InspectionFinding');
   const delivery = records.find(r => r.type === 'DeliveryBatch');
   const value = records.find(r => r.type === 'ValueCalculation');
+  const procurement = records.find(r => r.type === 'ProcurementOrder');
   const scoped = { ...state, versionPlanningRequirementIds: ['REQ-017'], projectPlanningRequirementIds: ['REQ-017'],
     dailyTaskIds: ['TASK-031'], testDesignRevisionIds: ['REV-017-2'], inspectionRectificationFindingIds: [finding.id],
     costCheckContextIds: ['PRJ-A'], valueMeasurementIds: [value.id], staffingTaskIds: ['TASK-031'],
-    resourceSchedulingIds: ['REC-EQUIPMENT-001', 'ENV-UAT', 'REC-RESOURCE-ALLOCATION-001'] };
+    resourceSchedulingIds: ['REC-EQUIPMENT-001', 'ENV-UAT', 'REC-RESOURCE-ALLOCATION-001'],
+    procurementPreparationIds: [procurement.id] };
   const pool = render('D02', { state: scoped });
   assert.match(pool, /分析需求/);
   assert.match(pool, /整理需求草稿/);
@@ -54,6 +56,7 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
     ['work/tasks', 'TASK-031', '整理日报'], ['D09/value', value.id, '测算研发价值'], ['D04/tasks', 'TASK-031', '匹配人员与排期'],
     ['D06/resources', 'REC-EQUIPMENT-001', '核对可用时段'], ['D06/resources', 'ENV-UAT', '核对可用时段'],
     ['D06/reservations', 'REC-RESOURCE-ALLOCATION-001', '核对可用时段'],
+    ['D06/procurement', procurement.id, '准备采购申请'],
   ]) {
     const html = render(route, { state: scoped });
     const row = html.split(`data-record-id="${id}"`)[1]?.split('</tr>')[0];
@@ -71,4 +74,8 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
     assert.doesNotMatch(render(route, { state: { ...state, user: { role: 'viewer' } } }), /核对可用时段/);
   }
   assert.doesNotMatch(render('D06/procurement', { state: scoped }), /核对可用时段/);
+  const procurementUser = { ...state, user: { role: 'member' }, createTypes: ['ProcurementOrder'] };
+  assert.match(render('D06/procurement', { state: procurementUser }), /采购申请与订单[\s\S]*准备采购申请/u);
+  assert.doesNotMatch(render('D06/materials', { state: procurementUser }), /准备采购申请/u);
+  assert.doesNotMatch(render('D06/procurement', { state: { ...state, user: { role: 'viewer' }, createTypes: [] } }), /准备采购申请/u);
 });
