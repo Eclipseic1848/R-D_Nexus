@@ -7,6 +7,10 @@ export async function api(path, body, method = 'POST') {
   return data;
 }
 
+export function newRequestId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 export function download(name, content, type = 'application/json;charset=utf-8') {
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([content], { type })); link.download = name; link.click();

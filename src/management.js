@@ -1,4 +1,44 @@
+import { isA } from './api.js';
+
 const tab = (id, label, types, createType, columns = ['nameZh', 'ownedBy', 'currentStatus', 'plannedEnd']) => ({ id, label, types, createType, columns });
+
+export const assistantWorkspaces = [
+  { path: 'assistant/requirement-draft/', capability: 'requirement.draft', title: '需求草稿', back: '返回需求池', module: 'D02', label: '整理需求草稿' },
+  { path: 'assistant/project-tasks/', capability: 'project.tasks', title: '项目任务编排', back: '返回项目详情', module: 'D04', label: '编排项目任务', available: (r, s, c) => r.canEdit && !r.frozen && isA(c, r.type, 'Project') && s.createTypes?.includes('Task') },
+  { path: 'assistant/project-risk/', capability: 'project.execution', title: '项目执行与风险助手', back: '返回项目详情', module: 'D04', label: '核对项目风险', available: (r, s, c) => r.canEdit && s.user.role === 'manager' && isA(c, r.type, 'Project') },
+  { path: 'assistant/change-impact/', capability: 'requirement.change-impact', title: '需求变更影响助手', back: '返回变更申请', module: 'D02', label: '核对变更影响', available: (r, s) => r.type === 'ChangeRequest' && r.canEdit && s.user.role === 'manager' },
+  { path: 'assistant/requirement-links/', capability: 'requirement.impact', title: '需求关联查询', back: '返回需求档案', module: 'D02', label: '查看需求关联', available: (r, s, c) => isA(c, r.type, 'Requirement') || r.type === 'RequirementRevision' },
+  { path: 'assistant/test-design/', capability: 'test.design', title: '测试设计助手', back: '返回需求修订', module: 'D05', label: '拟订测试用例', available: (r, s) => s.testDesignRevisionIds?.includes(r.id) },
+  { path: 'assistant/release-readiness/', capability: 'version.check', title: '版本发布检查助手', back: '返回产品版本', module: 'D03', label: '检查发布准备', available: r => r.type === 'ProductVersion' },
+  { path: 'assistant/inspection-rectification/', capability: 'inspection.rectify', title: '质量巡检整改助手', back: '返回巡检发现', module: 'D05', label: '拟订整改与复验', available: (r, s) => s.inspectionRectificationFindingIds?.includes(r.id) },
+  { path: 'assistant/delivery-check/', capability: 'delivery.check', title: '交付验收与合同义务助手', back: '返回交付批次', module: 'D04', label: '核对交付验收', available: r => r.type === 'DeliveryBatch' },
+  { path: 'assistant/cost-check/', capability: 'cost.check', title: '投入成本核对助手', back: '返回业务详情', module: 'D09', label: '核对投入成本', contextId: r => r.type === 'Budget' ? r.data.amountFor : r.id,
+    available: (r, s) => s.costCheckContextIds?.includes(r.type === 'Budget' ? r.data.amountFor : r.id) },
+  { path: 'assistant/daily/', capability: 'daily.compose', title: '日报与工时助手', back: '返回任务详情', module: 'work', label: '整理日报', available: (r, s) => s.dailyTaskIds?.includes(r.id) },
+];
+
+const recordAssistantWorkspaces = [
+  { path: 'product-version-planning/', label: '规划产品版本', readLabel: '查看版本范围', available: (r, s) => s.versionPlanningRequirementIds?.includes(r.id) },
+  { path: 'project-planning/', label: '拟订项目计划', available: (r, s) => s.projectPlanningRequirementIds?.includes(r.id) },
+  ...assistantWorkspaces,
+  { path: 'value-measurement/', label: '测算研发价值', frozenLabel: '查看测算结果', available: (r, s) => s.valueMeasurementIds?.includes(r.id) },
+];
+
+export function recordAssistantEntries(record, state, catalog) {
+  if (!record || record.archived || record.deleted) return [];
+  const canPlanVersion = record.canEdit && ['admin', 'manager'].includes(state.user.role);
+  return recordAssistantWorkspaces.filter(item => item.available?.(record, state, catalog)).map(item => ({
+    label: (record.frozen && item.frozenLabel) || (!canPlanVersion && item.readLabel) || item.label,
+    route: item.path + (item.contextId ? item.contextId(record) : record.id),
+  }));
+}
+
+export const assistantRecordTabs = {
+  D03: { ...tab('version-scope', '版本范围规划', ['Requirement', 'MarketRequirement', 'CustomerRequirement', 'TechnicalRequirement'], 'Requirement', ['priorityRank', 'targetsVersion']), assistantPath: 'product-version-planning/' },
+  D04: { ...tab('project-plans', '需求项目计划', ['Requirement', 'MarketRequirement', 'CustomerRequirement', 'TechnicalRequirement'], 'Requirement', ['priorityRank', 'targetsVersion']), assistantPath: 'project-planning/' },
+  D05: { ...tab('test-design', '用例拟订', ['RequirementRevision'], 'RequirementRevision', ['revisionOfRequirement', 'versionLabel', 'targetsVersion']), assistantPath: 'assistant/test-design/' },
+  work: { ...tab('tasks', '待填报任务', ['Task', 'DeploymentActivity'], 'Task', ['taskInProject', 'plannedEnd']), assistantPath: 'assistant/daily/' },
+};
 
 export const businessModules = {
   D01: { label: '组织与人才', tabs: [

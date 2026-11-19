@@ -659,10 +659,16 @@ define('value.calculate', '执行可复算价值测算', 'ValueCalculation', '�
   assert(context.input.method !== '价格差法' || quantity === actualQuantity, '价格差法必须使用相同可比工作量');
   const incremental = number(context.input.incrementalCost, '增量投入');
   assert(!typed(context.records, 'ValueCalculation').some(item => item.id !== context.record.id && item.data.scopeKey === data.scopeKey && item.data.costCategory === data.costCategory && item.data.inPeriod === data.inPeriod && ['已测算', '已确认'].includes(status(item, context.records))), '同一成本项、范围与期间已有主测算，不能重复计算收益');
-  const base = quantity * number(baseline.data.unitPrice, '基准单价'); const actualCost = actualQuantity * number(actual.data.unitPrice, '实际单价');
+  const baselineUnitPrice = number(baseline.data.unitPrice, '基准单价'), actualUnitPrice = number(actual.data.unitPrice, '实际单价');
+  const base = quantity * baselineUnitPrice; const actualCost = actualQuantity * actualUnitPrice;
   data.baselineCost = base; data.actualComparableCost = actualCost; data.incrementalCost = incremental;
   data.calculatedSaving = Math.round((base - actualCost - incremental) * 100) / 100; data.calculationStatus = '已测算';
-  data.inputBindings = JSON.stringify({ method: context.input.method, quantity, actualQuantity, quantityUnit: context.input.quantityUnit, baselinePrice: baseline.id, actualPrice: actual.id, baselineField: 'unitPrice', actualField: 'unitPrice', incrementalCost: incremental });
+  const rule = get(context.records, data.calculationRule);
+  data.inputBindings = JSON.stringify({ method: context.input.method, quantity, actualQuantity, quantityUnit: context.input.quantityUnit,
+    baselinePrice: baseline.id, actualPrice: actual.id, baselineField: 'unitPrice', actualField: 'unitPrice', incrementalCost: incremental,
+    baselineUnitPrice, actualUnitPrice, taxBasis: baseline.data.taxBasis, scopeKey: data.scopeKey, currency: data.currency,
+    baselineRevision: baseline.data.revisionId || String(baseline.version), actualRevision: actual.data.revisionId || String(actual.version),
+    ruleVersion: rule?.data.versionLabel || rule?.data.revisionId || (rule && String(rule.version)) });
   data.calculationInput = [...new Set([...list(data.calculationInput), baseline.id, actual.id])]; saveEvidence(context);
 });
 define('value.confirm', '复核归因并确认研发价值', 'ValueCalculation', '已测算|待复核', '已确认', [f('share', '确认归因比例（0至1）', 'number'), ref('usageId', '实际版本使用依据', 'VersionUsageRecord'), approval], 'R10,R11,R12,R13,R17', context => {

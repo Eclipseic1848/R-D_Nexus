@@ -19,6 +19,7 @@ import { generateTestDesign, prepareTestDesign, testDesignCapability, testDesign
 import { inspectionRectificationCapability, inspectionRectificationFindingIds, prepareInspectionRectification, reviewInspectionRectification } from './inspection-rectification.mjs';
 import { deliveryCheckCapability, deliveryCheckCandidates, reviewDelivery } from './delivery-check.ts';
 import { costCheckCapability, costCheckCandidates, reviewCost } from './cost-check.ts';
+import { valueMeasurement, previewValueMeasurement } from './value-measurement.ts';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
 import { shanghaiDate, shanghaiDateTime } from './time.mjs';
 import { accountUsernamePattern } from './work-database.ts';
@@ -33,6 +34,11 @@ const date = () => new Date().toISOString();
 const fail = (status, message, details) => { throw Object.assign(new Error(message), { status, details }); };
 const canonical = value => JSON.stringify(value, (key, val) => val && typeof val === 'object' && !Array.isArray(val) ? Object.fromEntries(Object.keys(val).sort().map(k => [k, val[k]])) : val);
 const digest = value => createHash('sha256').update(typeof value === 'string' ? value : canonical(value)).digest('hex');
+function valuePreview(args, actionId, input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) fail(400, '请填写测算或复核数据');
+  const preview = previewValueMeasurement({ ...args, actionId, input });
+  return { ...preview, previewToken: digest({ actionId, input, basis: preview.basis }) };
+}
 const tokenOf = req => /(?:^|;\s*)rd_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1] || '';
 const values = value => value == null ? [] : Array.isArray(value) ? value : [value];
 
@@ -45,9 +51,13 @@ export function canRead(user, record, records = [], visited = new Set()) {
     visited.add(record.id);
     return canRead(user, records.find(target => target.id === record.data.sourceKey), records, visited);
   }
-  if ((isProductVersionPlan(record) || (record.type === 'Report' && record.data.reportKind === costReportKind)) && !visited.has(record.id)) {
+  const sourceFields = record.type === 'ValueCalculation'
+    ? ['calculationFor', 'calculationRule', 'inPeriod', 'baselinePrice', 'actualPrice', 'calculationInput', 'calculationUsage']
+    : record.type === 'ValueClaim' && values(record.data.valueCalculatedFrom).length ? ['valueCalculatedFrom', 'supportedBy']
+      : isProductVersionPlan(record) || (record.type === 'Report' && record.data.reportKind === costReportKind) ? ['aboutEntity', 'plansFor', 'supportedBy'] : [];
+  if (sourceFields.length && !visited.has(record.id)) {
     visited.add(record.id);
-    const sources = ['aboutEntity', 'plansFor', 'supportedBy'].flatMap(key => values(record.data[key]));
+    const sources = sourceFields.flatMap(key => values(record.data[key]));
     if (sources.some(id => !canRead(user, records.find(item => item.id === id), records, visited))) return false;
   }
   if (record.data.securityLevel === 'restricted') return record.data.ownedBy === user.personId;
@@ -538,10 +548,13 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const live = all.filter(record => !record.deleted);
         const notifications = records.filter(record => record.canEdit).map(record => inboxItem(record, live, user)).filter(Boolean);
         const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type) && (user.role === 'admin' || (!governanceRecords.has(type) && !sensitiveRecords.has(type))));
-        return send(200, { records, user, workDatabase, createTypes, versionPlanningRequirementIds: planning.eligibleRequirementIds(records), dailyTaskIds: dailyTaskIds(user, all, canWrite),
+        const planningRequirementIds = planning.eligibleRequirementIds(records);
+        return send(200, { records, user, workDatabase, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
+          dailyTaskIds: dailyTaskIds(user, all, canWrite),
           testDesignRevisionIds: testDesignRevisionIds(user, all, canRead, canWrite),
           inspectionRectificationFindingIds: inspectionRectificationFindingIds(user, all, canRead, canWrite),
           costCheckContextIds: user.role === 'manager' ? live.filter(record => canCheckCost(user, record, all)).map(record => record.id) : [],
+          valueMeasurementIds: user.role === 'manager' ? live.filter(record => record.type === 'ValueCalculation' && !record.archived && canWrite(user, record, all)).map(record => record.id) : [],
           audit: store.audits().filter(a => user.role === 'admin' || a.actor === user.id || ids.has(a.subject)),
           notifications, workflowCatalog });
       }
@@ -589,6 +602,15 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const created = prepareCreate(input, before, user);
         const result = store.transaction(() => commit(before, [...before, created], user, 'record.create', [created.id], randomUUID(), `新建${created.data.nameZh || catalog.classes[created.type].name}`));
         return send(201, result);
+      }
+      const measurementRoute = /^\/api\/records\/([^/]+)\/value-measurement(\/preview)?$/.exec(route);
+      if (measurementRoute && ((!measurementRoute[2] && req.method === 'GET') || (measurementRoute[2] && req.method === 'POST'))) {
+        const contextId = decodeURIComponent(measurementRoute[1]);
+        if (measurementRoute[2]) {
+          const { actionId, input } = await bodyOf(req);
+          return send(200, valuePreview({ contextId, records: store.records(), user, canRead, canWrite }, actionId, input));
+        }
+        return send(200, valueMeasurement({ contextId, records: store.records(), user, canRead, canWrite }));
       }
       const objectRoute = /^\/api\/records\/([^/]+)(?:\/(archive|restore|actions|files)(?:\/([^/]+))?)?$/.exec(route);
       if (objectRoute) {
@@ -657,6 +679,10 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           const live = before.filter(r => !r.deleted);
           const available = getActions(target, live, user).find(a => a.id === actionId);
           if (!available?.enabled) fail(403, available?.reason || '此对象不支持此操作');
+          if (['value.calculate', 'value.confirm'].includes(actionId) && input.previewToken !== undefined) {
+            const preview = valuePreview({ contextId: id, records: before, user, canRead, canWrite }, actionId, input.input);
+            if (preview.previewToken !== input.previewToken) fail(409, '测算依据已更新，请重新复算');
+          }
           for (const field of available.fields || []) if (field.type === 'reference' && input.input?.[field.key]) recordOf(live, input.input[field.key], user);
           const result = store.transaction(() => {
             // 回收站记录保留编号占位，业务引擎按归档态忽略，返回后还原原始历史元数据。

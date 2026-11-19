@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, CalendarDays, ClipboardList, LoaderCircle, Plus, SendHorizontal, Sparkles, Trash2 } from 'lucide-react';
-import { api } from './api';
+import { api, newRequestId } from './api';
 import './project-planning.css';
 
 const blankPlan = { tasks: [], milestones: [], openQuestions: [], summary: '' };
@@ -222,7 +222,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
           {entries.map(({ type, title, items }) => <section className="pplan-items" key={type}>
             <header><h3>{type === 'tasks' ? <ClipboardList size={16} /> : <CalendarDays size={16} />}{title} <span>{items.length}</span></h3>
               <button type="button" className="text-button" disabled={locked || items.length >= (type === 'tasks' ? 20 : 12)}
-                onClick={() => updatePlan(type, [...items, { key: crypto.randomUUID(), title: '', dependsOn: [] }])}><Plus size={15} />添加{title}</button>
+                onClick={() => updatePlan(type, [...items, { key: newRequestId(), title: '', dependsOn: [] }])}><Plus size={15} />添加{title}</button>
             </header>
             {items.map((item, index) => <PlanItem key={item.key} item={item} index={index} type={type} people={context.people || []} tasks={tasks}
               locked={locked} change={(field, value) => updatePlan(type, items.map(existing => existing.key === item.key ? { ...existing, [field]: value } : existing))}
