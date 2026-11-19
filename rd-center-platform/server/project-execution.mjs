@@ -14,6 +14,15 @@ const fail = (status, message) => { throw Object.assign(new Error(message), { st
 const finished = new Set(['已完成', '已验收', '已关闭', '已取消', '已终止', '已作废', '已结项']);
 const blockedStates = new Set(['已阻塞', '受阻']);
 
+export function projectOwners(project, readable) {
+  const ownerIds = new Set([project.data.ownedBy, ...list(project.data.participatedBy)]);
+  for (const record of readable) {
+    if ((isA(record.type, 'Task') && record.data.taskInProject === project.id)
+      || (record.type === 'Milestone' && record.data.milestoneOf === project.id)) ownerIds.add(record.data.ownedBy);
+  }
+  return readable.filter(record => record.type === 'Person' && ownerIds.has(record.id)).map(summaryOf);
+}
+
 function executionSource({ records, user, contextId, canRead, canWrite }) {
   if (user.role !== 'manager') fail(403, '请由项目经理核对项目进展');
   const readable = records.filter(record => active(record) && canRead(user, record, records));
@@ -24,9 +33,7 @@ function executionSource({ records, user, contextId, canRead, canWrite }) {
   const statusOf = record => byId.get(record.data.currentStatus)?.data.nameZh || '草稿';
   const taskRecords = readable.filter(record => isA(record.type, 'Task') && record.data.taskInProject === project.id);
   const milestoneRecords = readable.filter(record => record.type === 'Milestone' && record.data.milestoneOf === project.id);
-  const ownerIds = new Set([project.data.ownedBy, ...list(project.data.participatedBy),
-    ...[...taskRecords, ...milestoneRecords].map(record => record.data.ownedBy)]);
-  const owners = readable.filter(record => record.type === 'Person' && ownerIds.has(record.id)).map(summaryOf);
+  const owners = projectOwners(project, readable);
   const asOf = shanghaiDate();
   const timeline = record => ({ ...summaryOf(record), status: statusOf(record), plannedEnd: record.data.plannedEnd || '' });
   const risks = taskRecords.flatMap(record => {

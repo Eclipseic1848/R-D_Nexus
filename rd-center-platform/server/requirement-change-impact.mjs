@@ -1,0 +1,137 @@
+import { randomUUID } from 'node:crypto';
+import { catalog, isA } from './catalog.mjs';
+import { projectOwners } from './project-execution.mjs';
+import { validCalendarDate } from './time.mjs';
+
+export const changeImpactCapability = {
+  id: 'requirement.change-impact', label: '需求变更影响助手', description: '对比需求修订，核对受影响的任务、用例与交付承诺。',
+  contextTypes: ['ChangeRequest'], fields: [],
+};
+
+const active = record => record && !record.deleted && !record.archived;
+const list = value => value == null ? [] : Array.isArray(value) ? value : [value];
+const summaryOf = record => ({ id: record.id, title: record.data.nameZh || record.id });
+const text = value => typeof value === 'string' ? value.trim() : '';
+const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+const revisionOf = record => ({ ...summaryOf(record), versionLabel: record.data.versionLabel || '',
+  description: record.data.description || '', acceptanceCriteria: record.data.acceptanceCriteria || '' });
+
+function edge(record, relation, toId) {
+  return { fromId: record.id, toId, relation, label: catalog.relations[relation].name };
+}
+
+function linksTo(record, relations, targets) {
+  return relations.flatMap(relation => list(record.data[relation]).filter(id => targets.has(id)).map(id => edge(record, relation, id)));
+}
+
+function affectedRecords(records, anchors) {
+  const impacts = new Map();
+  const add = (record, type, evidence) => {
+    if (!evidence.length) return;
+    const unique = new Map(evidence.map(item => [`${item.fromId}/${item.relation}/${item.toId}`, item]));
+    impacts.set(record.id, { ...summaryOf(record), type, evidence: [...unique.values()] });
+  };
+  const tasks = records.filter(record => isA(record.type, 'Task'));
+  for (const task of tasks) add(task, 'Task', linksTo(task, ['addressesRequirement', 'aboutEntity', 'supportedBy'], anchors));
+  for (const test of records.filter(record => record.type === 'TestCase')) {
+    add(test, 'TestCase', linksTo(test, ['coversRequirement', 'tracesRequirement', 'aboutEntity', 'supportedBy'], anchors));
+  }
+
+  const deliverableTargets = new Set([...anchors, ...impacts.keys()]);
+  const deliveringTasks = tasks.filter(task => impacts.has(task.id));
+  const deliverables = records.filter(record => record.type === 'Deliverable');
+  for (const deliverable of deliverables) {
+    const links = linksTo(deliverable, ['aboutEntity', 'supportedBy', 'validatedBy'], deliverableTargets);
+    const production = deliveringTasks.filter(task => list(task.data.produces).includes(deliverable.id));
+    const chain = [...links.flatMap(link => impacts.get(link.toId)?.evidence || []), ...production.flatMap(task => impacts.get(task.id).evidence)];
+    add(deliverable, 'Deliverable', [...links, ...production.map(task => edge(task, 'produces', deliverable.id)), ...chain]);
+  }
+
+  const delivering = deliverables.filter(deliverable => impacts.has(deliverable.id));
+  const obligationTargets = new Set([...anchors, ...delivering.map(record => record.id)]);
+  for (const obligation of records.filter(record => record.type === 'ContractObligation')) {
+    const links = linksTo(obligation, ['addressesRequirement', 'aboutEntity', 'supportedBy'], obligationTargets);
+    const target = new Set([obligation.id]);
+    const promises = delivering.flatMap(deliverable => linksTo(deliverable, ['deliverableOf', 'aboutEntity'], target));
+    const chain = [...links.flatMap(link => impacts.get(link.toId)?.evidence || []), ...promises.flatMap(link => impacts.get(link.fromId).evidence)];
+    add(obligation, 'ContractObligation', [...links, ...promises, ...chain]);
+  }
+  return [...impacts.values()];
+}
+
+function changeSource({ records, user, contextId, canRead, canWrite }) {
+  if (user.role !== 'manager') fail(403, '请由项目经理核对需求变更影响');
+  const readable = records.filter(record => active(record) && canRead(user, record, records));
+  const byId = new Map(readable.map(record => [record.id, record]));
+  const change = byId.get(contextId);
+  if (change?.type !== 'ChangeRequest') fail(404, '请选择当前可查看的变更申请');
+  const candidate = list(change.data.aboutEntity).map(id => byId.get(id)).find(item => item?.type === 'RequirementRevision');
+  const baseline = byId.get(list(candidate?.data.supersedes)[0]);
+  const requirement = byId.get(candidate?.data.revisionOfRequirement);
+  if (baseline?.type !== 'RequirementRevision' || !requirement || !isA(requirement.type, 'Requirement')
+      || baseline.id === candidate.id || baseline.data.revisionOfRequirement !== requirement.id) {
+    fail(409, '变更申请尚未关联同一需求的原修订和候选修订');
+  }
+  const anchors = new Set([change.id, requirement.id, baseline.id, candidate.id]);
+  const impacts = affectedRecords(readable, anchors);
+  const projectIds = new Set(impacts.flatMap(item => {
+    const record = byId.get(item.id);
+    return item.type === 'Task' ? list(record.data.taskInProject) : item.type === 'Deliverable' ? list(record.data.deliverableOf) : [];
+  }));
+  const projects = canWrite(user, change, records) ? readable.filter(record => isA(record.type, 'Project')
+    && (projectIds.has(record.id) || linksTo(record, ['addressesRequirement', 'aboutEntity'], anchors).length)
+    && !record.frozen && canWrite(user, record, records))
+    .map(record => ({ ...summaryOf(record), owners: projectOwners(record, readable) })) : [];
+  const statusOf = record => byId.get(record.data.currentStatus)?.data.nameZh || '草稿';
+  return { change, requirement, baseline, candidate, impacts, projects, byId, statusOf };
+}
+
+export async function reviewRequirementChange(args, { run } = {}) {
+  const { change, requirement, baseline, candidate, impacts, projects, byId, statusOf } = changeSource(args);
+  const comparison = { change: { ...summaryOf(change), status: statusOf(change) }, requirement: summaryOf(requirement),
+    baseline: revisionOf(baseline), candidate: revisionOf(candidate), impacts, projects };
+  const types = [...new Set(impacts.map(item => item.type))];
+  const id = randomUUID();
+  const execute = run ?? (await import('./coremind-runtime.mjs')).runCoreMindJson;
+  const { value, runtime } = await execute({
+    assistantId: 'requirement-change-impact', sessionId: id,
+    systemPrompt: '你是需求变更影响助手。根据两版文字说明范围和验收条件的实际变化，并为输入中存在的对象类别各写一条具体跟进建议。对象类别 Task 是任务、TestCase 是测试用例、Deliverable 是交付成果、ContractObligation 是合同义务。文字缺失时说明该版未填写。输出 JSON 对象 {"summary":"变更要点","suggestions":{"类别英文键":"跟进建议"}}。按输入类别给建议，各段控制在 400 字内。负责人、期限和审批结论由业务经办人确定。',
+    input: { baseline: comparison.baseline, candidate: comparison.candidate, reason: text(change.data.description), impactTypes: types },
+  });
+  const summary = text(value?.summary);
+  const suggestions = Object.fromEntries(types.map(type => [type, text(value?.suggestions?.[type]).slice(0, 1200)]));
+  if (!summary || Object.values(suggestions).some(value => !value)) fail(502, '变更影响未整理完成，请重新核对');
+  const referenceIds = new Set([change.id, requirement.id, baseline.id, candidate.id, ...projects.map(project => project.id),
+    ...impacts.flatMap(item => [item.id, ...item.evidence.flatMap(link => [link.fromId, link.toId])])]);
+  const references = [...referenceIds].map(id => ({ id, name: summaryOf(byId.get(id)).title, type: byId.get(id).type }));
+  return { id, role: 'assistant', content: `已核对「${comparison.requirement.title}」的新旧修订。`, steps: [], references, runtime,
+    changeImpact: { ...comparison, summary: summary.slice(0, 1200), suggestions },
+    ...(impacts.length && projects.some(project => project.owners.length) && { proposal: {
+      id: randomUUID(), kind: changeImpactCapability.id, status: 'pending', summary: '需求变更跟进任务', operations: [],
+      catalogVersion: catalog.version, contextId: change.id, preconditions: [], recordIds: [],
+    } }),
+  };
+}
+
+export function prepareChangeFollowUp(args, reviewed, followUp) {
+  const { change, requirement, baseline, candidate, impacts, projects, statusOf } = changeSource(args);
+  if (statusOf(change) !== '已批准' || statusOf(candidate) !== '已批准') fail(409, '请先批准这条需求变更');
+  if (reviewed.requirement.id !== requirement.id || [baseline, candidate].some((record, index) => {
+    const before = index ? reviewed.candidate : reviewed.baseline;
+    const current = revisionOf(record);
+    return ['id', 'versionLabel', 'description', 'acceptanceCriteria'].some(key => before[key] !== current[key]);
+  })) fail(409, '需求修订内容已变更，请重新核对影响');
+  if (!reviewed.impacts.some(item => item.id === followUp?.sourceId) || !impacts.some(item => item.id === followUp.sourceId)) fail(400, '请选择本次核对的受影响对象');
+  const project = projects.find(item => item.id === followUp.projectId);
+  if (!project || !reviewed.projects.some(item => item.id === project.id)) fail(403, '请选择当前可办理的关联项目');
+  if (!project.owners.some(owner => owner.id === followUp.ownerId)) fail(400, '请选择该项目内的负责人');
+  if (!validCalendarDate(followUp.plannedEnd)) fail(400, '请填写有效的跟进截止日期');
+  const title = text(followUp.title), description = text(followUp.description);
+  if (!title || title.length > 160) fail(400, '请填写 1 至 160 字的跟进任务名称');
+  if (!description || description.length > 2000) fail(400, '请填写 1 至 2000 字的跟进措施');
+  return { kind: 'create', type: 'Task', data: {
+    entityId: `Task-${randomUUID()}`, nameZh: title, description, ownedBy: followUp.ownerId,
+    plannedEnd: followUp.plannedEnd, taskInProject: project.id, addressesRequirement: [requirement.id],
+    aboutEntity: [change.id, baseline.id, candidate.id, followUp.sourceId],
+  } };
+}

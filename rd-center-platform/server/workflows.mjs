@@ -231,7 +231,14 @@ define('requirement.change', '申请需求变更', 'Requirement', '已批准|已
   assert(old, '当前需求尚无可变更的修订');
   assert(context.input.acceptanceCriteria.trim() !== old.data.acceptanceCriteria, '验收条件没有变化');
   assert(!typed(context.records, 'ChangeRequest').some(item => has(item, 'affects', context.record.id) && status(item, context.records) === '待审批'), '该需求已有待审批变更');
-  const revision = add(context.records, 'RequirementRevision', `${name(context.record)} · 候选修订`, { revisionOfRequirement: context.record.id, acceptanceCriteria: context.input.acceptanceCriteria, targetsVersion: old.data.targetsVersion, supersedes: old.id, versionLabel: `R${revisions(context.records, context.record).length + 1}` });
+  const history = revisions(context.records, context.record);
+  const serials = history.flatMap(item => [item.data.versionLabel, item.data.revisionId])
+    .map(label => Number(/^r?(\d+)$/iu.exec(label ?? '')?.[1])).filter(Number.isSafeInteger);
+  const revisionId = String(Math.max(history.length, ...serials) + 1);
+  const revision = add(context.records, 'RequirementRevision', `${name(context.record)} · 候选修订`, {
+    revisionOfRequirement: context.record.id, description: old.data.description, acceptanceCriteria: context.input.acceptanceCriteria,
+    targetsVersion: old.data.targetsVersion, supersedes: old.id, versionLabel: `R${revisionId}`, revisionId,
+  });
   const impact = active(context.records).filter(item => Object.values(item.data).some(value => list(value).includes(old.id) || list(value).includes(context.record.id))).map(item => item.id);
   const change = add(context.records, 'ChangeRequest', `${name(context.record)} · 变更申请`, { affects: [...new Set([context.record.id, old.id, ...list(old.data.targetsVersion), ...impact])], aboutEntity: revision.id, description: context.input.reason });
   transition(context.records, revision, '草稿', context.user);

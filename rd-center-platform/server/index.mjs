@@ -14,6 +14,7 @@ import { prepareAnalysisConfirmation } from './analysis-confirmation.mjs';
 import { createAnalysisLearning } from './analysis-learning.mjs';
 import { createProjectPlanningWorkspace } from './project-planning-workspace.mjs';
 import { prepareProjectFollowUp, projectExecutionCandidates, projectExecutionCapability, reviewProjectExecution } from './project-execution.mjs';
+import { changeImpactCapability, prepareChangeFollowUp, reviewRequirementChange } from './requirement-change-impact.mjs';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
 import { shanghaiDate, shanghaiDateTime } from './time.mjs';
 
@@ -156,7 +157,7 @@ async function bodyOf(req) {
   try { const data = JSON.parse(Buffer.concat(chunks).toString('utf8')); if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(); return data; } catch { fail(400, '提交内容无法识别，请刷新页面后重试'); }
 }
 
-export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), seed = seedRecords, initialPassword, dailyRuntimeOptions, projectExecutionRuntimeOptions } = {}) {
+export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), seed = seedRecords, initialPassword, dailyRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions } = {}) {
   const store = openStore(filename, seed, initialPassword);
   const attempts = new Map();
   function learningAccess(user, recordId, write) {
@@ -328,16 +329,20 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
         const args = { records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, canRead, canWrite };
         const daily = input.capabilityId === 'daily.compose' && input.compose === true ? await composeDailyReply(args, dailyRuntimeOptions) : null;
         const execution = input.capabilityId === projectExecutionCapability.id ? await reviewProjectExecution(args, projectExecutionRuntimeOptions) : null;
-        const reply = daily?.reply ?? execution ?? assistantReply(args);
-        const original = execution ? '核对项目进展' : daily?.originalContent ?? input.message.trim();
-        if ((daily || execution) && input.threadId) thread = store.thread(user.id, input.threadId);
-        if (!thread.title) thread.title = execution?.execution.risks[0].title || (daily ? reply.proposal.operations[0].data.nameZh : original.split(/\r?\n/)[0].slice(0, 48));
+        const change = input.capabilityId === changeImpactCapability.id ? await reviewRequirementChange(args, changeImpactRuntimeOptions) : null;
+        const focused = daily || execution || change;
+        const reply = daily?.reply ?? execution ?? change ?? assistantReply(args);
+        const reviewLabel = execution ? '核对项目进展与风险' : change ? '核对需求变更影响' : '';
+        const original = reviewLabel || (daily?.originalContent ?? input.message.trim());
+        if (focused && input.threadId) thread = store.thread(user.id, input.threadId);
+        if (!thread.title) thread.title = execution?.execution.risks[0].title || change?.changeImpact.change.title
+          || (daily ? reply.proposal.operations[0].data.nameZh : original.split(/\r?\n/)[0].slice(0, 48));
         thread.capabilityId = input.capabilityId; thread.contextId = input.contextId || null; thread.updatedAt = date();
         if (reply.proposal) reply.proposal.personId = user.personId;
         thread.messages.push({ id: randomUUID(), role: 'user', content: original, createdAt: date(), steps: [], references: daily ? reply.references : [] }, { ...reply, createdAt: date() });
-        const action = execution ? '核对项目进展与风险' : daily ? '整理日报正文' : `工作流查询与草稿：${input.capabilityId}`;
+        const action = reviewLabel || (daily ? '整理日报正文' : `工作流查询与草稿：${input.capabilityId}`);
         store.transaction(() => { store.saveThread(user.id, thread); store.audit(user.id, 'assistant.chat', input.contextId || '', '成功', action); });
-        return send(200, { thread: visibleThread(thread, daily || execution ? store.records() : records, user, canRead) });
+        return send(200, { thread: visibleThread(thread, focused ? store.records() : records, user, canRead) });
       }
       const assistantAction = /^\/api\/assistant\/proposals\/([a-f0-9-]+)\/(confirm|cancel)$/.exec(route);
       if (assistantAction && req.method === 'POST') {
@@ -368,9 +373,11 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
         if (proposal.contextId && !canWrite(user, recordOf(records, proposal.contextId, user), records)) fail(403, '当前对象的办理权限已变化');
         const edited = proposal.original && Object.hasOwn(input, 'description');
         if (edited && (typeof input.description !== 'string' || !input.description.trim() || input.description.length > 6000)) fail(400, '日报正文须为1至6000个字符');
-        const followUp = proposal.kind === projectExecutionCapability.id
-          ? prepareProjectFollowUp({ records, user, contextId: proposal.contextId, canRead, canWrite }, message.execution, input.followUp)
-          : null;
+        const followUpArgs = { records, user, contextId: proposal.contextId, canRead, canWrite };
+        const changeFollowUp = proposal.kind === changeImpactCapability.id;
+        let followUp;
+        if (changeFollowUp) followUp = prepareChangeFollowUp(followUpArgs, message.changeImpact, input.followUp);
+        if (proposal.kind === projectExecutionCapability.id) followUp = prepareProjectFollowUp(followUpArgs, message.execution, input.followUp);
         const result = store.transaction(() => {
           if (edited) proposal.operations[0].data.description = input.description.trim();
           if (followUp) proposal.operations = [followUp];
@@ -381,7 +388,8 @@ export function createApp({ filename = resolve(root, 'data/workspace.sqlite'), s
             if (followUp) assignProjectFollowUp(after, next, user);
           }
           const recordIds = created.map(item => item.id);
-          const outcome = commit(records, after, user, 'assistant.confirm', recordIds, `assistant-${proposal.id}`, followUp ? '已安排项目跟进任务' : `确认保存${created.length}项业务草稿`);
+          const auditLabel = followUp ? (changeFollowUp ? '已安排需求变更跟进任务' : '已安排项目跟进任务') : `确认保存${created.length}项业务草稿`;
+          const outcome = commit(records, after, user, 'assistant.confirm', recordIds, `assistant-${proposal.id}`, auditLabel);
           proposal.status = 'applied'; proposal.recordIds = recordIds; thread.updatedAt = date();
           message.steps = message.steps.map(step => step.status === 'pending' ? { label: '业务草稿已保存', status: 'completed' } : step);
           thread.messages.push({ id: randomUUID(), role: 'assistant', content: followUp ? `已安排「${followUp.data.nameZh}」` : `已保存${created.length}项草稿。打开记录可继续办理。`, createdAt: date(), steps: [], references: created.map(item => ({ id: item.id, name: item.data.nameZh, type: item.type })) });
