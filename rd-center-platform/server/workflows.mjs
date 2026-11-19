@@ -303,6 +303,9 @@ define('task.return', '退回任务成果返工', 'Task', '待验收', '待返�
 define('task.block', '登记阻塞', 'Task', '进行中|待处理', '已阻塞', [note], '', context => {
   add(context.records, 'Issue', `${name(context.record)} · 阻塞问题`, { affects: [context.record.id], description: context.input.evidence });
 }, work);
+export function assignProjectFollowUp(records, task, user) {
+  transition(records, task, '待处理', user);
+}
 define('risk.respond', '确认风险应对', 'Risk', '', '应对中', [ref('taskId', '应对任务', 'Task'), note], '', context => { const task = requireRecord(context.records, context.input.taskId, 'Task'); task.data.supportedBy = [...list(task.data.supportedBy), context.record.id]; context.record.data.aboutEntity = [...list(context.record.data.aboutEntity), task.id]; saveEvidence(context); });
 define('issue.close', '复核问题关闭', 'Issue,InspectionFinding', '草稿|处理中|应对中|待复核|进行中', '已关闭', [note], 'R05', context => {
   assert(list(context.record.data.resolvedBy).length && list(context.record.data.resolvedBy).every(id => done(get(context.records, id), context.records)), '请先关联并完成整改任务'); saveEvidence(context);

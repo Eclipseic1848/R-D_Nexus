@@ -192,3 +192,28 @@
 .aw-composer-heading>button{max-width:58%}
 .aw-confirm,.aw-adjust,.aw-cancel{font-size:14px}}
 @media(prefers-reduced-motion:reduce){.aw-spin{animation:none}}
+.aw-execution{margin-top:15px;border:1px solid var(--border);border-radius:7px;background:#fff;overflow:hidden}
+.aw-execution>header,.aw-execution-record{display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
+.aw-execution>header{padding:11px 13px;background:var(--surface-soft)}
+.aw-execution h3{margin:0;font-size:13px;font-weight:600}
+.aw-execution small,.aw-execution-record>span{font-size:12px;color:var(--muted)}
+.aw-execution-risk,.aw-execution-milestones{padding:11px 13px}
+.aw-execution-risk,.aw-execution-milestones:not(:first-child){border-top:1px solid var(--border)}
+.aw-execution p{margin:6px 0 0;font-size:13px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+.aw-execution-link{display:inline-flex;align-items:center;gap:4px;min-width:0;background:none;border:0;padding:0;font-size:13px;font-weight:500;text-align:left;color:var(--primary);overflow-wrap:anywhere}
+.aw-execution-link:hover{background:none;text-decoration:underline}
+.aw-execution-link>svg{flex:none}
+.aw-execution-logs{margin-top:9px;padding:7px 10px;background:var(--surface-soft);border-radius:5px}
+.aw-execution-logs summary{font-size:12px;font-weight:500;color:var(--primary);cursor:pointer}
+.aw-execution ul{padding:0;margin:4px 0 0;list-style:none}
+.aw-execution li{padding:6px 0}
+.aw-execution li+li{border-top:1px solid var(--border)}
+.aw-execution-follow-up{padding:12px 14px}
+.aw-execution-follow-up fieldset{padding:0;border:0;min-width:0}
+.aw-execution-follow-up .aw-capability-fields{grid-template-columns:repeat(2,minmax(0,1fr));margin:0}
+@media(max-width:1200px){
+  .aw-workspace-execution{grid-template-rows:minmax(0,1fr)}
+  .aw-workspace-execution .aw-history,.aw-workspace-execution .aw-main{grid-row:1}
+  .aw-workspace-execution .aw-settings{display:none}
+}
+@media(max-width:800px){.aw-workspace-execution .aw-messages{max-height:none;overflow:visible}}

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
+import { projectExecutionCapability } from './project-execution.mjs';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
 
 const definitions = [
@@ -18,7 +19,10 @@ const text = (value, label, required = true, maximum = 6000) => {
   return value.trim();
 };
 const reference = record => ({ id: record.id, name: name(record), type: record.type });
-export const assistantCapabilities = user => definitions.filter(item => item.readOnly || user.role !== 'viewer');
+export function assistantCapabilities(user) {
+  if (user.role === 'viewer') return definitions.filter(item => item.readOnly);
+  return user.role === 'manager' ? [...definitions, projectExecutionCapability] : definitions;
+}
 
 const dailyTaskStatuses = new Set(['待处理', '已安排', '进行中', '待返工', '已阻塞', '受阻', '待验收', '已完成']);
 export function dailyTaskIds(user, records, canWrite) {
@@ -132,15 +136,28 @@ export function assistantReply({ records, user, capabilityId, contextId, message
 }
 
 export function visibleThread(thread, records, user, canRead) {
+  const byId = new Map(records.map(record => [record.id, record]));
   let restricted = false;
   const messages = thread.messages.map(message => {
     const references = [...(message.references || []), ...(message.proposal?.preconditions || [])];
-    if (references.some(ref => { const record = records.find(item => item.id === ref.id); return !record || !canRead(user, record, records); })) {
+    if (references.some(ref => {
+      const record = byId.get(ref.id);
+      return !record || !canRead(user, record, records);
+    })) {
       restricted = true;
       return { id: message.id, role: message.role, content: '相关对象的访问权限已变更，请选择当前有权限的对象重新查询。', references: [], steps: [] };
     }
+    if (message.execution) {
+      const owners = message.execution.owners.filter(owner => {
+        const person = byId.get(owner.id);
+        return person && !person.deleted && !person.archived && canRead(user, person, records);
+      });
+      const allowedIds = new Set(owners.map(owner => owner.id));
+      const risks = message.execution.risks.map(risk => allowedIds.has(risk.ownerId) ? risk : { ...risk, ownerId: '' });
+      return { ...message, execution: { ...message.execution, owners, risks } };
+    }
     return message;
   });
-  const context = records.find(item => item.id === thread.contextId);
+  const context = byId.get(thread.contextId);
   return { ...thread, title: restricted ? '访问范围已变更的对话' : thread.title, contextId: context && canRead(user, context, records) ? context.id : null, messages };
 }

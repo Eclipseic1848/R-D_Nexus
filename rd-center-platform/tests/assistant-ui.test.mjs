@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { catalog } from '../server/catalog.mjs';
 import { seedRecords } from '../server/seed.mjs';
 import { assistantCapabilities, assistantReply } from '../server/assistant.mjs';
+import { reviewProjectExecution } from '../server/project-execution.mjs';
 
 const built = await build({ entryPoints: ['src/AssistantWorkspace.jsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react'], loader: { '.css': 'empty' } });
 const module = { exports: {} };
@@ -161,4 +162,42 @@ test('大量引用默认折叠以优先显示正文，少量引用可直接核�
     const html = render(AssistantMessage, { message: { id: 'REFERENCES', role: 'assistant', content: '核对结果', references: references.slice(0, count) }, proposalHandlers: {} });
     assert.ok(html.includes(`>${count}<!-- -->项`));
   }
+});
+
+test('项目风险核对使用选定任务，跟进表单保留该任务并可回查证据', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-19T09:00:00Z') });
+  const projectRecords = records.map(item => item.type === 'Milestone' ? { ...item, data: { ...item.data, milestoneOf: 'PRJ-A' } } : item);
+  const fields = { taskId: 'TASK-033' };
+  const result = await reviewProjectExecution({ records: projectRecords, user, contextId: 'PRJ-A', fields, canRead: () => true, canWrite: () => true }, {
+    run: async ({ input }) => {
+      assert.equal(input.task.id, fields.taskId);
+      assert.deepEqual(input.task.logs.map(log => log.id), ['LOG-LI-1110']);
+      return { value: { assessment: '联调问题阻塞回归，请先核对开发进度。', suggestion: '和研发、测试对齐复测范围。' } };
+    },
+  });
+  assert.deepEqual(result.execution.risks.map(item => item.id), ['TASK-033']);
+  assert.throws(() => prepareAssistantRequest(capability('project.execution'), 'PRJ-A', '', {}, records, catalog), /请选择要核对的风险任务/u);
+  assert.deepEqual(prepareAssistantRequest(capability('project.execution'), 'PRJ-A', '', fields, records, catalog),
+    { capabilityId: 'project.execution', contextId: 'PRJ-A', message: '核对项目进展', fields });
+  const clicked = [];
+  const open = id => clicked.push(id);
+  const props = { message: result, catalog, records, open, user, proposalHandlers: {} };
+  const html = render(AssistantMessage, props);
+  for (const text of ['项目进展与风险', '实际进展', '项目里程碑', '风险任务', '跟进措施', '跟进负责人', '完成期限', '确认跟进措施']) assert.ok(html.includes(text), text);
+  assert.match(html, /和研发、测试对齐复测范围。/u);
+  assert.match(html, /type="submit" form="follow-up-/u);
+  assert.doesNotMatch(html, /<select aria-label="风险任务"/u);
+  const detail = find(AssistantMessage(props), node => node.props?.execution === result.execution && !node.props?.proposal);
+  const evidence = detail.type(detail.props);
+  const evidenceIds = ['TASK-033', 'LOG-LI-1110', result.execution.milestones[0].id];
+  for (const id of evidenceIds) find(evidence, node => node.type === 'button' && node.props.children[0] === record(id).data.nameZh).props.onClick();
+  assert.deepEqual(clicked, evidenceIds);
+  const applied = { ...result.proposal, status: 'applied', recordIds: ['TASK-033'] };
+  assert.match(render(AssistantProposal, { proposal: applied }), /查看跟进任务/u);
+  assert.doesNotMatch(render(AssistantProposal, { proposal: applied }), /data-confirm-proposal/u);
+  const noRiskContent = '当前没有延期或受阻任务。';
+  const noRisk = render(AssistantMessage, { message: { ...result, content: noRiskContent, execution: { ...result.execution, risks: [] }, proposal: null } });
+  assert.equal(noRisk.split(noRiskContent).length - 1, 1);
+  assert.match(noRisk, /项目里程碑/u);
+  assert.doesNotMatch(noRisk, /延期与受阻任务/u);
 });

@@ -31,7 +31,8 @@ test('工作流助手确认后才写档案，同一提案并发重试不重复�
   try {
     const manager = running.client(); await login(manager, 'manager');
     const config = await manager('/assistant');
-    assert.equal(config.body.mode, 'workflow'); assert.equal(config.body.capabilities.length, 5);
+    assert.equal(config.body.mode, 'workflow');
+    assert.ok(config.body.capabilities.some(item => item.id === 'requirement.draft'));
     const before = running.app.store.records().length;
     const drafted = await manager('/assistant/chat', draftInput);
     assert.equal(drafted.status, 200, JSON.stringify(drafted.body)); assert.equal(running.app.store.records().length, before);
@@ -186,6 +187,120 @@ test('员工为本人已完成的任务补填日报，核对正文后保存并�
     assert.equal(blockerOnly.status, 200);
     assert.equal(proposalOf(blockerOnly).operations[0].data.description, '遇到的阻塞\n接口授权待开通。');
     assert.equal(blockerOnly.body.thread.messages.find(message => message.proposal?.id === proposal.id).proposal.status, 'applied');
+  } finally { await running.app.close(); }
+});
+
+test('项目经理核对延期、阻塞与进展，确认后跟进任务进入经办人待办', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-19T16:00:00Z') });
+  const milestoneId = 'MILESTONE-PROJECT-EXECUTION', unrelatedMilestoneId = 'MILESTONE-PROJECT-OTHER';
+  const seed = () => {
+    const records = seedRecords();
+    const task = records.find(record => record.id === 'TASK-031');
+    const milestone = records.find(record => record.type === 'Milestone');
+    for (const item of records.filter(record => record.type === 'Task')) item.data.plannedEnd = '2026-11-30';
+    Object.assign(task.data, { currentStatus: 'STATUS-BLOCKED', plannedEnd: '2026-11-19', aboutEntity: [milestoneId] });
+    for (const [id, title, currentStatus, projectId, plannedEnd] of [
+      ['TASK-RISK-DUE-TODAY', '当天截止的项目任务', 'STATUS-ACTIVE', 'PRJ-A', '2026-11-20'],
+      ['TASK-RISK-FINISHED', '已完成的项目任务', 'STATUS-DONE', 'PRJ-A', '2026-11-19'],
+      ['TASK-RISK-FOREIGN', '其他项目的阻塞任务', 'STATUS-BLOCKED', 'PRJ-C', '2026-11-19'],
+    ]) records.push({ ...task, id, data: { entityId: id, nameZh: title, ownedBy: 'PERSON-CHEN', taskInProject: projectId, currentStatus, plannedEnd } });
+    records.push({ ...milestone, id: milestoneId, data: { entityId: milestoneId, nameZh: '导出联调完成', milestoneOf: 'PRJ-A', currentStatus: 'STATUS-ACTIVE', plannedEnd: '2026-11-23' } });
+    records.push({ ...milestone, id: unrelatedMilestoneId, data: { entityId: unrelatedMilestoneId, nameZh: '权限审核完成', milestoneOf: 'PRJ-A', currentStatus: 'STATUS-ACTIVE', plannedEnd: '2026-11-24' } });
+    return records;
+  };
+  let calls = 0;
+  const run = async ({ assistantId, input }) => {
+    calls++;
+    assert.equal(assistantId, 'project-execution');
+    assert.equal(input.asOf, '2026-11-20');
+    assert.ok(!JSON.stringify(input).includes(unrelatedMilestoneId));
+    assert.equal(input.task.blocked, true);
+    if (input.task.id === 'TASK-033') {
+      assert.deepEqual(input.task.logs.map(log => log.id), ['LOG-LI-1110']);
+      assert.deepEqual(input.task.milestones, []);
+      return { value: { assessment: '历史修订回归验证受阻。', suggestion: '核对跨版本筛选缺陷。' } };
+    }
+    assert.equal(input.task.id, 'TASK-031');
+    assert.equal(input.task.delayed, true);
+    assert.equal(input.task.logs.find(log => log.id === 'LOG-CHEN-1110').status, '待评审');
+    assert.ok(!input.task.logs.some(log => log.id === 'LOG-LI-1110'));
+    assert.deepEqual(input.task.milestones.map(milestone => milestone.id), [milestoneId]);
+    return {
+      value: { assessment: '导出接口受阻且超过计划日。', suggestion: '核对待评审的联调结果并安排复测。', ownerId: 'PERSON-ADMIN', plannedEnd: '2030-01-01' },
+      runtime: { framework: 'CoreMind', model: 'deepseek-flash', sessionId: 'execution-fixture' },
+    };
+  };
+  const running = await start(':memory:', { seed, projectExecutionRuntimeOptions: { run } });
+  try {
+    const member = running.client(), manager = running.client();
+    await login(member, 'member'); await login(manager, 'manager');
+    assert.ok((await manager('/assistant')).body.capabilities.some(item => item.id === 'project.execution'));
+    assert.ok(!(await member('/assistant')).body.capabilities.some(item => item.id === 'project.execution'));
+    const review = { capabilityId: 'project.execution', contextId: 'PRJ-A', fields: { taskId: 'TASK-031' }, message: '核对项目进展' };
+    assert.equal((await member('/assistant/chat', review)).status, 403);
+    assert.equal((await manager('/assistant/chat', { ...review, contextId: 'PRJ-C' })).status, 403);
+    assert.equal((await member('/assistant/project-execution/PRJ-A')).status, 403);
+    assert.equal((await manager('/assistant/project-execution/PRJ-C')).status, 403);
+    const candidates = await manager('/assistant/project-execution/PRJ-A');
+    assert.equal(candidates.status, 200);
+    assert.deepEqual(candidates.body.risks.map(risk => risk.id), ['TASK-031', 'TASK-033']);
+    const clearProject = await manager('/assistant/project-execution/PRJ-B');
+    assert.equal(clearProject.status, 200);
+    assert.deepEqual(clearProject.body.risks, []);
+    assert.equal((await manager('/assistant/chat', { ...review, fields: { taskId: 'TASK-RISK-DUE-TODAY' } })).status, 400);
+    assert.equal(calls, 0);
+    const taskCount = running.app.store.records().filter(record => record.type === 'Task').length;
+    const result = await manager('/assistant/chat', review);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    const reply = result.body.thread.messages.at(-1);
+    assert.deepEqual(reply.execution.risks.map(risk => risk.id), ['TASK-031']);
+    assert.equal(result.body.thread.title, reply.execution.risks[0].title);
+    assert.equal(reply.runtime.sessionId, 'execution-fixture');
+    assert.equal(reply.execution.risks[0].suggestion, '核对待评审的联调结果并安排复测。');
+    assert.equal(reply.execution.risks[0].ownerId, 'PERSON-CHEN');
+    for (const id of ['TASK-031', 'LOG-CHEN-1110', milestoneId, unrelatedMilestoneId]) assert.ok(reply.references.some(item => item.id === id));
+    assert.ok(!reply.references.some(item => item.id === 'LOG-LI-1110'));
+    assert.ok(reply.execution.milestones.some(item => item.id === unrelatedMilestoneId));
+    assert.equal(running.app.store.records().filter(record => record.type === 'Task').length, taskCount);
+    const confirmPath = `/assistant/proposals/${reply.proposal.id}/confirm`;
+    const followUp = { taskId: 'TASK-031', title: '复测项目导出接口', description: '先核对日报中的联调结果，再完成阻塞项复测。',
+      ownerId: 'PERSON-CHEN', plannedEnd: '2026-11-23' };
+    const threadId = result.body.thread.id;
+    assert.equal((await manager(confirmPath, { threadId, followUp: { ...followUp, ownerId: 'PERSON-ADMIN' } })).status, 400);
+    assert.equal((await manager(confirmPath, { threadId, followUp: { ...followUp, taskId: 'TASK-RISK-FOREIGN' } })).status, 400);
+    assert.equal((await manager(confirmPath, { threadId, followUp: { ...followUp, plannedEnd: '2026-02-30' } })).status, 400);
+    const save = await manager(confirmPath, { threadId, followUp });
+    assert.equal(save.status, 200, JSON.stringify(save.body));
+    const [id] = save.body.recordIds;
+    const retry = await manager(confirmPath, { threadId, followUp });
+    assert.deepEqual(retry.body.recordIds, [id]);
+    const record = (await member(`/records/${id}`)).body.record;
+    assert.equal(record.data.taskInProject, 'PRJ-A');
+    assert.deepEqual(record.data.aboutEntity, ['TASK-031']);
+    assert.ok(record.data.supportedBy.includes('LOG-CHEN-1110'));
+    assert.ok(record.data.supportedBy.includes(milestoneId));
+    assert.ok(!record.data.supportedBy.includes(unrelatedMilestoneId));
+    assert.equal(record.data.ownedBy, followUp.ownerId);
+    assert.equal(record.data.description, followUp.description);
+    assert.equal(record.data.plannedEnd, followUp.plannedEnd);
+    const state = (await member('/state')).body;
+    assert.ok(state.notifications.some(item => item.id === id && item.status === '待处理'));
+    assert.equal((await member(`/records/${id}/actions/task.start`, { version: record.version, requestId: 'project-execution-follow-up-start', input: {} })).status, 200);
+    assert.equal((await member('/records/TASK-031')).body.record.data.currentStatus, 'STATUS-BLOCKED');
+    assert.equal(running.app.store.records().filter(record => record.type === 'Task').length, taskCount + 1);
+    const second = await manager('/assistant/chat', { ...review, fields: { taskId: 'TASK-033' } });
+    assert.equal(second.status, 200);
+    assert.equal(calls, 2);
+    const secondThread = second.body.thread;
+    assert.equal(secondThread.title, '完成历史修订回归验证');
+    assert.deepEqual(secondThread.messages.at(-1).execution.risks.map(risk => risk.id), ['TASK-033']);
+    const admin = running.client();
+    await login(admin, 'admin');
+    const person = (await admin('/records/PERSON-LI')).body.record;
+    assert.equal((await admin('/records/PERSON-LI', { version: person.version, data: { ...person.data, securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN' } }, 'PUT')).status, 200);
+    const history = (await manager('/assistant')).body.threads.find(thread => thread.id === secondThread.id).messages.find(message => message.execution);
+    assert.ok(!history.execution.owners.some(owner => owner.id === person.id));
+    assert.equal(history.execution.risks.find(risk => risk.id === 'TASK-033').ownerId, '');
   } finally { await running.app.close(); }
 });
 
