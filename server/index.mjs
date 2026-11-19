@@ -168,7 +168,17 @@ async function bodyOf(req) {
   try { const data = JSON.parse(Buffer.concat(chunks).toString('utf8')); if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(); return data; } catch { fail(400, '提交内容无法识别，请刷新页面后重试'); }
 }
 
-export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, dailyRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions } = {}) {
+function localOriginAllowed(origin, host) {
+  const url = URL.parse(origin);
+  return url?.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+    && ['4187', '4188', host.split(':').at(-1)].includes(url.port);
+}
+
+export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, dailyRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions } = {}) {
+  const entry = publicOrigin ? URL.parse(publicOrigin) : null;
+  if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
+    throw new Error('RD_NEXUS_ORIGIN 须填写完整的 HTTP 访问地址，可含端口');
+  }
   const workDatabase = !seed;
   const store = openStore(filename, seed, initialPassword, initialAdmin);
   const selectFiles = store.db.prepare('SELECT id,recordId,name,mediaType,size,sha256,createdAt,createdBy FROM files WHERE recordId=?');
@@ -207,15 +217,16 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     let user, route;
     try {
       const host = req.headers.host || '';
-      if (!/^(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(host)) fail(403, '仅允许本机访问');
-      const requestUrl = new URL(req.url, `http://${host}`);
+      const validHost = entry ? host.toLowerCase() === entry.host : /^(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(host);
+      if (!validHost) fail(403, '请从平台访问地址打开');
+      const requestUrl = new URL(req.url, entry?.origin ?? `http://${host}`);
       route = requestUrl.pathname;
       const token = tokenOf(req);
       user = store.session(token);
       if (!['GET', 'HEAD'].includes(req.method)) {
         const origin = req.headers.origin;
         if (req.headers['sec-fetch-site'] === 'cross-site') fail(403, '拒绝跨站请求');
-        if (origin) { let url; try { url = new URL(origin); } catch { fail(403, '请求来源无效'); } if (url.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || !['4187', '4188', host.split(':').at(-1)].includes(url.port)) fail(403, '请求来源无效'); }
+        if (origin && (entry ? origin !== entry.origin : !localOriginAllowed(origin, host))) fail(403, '请在平台页面内提交');
       }
       if (route === '/api/session' && req.method === 'GET') return send(200, { user: user || null });
       if (route === '/api/login' && req.method === 'POST') {
@@ -650,10 +661,17 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const app = process.argv.includes('--work')
-    ? createApp({ initialAdmin: { username: process.env.RD_CENTER_ADMIN_USERNAME, name: process.env.RD_CENTER_ADMIN_NAME } })
+  const work = process.argv.includes('--work');
+  const port = work ? Number(process.env.RD_NEXUS_PORT || 4188) : 4188;
+  const bind = work && process.env.RD_NEXUS_BIND || '127.0.0.1';
+  const publicOrigin = work ? process.env.RD_NEXUS_ORIGIN : undefined;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('RD_NEXUS_PORT 须填写 1 至 65535 的端口号');
+  if (bind !== '127.0.0.1' && !publicOrigin) throw new Error('使用内网地址监听时，请在 RD_NEXUS_ORIGIN 填写用户访问的 HTTP 地址');
+  const app = work
+    ? createApp({ filename: resolve(root, process.env.RD_NEXUS_DATA_DIR || 'data', 'work.sqlite'), publicOrigin,
+      initialAdmin: { username: process.env.RD_CENTER_ADMIN_USERNAME, name: process.env.RD_CENTER_ADMIN_NAME } })
     : createApp({ seed: seedRecords });
-  app.server.listen(4188, '127.0.0.1', () => console.log('研发管理服务：http://127.0.0.1:4188'));
+  app.server.listen(port, bind, () => console.log(`研发管理服务：${publicOrigin || `http://127.0.0.1:${port}`}`));
   app.server.on('error', error => { console.error(error.message); app.store.close(); process.exitCode = 1; });
   let closing = false;
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { if (!closing) { closing = true; app.close().then(() => { process.exitCode = 0; }); } });
