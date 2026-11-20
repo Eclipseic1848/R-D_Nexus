@@ -1,3 +1,4 @@
+import { isManagementRole } from '../shared/account-roles.mjs';
 import { isA } from './catalog.mjs';
 import { nextCalendarDate, validCalendarDate } from './time.mjs';
 import { isRegisteredRecordSource } from './provenance.ts';
@@ -46,7 +47,7 @@ function sourceOf({ records, user, canRead, canWrite }: StaffingSource) {
 }
 
 export function staffingTasks(args: StaffingSource) {
-  if (args.user.role !== 'manager') return [];
+  if (!isManagementRole(args.user.role)) return [];
   const { live, readable, status, taskFor } = sourceOf(args);
   return live.filter(record => isA(record.type, 'Task') && !record.frozen && readable(record) && !completed.has(status(record)))
     .flatMap(record => {
@@ -58,7 +59,7 @@ export function staffingTasks(args: StaffingSource) {
 export type StaffingTask = ReturnType<typeof staffingTasks>[number];
 
 export function staffingMatch(args: StaffingSource & { query: StaffingQuery }) {
-  if (args.user.role !== 'manager') fail(403, '人员安排由项目主管办理');
+  if (!isManagementRole(args.user.role)) fail(403, '人员安排由项目主管办理');
   const { query } = args;
   if (!query || typeof query.taskId !== 'string' || !query.taskId) fail(422, '请选择任务');
   if (!validCalendarDate(query.start) || !validCalendarDate(query.end) || query.start > query.end) fail(422, '请填写有效的安排起止日期');
@@ -138,7 +139,9 @@ export function staffingMatch(args: StaffingSource & { query: StaffingQuery }) {
     });
     const unavailablePeriods = leaves.filter(readable).map(row => ({ ...reference(row), title: '已批准请假', ...period(row) }));
     if (bookings.length) missing.push('期间已有生效工作安排，请核对本次可投入人时');
-    if (leaves.length) missing.push('与已批准请假重叠，请调整人员或日期');
+    if (leaves.length) {
+      missing.push(unavailablePeriods.length ? '与已批准请假重叠，请调整人员或日期' : '该时段不可安排，请调整人员或日期');
+    }
     const status = leaves.length ? 'unavailable' as const : conditions.length || missing.length ? 'review' as const : 'recommended' as const;
     return { person: reference(person), status, missing, assessments, allocations, unavailablePeriods, hiddenAllocations: bookings.length - allocations.length };
   });

@@ -1,12 +1,13 @@
-import { isA } from './api.js';
+import { isManagementRole } from '../shared/account-roles.mjs';
+import { isA, shanghaiDate } from './api.js';
 
 const tab = (id, label, types, createType, columns = ['nameZh', 'ownedBy', 'currentStatus', 'plannedEnd']) => ({ id, label, types, createType, columns });
 
 export const assistantWorkspaces = [
   { path: 'assistant/requirement-draft/', capability: 'requirement.draft', title: '需求草稿', back: '返回需求池', module: 'D02', label: '整理需求草稿' },
   { path: 'assistant/project-tasks/', capability: 'project.tasks', title: '项目任务编排', back: '返回项目详情', module: 'D04', label: '编排项目任务', available: (r, s, c) => r.canEdit && !r.frozen && isA(c, r.type, 'Project') && s.createTypes?.includes('Task') },
-  { path: 'assistant/project-risk/', capability: 'project.execution', title: '项目执行与风险助手', back: '返回项目详情', module: 'D04', label: '核对项目风险', available: (r, s, c) => r.canEdit && s.user.role === 'manager' && isA(c, r.type, 'Project') },
-  { path: 'assistant/change-impact/', capability: 'requirement.change-impact', title: '需求变更影响助手', back: '返回变更申请', module: 'D02', label: '核对变更影响', available: (r, s) => r.type === 'ChangeRequest' && r.canEdit && s.user.role === 'manager' },
+  { path: 'assistant/project-risk/', capability: 'project.execution', title: '项目执行与风险助手', back: '返回项目详情', module: 'D04', label: '核对项目风险', available: (r, s, c) => r.canEdit && isManagementRole(s.user.role) && isA(c, r.type, 'Project') },
+  { path: 'assistant/change-impact/', capability: 'requirement.change-impact', title: '需求变更影响助手', back: '返回变更申请', module: 'D02', label: '核对变更影响', available: (r, s) => r.type === 'ChangeRequest' && r.canEdit && isManagementRole(s.user.role) },
   { path: 'assistant/requirement-links/', capability: 'requirement.impact', title: '需求关联查询', back: '返回需求档案', module: 'D02', label: '查看需求关联', available: (r, s, c) => isA(c, r.type, 'Requirement') || r.type === 'RequirementRevision' },
   { path: 'assistant/test-design/', capability: 'test.design', title: '测试设计助手', back: '返回需求修订', module: 'D05', label: '拟订测试用例', available: (r, s) => s.testDesignRevisionIds?.includes(r.id) },
   { path: 'assistant/release-readiness/', capability: 'version.check', title: '版本发布检查助手', back: '返回产品版本', module: 'D03', label: '检查发布准备', available: r => r.type === 'ProductVersion' },
@@ -14,12 +15,17 @@ export const assistantWorkspaces = [
   { path: 'assistant/delivery-check/', capability: 'delivery.check', title: '交付验收与合同义务助手', back: '返回交付批次', module: 'D04', label: '核对交付验收', available: r => r.type === 'DeliveryBatch' },
   { path: 'assistant/cost-check/', capability: 'cost.check', title: '投入成本核对助手', back: '返回业务详情', module: 'D09', label: '核对投入成本', contextId: r => r.type === 'Budget' ? r.data.amountFor : r.id,
     available: (r, s) => s.costCheckContextIds?.includes(r.type === 'Budget' ? r.data.amountFor : r.id) },
-  { path: 'assistant/daily/', capability: 'daily.compose', title: '日报与工时助手', back: '返回任务详情', module: 'work', label: '整理日报', available: (r, s) => s.dailyTaskIds?.includes(r.id) },
+  { path: 'assistant/daily/', capability: 'daily.compose', title: '日报整理记录', back: '返回任务详情', module: 'work', label: '查看日报整理记录', available: (r, s) => s.dailyHistoryIds?.includes(r.id) },
 ];
 
 const recordAssistantWorkspaces = [
+  { path: 'feedback-analysis/', label: '从反馈整理需求', available: r => r.type === 'Feedback' && r.canEdit && !r.frozen },
+  { path: 'project-weekly-review/', label: '整理项目周报', available: (r, s, c) => r.canEdit && isManagementRole(s.user.role) && isA(c, r.type, 'Project') },
   { path: 'product-version-planning/', label: '规划产品版本', readLabel: '查看版本范围', available: (r, s) => s.versionPlanningRequirementIds?.includes(r.id) },
   { path: 'project-planning/', label: '拟订项目计划', available: (r, s) => s.projectPlanningRequirementIds?.includes(r.id) },
+  { path: 'work-report/task/', label: '帮我填日报', available: (r, s) => s.user.role !== 'viewer' && s.workReportTaskIds?.includes(r.id) },
+  { path: 'work-report/log/', label: '补写当天日报', available: (r, s) => r.type === 'WorkLog' && s.user.role !== 'viewer'
+    && r.data.workAssignee === s.user.personId && s.createTypes?.includes('WorkLog') },
   ...assistantWorkspaces,
   { path: 'assistant/inspection-rectification/', label: '查看整改记录', available: (r, s) => !s.inspectionRectificationFindingIds?.includes(r.id) && s.inspectionRectificationHistoryIds?.includes(r.id) },
   { path: 'staffing-match/task/', label: '匹配人员与排期', available: (r, s) => s.staffingTaskIds?.includes(r.id) },
@@ -36,23 +42,42 @@ const recordAssistantWorkspaces = [
 
 export function recordAssistantEntries(record, state, catalog) {
   if (!record || record.archived || record.deleted) return [];
-  const canPlanVersion = record.canEdit && ['admin', 'manager'].includes(state.user.role);
+  const canPlanVersion = record.canEdit && (state.user.role === 'admin' || isManagementRole(state.user.role));
   return recordAssistantWorkspaces.filter(item => item.available?.(record, state, catalog)).map(item => ({
     label: (record.frozen && item.frozenLabel) || (!canPlanVersion && item.readLabel) || item.label,
     route: item.path + (item.contextId ? item.contextId(record) : record.id),
   }));
 }
 
+export function currentPositionTitle(personId, records, byId) {
+  const person = byId[personId];
+  if (!person || person.archived || person.deleted) return '';
+  const direct = new Set([person.data.belongsToOrg].flat());
+  const today = shanghaiDate();
+  const positions = records.flatMap(record => {
+    if (record.type !== 'Employment' || record.archived || record.deleted || record.data.assignmentAgent !== personId) return [];
+    const { employmentUnit, holdsPosition, effectiveFrom, effectiveTo, currentStatus } = record.data;
+    if (currentStatus && !['已确认', '已生效'].includes(byId[currentStatus]?.data.nameZh)) return [];
+    if ((effectiveFrom && today < effectiveFrom) || (effectiveTo && today >= effectiveTo)) return [];
+    const position = byId[holdsPosition];
+    const title = position?.data.nameZh?.trim();
+    if (!title || position.type !== 'Position' || position.archived || position.deleted) return [];
+    return [{ title, direct: direct.has(employmentUnit), since: effectiveFrom || '', id: record.id }];
+  });
+  positions.sort((a, b) => Number(b.direct) - Number(a.direct) || b.since.localeCompare(a.since) || a.id.localeCompare(b.id));
+  return positions[0]?.title || '';
+}
+
 export const assistantRecordTabs = {
   D03: { ...tab('version-scope', '版本范围规划', ['Requirement', 'MarketRequirement', 'CustomerRequirement', 'TechnicalRequirement'], 'Requirement', ['priorityRank', 'targetsVersion']), assistantPath: 'product-version-planning/' },
   D04: { ...tab('project-plans', '需求项目计划', ['Requirement', 'MarketRequirement', 'CustomerRequirement', 'TechnicalRequirement'], 'Requirement', ['priorityRank', 'targetsVersion']), assistantPath: 'project-planning/' },
   D05: { ...tab('test-design', '用例拟订', ['RequirementRevision'], 'RequirementRevision', ['revisionOfRequirement', 'versionLabel', 'targetsVersion']), assistantPath: 'assistant/test-design/' },
-  work: { ...tab('tasks', '待填报任务', ['Task', 'DeploymentActivity'], 'Task', ['taskInProject', 'plannedEnd']), assistantPath: 'assistant/daily/' },
+  work: { ...tab('tasks', '可填报任务', ['Task', 'DeploymentActivity'], 'Task', ['taskInProject', 'plannedEnd']), assistantPath: 'work-report/task/' },
 };
 
 export const businessModules = {
   D01: { label: '组织与人才', tabs: [
-    tab('people', '人员', ['Person'], 'Person', ['nameZh', 'businessCode', 'belongsToOrg', 'contactReference']),
+    tab('people', '人员', ['Person'], 'Person', ['nameZh', 'businessCode', 'belongsToOrg', 'ownedBy', 'contactReference']),
     tab('organizations', '组织与团队', ['Organization', 'OrganizationalUnit', 'Team'], 'OrganizationalUnit', ['nameZh', 'orgUnitOf', 'ownedBy']),
     tab('roles', '岗位与任职', ['Position', 'RoleDefinition', 'RoleAssignment', 'Employment'], 'RoleAssignment', ['nameZh', 'assignmentAgent', 'assignmentRole', 'effectiveFrom']),
     tab('allocations', '工作安排', ['WorkAllocation'], 'WorkAllocation', ['nameZh', 'workAssignee', 'workFor', 'effortValue', 'effectiveFrom', 'effectiveTo']),
@@ -86,9 +111,9 @@ export const businessModules = {
     tab('changes', '变更与决策', ['ChangeRequest', 'Decision'], 'ChangeRequest', ['nameZh', 'affects', 'decisionAbout', 'ownedBy', 'currentStatus']),
   ] },
   D05: { label: '测试与质量', tabs: [
-    tab('plans', '测试计划与提测', ['TestPlan', 'TestRequest'], 'TestPlan', ['nameZh', 'targetsVersion', 'ownedBy', 'currentStatus', 'plannedEnd']),
+    tab('plans', '测试计划与提测', ['TestPlan', 'TestRequest'], 'TestPlan', ['nameZh', 'targetsVersion', 'plannedEnvironment', 'ownedBy', 'currentStatus']),
     tab('cases', '测试用例', ['TestCase'], 'TestCase', ['nameZh', 'testCaseKey', 'coversRequirement', 'ownedBy']),
-    tab('executions', '执行与结果', ['TestExecution', 'TestResult'], 'TestExecution', ['nameZh', 'executionPlan', 'resultOfExecution', 'resultCode', 'actualEnd']),
+    tab('executions', '执行与结果', ['TestExecution', 'TestResult'], 'TestExecution', ['nameZh', 'executionRequest', 'executionPlan', 'resultOfExecution', 'resultCode', 'actualEnd']),
     tab('inspections', '质量巡检', ['Inspection', 'InspectionFinding'], 'Inspection'),
     tab('reviews', '评审与验收', ['Review', 'Approval', 'AcceptanceRecord'], 'Review', ['nameZh', 'reviews', 'acceptanceOf', 'ownedBy', 'currentStatus']),
     tab('releases', '发布记录', ['Release'], 'Release', ['nameZh', 'targetsVersion', 'ownedBy', 'actualEnd', 'currentStatus']),
@@ -161,7 +186,7 @@ export const formProfiles = {
   TestPlan: profile('测试计划', [section('scope', '验证范围', ['nameZh', 'targetsVersion', 'planRequirement', 'testScope']), section('execution', '用例与环境', ['planCase', 'plannedEnvironment', 'ownedBy']), section('criteria', '开始和完成条件', ['entryCriteria', 'exitCriteria', 'plannedStart', 'plannedEnd'])], { ...ownerLabels, nameZh: '计划名称', targetsVersion: '被测产品版本', planRequirement: '验证需求修订', testScope: '测试范围', planCase: '纳入用例', plannedEnvironment: '允许的测试环境', entryCriteria: '开始测试条件', exitCriteria: '测试完成条件' }),
   TestCase: profile('测试用例', [section('case', '用例内容', ['nameZh', 'testCaseKey', 'versionLabel', 'description']), section('coverage', '覆盖与责任', ['coversRequirement', 'tracesRequirement', 'ownedBy'])], { ...ownerLabels, nameZh: '用例名称', testCaseKey: '用例编号', versionLabel: '用例版本', description: '操作步骤与预期结果', coversRequirement: '覆盖需求修订', tracesRequirement: '关联业务需求' }),
   TestExecution: profile('测试执行', [section('execution', '执行范围', ['nameZh', 'executionPlan', 'executesCase', 'targetsVersion', 'testedIn']), section('progress', '执行信息', ['ownedBy', 'actualStart', 'actualEnd', 'description'])], { ...ownerLabels, nameZh: '执行名称', executionPlan: '依据测试计划', executesCase: '执行用例', targetsVersion: '被测版本', testedIn: '实际测试环境', description: '执行说明' }, { description: '登记测试结果时，请到对应测试用例选择“登记测试执行”。' }),
-  Person: profile('人员', [section('person', '人员信息', ['nameZh', 'businessCode', 'belongsToOrg', 'contactReference']), section('background', '补充信息', ['educationText', 'description'])], { nameZh: '姓名', businessCode: '人员编号', belongsToOrg: '所属部门', contactReference: '联系方式', educationText: '教育背景', description: '职责与专长' }),
+  Person: profile('人员', [section('person', '人员信息', ['nameZh', 'businessCode', 'belongsToOrg', 'ownedBy', 'contactReference']), section('background', '补充信息', ['educationText', 'description'])], { ...ownerLabels, nameZh: '姓名', businessCode: '人员编号', contactReference: '联系方式', educationText: '教育背景', description: '职责与专长' }),
   Risk: profile('风险', [section('risk', '风险内容', ['nameZh', 'description', 'affects']), section('assessment', '评估与跟进', ['likelihood', 'impactScore', 'ownedBy', 'plannedEnd', 'trackingInterval'])], { ...ownerLabels, nameZh: '风险标题', description: '风险原因与可能影响', affects: '受影响工作', likelihood: '发生概率', impactScore: '影响评分', plannedEnd: '应对期限', trackingInterval: '跟踪间隔' }, { help: { likelihood: '填写0至1之间的概率，例如0.3表示30%。', trackingInterval: '按ISO时长填写，例如P7D表示每7天。' } }),
   Issue: profile('问题', [section('issue', '问题信息', ['nameZh', 'description', 'affects']), section('resolution', '整改安排', ['ownedBy', 'priorityRank', 'resolvedBy', 'plannedEnd'])], { ...ownerLabels, nameZh: '问题标题', description: '现象与待解决事项', affects: '受影响对象', resolvedBy: '整改任务', plannedEnd: '处理期限' }),
   ChangeRequest: profile('变更申请', [section('change', '变更内容', ['nameZh', 'description', 'affects']), section('review', '评估与办理', ['ownedBy', 'reportedDate', 'supportedBy'])], { ...ownerLabels, nameZh: '变更标题', description: '变更原因与申请内容', affects: '影响范围', supportedBy: '变更依据' }, { description: '需求正式变更请从需求中的“申请需求变更”发起，系统会同时建立候选修订和关联范围。' }),

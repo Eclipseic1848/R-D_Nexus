@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Download, FileJson, Layers, Network, Plus, Search, ShieldCheck, Sparkles, Upload } from 'lucide-react';
+import { accountRoleNames, canChooseManagementOrganization, effectiveManagementOrganizationId, isManagementRole } from '../shared/account-roles.mjs';
 import { api, download, dateText, shanghaiDate, shanghaiDateTime, shanghaiInstant, titleOf } from './api';
 import './platform.css';
 
@@ -91,9 +92,16 @@ function OntologyPage({ route, catalog, state, records, open, create, navigate }
   </>;
 }
 
+const accountRoleMatrix = [
+  ['admin', '管理账户、维护组织人事档案、导入数据和查看审计', '维护授权与主数据，业务审批由有权岗位办理'],
+  ['director', '办理中心管理事务及相应审批', '授权中心及下级组织、本人负责的项目'],
+  ['manager', '办理日常事务及相应审批', '授权组织及下级组织、本人负责的项目'],
+  ['member', '维护本人业务记录、办理分派任务和填报', '常规记录可查阅，按本人职责办理'],
+  ['viewer', '查阅常规业务记录', '只读'],
+];
+
 function AccountsPanel({ state, records, catalog, create, refresh, notify, resetPassword }) {
-  const roles = { admin: '系统管理员', manager: '研发经理', member: '研发工程师', viewer: '管理层访客' };
-  const initial = () => ({ username: '', name: '', role: 'member', personId: '', password: '', active: true, expiresAt: '' });
+  const initial = () => ({ username: '', name: '', role: 'member', personId: '', managementOrgId: '', password: '', active: true, expiresAt: '' });
   const [accounts, setAccounts] = useState([]);
   const [form, setForm] = useState(initial);
   const [editing, setEditing] = useState(false);
@@ -106,21 +114,37 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
     api('/accounts').then(result => { if (active) { setAccounts(result.accounts); setLoaded(true); } }).catch(failure => { if (active) setError(failure.message); });
     return () => { active = false; };
   }, []);
-  const change = (field, value) => setForm(current => ({ ...current, [field]: value }));
-  const people = records.filter(record => isA(catalog, record.type, 'Person')
-    && (editing || !state.workDatabase || !accounts.some(account => account.personId === record.id)));
+  const change = (field, value) => setForm(current => ({
+    ...current, [field]: value, ...((field === 'role' || field === 'personId') && { managementOrgId: '' }),
+  }));
+  const personRecords = records.filter(record => isA(catalog, record.type, 'Person') && !record.deleted && !record.archived);
+  const people = personRecords.filter(record => editing || !state.workDatabase || !accounts.some(account => account.personId === record.id));
+  const organizations = records.filter(record => !record.deleted && !record.archived
+    && (isA(catalog, record.type, 'Organization') || isA(catalog, record.type, 'OrganizationalUnit')));
+  const orgById = new Map(organizations.map(record => [record.id, record]));
+  const managementOptions = state.workDatabase && isManagementRole(form.role)
+    ? organizations.filter(record => canChooseManagementOrganization(form.role, form.personId, record.id, records))
+    : [];
+  const selectedManagementOrgId = managementOptions.some(record => record.id === form.managementOrgId) ? form.managementOrgId : '';
+  const managementScope = account => {
+    const organization = orgById.get(effectiveManagementOrganizationId(account, records));
+    return organization ? `${titleOf(organization)}及下级组织、本人负责的项目` : '本人事项及本人负责的项目';
+  };
   const createPerson = () => create('Person', { nameZh: form.name }, person => {
-    setForm(current => ({ ...current, personId: person.id, name: titleOf(person) }));
+    setForm(current => ({ ...current, personId: person.id, name: titleOf(person), managementOrgId: '' }));
   });
   const edit = account => {
     const local = account.expiresAt ? shanghaiDateTime(account.expiresAt) : '';
-    setForm({ username: account.username || account.id, name: account.name, role: account.role, personId: account.personId, password: '', active: account.active, expiresAt: local });
+    setForm({ username: account.username || account.id, name: account.name, role: account.role, personId: account.personId,
+      managementOrgId: account.managementOrgId || '', password: '', active: account.active, expiresAt: local });
     setEditing(true); setError(''); setPendingDisable(null);
   };
   const save = async (event) => {
     event.preventDefault(); setBusy(true); setError('');
     try {
       const body = { ...form, expiresAt: form.expiresAt ? shanghaiInstant(form.expiresAt) : null };
+      if (isManagementRole(form.role) && state.workDatabase) body.managementOrgId = selectedManagementOrgId || null;
+      else delete body.managementOrgId;
       if (editing) delete body.password;
       await api('/accounts', body);
       setAccounts((await api('/accounts')).accounts); setForm(initial()); setEditing(false);
@@ -136,17 +160,36 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
     } catch (failure) { setError(failure.message); } finally { setBusy(false); }
   };
   return <section className="panel content-panel accounts-panel"><div className="panel-title"><div><h2>账户与授权</h2></div><ShieldCheck size={22} /></div>
-    {!loaded && !error && <p className="muted">正在加载账户…</p>}
-    <div className="account-list">{accounts.map(account => {
+    <details className="account-permissions"><summary>查看角色权限矩阵</summary>
+      <div className="table-wrap"><table aria-label="角色权限矩阵">
+        <thead><tr><th scope="col">角色</th><th scope="col">可办理事项</th><th scope="col">业务范围</th></tr></thead>
+        <tbody>{accountRoleMatrix.map(([role, activities, scope]) => <tr key={role}>
+          <th scope="row">{accountRoleNames[role]}</th><td>{activities}</td><td>{scope}</td>
+        </tr>)}</tbody>
+      </table></div>
+    </details>
+    <div className="account-list">
+      {!loaded && !error && <p className="muted">正在加载账户…</p>}
+      {accounts.map(account => {
       const expired = account.expiresAt && Date.parse(account.expiresAt) <= Date.now();
-      return <article key={account.username || account.id}><div><b>{account.name}</b><small>{account.username || account.id} · {roles[account.role]}</small><small>{!account.active ? '已停用' : expired ? '授权已到期' : '已启用'} · {account.expiresAt ? `至 ${dateText(account.expiresAt)}` : '长期有效'}</small></div><div className="button-row"><button type="button" className="text-button" disabled={busy} onClick={() => edit(account)}>编辑</button>{(account.username || account.id) !== state.user.id && <button type="button" className="text-button" disabled={busy} onClick={() => resetPassword(account)}>重置密码</button>}<button type="button" className="text-button" disabled={busy || (account.username || account.id) === state.user.id} onClick={() => account.active ? setPendingDisable(account) : toggle(account)}>{account.active ? '停用' : '启用'}</button></div></article>;
+      return <article key={account.username || account.id}><div><b>{account.name}</b><small>{account.username || account.id} · {accountRoleNames[account.role]}</small><small>{!account.active ? '已停用' : expired ? '授权已到期' : '已启用'} · {account.expiresAt ? `至 ${dateText(account.expiresAt)}` : '长期有效'}</small>
+        {state.workDatabase && isManagementRole(account.role) && <small>管理范围 · {managementScope(account)}</small>}
+      </div><div className="button-row"><button type="button" className="text-button" disabled={busy} onClick={() => edit(account)}>编辑</button>{(account.username || account.id) !== state.user.id && <button type="button" className="text-button" disabled={busy} onClick={() => resetPassword(account)}>重置密码</button>}<button type="button" className="text-button" disabled={busy || (account.username || account.id) === state.user.id} onClick={() => account.active ? setPendingDisable(account) : toggle(account)}>{account.active ? '停用' : '启用'}</button></div></article>;
     })}</div>
     {pendingDisable && <div className="account-confirm" role="alert"><b>确认停用 {pendingDisable.name}？</b><p>该账号将退出系统，启用后可重新登录。</p><div className="button-row"><button type="button" disabled={busy} onClick={() => setPendingDisable(null)}>取消</button><button type="button" className="danger-button" disabled={busy} onClick={() => toggle(pendingDisable)}>确认停用</button></div></div>}
     <form className="account-form" onSubmit={save}><h3>{editing ? '编辑账户授权' : '新增账户'}</h3>
       <label className="field"><span>账号</span><input value={form.username} disabled={editing || busy} required minLength={3} maxLength={40} pattern={"[a-zA-Z0-9_.\\-]{3,40}"} autoComplete="username" onChange={event => change('username', event.target.value)} /><small>3至40位字母、数字、点、横线或下划线</small></label>
       <label className="field"><span>姓名</span><input value={form.name} disabled={busy} required maxLength={80} onChange={event => change('name', event.target.value)} /></label>
-      <label className="field"><span>角色</span><select value={form.role} disabled={busy || editing && form.username === state.user.id} onChange={event => change('role', event.target.value)}>{Object.entries(roles).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      <label className="field"><span>角色</span><select value={form.role} disabled={busy || editing && form.username === state.user.id} onChange={event => change('role', event.target.value)}>{Object.entries(accountRoleNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <div className="field"><label htmlFor="account-person">关联人员档案</label><select id="account-person" value={form.personId} required disabled={busy || editing && state.workDatabase} onChange={event => change('personId', event.target.value)}><option value="">选择人员</option>{people.map(record => <option key={record.id} value={record.id}>{titleOf(record)} · {record.id}</option>)}</select>{!editing && <div><button type="button" className="text-button" disabled={busy} onClick={createPerson}><Plus size={14} />新建人员</button></div>}</div>
+      {state.workDatabase && isManagementRole(form.role) && <div className="field">
+        <label htmlFor="account-management-org">{form.role === 'director' ? '管理中心' : '管理组织'}</label>
+        <select id="account-management-org" value={selectedManagementOrgId} required={form.role === 'director'} disabled={busy} aria-describedby="account-management-scope" onChange={event => change('managementOrgId', event.target.value)}>
+          <option value="">{form.role === 'director' ? '选择管理中心' : '沿用人员所属组织'}</option>
+          {managementOptions.map(record => <option key={record.id} value={record.id}>{titleOf(record)}</option>)}
+        </select>
+        <small id="account-management-scope">管理范围 · {managementScope({ ...form, managementOrgId: selectedManagementOrgId })}</small>
+      </div>}
       {!editing && <label className="field"><span>初始密码</span><input type="password" value={form.password} disabled={busy} required minLength={10} maxLength={200} autoComplete="new-password" onChange={event => change('password', event.target.value)} /><small>10至200个字符</small></label>}
       <label className="field"><span>授权截止时间</span><input type="datetime-local" step="any" value={form.expiresAt} disabled={busy || editing && form.username === state.user.id} onChange={event => change('expiresAt', event.target.value)} /><small>留空表示长期有效</small></label>
       <div className="button-row"><button className="primary" type="submit" disabled={busy}>{busy ? '正在保存…' : editing ? '保存授权' : '创建账户'}</button>{editing && <button type="button" disabled={busy} onClick={() => { setEditing(false); setForm(initial()); setError(''); }}>取消编辑</button>}</div>
@@ -224,6 +267,7 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
   return <div className={allowed ? "platform-data-layout" : "data-export-layout"}>
     <aside className="data-sidebar"><section className="panel content-panel"><h2>数据治理</h2><button type="button" onClick={() => navigate('governance-review/data')}><Sparkles size={15} aria-hidden="true" />核对治理影响</button></section><section className="panel content-panel"><div className="panel-title"><div><h2>档案导出</h2></div><Download size={23} /></div><button type="button" disabled={busy} onClick={exportRecords}><Download size={16} />下载JSON档案</button></section><section className="panel content-panel"><div className="panel-title"><div><h2>导入模板</h2></div><FileJson size={23} /></div><label className="field"><span>业务对象类型</span><select value={templateType} onChange={event => setTemplateType(event.target.value)}>{Object.values(catalog.classes).filter(item => !noDirectCreate.has(item.id)).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><button type="button" onClick={template}><Download size={16} />下载模板</button></section>{allowed && <section className="panel content-panel"><h2>账户与授权</h2><button type="button" onClick={() => navigate('accounts')}>管理账户<ArrowUpRight size={15} /></button></section>}</aside>
     {allowed && <section className="panel content-panel"><div className="panel-title"><h2>数据导入</h2><Upload size={23} /></div>
+        <div className="button-row"><button type="button" onClick={() => navigate('data/roster')}>预览人员名册<ArrowUpRight size={15} aria-hidden="true" /></button></div>
         <label className="file-drop" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); readFile(event.dataTransfer.files[0]); }}><Upload size={26} /><b>{filename || '选择或拖入JSON文件'}</b><span>支持档案导出文件和 records 记录数组 · 最大8MB</span><input aria-label="选择导入文件" type="file" accept=".json,application/json" disabled={busy} onChange={event => readFile(event.target.files[0])} /></label>
         <label className="field"><span>导入内容</span><textarea rows={9} spellCheck={false} value={text} disabled={busy} onChange={event => { setFilename(''); resetInput(event.target.value); }} placeholder="粘贴JSON内容，或在上方选择文件" /></label>
         <p className="muted">重复记录自动跳过。编号已存在且内容有变化时，请在对应记录上编辑。</p>
@@ -247,6 +291,59 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
         onSaved={async (id, message) => { await refresh(); open(id); notify(message); }} />
     </Suspense></div>}
   </div>;
+}
+
+const rosterStates = { new: '新增', changed: '有变化', same: '相同', ambiguous: '有歧义' };
+const rosterFields = { name: '姓名', center: '中心', department: '部门', position: '现职' };
+function RosterPreviewPage({ navigate, open }) {
+  const [file, setFile] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [preview, setPreview] = useState(null);
+  const [filter, setFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const rows = preview?.rows.filter(row => !filter || row.status === filter) || [];
+  const selectFile = selected => {
+    setFile(selected); setError(''); setPreview(null); setFilter(''); setPage(1);
+  };
+  const compare = async event => {
+    event.preventDefault();
+    if (!file || busy) return;
+    if (file.size > 5 * 1024 * 1024) { setError('请选择 5 MB 以内的 Excel 名册。'); return; }
+    setBusy(true); setError(''); setPreview(null);
+    try {
+      const content = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.onerror = () => reject(new Error('读取名册失败，请重新选择文件。'));
+        reader.readAsDataURL(file);
+      });
+      setPreview(await api('/roster/preview', { name: file.name, content }));
+    } catch (failure) { setError(failure.message); } finally { setBusy(false); }
+  };
+  return <section className="panel content-panel">
+    <div className="panel-title"><div><h2>人员名册差异预览</h2><p>按工号核对平台里的人员、部门和现职。</p></div><button type="button" onClick={() => navigate('data')}>返回数据管理</button></div>
+    <form noValidate onSubmit={compare}>
+      <label className="field"><span>Excel 人员名册</span><input type="file" accept=".xlsx" required disabled={busy} onChange={event => selectFile(event.target.files[0] || null)} /></label>
+      <div className="button-row"><button className="primary" type="submit" disabled={busy || !file}><ShieldCheck size={16} aria-hidden="true" />{busy ? '正在核对…' : '预览名册差异'}</button></div>
+    </form>
+    {error && <p className="error" role="alert">{error}</p>}
+    {preview && <div className="import-result">
+      <div className="model-summary" aria-label="名册核对结果">{Object.entries(rosterStates).map(([key, label]) => <button type="button" key={key} className={key === filter ? 'selected' : ''} aria-pressed={key === filter} onClick={() => { setFilter(key === filter ? '' : key); setPage(1); }}><span>{label}</span><strong>{preview.counts[key]}</strong></button>)}</div>
+      <div className="table-wrap"><table aria-label="人员名册差异"><thead><tr><th scope="col">工作表行</th><th scope="col">工号</th>{Object.values(rosterFields).map(label => <th key={label} scope="col">{label}</th>)}<th scope="col">核对结果</th></tr></thead><tbody>
+        {rows.slice((page - 1) * 20, page * 20).map(row => <tr key={`${row.sheet}:${row.row}`}>
+          <td>第 {row.row} 行<small>{row.sheet}</small></td><td>{row.employeeCode || '—'}</td>
+          {Object.keys(rosterFields).map(key => <td key={key}>
+            {key === 'name' && row.personId ? <button type="button" className="text-button" onClick={() => open(row.personId)}>{row.incoming.name || '打开人员档案'}</button> : row.incoming[key] || '—'}
+            {row.current && row.current[key] !== row.incoming[key] && <small>平台 {row.current[key] || '未登记'}</small>}
+          </td>)}
+          <td><span className={`badge ${row.status === 'ambiguous' || row.status === 'changed' ? 'amber' : row.status === 'new' ? 'green' : ''}`}>{rosterStates[row.status]}</span>{row.reason && <small>{row.reason}</small>}{row.changes?.length > 0 && <small>{row.changes.join('、')}</small>}</td>
+        </tr>)}
+      </tbody></table></div>
+      {!rows.length && <Empty>当前分类没有人员</Empty>}
+      <Pager page={page} setPage={setPage} total={rows.length} />
+    </div>}
+  </section>;
 }
 
 function AuditPage({ catalog, state, records, open }) {
@@ -300,6 +397,7 @@ export function PlatformPages(props) {
   if (props.route === 'ontology' || props.route.startsWith('ontology/')) return <OntologyPage key={props.route} {...props} />;
   if (props.route === 'accounts') return props.state.user.role === 'admin' ? <div className="accounts-workspace"><AccountsPanel {...props} /></div> : <Empty>当前角色无账户管理权限</Empty>;
   if (props.route === 'data') return <DataPage {...props} />;
+  if (props.route === 'data/roster') return props.state.user.role === 'admin' ? <RosterPreviewPage {...props} /> : <Empty>当前角色无人员名册预览权限</Empty>;
   if (props.route === 'audit') return <AuditPage {...props} />;
   if (props.route === 'assistant') return <QueryPage {...props} />;
   return null;

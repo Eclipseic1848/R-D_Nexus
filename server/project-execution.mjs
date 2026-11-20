@@ -1,3 +1,4 @@
+import { isManagementRole } from '../shared/account-roles.mjs';
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
@@ -24,7 +25,7 @@ export function projectOwners(project, readable) {
 }
 
 function executionSource({ records, user, contextId, canRead, canWrite }) {
-  if (user.role !== 'manager') fail(403, '请由项目经理核对项目进展');
+  if (!isManagementRole(user.role)) fail(403, '请由项目经理核对项目进展');
   const readable = records.filter(record => active(record) && canRead(user, record, records));
   const byId = new Map(readable.map(record => [record.id, record]));
   const project = byId.get(contextId);

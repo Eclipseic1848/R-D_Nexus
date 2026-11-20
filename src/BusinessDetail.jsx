@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { ArrowRight, ArrowUpRight, FileText, LockKeyhole, Pencil, Plus } from 'lucide-react';
-import { dateText, formatIndicatorValue, formatMappingStatus, isA, previousCalendarDate, titleOf } from './api';
+import { dateText, formatIndicatorValue, formatMappingStatus, isA, previousCalendarDate, showsWorkflowStatus, titleOf } from './api';
 import { formatQuoteDuration } from './quote-duration.ts';
 import './business-detail.css';
 
@@ -98,6 +98,9 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     add('risks', '项目风险', ofType('Risk').filter(affected), ['ownedBy', 'likelihood', 'impactScore', 'status'], 'Risk', { affects: [record.id] });
     add('issues', '问题与整改', ofType('Issue').filter(affected), ['ownedBy', 'resolvedBy', 'status', 'plannedEnd'], 'Issue', { affects: [record.id] });
     add('deliverables', '交付成果', ofType('Deliverable').filter(item => pointsTo(item, 'deliverableOf', record.id)), ['acceptanceCriteria', 'hasArtifact', 'status'], 'Deliverable', { deliverableOf: [record.id] });
+    const weeklyReports = ofType('Report').filter(item => item.data.reportKind === '项目周报' && values(item.data.aboutEntity)[0] === record.id)
+      .sort((left, right) => String(right.data.plannedStart).localeCompare(String(left.data.plannedStart)));
+    if (weeklyReports.length) add('weekly-reports', '项目周报', weeklyReports, ['plannedStart', 'plannedEnd', 'reportedDate']);
   } else if (kind === 'product') {
     const versions = unique([...ofType('ProductVersion').filter(item => item.data.versionOf === record.id), ...linked(record, 'hasVersion')]).filter(item => item.type === 'ProductVersion');
     const revisions = versionRequirements(versions);
@@ -117,6 +120,7 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     if (versionPlans.length) add('version-plans', '版本范围规划', versionPlans, ['ownedBy', 'status']);
     add('revisions', '需求修订范围', revisions, ['revisionOfRequirement', 'versionLabel', 'acceptanceCriteria', 'status']);
     add('plans', '测试计划', plans, ['testScope', 'plannedEnvironment', 'ownedBy', 'status'], 'TestPlan', { targetsVersion: [record.id], planRequirement: revisions.length === 1 ? [revisions[0].id] : undefined });
+    add('test-requests', '提测单', ofType('TestRequest').filter(item => pointsTo(item, 'targetsVersion', record.id)), ['requestPlan', 'plannedEnvironment', 'ownedBy', 'status']);
     add('baselines', '配置基线', ofType('Baseline').filter(item => pointsTo(item, 'baselineFor', record.id)), ['versionLabel', 'baselineContains', 'status'], 'Baseline', { baselineFor: [record.id] });
     add('modules', '组成模块', linked(record, 'usesModule'), ['ownedBy', 'status']);
   } else if (isA(catalog, record.type, 'Task')) {
@@ -132,6 +136,17 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
   } else if (record.type === 'RequirementRevision') {
     const cases = ofType('TestCase').filter(item => pointsTo(item, 'coversRequirement', record.id));
     add('cases', '验收用例', cases, acceptanceColumns(cases, []), 'TestCase', { coversRequirement: [record.id], tracesRequirement: values(record.data.revisionOfRequirement) });
+  } else if (record.type === 'TestRequest') {
+    const scope = linked(record, 'aboutEntity');
+    const executions = ofType('TestExecution').filter(item => pointsTo(item, 'executionRequest', record.id));
+    const executionIds = new Set(executions.map(item => item.id));
+    add('test-request-revisions', '提测需求修订', scope.filter(item => item.type === 'RequirementRevision'), ['versionLabel', 'acceptanceCriteria']);
+    const cases = scope.filter(item => item.type === 'TestCase');
+    add('test-request-cases', '提测用例', cases, acceptanceColumns(cases, ['coversRequirement']));
+    add('test-request-executions', '测试执行', executions, ['executesCase', 'testedIn', 'actualEnd', 'participatedBy']);
+    add('test-request-results', '测试结果', ofType('TestResult').filter(item => executionIds.has(item.data.resultOfExecution)), ['resultForCase', 'resultCode', 'supportedBy']);
+  } else if (record.type === 'TestPlan') {
+    add('test-requests', '提测单', ofType('TestRequest').filter(item => pointsTo(item, 'requestPlan', record.id)), ['targetsVersion', 'plannedEnvironment', 'ownedBy', 'status']);
   } else if (record.type === 'ProcurementOrder') {
     const lines = ofType('ProcurementLine').filter(item => pointsTo(item, 'procurementLineOf', record.id));
     const draft = (byId.get(record.data.currentStatus)?.data.nameZh || '草稿') === '草稿';
@@ -172,6 +187,8 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
   const governanceBasis = linked(record, 'supportedBy').filter(item => item.type === 'DocumentVersion' && item.data.nameZh === '治理核对依据 · 1.0');
   if (governanceBasis.length) add('governance-basis', '治理核对依据', governanceBasis, ['reportedDate']);
   const preferredFields = [...(record.type === 'WorkAllocation' ? ['workAssignee', 'workFor', 'effectiveFrom', 'effectiveTo', 'effortValue', 'currentStatus', 'supportedBy']
+    : record.type === 'TestRequest' ? ['targetsVersion', 'requestPlan', 'plannedEnvironment', 'ownedBy', 'currentStatus', 'reportedDate']
+    : record.type === 'TestExecution' ? ['executionRequest', 'executionPlan', 'targetsVersion', 'executesCase', 'testedIn', 'participatedBy', 'actualEnd']
     : record.type === 'ResourceAllocation' ? ['allocatedResource', 'allocatedTo', 'effectiveFrom', 'effectiveTo', 'quantity', 'currentStatus', 'supportedBy']
     : record.type === 'CalibrationRecord' ? ['calibrationOf', 'effectiveFrom', 'effectiveTo', 'currentStatus', 'supportedBy']
     : record.type === 'ProcurementOrder' ? ['ownedBy', 'currentStatus', 'aboutEntity', 'suppliedBy', 'supportedBy']
@@ -186,6 +203,7 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     : businessFields[kind] || ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'actualStart', 'actualEnd', 'versionLabel', 'revisionId']),
     ...(linked(record, 'sourcedFrom').length ? ['sourcedFrom'] : [])];
   const excluded = new Set(['entityId', 'nameZh', 'nameEn', 'description', 'acceptanceCriteria', 'isSynthetic']);
+  if (!showsWorkflowStatus(record.type)) excluded.add('currentStatus');
   if (applicationFollowUp) excluded.add('recordBasis');
   if (record.type === 'Task') {
     excluded.add('effortValue');
@@ -223,6 +241,14 @@ function actionInitialInput(action, record, records) {
       result.planId = plans[0].id;
       if (values(plans[0].data.targetsVersion).length === 1) result.versionId = values(plans[0].data.targetsVersion)[0];
       if (values(plans[0].data.plannedEnvironment).length === 1) result.environmentId = values(plans[0].data.plannedEnvironment)[0];
+    }
+  }
+  if (action.id === 'test.request.submit') {
+    const plans = active.filter(item => item.type === 'TestPlan' && pointsTo(item, 'targetsVersion', record.id));
+    if (plans.length === 1) {
+      result.planId = plans[0].id;
+      const environments = values(plans[0].data.plannedEnvironment);
+      if (environments.length === 1) result.environmentId = environments[0];
     }
   }
   return Object.fromEntries(Object.entries(result).filter(([key, id]) => action.fields?.some(field => field.key === key) && active.some(item => item.id === id)));
@@ -269,12 +295,14 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
   const fieldName = (key, type = record.type) => (type === 'WorkAllocation' ? allocationLabels[key] : schedulingLabels[type]?.[key] || procurementLabels[type]?.[key] || quoteLabels[type]?.[key] || indicatorLabels[type]?.[key]
     || (type === 'PriceRecord' && key === 'effectiveTo' && '有效截止日')
     || (type === 'EntityReference' && mappingLabels[key])
+    || (type === 'TestRequest' && { ownedBy: '测试负责人', requestPlan: '测试计划', plannedEnvironment: '提测环境' }[key])
+    || (type === 'TestExecution' && key === 'executionRequest' && '提测单')
     || (type === 'ApplicationCase' ? applicationLabels[key] : applicationFollowUp && applicationFollowUpLabels[key]))
     || columnLabels[key] || catalog.attributes[key]?.name || catalog.relations[key]?.name || key;
   const badge = item => <span className={`bd-status ${/失败|阻塞|受阻|驳回|退回|失效/.test(stateOf(item)) ? 'bd-status-warn' : /完成|通过|确认|批准|发布|验收/.test(stateOf(item)) ? 'bd-status-done' : ''}`}>{stateOf(item)}</span>;
   const objectLink = item => <button type="button" className="bd-object-link" onClick={() => open(item.id)}>{titleOf(item)}<ArrowUpRight size={12} aria-hidden="true" /></button>;
   const value = (key, item) => {
-    if (key === 'status' || key === 'currentStatus') return badge(item);
+    if (key === 'status' || key === 'currentStatus') return showsWorkflowStatus(item.type) ? badge(item) : null;
     const raw = item.data[key];
     if (raw == null || raw === '' || Array.isArray(raw) && !raw.length) return <span className="bd-unset">未填写</span>;
     if (key === 'effectiveTo' && (['WorkAllocation', 'Quote', 'PriceRecord'].includes(item.type) || schedulingLabels[item.type])) return <span>{previousCalendarDate(raw)}</span>;

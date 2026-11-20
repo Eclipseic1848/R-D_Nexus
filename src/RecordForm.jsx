@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { formatMappingStatus, isA, shanghaiDateTime, shanghaiInstant, titleOf } from './api';
 import { formProfiles } from './management';
+import { testRequestMaterials } from '../shared/test-request.ts';
 
 const hidden = new Set(['entityId', 'isSynthetic', 'currentStatus']);
 const kindOf = spec => (Array.isArray(spec?.type) ? spec.type.find(t => t !== 'null') : spec?.type) || 'string';
@@ -71,17 +72,36 @@ export function RecordForm({ catalog, records, record, initialType, initialData,
   </form>;
 }
 
-export function ActionForm({ action, catalog, records, initialInput, save, busy }) {
+export function ActionForm({ action, catalog, record, records, initialInput, save, busy }) {
   const [input, setInput] = useState(() => ({ ...Object.fromEntries((action.fields || []).filter(field => field.default !== undefined).map(field => [field.key || field.name, field.default])), ...initialInput }));
+  const materials = action.id === 'test.request.submit' && record ? testRequestMaterials(records, record.id, input.planId, input.environmentId) : null;
+  const changeField = (key, value) => {
+    if (materials && key === 'planId') {
+      const environments = records.find(item => item.id === value)?.data.plannedEnvironment || [];
+      setInput({ ...input, planId: value, environmentId: environments.length === 1 ? environments[0] : '' });
+    } else setInput({ ...input, [key]: value });
+  };
   return <form onSubmit={e => { e.preventDefault(); save(input); }}>
     {action.description && action.description !== action.label && <div className="form-intro">{action.description}</div>}
     <div className="form-grid">{(action.fields || []).map(field => {
       const key = field.key || field.name, val = input[key] ?? field.default ?? '';
+      const fieldRecords = field.optionIds ? records.filter(item => field.optionIds.includes(item.id))
+        : materials && key === 'planId' ? records.filter(item => item.data.targetsVersion?.includes(record.id))
+        : materials && key === 'environmentId' ? records.filter(item => materials.plan?.data.plannedEnvironment?.includes(item.id))
+        : records;
       if (key === 'materialIds') return <Field key={key} name={key} definition={{ name: '本次材料版本' }} spec={{ type: 'array' }} help="选择本次需要审核或提交的确定文档版本。" relation={{ to: ['DocumentVersion'] }} value={Array.isArray(val) ? val : val ? val.split(',') : []} onChange={value => setInput({ ...input, [key]: value.join(',') })} records={records} catalog={catalog} required={field.required} />;
       if (field.type === 'select') return <label className="field" key={key}><span>{field.label}{field.required && ' *'}</span><select id={`field-${key}`} name={key} required={field.required} value={val} onChange={e => setInput({ ...input, [key]: e.target.value })}><option value="">请选择</option>{(field.options || []).map(o => <option key={typeof o === 'string' ? o : o.value} value={typeof o === 'string' ? o : o.value}>{typeof o === 'string' ? o : o.label}</option>)}</select><small>{field.description}</small></label>;
       if (field.type === 'textarea') return <label className="field wide-field" key={key}><span>{field.label}{field.required && ' *'}</span><textarea id={`field-${key}`} name={key} rows={4} required={field.required} value={val} onChange={e => setInput({ ...input, [key]: e.target.value })} /><small>{field.description}</small></label>;
-      return <Field key={key} name={key} definition={{ name: field.label }} spec={{ type: field.multiple ? 'array' : field.type === 'number' ? 'number' : 'string', format: field.type === 'date' ? 'date' : undefined, minimum: field.min }} help={field.description} relation={field.type === 'reference' ? { to: Array.isArray(field.targetType) ? field.targetType : [field.targetType || 'Entity'] } : null} value={field.multiple && val === '' ? [] : val} onChange={value => setInput({ ...input, [key]: value })} records={records} catalog={catalog} required={field.required} />;
+      return <Field key={key} name={key} definition={{ name: field.label }} spec={{ type: field.multiple ? 'array' : field.type === 'number' ? 'number' : 'string', format: field.type === 'date' ? 'date' : undefined, minimum: field.min }} help={field.description} relation={field.type === 'reference' ? { to: Array.isArray(field.targetType) ? field.targetType : [field.targetType || 'Entity'] } : null} value={field.multiple && val === '' ? [] : val} onChange={value => changeField(key, value)} records={fieldRecords} catalog={catalog} required={field.required} />;
     })}</div>
-    <footer className="form-footer"><button className="primary" data-submit-action={action.id} disabled={busy}>{busy ? '正在办理…' : action.label}</button></footer>
+    {materials && <fieldset className="business-form-section"><legend>核对提测材料</legend>
+      <dl className="bd-fields">
+        <div className="bd-field"><dt>提测版本</dt><dd>{titleOf(record)}</dd></div>
+        <div className="bd-field"><dt>需求修订</dt><dd>{materials.revisions.map(titleOf).join('、') || '未纳入'}</dd></div>
+        <div className="bd-field"><dt>测试用例</dt><dd>{materials.cases.map(titleOf).join('、') || '未纳入'}</dd></div>
+      </dl>
+      {materials.missing.length > 0 && <ul aria-label="待补提测材料">{materials.missing.map(item => <li key={item}>{item}</li>)}</ul>}
+    </fieldset>}
+    <footer className="form-footer"><button className="primary" data-submit-action={action.id} disabled={busy || !!materials?.missing.length}>{busy ? '正在办理…' : action.label}</button></footer>
   </form>;
 }

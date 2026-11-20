@@ -4,9 +4,11 @@ import { testCaseDescriptionForRevision } from './test-design.mjs';
 import { isRegisteredRecordSource } from './provenance.ts';
 import { resourceReservationCheck } from './resource-scheduling.ts';
 import { isApplicationFollowUp } from './application-preparation.ts';
+import { managementRoles } from '../shared/account-roles.mjs';
+import { testRequestMaterials } from '../shared/test-request.ts';
 
-const manage = ['manager'];
-const work = ['admin', 'manager', 'member'];
+const manage = managementRoles;
+const work = ['admin', ...managementRoles, 'member'];
 const f = (key, label, type = 'text', extra = {}) => ({ key, label, type, required: true, ...extra });
 const ref = (key, label, targetType, extra = {}) => f(key, label, 'reference', { targetType, ...extra });
 const note = f('evidence', '办理说明与证据', 'textarea');
@@ -398,26 +400,91 @@ const rectificationPending = '请先关联并完成整改任务';
 define('issue.close', '复核问题关闭', 'Issue,InspectionFinding', '草稿|待处理|处理中|应对中|待复核|进行中', '已关闭', [note], 'R05', context => {
   assert(rectificationCompleted(context.record, context.records), rectificationPending); saveEvidence(context);
 });
-define('test.execute', '登记测试执行', 'TestCase', '', '保持当前状态', [ref('planId', '测试计划', 'TestPlan'), ref('versionId', '被测产品版本', 'ProductVersion'), ref('environmentId', '测试环境', 'Environment'), options('resultCode', '结果', ['Pass', 'Fail', 'Blocked']), note], 'R02,R03,R04', context => {
+const testResultField = options('resultCode', '结果', ['Pass', 'Fail', 'Blocked']);
+const sameMaterials = (request, ids) => {
+  const snapshot = list(request.data.aboutEntity);
+  return snapshot.length === ids.length && ids.every(id => snapshot.includes(id));
+};
+const requestMaterials = (records, request) => testRequestMaterials(records, list(request.data.targetsVersion)[0],
+  request.data.requestPlan, list(request.data.plannedEnvironment)[0]);
+const openTestRequests = (records, planId, versionId, environmentId) => typed(records, 'TestRequest')
+  .filter(item => item.data.requestPlan === planId && has(item, 'targetsVersion', versionId)
+    && has(item, 'plannedEnvironment', environmentId) && ['待受理', '已受理'].includes(status(item, records)));
+
+define('test.request.submit', '提交提测', 'ProductVersion', '', '保持当前状态',
+  [ref('planId', '测试计划', 'TestPlan'), ref('environmentId', '测试环境', 'Environment'), f('evidence', '提测说明', 'textarea')],
+  'R02,R03,R04', context => {
+    const { records, record, input, user } = context;
+    const materials = testRequestMaterials(records, record.id, input.planId, input.environmentId);
+    assert(!materials.missing.length, materials.missing.join('；'));
+    const duplicate = openTestRequests(records, input.planId, record.id, input.environmentId)
+      .find(item => sameMaterials(item, materials.materialIds));
+    if (duplicate) throw Object.assign(new Error(`同一版本、环境和范围已有提测单「${name(duplicate)}」`), { status: 409 });
+    const request = add(records, 'TestRequest', `${name(record)} · ${name(materials.environment)}提测`, {
+      requestPlan: materials.plan.id, targetsVersion: [record.id], plannedEnvironment: [input.environmentId],
+      aboutEntity: materials.materialIds, ownedBy: materials.plan.data.ownedBy,
+      reportedDate: today(), description: input.evidence,
+    });
+    transition(records, request, '待受理', user);
+    request.frozen = true;
+    context.details = { requestId: request.id };
+  }, work);
+define('test.request.accept', '受理提测', 'TestRequest', '待受理', '已受理', [f('reason', '受理意见', 'textarea')],
+  'R02,R03,R04', context => {
+    const { records, record, user, input } = context;
+    const materials = requestMaterials(records, record);
+    assert(!materials.missing.length, materials.missing.join('；'));
+    assert(sameMaterials(record, materials.materialIds), '测试计划的修订或用例已变更，请从版本重新提交提测');
+    decision(records, record, '提测受理', user, input.reason);
+  });
+define('test.request.execute', '登记测试执行', 'TestRequest', '已受理', '保持当前状态',
+  [ref('caseId', '本次执行用例', 'TestCase'), testResultField, note], 'R02,R03,R04', context => {
+    const { records, record, input } = context;
+    const materials = requestMaterials(records, record);
+    assert(!materials.missing.length, materials.missing.join('；'));
+    assert(sameMaterials(record, materials.materialIds), '测试计划的修订或用例已变更，请从版本重新提交提测');
+    assert(input.versionId == null || input.versionId === materials.version.id, '执行版本与提测版本不匹配');
+    assert(input.environmentId == null || input.environmentId === materials.environment.id, '执行环境与提测环境不匹配');
+    assert(input.planId == null || input.planId === materials.plan.id, '执行计划与提测计划不匹配');
+    const testCase = materials.cases.find(item => item.id === input.caseId);
+    assert(testCase, '请选择本提测单范围内的用例');
+    context.details = registerTestExecution(context, testCase, materials.plan, materials.version.id, materials.environment.id, record);
+  }, work);
+
+function registerTestExecution(context, testCase, plan, versionId, environmentId, request) {
+  assert(has(plan, 'planCase', testCase.id), '该用例不属于所选测试计划');
+  assert(has(plan, 'targetsVersion', versionId), '测试计划与被测版本不匹配');
+  assert(has(plan, 'plannedEnvironment', environmentId), '测试环境不在计划范围内');
+  assert(list(testCase.data.coversRequirement).every(id => has(plan, 'planRequirement', id)), '用例覆盖的需求修订与测试计划不匹配');
+  assert(plan.frozen && testCase.frozen, '正式测试须先冻结适用计划和用例基线');
+  if (request) {
+    const executions = new Set(typed(context.records, 'TestExecution').filter(item => item.data.executionRequest === request.id
+      && has(item, 'executesCase', testCase.id) && has(item, 'participatedBy', context.user.personId)).map(item => item.id));
+    const duplicate = typed(context.records, 'TestResult').find(item => executions.has(item.data.resultOfExecution)
+      && item.data.resultCode === context.input.resultCode
+      && list(item.data.supportedBy).some(id => get(context.records, id)?.data.description === context.input.evidence));
+    if (duplicate) return { executionId: duplicate.data.resultOfExecution, resultId: duplicate.id };
+  }
+  const evidence = documentEvidence(context.records, '测试执行证据', context.input.evidence, [testCase.id, plan.id, ...(request ? [request.id] : [])]);
+  const recordedAt = now();
+  const businessDay = today(recordedAt);
+  const execution = add(context.records, 'TestExecution', `${name(testCase)} · 执行`, { executesCase: testCase.id, executionPlan: plan.id, executionRequest: request?.id, targetsVersion: versionId, testedIn: environmentId, participatedBy: get(context.records, context.user.personId)?.id, actualStart: businessDay, actualEnd: businessDay });
+  const result = add(context.records, 'TestResult', `${name(testCase)} · ${context.input.resultCode}`, { resultOfExecution: execution.id, resultForCase: testCase.id, resultCode: context.input.resultCode, supportedBy: evidence.id, recordedAt, recordBasis: 'Observation' });
+  execution.data.produces = [result.id]; result.frozen = true; execution.frozen = true;
+  if (context.input.resultCode === 'Fail') {
+    const defect = add(context.records, 'Defect', `${name(testCase)} · 测试缺陷`, { affects: [testCase.id], blocks: [versionId], supportedBy: result.id });
+    transition(context.records, defect, '处理中', context.user); result.data.revealsDefect = [defect.id];
+  }
+  return { executionId: execution.id, resultId: result.id };
+}
+define('test.execute', '登记测试执行', 'TestCase', '', '保持当前状态', [ref('planId', '测试计划', 'TestPlan'), ref('versionId', '被测产品版本', 'ProductVersion'), ref('environmentId', '测试环境', 'Environment'), testResultField, note], 'R02,R03,R04', context => {
   const plan = requireRecord(context.records, context.input.planId, 'TestPlan');
   requireRecord(context.records, context.input.environmentId, 'Environment');
   requireRecord(context.records, context.input.versionId, 'ProductVersion');
-  assert(has(plan, 'planCase', context.record.id), '该用例不属于所选测试计划');
-  assert(has(plan, 'targetsVersion', context.input.versionId), '测试计划与被测版本不匹配');
-  assert(has(plan, 'plannedEnvironment', context.input.environmentId), '测试环境不在计划范围内');
-  assert(list(context.record.data.coversRequirement).every(id => has(plan, 'planRequirement', id)), '用例覆盖的需求修订与测试计划不匹配');
-  assert(plan.frozen && context.record.frozen, '正式测试须先冻结适用计划和用例基线');
-  const evidence = documentEvidence(context.records, '测试执行证据', context.input.evidence, [context.record.id, plan.id]);
-  const recordedAt = now();
-  const businessDay = today(recordedAt);
-  const execution = add(context.records, 'TestExecution', `${name(context.record)} · 执行`, { executesCase: context.record.id, executionPlan: plan.id, targetsVersion: context.input.versionId, testedIn: context.input.environmentId, participatedBy: get(context.records, context.user.personId)?.id, actualStart: businessDay, actualEnd: businessDay });
-  const result = add(context.records, 'TestResult', `${name(context.record)} · ${context.input.resultCode}`, { resultOfExecution: execution.id, resultForCase: context.record.id, resultCode: context.input.resultCode, supportedBy: evidence.id, recordedAt, recordBasis: 'Observation' });
-  execution.data.produces = [result.id]; result.frozen = true; execution.frozen = true;
-  if (context.input.resultCode === 'Fail') {
-    const defect = add(context.records, 'Defect', `${name(context.record)} · 测试缺陷`, { affects: [context.record.id], blocks: [context.input.versionId], supportedBy: result.id });
-    transition(context.records, defect, '处理中', context.user); result.data.revealsDefect = [defect.id];
-  }
-  context.details = { executionId: execution.id, resultId: result.id };
+  const request = openTestRequests(context.records, plan.id, context.input.versionId, context.input.environmentId)
+    .find(item => has(item, 'aboutEntity', context.record.id));
+  assert(!request, '此用例已纳入当前版本和环境的提测，请打开提测单登记执行');
+  context.details = registerTestExecution(context, context.record, plan, context.input.versionId, context.input.environmentId);
 }, work);
 define('defect.close', '复核关闭缺陷', 'Defect', '草稿|处理中|待复核|进行中|未解决', '已关闭', [ref('resultId', '回归通过结果', 'TestResult'), note], 'R02,R05', context => {
   const result = requireRecord(context.records, context.input.resultId, 'TestResult');
@@ -962,6 +1029,7 @@ export function inboxItem(record, records, user) {
 
   const assignee = record.type === 'WorkLog' ? record.data.workAssignee : record.data.ownedBy;
   const action = getActions(record, records, user).find(action => action.applicable
+    && action.id !== 'test.request.submit'
     && (!action.roles.includes('member') || assignee === user.personId)
     && (action.enabled || version));
   if (!action) return null;

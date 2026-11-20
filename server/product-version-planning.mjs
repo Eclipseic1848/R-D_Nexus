@@ -1,3 +1,4 @@
+import { isManagementRole } from '../shared/account-roles.mjs';
 import { randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
 import { parseAnalysisMaterial } from './analysis-materials.mjs';
@@ -190,7 +191,7 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
         canTarget: !unavailableTargets.has(statusOf(version)),
       })),
     })).filter(product => product.versions.length);
-    const canConfirm = ['admin', 'manager'].includes(user.role) && canWrite(user, requirement, records);
+    const canConfirm = (user.role === 'admin' || isManagementRole(user.role)) && canWrite(user, requirement, records);
     return { source, readable, byId, requirement, products, canConfirm };
   }
 

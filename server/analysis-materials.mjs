@@ -129,11 +129,14 @@ def read_slides():
             continue
         yield f"第 {number} 张幻灯片", "\n".join(shape_text(slide.shapes))
 
-def read_excel():
+def open_excel():
     from openpyxl import load_workbook
-    from openpyxl.utils import get_column_letter
     validate_archive()
-    workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True, keep_links=False)
+    return load_workbook(io.BytesIO(data), read_only=True, data_only=True, keep_links=False)
+
+def read_excel():
+    from openpyxl.utils import get_column_letter
+    workbook = open_excel()
     truncated = False
     try:
         for sheet in workbook.worksheets:
@@ -153,6 +156,52 @@ def read_excel():
         workbook.close()
     return truncated
 
+def read_roster():
+    header = ("用户名", "工号", "中心名称", "部门名称", "职位")
+    workbook = open_excel()
+    records = []
+    matched = False
+
+    def text(value):
+        return str(value).strip() if value is not None else ""
+
+    try:
+        for sheet in workbook.worksheets:
+            if sheet.sheet_state != "visible":
+                continue
+            sheet.reset_dimensions()
+            rows = sheet.iter_rows(max_col=120)
+            next(rows, ())
+            next(rows, ())
+            headings = [text(cell.value) for cell in next(rows, ())]
+            if not all(label in headings for label in header):
+                continue
+            if any(headings.count(label) != 1 for label in header):
+                raise MaterialError("人员名册第 3 行包含重复的列名，请核对表头。")
+            matched = True
+            indexes = [headings.index(label) for label in header]
+            for number, row in enumerate(rows, 4):
+                if number > 8000:
+                    raise MaterialError("人员名册工作表超过 8000 行，请拆分文件后重新预览。")
+                cells = [text(row[index].value) for index in indexes]
+                if not any(cells[index] for index in (0, 1, 3, 4)):
+                    continue
+                code = row[indexes[1]]
+                if type(code.value) in (int, float) and int(code.value) == code.value:
+                    numeric = str(int(code.value))
+                    fmt = code.number_format
+                    cells[1] = numeric.zfill(len(fmt)) if fmt and set(fmt) == {"0"} else numeric
+                records.append({"sheet": sheet.title, "row": number, "cells": cells})
+                if len(records) > 1000:
+                    raise MaterialError("一次最多预览 1000 条人员名册，请拆分文件。")
+    finally:
+        workbook.close()
+    if not matched:
+        raise MaterialError("请在工作表第 3 行填写用户名、工号、中心名称、部门名称、职位。")
+    if not records:
+        raise MaterialError("名册没有人员数据，请从第 4 行填写。")
+    return {"rows": records}
+
 def collect(source):
     excerpts = []
     used = 0
@@ -171,8 +220,11 @@ def collect(source):
                 used += len(passage)
 
 try:
-    source = {".pdf": read_pdf, ".docx": read_word, ".xlsx": read_excel, ".pptx": read_slides}[file_type]
-    result = collect(source())
+    if file_type == "roster":
+        result = read_roster()
+    else:
+        source = {".pdf": read_pdf, ".docx": read_word, ".xlsx": read_excel, ".pptx": read_slides}[file_type]
+        result = collect(source())
 except MaterialError as error:
     result = {"error": str(error)}
 except ImportError:
@@ -209,12 +261,7 @@ function readOffice(type, bytes) {
   });
 }
 
-export async function parseAnalysisMaterial({ name, content } = {}) {
-  if (typeof name !== 'string' || !name.trim() || name.length > 255) throw new Error('请使用有效的资料文件名。');
-  const type = extname(name).toLowerCase();
-  if (!TEXT_TYPES.has(type) && !OFFICE_TYPES.has(type)) {
-    throw new Error('请选择 PDF、Word（.docx）、Excel（.xlsx）、PowerPoint（.pptx）、TXT、Markdown 或 CSV 文档。');
-  }
+function materialBytes(content) {
   if (typeof content === 'string' && content.length > 4 * Math.ceil(MAX_ANALYSIS_MATERIAL_BYTES / 3)) {
     throw new Error('单份资料最多 5 MB。');
   }
@@ -225,7 +272,22 @@ export async function parseAnalysisMaterial({ name, content } = {}) {
   const bytes = Buffer.isBuffer(content) ? content : Buffer.from(content, 'base64');
   if (bytes.length > MAX_ANALYSIS_MATERIAL_BYTES) throw new Error('单份资料最多 5 MB。');
   if (!bytes.length) throw new Error('资料是空文件，请重新选择。');
+  return bytes;
+}
 
+export async function parseRosterSpreadsheet({ name, content } = {}) {
+  if (typeof name !== 'string' || name.length > 255 || extname(name).toLowerCase() !== '.xlsx')
+    throw new Error('请选择 Excel（.xlsx）人员名册。');
+  return readOffice('roster', materialBytes(content));
+}
+
+export async function parseAnalysisMaterial({ name, content } = {}) {
+  if (typeof name !== 'string' || !name.trim() || name.length > 255) throw new Error('请使用有效的资料文件名。');
+  const type = extname(name).toLowerCase();
+  if (!TEXT_TYPES.has(type) && !OFFICE_TYPES.has(type)) {
+    throw new Error('请选择 PDF、Word（.docx）、Excel（.xlsx）、PowerPoint（.pptx）、TXT、Markdown 或 CSV 文档。');
+  }
+  const bytes = materialBytes(content);
   let result;
   if (OFFICE_TYPES.has(type)) {
     result = await readOffice(type, bytes);
