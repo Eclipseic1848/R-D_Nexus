@@ -51,7 +51,7 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
   const procurement = records.find(r => r.type === 'ProcurementOrder');
   const application = records.find(r => r.type === 'ApplicationCase');
   const scoped = { ...state, versionPlanningRequirementIds: ['REQ-017'], projectPlanningRequirementIds: ['REQ-017'],
-    dailyTaskIds: ['TASK-031'], testDesignRevisionIds: ['REV-017-2'], inspectionRectificationFindingIds: [finding.id],
+    workReportTaskIds: ['TASK-031'], testDesignRevisionIds: ['REV-017-2'], inspectionRectificationFindingIds: [finding.id],
     costCheckContextIds: ['PRJ-A'], valueMeasurementIds: [value.id], staffingTaskIds: ['TASK-031'],
     resourceSchedulingIds: ['REC-EQUIPMENT-001', 'ENV-UAT', 'REC-RESOURCE-ALLOCATION-001'],
     procurementPreparationIds: [procurement.id], applicationPreparationIds: [application.id] };
@@ -76,7 +76,7 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
     const row = html.split(`data-record-id="${id}"`)[1]?.split('</tr>')[0];
     assert.ok(row?.includes(label), `${route} 缺少 ${label}`);
   }
-  const workHistory = { ...scoped, dailyTaskIds: [], dailyHistoryIds: ['TASK-031'] };
+  const workHistory = { ...scoped, workReportTaskIds: [], dailyHistoryIds: ['TASK-031'] };
   assert.match(render('D04/tasks', { state: workHistory }), /查看日报整理记录/);
   assert.doesNotMatch(render('work/tasks', { state: workHistory }), /data-record-id=/);
   assert.match(render('work', { state: { ...state, user: { role: 'member', personId: 'PERSON-CHEN' } } }), /补写当天日报/);

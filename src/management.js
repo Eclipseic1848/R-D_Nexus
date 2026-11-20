@@ -22,10 +22,10 @@ const recordAssistantWorkspaces = [
   { path: 'feedback-analysis/', label: '从反馈整理需求', available: r => r.type === 'Feedback' && r.canEdit && !r.frozen },
   { path: 'product-version-planning/', label: '规划产品版本', readLabel: '查看版本范围', available: (r, s) => s.versionPlanningRequirementIds?.includes(r.id) },
   { path: 'project-planning/', label: '拟订项目计划', available: (r, s) => s.projectPlanningRequirementIds?.includes(r.id) },
-  ...assistantWorkspaces,
-  { path: 'work-report/task/', label: '帮我填日报', available: (r, s) => s.user.role !== 'viewer' && s.dailyTaskIds?.includes(r.id) },
+  { path: 'work-report/task/', label: '帮我填日报', available: (r, s) => s.user.role !== 'viewer' && s.workReportTaskIds?.includes(r.id) },
   { path: 'work-report/log/', label: '补写当天日报', available: (r, s) => r.type === 'WorkLog' && s.user.role !== 'viewer'
     && r.data.workAssignee === s.user.personId && s.createTypes?.includes('WorkLog') },
+  ...assistantWorkspaces,
   { path: 'assistant/inspection-rectification/', label: '查看整改记录', available: (r, s) => !s.inspectionRectificationFindingIds?.includes(r.id) && s.inspectionRectificationHistoryIds?.includes(r.id) },
   { path: 'staffing-match/task/', label: '匹配人员与排期', available: (r, s) => s.staffingTaskIds?.includes(r.id) },
   { path: 'resource-scheduling/resource/', label: '核对可用时段', available: (r, s) => r.type !== 'ResourceAllocation' && s.resourceSchedulingIds?.includes(r.id) },

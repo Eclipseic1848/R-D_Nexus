@@ -84,8 +84,9 @@ export function createWorkReportWorkspace({ store, canRead, canWrite, submitWork
   };
   const save = (user, date, draft) => saveDraft.run(user.id, date, JSON.stringify({ ...draft, version: draft.version + 1, updatedAt: new Date().toISOString() }));
 
-  function scope(user, date, records) {
-    const person = records.find(item => item.id === user.personId && live(item) && isA(item.type, 'Person'));
+  const reportingPerson = (user, records) => records.find(item => item.id === user.personId && live(item) && isA(item.type, 'Person'));
+
+  function scope(user, date, records, person = reportingPerson(user, records)) {
     if (user.role === 'viewer' || !person) fail(403, '请使用本人填报账号办理');
     const byId = new Map(records.map(item => [item.id, item]));
     const taskIds = new Set(dailyTaskIds(user, records, canWrite));
@@ -193,5 +194,11 @@ export function createWorkReportWorkspace({ store, canRead, canWrite, submitWork
     return { ...view(user, date), results };
   }
 
-  return { view: (user, date) => view(user, reportDate(date)), update, organize, submit };
+  function taskIds(user, records) {
+    const person = reportingPerson(user, records);
+    if (user.role === 'viewer' || !person) return [];
+    return scope(user, shanghaiDate(), records, person).candidates.filter(item => isA(item.type, 'Task')).map(item => item.id);
+  }
+
+  return { view: (user, date) => view(user, reportDate(date)), taskIds, update, organize, submit };
 }

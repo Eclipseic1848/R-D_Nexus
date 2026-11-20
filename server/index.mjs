@@ -1257,6 +1257,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const inspectionHistory = isManagementRole(user.role) ? new Set(store.workflowContextIds(user.id, inspectionRectificationCapability.id)) : new Set();
         return send(200, { records, user, workDatabase, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
           dailyTaskIds: dailyTaskIds(user, all, canWrite),
+          workReportTaskIds: workReports.taskIds(user, all),
           dailyHistoryIds: [...new Set(store.workflowContextIds(user.id, 'daily.compose'))].filter(id => ids.has(id)),
           testDesignRevisionIds: testDesignRevisionIds(user, all, canRead, canWrite),
           inspectionRectificationFindingIds: inspectionRectificationFindingIds(user, all, canRead, canWrite),

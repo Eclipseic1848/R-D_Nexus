@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../server/index.mjs';
-import { shanghaiDate } from '../server/time.mjs';
+import { nextCalendarDate, shanghaiDate } from '../server/time.mjs';
 
 const day = '2026-11-20';
 const selectedDay = `?date=${day}`;
@@ -68,11 +68,25 @@ test('按本人及工作日期私存，逐条提交可恢复、并发幂等，�
   const filename = join(directory, 'work.sqlite');
   let running = await start({ filename });
   try {
-    const { owner, coworker, manager, viewer, project, task, training, action } = await setup(running);
+    const { admin, owner, coworker, manager, viewer, project, task, training, action } = await setup(running);
     const { http } = owner;
     assert.equal((await http(workspace)).date, shanghaiDate());
     assert.deepEqual(new Set((await http(workspace + selectedDay)).candidates.map(item => item.id)), new Set([project.id, task.id, training.id]));
     await viewer.http(workspace, 'GET', undefined, 403);
+    const { record: sharedTask } = await admin('/api/records', 'POST', {
+      type: 'Task', data: { nameZh: '共同处理的任务', taskInProject: project.id, ownedBy: coworker.person.id },
+    }, 201);
+    const today = shanghaiDate();
+    const { record: sharedWork } = await admin('/api/records', 'POST', { type: 'WorkAllocation', data: {
+      nameZh: '今天协作安排', workAssignee: owner.person.id, workFor: sharedTask.id,
+      effectiveFrom: today, effectiveTo: nextCalendarDate(today), effortValue: 1, effortUnit: 'person-hour',
+    } }, 201);
+    await action(manager.http, sharedWork, 'work.assign', { reason: '安排员工协同办理' });
+    const taskEntries = await http('/api/state');
+    assert.ok(taskEntries.workReportTaskIds.includes(sharedTask.id));
+    assert.ok(!taskEntries.dailyTaskIds.includes(sharedTask.id));
+    assert.deepEqual((await viewer.http('/api/state')).workReportTaskIds, []);
+
     const first = { id: randomUUID(), workId: task.id, description: '已联调接口', hours: 20.5 };
     const pending = { id: randomUUID(), workId: null, description: '归属待补', hours: 2 };
     const over = { id: randomUUID(), workId: training.id, description: '参加培训', hours: 4 };
