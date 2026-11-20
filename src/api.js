@@ -68,6 +68,16 @@ export function dateText(value) {
   if (typeof value === 'string' && dateOnly.test(value)) return value;
   return shanghaiDateTime(value).slice(0, 19).replace('T', ' ') || '未填写';
 }
+
+const indicatorNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 });
+const indicatorPercentage = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 4 });
+
+export function formatIndicatorValue(value, unit, delta = false) {
+  const sign = delta && value > 0 ? '+' : '';
+  if (unit === 'ratio') return delta ? `${sign}${indicatorNumber.format(value * 100)} 个百分点` : indicatorPercentage.format(value);
+  return `${sign}${indicatorNumber.format(value)}${unit ? ` ${unit}` : ''}`;
+}
+
 export function edgesOf(records, catalog) {
   const visible = new Set(records.map(r => r.id));
   return records.flatMap(record => Object.entries(record.data).flatMap(([key, value]) => !catalog.relations[key] ? [] :

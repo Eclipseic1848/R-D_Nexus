@@ -82,4 +82,16 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
   assert.doesNotMatch(render('D06/procurement', { state: { ...state, user: { role: 'viewer' }, createTypes: [] } }), /准备采购申请/u);
   assert.doesNotMatch(render('D07/filings', { state: scoped }), /核对申报材料/u);
   assert.doesNotMatch(render('D07/applications', { state }), /核对申报材料/u);
+  const indicators = [['objectives', 'Objective'], ['key-results', 'KeyResult'], ['metrics', 'MetricDefinition'], ['observations', 'MetricObservation']]
+    .map(([tab, type]) => [tab, records.find(record => record.type === type).id]);
+  const indicatorUser = { user: { role: 'viewer' }, createTypes: [], indicatorInquiryIds: indicators.map(([, id]) => id) };
+  for (const [tab, id] of indicators) {
+    const html = render(`D10/${tab}`, { state: indicatorUser });
+    const row = html.split(`data-record-id="${id}"`)[1]?.split('</tr>')[0];
+    assert.match(html.split('<div class="management-filters">')[0], /经营问数/u);
+    assert.match(row, /经营问数/u);
+  }
+  Object.assign(records.find(record => record.type === 'MetricObservation').data, { numericValue: 0.6, unitCode: 'ratio' });
+  assert.match(render('D10/observations', { state: indicatorUser }), /<span>60%<\/span>/u);
+  assert.doesNotMatch(render('D10/rules', { state: indicatorUser }), /经营问数/u);
 });

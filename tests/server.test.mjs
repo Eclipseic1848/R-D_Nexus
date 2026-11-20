@@ -471,6 +471,72 @@ test('采购准备沿用草稿编号和证据，提交后从主管待办批准',
   } finally { await running.app.close(); }
 });
 
+test('经营问数沿已发布快照回查原记录，来源撤权后同步收回回答和快照', async () => {
+  const endpoint = '/api/indicator-inquiry';
+  const metricId = 'INQUIRY-METRIC', scopeId = 'PRJ-A', periodId = 'INQUIRY-PERIOD';
+  const seed = () => [
+    ...fixture(),
+    row('ControlledConcept', 'INQUIRY-DONE', { nameZh: '已完成' }), row('ControlledConcept', 'INQUIRY-ACTIVE', { nameZh: '已生效' }),
+    row('MetricDefinition', metricId, { nameZh: '项目任务完成率', versionLabel: '1.0', formulaText: '已验收完成任务数 / 项目任务总数', populationDefinition: '按项目及计划结束日期统计' }),
+    row('TimePeriod', periodId, { nameZh: '十一月', periodStart: '2026-11-01', periodEnd: '2026-12-01' }),
+    row('Objective', 'INQUIRY-GOAL', { aboutEntity: [scopeId], plannedStart: '2026-11-01', plannedEnd: '2026-12-31', currentStatus: 'INQUIRY-ACTIVE' }),
+    row('KeyResult', 'INQUIRY-TARGET', { keyResultOf: 'INQUIRY-GOAL', metricDefinition: metricId, targetValue: 0.8, currentStatus: 'INQUIRY-ACTIVE' }),
+    row('Task', 'INQUIRY-COMPLETE', { taskInProject: scopeId, actualEnd: '2026-11-15', currentStatus: 'INQUIRY-DONE' }),
+    row('Task', 'INQUIRY-OPEN', { taskInProject: scopeId, plannedEnd: '2026-11-22', currentStatus: 'STATUS-PENDING' }),
+    row('Task', 'INQUIRY-OTHER', { taskInProject: 'PRJ-B', plannedEnd: '2026-11-22', currentStatus: 'STATUS-PENDING' }),
+  ];
+  let sent = 0;
+  const running = await listen(createApp({ filename: ':memory:', seed, initialPassword: fixturePassword,
+    indicatorInquiryRuntimeOptions: { run: async ({ input }) => {
+      sent++;
+      assert.deepEqual(input.业务记录.map(item => item.id).sort(), ['INQUIRY-COMPLETE', 'INQUIRY-OPEN']);
+      return { value: { focus: 'comparison', sourceIds: ['INQUIRY-OPEN', 'INQUIRY-OTHER'], answer: '本期 99%' } };
+    } },
+  }));
+  try {
+    const admin = running.client(), manager = running.client(), member = running.client(), viewer = running.client();
+    await login(admin, 'admin'); await login(manager, 'manager'); await login(member, 'member'); await login(viewer, 'viewer');
+    const state = await manager(`/api/records/${metricId}`);
+    const calculated = await manager(`/api/records/${metricId}/actions/metric.calculate`, 'POST', { version: state.body.record.version,
+      requestId: 'inquiry-calculate', input: { scopeId, periodId, method: '任务完成率', evidence: '统计选定项目本月两项工作' } });
+    assert.equal(calculated.status, 200, JSON.stringify(calculated.body));
+    const path = `/api/records/${calculated.body.details.observationId}`;
+    const draft = (await manager(path)).body.record;
+    const selection = `${endpoint}?contextId=INQUIRY-GOAL&metricId=${metricId}&scopeId=${scopeId}&periodId=${periodId}`;
+    const pending = await viewer(selection);
+    assert.equal(pending.body.facts.value, null);
+    assert.equal(pending.body.facts.status, '待发布');
+    const published = await manager(`${path}/actions/metric.publish`, 'POST', { version: draft.version, requestId: 'inquiry-publish', input: { reason: '核对统计明细' } });
+    assert.equal(published.status, 200, JSON.stringify(published.body));
+    const approvedEvidence = `/api/records/${published.body.record.data.supportedBy.at(-1)}`;
+    const receipt = (await viewer(approvedEvidence)).body.record;
+    assert.match(receipt.data.description, /核对统计明细/);
+    const receiptDocument = `/api/records/${receipt.data.documentVersionOf}`;
+    const recordsBefore = (await admin('/api/state')).body.records.length;
+    const reply = await viewer(endpoint, 'POST', { contextId: 'INQUIRY-GOAL', metricId, scopeId, periodId, question: '本期比目标差多少？' });
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    assert.equal(sent, 1);
+    assert.match(reply.body.answer, /50%.*本期低于目标 30 个百分点/s);
+    assert.match(reply.body.answer, /INQUIRY-OPEN.*待处理/);
+    assert.doesNotMatch(reply.body.answer, /99%|INQUIRY-OTHER/);
+    assert.equal(reply.body.facts.period.end, '2026-11-30');
+    assert.equal(reply.body.facts.metric.population, '按项目及计划结束日期统计');
+    assert.equal((await admin('/api/state')).body.records.length, recordsBefore);
+    const history = `${endpoint}/${reply.body.id}`;
+    assert.deepEqual((await viewer(history)).body, reply.body);
+    assert.equal((await member(history)).status, 404);
+    const original = await admin('/api/records/INQUIRY-OPEN');
+    const restricted = await admin('/api/records/INQUIRY-OPEN', 'PUT', { version: original.body.record.version,
+      data: { ...original.body.record.data, securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN' } });
+    assert.equal(restricted.status, 200, JSON.stringify(restricted.body));
+    const snapshotPath = `/api/records/${reply.body.facts.snapshot.id}`;
+    for (const lookup of [path, snapshotPath, approvedEvidence, receiptDocument, history]) assert.equal((await viewer(lookup)).status, 404);
+    const remaining = await viewer(`${endpoint}?contextId=INQUIRY-GOAL`);
+    assert.deepEqual(remaining.body.history, []);
+    assert.equal(remaining.body.facts?.value, null);
+  } finally { await running.app.close(); }
+});
+
 test('报价经办人保存和调整草稿，主管批准后明细随报价版本保留', async () => {
   const endpoint = '/api/quote-preparation';
   const seed = () => [

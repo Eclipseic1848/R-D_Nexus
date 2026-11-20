@@ -312,6 +312,36 @@ test('指标从项目事实计算，复核后发布可追溯快照', () => {
   assert.equal(observation.frozen, true); assert.ok(observation.data.supportedBy.length); assert.equal(state(records, observation.id), '已发布');
 });
 
+test('测试指标按期间取结果，并保留计划用例供核对分母', () => {
+  const records = ready();
+  const metric = add(records, 'MetricDefinition', 'PASS-INDICATOR', { versionLabel: '1.0', formulaText: '通过用例数/计划用例数' });
+  const period = add(records, 'TimePeriod', 'PASS-PERIOD', { periodStart: '2026-11-01', periodEnd: '2026-12-01' });
+  const first = records.findLast(item => item.type === 'TestResult' && item.data.resultForCase === 'CASE-017-1');
+  const second = records.findLast(item => item.type === 'TestResult' && item.data.resultForCase === 'CASE-017-2');
+  first.data.recordedAt = '2026-11-30T15:59:59Z';
+  second.data.recordedAt = '2026-11-30T16:00:00Z';
+  const calculated = act(records, metric.id, 'metric.calculate', { scopeId: 'PLAN-017', periodId: period.id, method: '测试通过率', evidence: '按月份核对计划和结果' });
+  const observation = record(calculated.records, calculated.details.observationId);
+  assert.equal(calculated.details.denominator, 2);
+  assert.equal(calculated.details.numerator, 1);
+  assert.ok(observation.data.aboutEntity.includes('CASE-017-2'));
+  assert.ok(!observation.data.aboutEntity.includes(second.id));
+});
+
+test('实际成本指标只汇总当期已确认的实际记录', () => {
+  const records = seedRecords();
+  const metric = add(records, 'MetricDefinition', 'COST-INDICATOR', { versionLabel: '1.0', formulaText: '同期间已确认实际成本求和' });
+  const period = records.find(item => item.type === 'TimePeriod');
+  const project = add(records, 'Project', 'COST-SCOPE', { ownedBy: manager.personId });
+  const fields = { amountFor: project.id, inPeriod: period.id, currency: 'CNY', amountKind: '设备费用', taxBasis: '不含税' };
+  const actual = add(records, 'CostRecord', 'COST-ACTUAL-SOURCE', { ...fields, recordBasis: 'Actual', amount: 320.5 });
+  const forecast = add(records, 'CostRecord', 'COST-FORECAST-SOURCE', { ...fields, recordBasis: 'Forecast', amount: 420 });
+  for (const item of [actual, forecast]) setStatus(records, item, '已确认');
+  const calculated = act(records, metric.id, 'metric.calculate', { scopeId: project.id, periodId: period.id, method: '实际成本合计', evidence: '按当期核算凭证统计' });
+  assert.equal(calculated.details.value, 320.5);
+  assert.deepEqual(record(calculated.records, calculated.details.observationId).data.aboutEntity, [actual.id]);
+});
+
 test('治理可登记授权与撤销依据，但不改变账户实际权限', () => {
   let records = seedRecords(); const grant = records.find(item => item.type === 'AccessGrant'); const admin = { ...manager, id: 'admin', role: 'admin', personId: 'PERSON-ADMIN' };
   const authorized = act(records, grant.id, 'governance.authorize', { reason: '登记经核对的项目协作授权依据，账号另行配置。' }, admin);

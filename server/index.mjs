@@ -25,6 +25,8 @@ import { reservableResource, resourceSchedule, resourceSchedulingOptions, schedu
 import { canPrepareProcurement, procurementEvidence, procurementOptions } from './procurement-preparation.ts';
 import { applicationPreparation, applicationFollowUpBasis, draftApplicationFollowUp, applicationFollowUpKind } from './application-preparation.ts';
 import { quotePreparation, parseQuoteDraft } from './quote-preparation.ts';
+import { indicatorInquiry } from './indicator-inquiry.ts';
+import { answerIndicatorInquiry, indicatorInquiryRefs } from './indicator-answer.ts';
 import { runCoreMindJson } from './coremind-runtime.mjs';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
 import { nextCalendarDate, shanghaiDate, shanghaiDateTime, validCalendarDate } from './time.mjs';
@@ -47,6 +49,11 @@ function valuePreview(args, actionId, input) {
 }
 const tokenOf = req => /(?:^|;\s*)rd_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1] || '';
 const values = value => value == null ? [] : Array.isArray(value) ? value : [value];
+const indicatorContextTypes = new Set(['BusinessGoal', 'Objective', 'KeyResult', 'MetricDefinition', 'MetricObservation']);
+const observationScope = ['metricDefinition', 'observes', 'inPeriod'];
+const indicatorSnapshotName = '指标计算输入快照';
+const indicatorEvidenceNames = new Set([indicatorSnapshotName, '复核发布指标快照']);
+const inquiryKind = 'indicator-inquiry';
 const inheritedReadFields = {
   ApplicationCase: ['applicationSubject'],
   DocumentVersion: ['documentVersionOf'],
@@ -56,6 +63,8 @@ const inheritedReadFields = {
   ProcurementLine: ['procurementLineOf', 'purchasesItem', 'supportedBy'],
   Quote: ['hasCustomer', 'forOpportunity', 'supportedBy'],
   QuoteLine: ['quoteLineOf', 'quotedItem', 'supportedBy'],
+  KeyResult: ['keyResultOf', 'metricDefinition'],
+  MetricObservation: [...observationScope, 'aboutEntity', 'supportedBy'],
   ValueCalculation: ['calculationFor', 'calculationRule', 'inPeriod', 'baselinePrice', 'actualPrice', 'calculationInput', 'calculationUsage'],
 };
 
@@ -68,13 +77,20 @@ export function canRead(user, record, records = [], visited = new Set()) {
     visited.add(record.id);
     return canRead(user, records.find(target => target.id === record.data.sourceKey), records, visited);
   }
-  const sourceFields = inheritedReadFields[record.type]
+  const indicatorEvidence = record.type === 'DocumentVersion' && record.frozen
+    && indicatorEvidenceNames.has(record.data.nameZh?.replace(/ · 1\.0$/u, ''));
+  const sourceFields = indicatorEvidence ? ['documentVersionOf', 'aboutEntity'] : inheritedReadFields[record.type]
     || (record.type === 'Issue' && record.data.recordBasis === applicationFollowUpKind ? ['affects', 'governedBy', 'supportedBy']
       : record.type === 'ValueClaim' && values(record.data.valueCalculatedFrom).length ? ['valueCalculatedFrom', 'supportedBy']
+      : record.type === 'Document' && indicatorEvidenceNames.has(record.data.nameZh) ? ['aboutEntity']
       : isProductVersionPlan(record) || (record.type === 'Report' && record.data.reportKind === costReportKind) ? ['aboutEntity', 'plansFor', 'supportedBy'] : []);
   if (sourceFields.length && !visited.has(record.id)) {
     visited.add(record.id);
     const sources = sourceFields.flatMap(key => values(record.data[key]));
+    if (indicatorEvidence && record.data.nameZh === `${indicatorSnapshotName} · 1.0`) {
+      const observation = records.find(item => item.type === 'MetricObservation' && values(item.data.supportedBy).includes(record.id));
+      sources.push(...observationScope.flatMap(key => values(observation?.data[key])));
+    }
     if (sources.some(id => !canRead(user, records.find(item => item.id === id), records, visited))) return false;
   }
   if (record.data.securityLevel === 'restricted') return record.data.ownedBy === user.personId;
@@ -271,7 +287,7 @@ function localOriginAllowed(origin, host) {
     && ['4187', '4188', host.split(':').at(-1)].includes(url.port);
 }
 
-export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, dailyRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions } = {}) {
+export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, dailyRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions } = {}) {
   const entry = publicOrigin ? URL.parse(publicOrigin) : null;
   if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
     throw new Error('RD_NEXUS_ORIGIN 须填写完整的 HTTP 访问地址，可含端口');
@@ -318,6 +334,12 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       && (linked.length ? linked.includes(item.id) : canPrepareOpportunityQuote(item, records, user)));
     if (opportunityId && !opportunities.some(item => item.id === opportunityId)) fail(403, '请选择可办理的关联商机');
     return quotePreparation({ records: visible, opportunities, opportunityId, quoteId });
+  }
+  function inquiryReadable(thread, records, user) {
+    return thread?.kind === inquiryKind && thread.referenceIds.every(id => {
+      const target = records.find(item => item.id === id);
+      return target && !target.deleted && canRead(user, target, records);
+    });
   }
   const server = httpServer(async (req, res) => {
     const send = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' }); res.end(JSON.stringify(data)); };
@@ -449,6 +471,41 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       if (route === '/api/assistant' && req.method === 'GET') {
         const records = store.records();
         return send(200, { mode: 'workflow', capabilities: assistantCapabilities(user), dailyTaskIds: dailyTaskIds(user, records, canWrite), threads: store.threads(user.id).map(thread => visibleThread(thread, records, user, canRead)) });
+      }
+      const inquiryHistory = /^\/api\/indicator-inquiry\/([a-f0-9-]+)$/.exec(route);
+      if (inquiryHistory && req.method === 'GET') {
+        const thread = store.thread(user.id, inquiryHistory[1]);
+        if (!inquiryReadable(thread, store.records(), user)) fail(404, '这条问数记录不可查看，请从指标页面重新查询');
+        return send(200, thread.response);
+      }
+      if (route === '/api/indicator-inquiry' && ['GET', 'POST'].includes(req.method)) {
+        const records = store.records();
+        const read = item => canRead(user, item, records);
+        const input = req.method === 'GET' ? Object.fromEntries(requestUrl.searchParams) : await bodyOf(req);
+        const selection = Object.fromEntries(['contextId', 'metricId', 'scopeId', 'periodId', 'keyResultId'].map(key => [key, input[key] || undefined]));
+        const view = indicatorInquiry({ ...selection, records: records.filter(read) });
+        if (req.method === 'GET') {
+          const history = store.threads(user.id, inquiryKind)
+            .filter(thread => (!selection.contextId || thread.referenceIds.includes(selection.contextId)) && inquiryReadable(thread, records, user))
+            .map(({ response: { id, question, askedAt } }) => ({ id, question, askedAt }));
+          return send(200, { ...view, history });
+        }
+        const question = typeof input.question === 'string' ? input.question.trim() : '';
+        if (!question || question.length > 400) fail(422, '请填写 400 字以内的经营问题');
+        const facts = view.facts;
+        if (!facts) fail(422, '请选择指标、统计对象和统计期间');
+        const referenceIds = [...new Set([selection.contextId, ...indicatorInquiryRefs(facts)].filter(Boolean))];
+        const thread = { id: randomUUID(), kind: inquiryKind, referenceIds };
+        const answer = await answerIndicatorInquiry(question, facts, {
+          ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...indicatorInquiryRuntimeOptions,
+        });
+        const currentUser = store.session(token);
+        if (!currentUser || currentUser.id !== user.id) fail(401, '请重新登录后查询');
+        if (!inquiryReadable(thread, store.records(), currentUser)) fail(403, '统计范围已更新，请重新选择指标和统计对象');
+        const askedAt = date();
+        const response = { id: thread.id, question, askedAt, answer, facts };
+        store.saveThread(user.id, { ...thread, updatedAt: askedAt, response });
+        return send(200, response);
       }
       const applicationRoute = /^\/api\/records\/([^/]+)\/application-preparation(?:\/(suggest|follow-up))?$/.exec(route);
       if (applicationRoute && ((!applicationRoute[2] && req.method === 'GET') || (applicationRoute[2] && req.method === 'POST'))) {
@@ -973,6 +1030,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           applicationPreparationIds: records.filter(item => item.type === 'ApplicationCase' && !item.deleted && !item.archived).map(item => item.id),
           quotePreparationOpportunityIds: records.filter(item => canPrepareOpportunityQuote(item, all, user)).map(item => item.id),
           quotePreparationQuoteIds: records.filter(item => canPrepareExistingQuote(item, all, user)).map(item => item.id),
+          indicatorInquiryIds: live.filter(item => !item.archived && ids.has(item.id) && indicatorContextTypes.has(item.type)).map(item => item.id),
           audit: store.audits().filter(a => user.role === 'admin' || a.actor === user.id || ids.has(a.subject)),
           notifications, workflowCatalog });
       }

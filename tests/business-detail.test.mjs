@@ -117,6 +117,34 @@ test('商机与报价回查方案、明细费用和有效期，服务期限沿�
   assert.equal(parseQuoteDuration('长期'), null);
 });
 
+test('指标观测及快照以业务口径回查百分数、分子分母与统计期间', () => {
+  const records = seed();
+  const observation = records.find(record => record.type === 'MetricObservation');
+  const period = records.find(record => record.type === 'TimePeriod');
+  const source = records.find(record => record.id === 'TASK-031');
+  Object.assign(period.data, { periodStart: '2026-11-01', periodEnd: '2026-12-01', timeZone: 'Asia/Shanghai' });
+  const parent = { id: 'INDICATOR-DOC', type: 'Document', data: { nameZh: '指标计算输入快照' } };
+  const snapshot = { id: 'INDICATOR-SNAPSHOT', type: 'DocumentVersion', frozen: true, data: {
+    nameZh: '指标计算输入快照 · 1.0', documentVersionOf: parent.id, aboutEntity: [source.id],
+    description: JSON.stringify({ method: '任务完成率', formula: '已验收完成任务数 / 项目任务总数', formulaVersion: '1.1',
+      period: period.data, sources: [{ id: source.id, data: source.data }], explanation: '依据本期原任务' }),
+  } };
+  records.push(parent, snapshot);
+  Object.assign(observation.data, { numericValue: 0.6, unitCode: 'ratio', inPeriod: period.id, supportedBy: [snapshot.id], aboutEntity: [source.id],
+    description: JSON.stringify({ method: '任务完成率', formulaVersion: '1.1', numerator: 3, denominator: 5, cutoff: '2026-11-30T06:00:00Z' }) });
+  const observationHtml = render(observation, records);
+  assert.match(observationHtml, /分子与分母[\s\S]*3 \/ 5[\s\S]*观测结果[\s\S]*60%/u);
+  assert.ok(observationHtml.includes(source.data.nameZh));
+  assert.doesNotMatch(observationHtml, /formulaVersion|numerator/u);
+  const snapshotHtml = render(snapshot, records);
+  assert.match(snapshotHtml, /口径版本[\s\S]*1\.1[\s\S]*计算公式[\s\S]*已验收完成任务数[\s\S]*2026-11-01 至 2026-11-30/u);
+  assert.ok(snapshotHtml.includes(source.data.nameZh));
+  assert.doesNotMatch(snapshotHtml, /formulaVersion|entityId/u);
+  const periodHtml = render(period, records);
+  assert.match(periodHtml, /统计截止日[\s\S]*2026-11-30/u);
+  assert.doesNotMatch(periodHtml, /Asia\/Shanghai/u);
+});
+
 test('成果申报与待办相互回查，办理依据和期限可见', () => {
   const records = seed();
   const application = records.find(item => item.type === 'ApplicationCase');
