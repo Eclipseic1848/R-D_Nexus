@@ -58,6 +58,9 @@ function valuePreview(args, actionId, input) {
 const tokenOf = req => /(?:^|;\s*)rd_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1] || '';
 const expiredSessionCookie = 'rd_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0';
 const values = value => value == null ? [] : Array.isArray(value) ? value : [value];
+const analysisConfirmationAction = 'requirement.analysis.confirm';
+const actionDefinitionId = action => `ACTION-${action.replace(/[^a-zA-Z0-9-]/g, '-')}`;
+const analysisConfirmationDefinition = actionDefinitionId(analysisConfirmationAction);
 const indicatorContextTypes = new Set(['BusinessGoal', 'Objective', 'KeyResult', 'MetricDefinition', 'MetricObservation']);
 const observationScope = ['metricDefinition', 'observes', 'inPeriod'];
 const indicatorSnapshotName = '指标计算输入快照';
@@ -84,6 +87,23 @@ const inheritedReadFields = {
   ValueCalculation: ['calculationFor', 'calculationRule', 'inPeriod', 'baselinePrice', 'actualPrice', 'calculationInput', 'calculationUsage'],
 };
 
+function confirmedFeedbackLinks(records) {
+  return records.flatMap(item => {
+    if (item.type !== 'ActionExecution' || !item.frozen || item.data.executesAction !== analysisConfirmationDefinition) return [];
+    const [requirementId, ...feedbackIds] = values(item.data.aboutEntity);
+    return feedbackIds.length ? [{ requirementId, feedbackIds }] : [];
+  });
+}
+function confirmedFeedbackIds(requirementId, records) {
+  return confirmedFeedbackLinks(records).filter(link => link.requirementId === requirementId).flatMap(link => link.feedbackIds);
+}
+function canReadFeedbackIds(user, ids, records, visited = new Set()) {
+  return ids.every(id => {
+    const feedback = records.find(item => item.type === 'Feedback' && item.id === id);
+    return feedback && canRead(user, feedback, records, new Set(visited));
+  });
+}
+
 export function canRead(user, record, records = [], visited = new Set()) {
   if (!record) return false;
   if (user.role === 'admin') return true;
@@ -97,9 +117,11 @@ export function canRead(user, record, records = [], visited = new Set()) {
       && (securityLevel === 'confidential' || isPersonalBusinessRecord(record))
       && (user.role === 'viewer' || (!isAssignedTo(user, record)
         && !(isManagementRole(user.role) && managerCanMaintain(user, record, records, projectScope(record, records)))))) return false;
-  if (isA(record.type, 'Requirement') && record.data.aboutEntity?.length && !visited.has(record.id)) {
-    const sources = records.filter(item => item.type === 'Feedback' && values(record.data.aboutEntity).includes(item.id));
-    if (sources.some(source => !canRead(user, source, records, new Set([...visited, record.id])))) return false;
+  if (isA(record.type, 'Requirement') && !visited.has(record.id)) {
+    const relatedIds = values(record.data.aboutEntity);
+    const feedbackIds = new Set(confirmedFeedbackIds(record.id, records));
+    if (relatedIds.length) for (const item of records) if (item.type === 'Feedback' && relatedIds.includes(item.id)) feedbackIds.add(item.id);
+    if (!canReadFeedbackIds(user, [...feedbackIds], records, new Set([...visited, record.id]))) return false;
   }
   if (isRegisteredRecordSource(record)) {
     if (visited.has(record.id)) return false;
@@ -311,7 +333,7 @@ function businessText(value, label, required = true) {
   return value.trim();
 }
 function addActionAudit(records, user, action, subjectIds, requestId, description) {
-  const definitionId = `ACTION-${action.replace(/[^a-zA-Z0-9-]/g, '-')}`;
+  const definitionId = actionDefinitionId(action);
   if (!records.some(r => r.id === definitionId)) records.push({ ...record('ActionDefinition', definitionId, { nameZh: description, versionLabel: '1.0' }), frozen: true });
   const id = `EXEC-${randomUUID()}`;
   const owner = records.some(r => r.id === user.personId) ? { ownedBy: user.personId } : {};
@@ -579,7 +601,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           const after = target ? before.map(record => record.id === next.id ? next : record) : [...before, next];
           const sources = thread.feedbackIds ? feedbackSources(thread.feedbackIds, id => recordOf(before, id, user), row => editable(row, user, before)) : [];
           const linked = attachFeedback(after, sources, next.id);
-          const outcome = commit(before, linked.records, user, 'requirement.analysis.confirm', [next.id, ...linked.ids], randomUUID(), target ? '更新需求评估草稿' : '确认分析并保存需求');
+          const outcome = commit(before, linked.records, user, analysisConfirmationAction, [next.id, ...sources.map(row => row.id)], randomUUID(), target ? '更新需求评估草稿' : '确认分析并保存需求');
           const materials = snapshot.materials.map(material => {
             const fileId = material.feedbackId ? material.id : store.copyAnalysisMaterial(thread.id, material, next.id, user.id);
             return { ...material, ...(fileId && { downloadUrl: `/api/files/${fileId}` }) };
@@ -599,10 +621,13 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       }
       const originRoute = /^\/api\/records\/([^/]+)\/analysis-origin$/.exec(route);
       if (originRoute && req.method === 'GET') {
-        const record = recordOf(store.records(), decodeURIComponent(originRoute[1]), user);
+        const before = store.records();
+        const record = recordOf(before, decodeURIComponent(originRoute[1]), user);
         const snapshot = store.analysisOrigin(record.id);
         if (!snapshot) return send(200, { origin: null });
         const { username, threadId, customerText, assessment, materials, confirmedAt } = snapshot;
+        const feedbackIds = new Set([...(snapshot.feedbackIds || []), ...materials.flatMap(material => values(material.feedbackId))]);
+        if (!canReadFeedbackIds(user, [...feedbackIds], before)) fail(404, '记录不存在或无访问权限');
         return send(200, {
           origin: { customerText, assessment, materials, confirmedAt, ...(username === user.id && { threadId }) },
         });
@@ -1463,6 +1488,13 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             fail(409, '正式映射已核对，请打开原档案查看确认依据');
           if (user.role !== 'admin' && (input.data.securityLevel !== target.data.securityLevel || (!workDatabase && input.data.isSynthetic !== target.data.isSynthetic))) fail(403, '不能修改数据访问级别或来源性质');
           const data = workDatabase ? { ...input.data, isSynthetic: target.data.isSynthetic, sourcedFrom: target.data.sourcedFrom } : input.data;
+          if (isA(target.type, 'Requirement')) {
+            const sources = confirmedFeedbackIds(id, before);
+            if (sources.length) data.aboutEntity = [...new Set([...values(data.aboutEntity), ...sources])];
+          } else if (target.type === 'Feedback') {
+            const requirements = confirmedFeedbackLinks(before).filter(link => link.feedbackIds.includes(id)).map(link => link.requirementId);
+            if (requirements.length) data.convertedToRequirement = [...new Set([...values(data.convertedToRequirement), ...requirements])];
+          }
           if (target.type === 'Issue' && target.data.recordBasis === applicationFollowUpKind
               && ['recordBasis', 'affects', 'aboutEntity', 'governedBy', 'supportedBy'].some(key => canonical(data[key]) !== canonical(target.data[key])))
             fail(409, '申报待办保留原核对依据，请在申报页核对新增材料');

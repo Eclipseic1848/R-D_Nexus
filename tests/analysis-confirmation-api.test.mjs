@@ -160,15 +160,50 @@ test('客户反馈能带原件确认新需求，多条反馈也能幂等归入�
   const requirementId = created.data.recordId;
   const repeated = await admin('/api/requirement-analysis/confirm', 'POST', input);
   assert.equal(repeated.data.recordId, requirementId);
-  const origin = await admin('/api/records/' + requirementId + '/analysis-origin');
+  const requirementUrl = '/api/records/' + requirementId;
+  const snapshot = app.store.analysisOrigin(requirementId);
+  assert.deepEqual(snapshot.feedbackIds, feedbackIds);
+  const origin = await admin(requirementUrl + '/analysis-origin');
   assert.ok(origin.data.origin.customerText.includes(original.data.nameZh) && origin.data.origin.customerText.includes('按月份导出检索结果'));
   assert.equal(origin.data.origin.materials[0].downloadUrl, '/api/files/' + upload.data.file.id);
+  const publicOrigin = await viewer(requirementUrl + '/analysis-origin');
+  assert.equal(publicOrigin.status, 200);
+  assert.ok(publicOrigin.data.origin.customerText.includes('按月份导出检索结果'));
+  assert.equal(publicOrigin.data.origin.materials[0].excerpts[0].text, rawFile.toString('utf8'));
   for (let i = 0; i < 2; i++) assert.equal((await admin(endpoint, 'POST', { feedbackIds, requirementId: 'REQ-017' })).status, 200);
   for (const id of feedbackIds) {
     const feedback = (await admin('/api/records/' + id)).data.record;
     assert.deepEqual(feedback.data.convertedToRequirement, [requirementId, 'REQ-017']);
   }
-  const privateFeedback = app.store.records().find(row => row.id === secondId);
-  app.store.save([{ ...privateFeedback, data: { ...privateFeedback.data, securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN' } }]);
-  assert.equal((await viewer('/api/records/' + requirementId + '/analysis-origin')).status, 404);
+  const requirement = (await admin(requirementUrl)).data.record;
+  const edit = await admin(requirementUrl, 'PUT', {
+    version: requirement.version, data: { ...requirement.data, nameZh: '核对后的需求标题', aboutEntity: [] },
+  });
+  assert.equal(edit.status, 200, JSON.stringify(edit.data));
+  assert.deepEqual(edit.data.record.data.aboutEntity, feedbackIds);
+  assert.equal((await viewer(requirementUrl + '/analysis-origin')).status, 200);
+  const feedbackUrl = '/api/records/' + secondId;
+  const feedback = (await admin(feedbackUrl)).data.record;
+  const privateFeedback = await admin(feedbackUrl, 'PUT', {
+    version: feedback.version,
+    data: { ...feedback.data, securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN', convertedToRequirement: [] },
+  });
+  assert.equal(privateFeedback.status, 200, JSON.stringify(privateFeedback.data));
+  assert.ok(privateFeedback.data.record.data.convertedToRequirement.includes(requirementId));
+  assert.equal((await viewer(requirementUrl + '/analysis-origin')).status, 404);
+  assert.equal((await viewer(origin.data.origin.materials[0].downloadUrl)).status, 404);
+  assert.equal((await admin(requirementUrl + '/analysis-origin')).status, 200);
+
+  // 模拟历史数据已通过普通编辑丢失双向字段，冻结的分析确认仍能保全读取边界。
+  const detachedRequirement = app.store.records().find(row => row.id === requirementId);
+  const detachedFeedback = app.store.records().find(row => row.id === secondId);
+  app.store.save([
+    { ...detachedRequirement, data: { ...detachedRequirement.data, aboutEntity: [] } },
+    { ...detachedFeedback, data: { ...detachedFeedback.data, convertedToRequirement: [] } },
+  ]);
+  const { feedbackIds: _savedFeedbackIds, ...legacySnapshot } = snapshot;
+  app.store.saveAnalysisOrigin(requirementId, legacySnapshot);
+  assert.equal((await viewer(requirementUrl)).status, 404);
+  assert.equal((await viewer(requirementUrl + '/analysis-origin')).status, 404);
+  assert.equal((await admin(requirementUrl + '/analysis-origin')).data.origin.materials[0].excerpts[0].text, rawFile.toString('utf8'));
 });
