@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { isA, shanghaiDateTime, shanghaiInstant, titleOf } from './api';
+import { formatMappingStatus, isA, shanghaiDateTime, shanghaiInstant, titleOf } from './api';
 import { formProfiles } from './management';
 
 const hidden = new Set(['entityId', 'isSynthetic', 'currentStatus']);
@@ -58,7 +58,10 @@ export function RecordForm({ catalog, records, record, initialType, initialData,
   const advanced = slots.filter(key => !visible.includes(key));
   const populated = advanced.filter(key => hasValue(data[key])).length;
   const changeType = value => { setType(value); setShowAll(false); setData({ ...formProfiles[value]?.defaults, nameZh: data.nameZh || '', description: data.description || '' }); };
-  const renderField = key => <Field key={key} name={key} spec={schema.properties[key]} definition={{ ...(catalog.relations[key] || catalog.attributes[key]), name: profile.labels?.[key] || (catalog.relations[key] || catalog.attributes[key])?.name }} relation={catalog.relations[key]} value={data[key]} onChange={value => setData(d => ({ ...d, [key]: value }))} records={records} catalog={catalog} required={required.has(key)} help={profile.help?.[key]} />;
+  const renderField = key => {
+    const mappingStatus = type === 'EntityReference' && key === 'mappingStatus';
+    return <Field key={key} name={key} spec={schema.properties[key]} definition={{ ...(catalog.relations[key] || catalog.attributes[key]), name: profile.labels?.[key] || (catalog.relations[key] || catalog.attributes[key])?.name }} relation={catalog.relations[key]} value={mappingStatus ? formatMappingStatus(data[key]) : data[key]} onChange={value => setData(d => ({ ...d, [key]: value }))} records={records} catalog={catalog} required={required.has(key)} disabled={mappingStatus} help={profile.help?.[key]} />;
+  };
   return <form onSubmit={e => { e.preventDefault(); save(type, Object.fromEntries(Object.entries(data).filter(([, v]) => v !== '' && v !== undefined))); }}>
     {!record && !(initialType && lockType) && <label className="field"><span>业务类型</span><select aria-label="业务类型" value={type} onChange={e => changeType(e.target.value)}>{Object.values(catalog.classes).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
     {profile.description && <div className="form-intro">{profile.description}</div>}

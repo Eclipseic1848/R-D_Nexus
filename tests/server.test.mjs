@@ -59,6 +59,7 @@ test('正式空库只开通指定管理员，个人开户后记录来源随业�
     const initial = (await admin('/api/state')).body;
     assert.equal(initial.workDatabase, true);
     assert.deepEqual(initial.records.filter(item => !['DataSource', 'SourceRecord'].includes(item.type)).map(item => item.type), ['ControlledConcept', 'Person']);
+    assert.ok(!initial.governanceReviewIds.some(id => id.startsWith('RD-ORIGIN-') || id.startsWith('RD-SOURCE-')));
     assert.deepEqual((await admin('/api/accounts')).body.accounts.map(account => account.username), [initialAdmin.username]);
     assert.equal((await admin('/api/login', 'POST', { username: 'manager', password: fixturePassword })).status, 401);
     const create = async (client, type, data) => {
@@ -468,6 +469,83 @@ test('采购准备沿用草稿编号和证据，提交后从主管待办批准',
     assert.equal(manualLine.data.amount, 450);
     assert.ok(!Object.hasOwn(manualLine.data, 'taxBasis'));
     assert.match(manualLine.data.description, /部门补库预算/);
+  } finally { await running.app.close(); }
+});
+
+test('治理负责人调整待核对身份，沿原动作确认并回查冻结的核对依据', async () => {
+  const endpoint = '/api/governance-review';
+  const mapping = { sourceNamespace: '项目台账/项目', sourceKey: 'P-2026-013', mappingStatus: 'Proposed' };
+  const seed = () => [
+    ...fixture(),
+    row('EntityReference', 'GOV-OLD', { ...mapping, mapsToEntity: 'PRJ-A' }),
+    row('EntityReference', 'GOV-DRAFT', { ...mapping, mapsToEntity: 'PRJ-B' }),
+    row('EntityReference', 'GOV-OTHER', { ...mapping, sourceNamespace: '其他部门/项目', mapsToEntity: 'PRJ-B' }),
+  ];
+  let drafted = 0;
+  const running = await listen(createApp({ filename: ':memory:', seed, initialPassword: fixturePassword,
+    governanceReviewRuntimeOptions: { run: async ({ assistantId, input }) => {
+      drafted++;
+      assert.equal(assistantId, 'governance-review');
+      assert.equal(input.拟映射对象, '报告平台交付');
+      assert.ok(input.冲突.some(item => item.问题 === '同一来源编号映射到不同对象'));
+      return { value: { note: '核对原台账后统一映射到报告平台交付。' } };
+    } },
+  }));
+  try {
+    const admin = running.client(), viewer = running.client();
+    await login(admin, 'admin'); await login(viewer, 'viewer');
+    const contextId = 'GOV-DRAFT';
+    const review = await admin(`${endpoint}?contextId=${contextId}`);
+    assert.equal(review.status, 200, JSON.stringify(review.body));
+    assert.deepEqual(review.body.targets.map(item => item.id).sort(), ['PRJ-A', 'PRJ-B']);
+    assert.ok(!review.body.findings.flatMap(item => item.records).some(item => item.id === 'GOV-OTHER'));
+    assert.ok(review.body.affected.some(item => item.type === 'EntityReference' && item.pages.some(page => page.route === 'D11/sources')));
+    const inspect = await admin(`${endpoint}/inspect`, 'POST', { candidate: { id: 'PRJ-A', type: 'Project', row: 2,
+      data: { entityId: 'PRJ-A', nameZh: '更名项目', ownerName: '台账负责人' } } });
+    assert.equal(inspect.status, 200, JSON.stringify(inspect.body));
+    assert.ok(inspect.body.findings.some(item => item.kind === 'identity'));
+    assert.ok(inspect.body.findings.some(item => item.kind === 'field' && item.fields.some(field => field.key === 'ownerName')));
+    const payload = { contextId, targetId: 'PRJ-A', modification: '以正式交付项目核对该来源编号', reviewToken: review.body.reviewToken };
+    assert.equal((await viewer(`${endpoint}/suggest`, 'POST', payload)).status, 403);
+    const suggested = await admin(`${endpoint}/suggest`, 'POST', payload);
+    assert.equal(suggested.status, 200, JSON.stringify(suggested.body));
+    assert.equal(drafted, 1);
+    const draft = (await admin(`/api/records/${contextId}`)).body.record;
+    assert.equal(draft.data.mapsToEntity, 'PRJ-B');
+    assert.equal((await admin(`/api/records/${contextId}`, 'PUT', { version: draft.version,
+      data: { ...draft.data, mappingStatus: 'Confirmed' } })).status, 403);
+    const confirmation = { ...payload, note: `${suggested.body.note}已核对编号和实际归属。`, requestId: 'governance-review-save' };
+    const saved = await admin(`${endpoint}/save`, 'POST', confirmation);
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.equal(saved.body.record.data.mapsToEntity, 'PRJ-A');
+    assert.equal(saved.body.record.data.mappingStatus, 'Proposed');
+    assert.ok((await admin(`${endpoint}/save`, 'POST', confirmation)).body.replayed);
+    const proofId = saved.body.record.data.supportedBy.at(-1);
+    const proof = (await admin(`/api/records/${proofId}`)).body.record;
+    assert.equal(proof.frozen, true);
+    assert.match(proof.data.reportedDate, /^\d{4}-\d{2}-\d{2}$/);
+    assert.match(proof.data.description, /已核对编号和实际归属/);
+    assert.ok(['GOV-DRAFT', 'GOV-OLD', 'PRJ-A', 'PRJ-B'].every(id => proof.data.aboutEntity.includes(id)));
+    const action = (id, version, mappingDecision, requestId) => admin(`/api/records/${id}/actions/source.verify`, 'POST', {
+      version, requestId, input: { mappingDecision, evidence: '按实际台账和治理核对依据办理' },
+    });
+    const approved = await action(contextId, saved.body.record.version, '确认映射', 'governance-map-verify');
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    assert.equal(approved.body.record.data.mappingStatus, 'Confirmed');
+    assert.equal(approved.body.record.frozen, true);
+    assert.ok(approved.body.record.data.supportedBy.includes(proofId));
+    const competing = await action('GOV-OLD', 1, '确认映射', 'governance-map-conflict');
+    assert.equal(competing.status, 422, JSON.stringify(competing.body));
+    assert.match(competing.body.error, /已有相同的正式映射/);
+    const rejected = await action('GOV-OLD', 1, '不采用', 'governance-map-reject');
+    assert.equal(rejected.body.record.data.mappingStatus, 'Rejected');
+    assert.equal((await admin('/api/records', 'POST', { type: 'EntityReference', data: { ...mapping,
+      mapsToEntity: 'PRJ-B', mappingStatus: 'Confirmed' } })).status, 422);
+    const other = (await admin('/api/records/PRJ-B')).body.record;
+    const restricted = await admin('/api/records/PRJ-B', 'PUT', { version: other.version, data: { ...other.data, securityLevel: 'restricted' } });
+    assert.equal(restricted.status, 200, JSON.stringify(restricted.body));
+    assert.equal((await viewer(`/api/records/${contextId}`)).status, 200);
+    assert.equal((await viewer(`/api/records/${proofId}`)).status, 404);
   } finally { await running.app.close(); }
 });
 

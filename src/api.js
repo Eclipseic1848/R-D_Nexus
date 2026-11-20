@@ -72,6 +72,10 @@ export function dateText(value) {
 const indicatorNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 });
 const indicatorPercentage = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 4 });
 
+export function formatMappingStatus(value) {
+  return ({ Proposed: '待核对', Confirmed: '已确认', Rejected: '未采用' })[value] || value;
+}
+
 export function formatIndicatorValue(value, unit, delta = false) {
   const sign = delta && value > 0 ? '+' : '';
   if (unit === 'ratio') return delta ? `${sign}${indicatorNumber.format(value * 100)} 个百分点` : indicatorPercentage.format(value);
