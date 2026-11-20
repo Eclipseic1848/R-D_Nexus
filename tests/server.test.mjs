@@ -471,6 +471,85 @@ test('采购准备沿用草稿编号和证据，提交后从主管待办批准',
   } finally { await running.app.close(); }
 });
 
+test('成果申报在原案核对规则和材料，保存并完成本人的待办', async () => {
+  const caseId = 'APP-TEST-CASE', matched = 'APP-TEST-MANUAL-RULE', missing = 'APP-TEST-REPORT-RULE';
+  const seed = () => [
+    ...fixture(),
+    row('SoftwareCopyright', 'APP-TEST-SUBJECT'),
+    row('Organization', 'APP-TEST-OFFICE'),
+    row('Document', 'APP-TEST-GUIDE'),
+    row('Document', 'APP-TEST-MANUAL'),
+    row('Document', 'APP-TEST-NOTICE-DOC'),
+    row('EvaluationRule', matched, { nameZh: '提交操作手册', versionLabel: '2026.2', supportedBy: ['APP-TEST-GUIDE'] }),
+    row('EvaluationRule', missing, { nameZh: '补齐试验材料', versionLabel: '2026.2', supportedBy: ['APP-TEST-GUIDE'] }),
+    row('ApplicationCase', caseId, { applicationSubject: 'APP-TEST-SUBJECT', applicationOffice: 'APP-TEST-OFFICE',
+      applicationKind: '软件著作权登记', procedureKind: '登记', ownedBy: 'PERSON-CHEN', internalDueOn: '2026-12-07',
+      governedBy: [matched, missing] }),
+    row('ApplicationCase', 'APP-TEST-OTHER', { applicationSubject: 'APP-TEST-SUBJECT', applicationKind: '软件著作权登记', procedureKind: '登记' }),
+    row('DocumentVersion', 'APP-TEST-MANUAL-R2', { documentVersionOf: 'APP-TEST-MANUAL', versionLabel: 'R2',
+      aboutEntity: [caseId], governedBy: [matched] }),
+    row('DocumentVersion', 'APP-TEST-OTHER-MATERIAL', { documentVersionOf: 'APP-TEST-MANUAL',
+      aboutEntity: ['APP-TEST-OTHER'], governedBy: [missing] }),
+    row('DocumentVersion', 'APP-TEST-NOTICE', { documentVersionOf: 'APP-TEST-NOTICE-DOC', aboutEntity: [caseId] }),
+    row('ExaminationRound', 'APP-TEST-ROUND', { examinationCase: caseId, noticeVersion: 'APP-TEST-NOTICE',
+      roundNumber: 1, noticeKind: '补正通知', noticeReceivedOn: '2026-11-20', replyDueOn: '2026-12-10', internalDueOn: '2026-12-05' }),
+  ];
+  let prompt;
+  const running = await listen(createApp({ filename: ':memory:', seed, initialPassword: fixturePassword,
+    applicationPreparationRuntimeOptions: { run: async args => {
+      prompt = args;
+      return { value: { title: '补齐试验记录', description: '按本轮通知核对试验材料后整理。' } };
+    } } }));
+  try {
+    const member = running.client(), viewer = running.client();
+    await login(member, 'member'); await login(viewer, 'viewer');
+    const endpoint = `/api/records/${caseId}/application-preparation`;
+    const inspected = await member(endpoint);
+    assert.equal(inspected.status, 200, JSON.stringify(inspected.body));
+    const view = inspected.body;
+    assert.equal(view.canSave, true);
+    assert.equal((await viewer(endpoint)).body.canSave, false);
+    assert.deepEqual(view.requirements.map(rule => rule.materialIds), [['APP-TEST-MANUAL-R2'], []]);
+    assert.deepEqual(view.rounds.map(round => [round.internalDueOn, round.replyDueOn]), [['2026-12-05', '2026-12-10']]);
+    const input = { basisToken: view.basisToken, ruleId: missing, roundId: 'APP-TEST-ROUND',
+      selections: [{ ruleId: matched, materialId: 'APP-TEST-MANUAL-R2' }] };
+    const suggested = await member(`${endpoint}/suggest`, 'POST', input);
+    assert.equal(suggested.status, 200, JSON.stringify(suggested.body));
+    assert.equal(prompt.assistantId, 'application-follow-up');
+    assert.equal(prompt.input.待办目标, '补齐试验材料');
+    assert.deepEqual(prompt.input.requirements.map(requirement => requirement.title), ['补齐试验材料']);
+    assert.ok(!JSON.stringify(prompt.input).includes('APP-TEST-MANUAL-R2'));
+    assert.ok(!JSON.stringify(prompt.input).includes('2026.2'));
+    assert.ok(!JSON.stringify(prompt.input).includes('APP-TEST-OTHER-MATERIAL'));
+    assert.ok(!(await member('/api/state')).body.records.some(item => item.type === 'Issue'));
+    const followup = { ...input, title: suggested.body.title, description: '复核本轮通知并补齐本次试验记录',
+      dueOn: '2026-12-05', requestId: 'application-test-followup' };
+    const save = (body, client = member) => client(`${endpoint}/follow-up`, 'POST', body);
+    assert.equal((await save(followup, viewer)).status, 403);
+    assert.equal((await save({ ...followup, basisToken: '旧核对' })).status, 409);
+    assert.equal((await save({ ...followup, dueOn: '2026-12-11' })).status, 422);
+    assert.equal((await save({ ...followup, selections: [{ ruleId: matched, materialId: 'APP-TEST-OTHER-MATERIAL' }] })).status, 422);
+    const saved = await save(followup);
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const issue = saved.body.record;
+    assert.equal(issue.data.ownedBy, 'PERSON-CHEN');
+    assert.deepEqual(issue.data.affects, [caseId]);
+    assert.deepEqual(issue.data.governedBy, [matched, missing]);
+    assert.ok(issue.data.supportedBy.includes('APP-TEST-NOTICE'));
+    assert.ok(issue.data.supportedBy.includes('APP-TEST-MANUAL-R2'));
+    assert.equal(issue.data.plannedEnd, '2026-12-05');
+    assert.ok((await save(followup)).body.replayed);
+    const inbox = async () => (await member('/api/state')).body.notifications;
+    assert.equal((await inbox()).find(item => item.id === issue.id).actionId, 'application.follow-up.complete');
+    const done = await member(`/api/records/${issue.id}/actions/application.follow-up.complete`, 'POST', {
+      version: issue.version, requestId: 'application-test-finish', input: { evidence: '试验记录整理完毕，待正式材料审核' },
+    });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.ok(!(await inbox()).some(item => item.id === issue.id));
+    assert.equal((await member(endpoint)).body.application.status, view.application.status);
+  } finally { await running.app.close(); }
+});
+
 test('空库生成首次登录密码，重启后仍使用原密码', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'rd-platform-initial-'));
   const filename = join(directory, 'workspace.sqlite');

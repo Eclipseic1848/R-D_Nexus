@@ -44,6 +44,7 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
   const kind = isA(catalog, record.type, 'Requirement') ? 'requirement' : isA(catalog, record.type, 'Project') ? 'project' : record.type === 'ProductVersion' ? 'version' : isA(catalog, record.type, 'Product') ? 'product' : 'other';
   const actor = byId.has(user?.personId) ? user.personId : undefined;
   const resource = isA(catalog, record.type, 'Resource') || record.type === 'Seat';
+  const applicationFollowUp = record.type === 'Issue' && record.data.recordBasis === 'ApplicationMaterialFollowUp';
   const reservationColumns = ['effectiveFrom', 'effectiveTo', 'quantity', 'status'];
   const sections = [];
   let rectification = [];
@@ -116,6 +117,9 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     const draft = (byId.get(record.data.currentStatus)?.data.nameZh || '草稿') === '草稿';
     add('procurement-lines', '采购明细', lines, ['purchasesItem', 'quantity', 'unitPrice', 'amount', 'supportedBy'],
       draft ? 'ProcurementLine' : undefined, { procurementLineOf: record.id, amountFor: record.id });
+  } else if (record.type === 'ApplicationCase') {
+    const followUps = ofType('Issue').filter(item => item.data.recordBasis === 'ApplicationMaterialFollowUp' && pointsTo(item, 'affects', record.id));
+    if (followUps.length) add('application-follow-ups', '申报待办', followUps, ['ownedBy', 'plannedEnd', 'status']);
   } else if (record.type === 'InspectionFinding') {
     const tasks = linked(record, 'resolvedBy').filter(item => isA(catalog, item.type, 'Task'));
     const evidence = linked(record, 'supportedBy');
@@ -144,9 +148,12 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     : record.type === 'CalibrationRecord' ? ['calibrationOf', 'effectiveFrom', 'effectiveTo', 'currentStatus', 'supportedBy']
     : record.type === 'ProcurementOrder' ? ['ownedBy', 'currentStatus', 'aboutEntity', 'suppliedBy', 'supportedBy']
     : record.type === 'ProcurementLine' ? ['procurementLineOf', 'purchasesItem', 'quantity', 'unitPrice', 'amount', 'supportedBy']
+    : record.type === 'ApplicationCase' ? ['applicationSubject', 'applicationKind', 'applicationOffice', 'applicationProject', 'governedBy', 'ownedBy', 'internalDueOn', 'currentStatus']
+    : applicationFollowUp ? ['ownedBy', 'currentStatus', 'plannedEnd', 'affects', 'governedBy', 'aboutEntity', 'supportedBy']
     : businessFields[kind] || ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'actualStart', 'actualEnd', 'versionLabel', 'revisionId']),
     ...(linked(record, 'sourcedFrom').length ? ['sourcedFrom'] : [])];
   const excluded = new Set(['entityId', 'nameZh', 'nameEn', 'description', 'acceptanceCriteria', 'isSynthetic']);
+  if (applicationFollowUp) excluded.add('recordBasis');
   if (record.type === 'Task') {
     excluded.add('effortValue');
     excluded.add('effortUnit');
@@ -196,6 +203,8 @@ const procurementLabels = {
   ProcurementOrder: { aboutEntity: '关联业务', suppliedBy: '供应商', supportedBy: '申请依据' },
   ProcurementLine: { procurementLineOf: '所属采购申请', purchasesItem: '采购标的', quantity: '采购数量', unitPrice: '预算单价', amount: '预算金额', supportedBy: '明细依据' },
 };
+const applicationLabels = { applicationSubject: '申报成果', applicationKind: '申报类别', applicationOffice: '受理机构', applicationProject: '关联项目', governedBy: '适用申报要求', internalDueOn: '内部办理期限' };
+const applicationFollowUpLabels = { plannedEnd: '内部期限', affects: '所属申报', governedBy: '关联申报要求', aboutEntity: '关联审查轮次', supportedBy: '办理依据' };
 
 function AcceptanceFocus({ id }) {
   useEffect(() => {
@@ -210,7 +219,10 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
   if (!available(record)) return <div className="bd-empty">此记录已归档或不再可见。</div>;
   const model = buildBusinessDetail(record, records, catalog, user);
   const stateOf = item => typeof status === 'function' ? status(item) : model.byId.get(item.data.currentStatus)?.data.nameZh || '草稿';
-  const fieldName = (key, type = record.type) => (type === 'WorkAllocation' ? allocationLabels[key] : schedulingLabels[type]?.[key] || procurementLabels[type]?.[key]) || columnLabels[key] || catalog.attributes[key]?.name || catalog.relations[key]?.name || key;
+  const applicationFollowUp = record.type === 'Issue' && record.data.recordBasis === 'ApplicationMaterialFollowUp';
+  const fieldName = (key, type = record.type) => (type === 'WorkAllocation' ? allocationLabels[key] : schedulingLabels[type]?.[key] || procurementLabels[type]?.[key]
+    || (type === 'ApplicationCase' ? applicationLabels[key] : applicationFollowUp && applicationFollowUpLabels[key]))
+    || columnLabels[key] || catalog.attributes[key]?.name || catalog.relations[key]?.name || key;
   const badge = item => <span className={`bd-status ${/失败|阻塞|受阻|驳回|退回|失效/.test(stateOf(item)) ? 'bd-status-warn' : /完成|通过|确认|批准|发布|验收/.test(stateOf(item)) ? 'bd-status-done' : ''}`}>{stateOf(item)}</span>;
   const objectLink = item => <button type="button" className="bd-object-link" onClick={() => open(item.id)}>{titleOf(item)}<ArrowUpRight size={12} aria-hidden="true" /></button>;
   const value = (key, item) => {
@@ -240,8 +252,8 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
     ...caseRequirements.map(item => ({ item, label: '查看需求中的覆盖记录' })),
   ];
   const shown = new Set([...model.sections.flatMap(section => section.rows), ...model.rectification.flatMap(([, items]) => items)].map(item => item.id));
-  const showAllRelations = model.kind === 'other' && !model.resource && !isA(catalog, record.type, 'Task')
-    && !['RequirementRevision', 'InspectionFinding', 'WorkAllocation', 'ResourceAllocation', 'CalibrationRecord', 'ProcurementOrder', 'ProcurementLine'].includes(record.type);
+  const showAllRelations = model.kind === 'other' && !model.resource && !applicationFollowUp && !isA(catalog, record.type, 'Task')
+    && !['RequirementRevision', 'InspectionFinding', 'WorkAllocation', 'ResourceAllocation', 'CalibrationRecord', 'ProcurementOrder', 'ProcurementLine', 'ApplicationCase'].includes(record.type);
   const extraRelations = showAllRelations ? model.direct : model.direct.filter(item => !shown.has(item.record.id) && !model.fields.some(key => pointsTo(record, key, item.record.id)));
   return <div className="business-detail" data-business-detail={model.kind}>
     {focusId && <AcceptanceFocus id={focusId} />}
