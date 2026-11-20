@@ -1,0 +1,33 @@
+.qp-layout{display:grid;grid-template-columns:minmax(235px,.76fr) minmax(0,1.55fr);gap:20px;align-items:start}
+.qp-layout>.panel{min-width:0;overflow-wrap:anywhere}
+.qp-opportunity{max-width:440px;margin:0}
+.qp-sources section{padding-top:15px;margin-top:15px;border-top:1px solid var(--border-soft)}
+.qp-sources h3{margin:0 0 7px}
+.qp-sources p{font-size:12px;color:var(--ink-soft);margin:4px 0;white-space:pre-wrap}
+.qp-sources p.muted{color:var(--muted)}
+.qp-link{display:flex;width:fit-content;max-width:100%;align-items:baseline;gap:5px;text-align:left;font-size:12px}
+.qp-source+.qp-source{border-top:1px solid var(--border-soft);padding-top:7px}
+.qp-source{margin-top:8px}
+.qp-source-title{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 8px}
+.qp-source-title>span{color:var(--muted);font-size:11px}
+.qp-evidence{list-style:none;padding:0 0 0 11px;margin:3px 0;border-left:2px solid var(--border-soft)}
+.qp-money,.qp-subtotal,.qp-totals dd{font-variant-numeric:tabular-nums}
+.qp-fields,.qp-line,.qp-costs{min-width:0;padding:0;margin:0;border:0}
+.qp-fields{margin-bottom:24px}
+.qp-fields legend{font-size:16px;font-weight:650;margin-bottom:14px}
+.qp-line{border:1px solid var(--border);border-radius:7px;padding:15px 16px;margin:14px 0 18px}
+.qp-line>legend{font-size:13px;font-weight:600;padding:0 5px}
+.qp-remove{margin-bottom:10px;font-size:12px}
+.qp-costs{display:flex;flex-wrap:wrap;gap:8px 14px;margin-bottom:12px;font-size:12px}
+.qp-costs legend{font-weight:550;margin-bottom:6px}
+.qp-costs label{display:flex;align-items:baseline;gap:6px}
+.qp-costs input{flex:none;margin:0}
+.qp-subtotal{border-top:1px solid var(--border-soft);padding-top:9px;text-align:right;color:var(--muted);font-size:12px}
+.qp-subtotal strong{color:var(--ink);margin-left:5px}
+.qp-totals{padding:12px 15px;margin:0 0 18px;background:var(--surface-soft);border-radius:6px}
+.qp-totals h3{margin:0 0 8px}
+.qp-totals dl{margin:0}
+.qp-totals dl div{display:flex;justify-content:space-between;gap:12px;margin:5px 0;font-size:12px}
+.qp-totals dd{font-weight:600;margin:0}
+.qp-actions{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+@media(max-width:1120px){.qp-layout{grid-template-columns:minmax(0,1fr);gap:0}}

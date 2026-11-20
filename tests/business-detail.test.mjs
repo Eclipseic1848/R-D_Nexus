@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { catalog } from '../server/catalog.mjs';
 import { seedRecords } from '../server/seed.mjs';
 import { linkInspectionRectification, runAction } from '../server/workflows.mjs';
+import { formatQuoteDuration, parseQuoteDuration } from '../src/quote-duration.ts';
 
 const built = await build({ entryPoints: ['src/BusinessDetail.jsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react'], loader: { '.css': 'empty' } });
 const module = { exports: {} };
@@ -93,6 +94,27 @@ test('采购申请详情沿原明细显示采购标的、数量和预算，并�
   assert.ok(render(line, records).includes(order.data.nameZh));
   const section = buildBusinessDetail(order, records, catalog, user).sections.find(item => item.id === 'procurement-lines');
   assert.deepEqual([section.initialData.procurementLineOf, section.initialData.amountFor], [order.id, order.id]);
+});
+
+test('商机与报价回查方案、明细费用和有效期，服务期限沿用中文填写', () => {
+  const records = seed();
+  const opportunity = records.find(item => item.type === 'Opportunity');
+  const quote = records.find(item => item.type === 'Quote');
+  const line = records.find(item => item.type === 'QuoteLine' && item.data.quoteLineOf === quote.id);
+  const plan = records.find(item => item.type === 'DocumentVersion');
+  const cost = records.find(item => item.type === 'CostRecord');
+  Object.assign(quote.data, { forOpportunity: [opportunity.id], supportedBy: [plan.id], effectiveTo: '2026-12-08' });
+  Object.assign(line.data, { quantity: 2, unitCode: '套', unitPrice: 500, amount: 1000, currency: 'CNY',
+    taxBasis: '含税', serviceTerm: 'P1Y6M', supportedBy: [cost.id], description: '按两套实施工作量测算' });
+  assert.ok(buildBusinessDetail(opportunity, records, catalog, user).sections.find(section => section.id === 'opportunity-quotes').rows.includes(quote));
+  const html = render(quote, records);
+  assert.match(html, /<dt>报价有效截止日<\/dt><dd><span>2026-12-07<\/span>/u);
+  assert.match(html, /aria-label="报价明细"[\s\S]*含税[\s\S]*1,000 CNY[\s\S]*2 套 × 500 CNY[\s\S]*按两套实施工作量测算/u);
+  for (const source of [opportunity, plan, cost]) assert.ok(html.includes(source.data.nameZh));
+  assert.ok(render(line, records).includes('1年6个月'));
+  assert.equal(parseQuoteDuration('1 年 6 个月'), 'P1Y6M');
+  assert.equal(parseQuoteDuration(formatQuoteDuration('P2DT3H4M')), 'P2DT3H4M');
+  assert.equal(parseQuoteDuration('长期'), null);
 });
 
 test('成果申报与待办相互回查，办理依据和期限可见', () => {

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isA } from './catalog.mjs';
+import { amountInCents } from './money.ts';
 import { validCalendarDate } from './time.mjs';
 
 type CostRecord = {
@@ -98,22 +99,6 @@ function currentRates(prices: CostRecord[], date: string) {
   return applicable.filter(rule => !replaced.has(rule.id));
 }
 
-function decimal(number: number) {
-  const [mantissa, exponent = '0'] = number.toString().split('e');
-  const [integer, fraction = ''] = mantissa.split('.');
-  return { coefficient: BigInt(integer + fraction), places: fraction.length - Number(exponent) };
-}
-
-// 按日报逐笔舍入到分后汇总，保留十进制半分的四舍五入口径。
-function cents(amount: number, factor = 1) {
-  const left = decimal(amount), right = decimal(factor);
-  const places = left.places + right.places - 2;
-  const product = left.coefficient * right.coefficient;
-  if (places <= 0) return product * 10n ** BigInt(-places);
-  const divisor = 10n ** BigInt(places);
-  return (product + divisor / 2n) / divisor;
-}
-
 function rateView(record: CostRecord) {
   const { unitPrice, unitCode, currency, taxBasis, effectiveFrom, effectiveTo, scopeKey, revisionId } = record.data;
   return { ...brief(record), unitPrice: nonnegative(unitPrice) ? unitPrice : null, unitCode: unitCode || '', currency: currency || '',
@@ -189,7 +174,7 @@ export function reviewCost(args: CostReviewArgs) {
         else if (shared) issue('worklogScope', '核对该日报在关联需求间的工时归属', log, task);
         else if (applied.length > 1) issue('rateOverlap', '核对重叠的费率生效区间', log, ...applied);
         else if (!rate || rate.unitPrice == null) issue('rate', '补齐本日适用的同口径人时费率', log, price);
-        const rowCents = hours != null && rate?.unitPrice != null ? cents(hours, rate.unitPrice) : null;
+        const rowCents = hours != null && rate?.unitPrice != null ? amountInCents(hours, rate.unitPrice) : null;
         if (rowCents !== null) totalCents += rowCents;
         rows.push({ log: brief(log), task: task ? brief(task) : null, person: person ? brief(person) : null,
           reportedDate: reportedDate || '', hours, effortUnit: effortUnit || '', rate: rate || null,
@@ -202,7 +187,7 @@ export function reviewCost(args: CostReviewArgs) {
     ? rows.reduce((sum, row) => sum + (row.hours ?? 0), 0) : null;
   const costCheck = { scope: brief(scope), budget, period, rows, issues, hours,
     actualAmount: comparable ? Number(totalCents) / 100 : null,
-    difference: comparable ? Number(totalCents - cents(budget.amount!)) / 100 : null,
+    difference: comparable ? Number(totalCents - amountInCents(budget.amount!)) / 100 : null,
     canSave: comparable && !!canWrite?.(user, scope, records) };
   return { id: randomUUID(), role: 'assistant' as const, content: `已核对「${brief(scope).title}」的投入成本。`,
     steps: [], references: [...sources.values()], costCheck };
