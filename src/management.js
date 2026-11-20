@@ -28,6 +28,7 @@ const recordAssistantWorkspaces = [
   { path: 'application-preparation/', label: '核对申报材料', available: (r, s) => r.type === 'ApplicationCase' && s.applicationPreparationIds?.includes(r.id) },
   { path: 'quote-preparation/opportunity/', label: '准备报价', available: (r, s) => r.type === 'Opportunity' && s.quotePreparationOpportunityIds?.includes(r.id) },
   { path: 'quote-preparation/quote/', label: '调整报价草稿', available: (r, s) => r.type === 'Quote' && s.quotePreparationQuoteIds?.includes(r.id) },
+  { path: 'indicator-inquiry/record/', label: '经营问数', available: (r, s) => s.indicatorInquiryIds?.includes(r.id) },
   { path: 'value-measurement/', label: '测算研发价值', frozenLabel: '查看测算结果', available: (r, s) => s.valueMeasurementIds?.includes(r.id) },
 ];
 

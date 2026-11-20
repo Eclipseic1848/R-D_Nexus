@@ -1,0 +1,196 @@
+import { useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
+import type { IndicatorFacts, IndicatorInquiry as Inquiry, IndicatorPeriod, IndicatorReference } from '../server/indicator-inquiry.ts';
+import { api, dateText, formatIndicatorValue as valueText } from './api.js';
+import './indicator-inquiry.css';
+
+type HistoryEntry = { id: string; question: string; askedAt: string };
+type View = Inquiry & { history: HistoryEntry[] };
+type Reply = HistoryEntry & { answer: string; facts: IndicatorFacts; historical?: boolean };
+type Selection = Inquiry['selected'];
+type Props = { contextId?: string; backLabel: string; back: () => void };
+
+const endpoint = '/indicator-inquiry';
+
+function periodText(period: IndicatorPeriod) {
+  return period.start && period.end ? `${period.title}（${period.start} 至 ${period.end}）` : period.title;
+}
+
+function RecordLink({ item, children }: { item: IndicatorReference; children?: string }) {
+  return <a className="text-button iq-link" href={`#${encodeURIComponent(`record/${item.id}`)}`} target="_blank" rel="noreferrer">
+    {children || item.title}<ArrowUpRight size={13} aria-hidden="true" />
+  </a>;
+}
+
+function InquiryFacts({ facts, reply }: { facts: IndicatorFacts; reply: Reply | null }) {
+  const { metric, scope, period, value, unit, status, target, previous, observation, snapshot, sources } = facts;
+  const basisChanged = value !== null && target?.delta === null;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const title = reply?.historical ? '历史回答' : reply ? '问数结果' : '本期指标';
+  const replyId = reply?.id;
+  useEffect(() => {
+    if (!replyId) return;
+    heading.current?.scrollIntoView({ block: 'start' });
+    heading.current?.focus({ preventScroll: true });
+  }, [replyId]);
+  return <>
+    <section className="panel content-panel iq-facts" aria-label={title}>
+      <h2 ref={heading} tabIndex={-1}>{title}</h2>
+      {reply && <p className="iq-question">{reply.question}</p>}
+      <dl className="iq-results">
+        <div><dt>本期实际值</dt><dd>{value === null ? status : valueText(value, unit)}</dd></div>
+        {target && <>
+          <div><dt>关键结果目标值</dt><dd>{valueText(target.value, basisChanged ? '' : unit)}</dd></div>
+          {(target.delta !== null || basisChanged) && <div><dt>本期与目标差异</dt><dd>
+            {target.delta === null ? '口径已变更' : valueText(target.delta, unit, true)}
+          </dd></div>}
+        </>}
+        {previous && <>
+          <div><dt>对照期间实际值</dt><dd>{valueText(previous.value, unit)}</dd></div>
+          <div><dt>本期与对照期间差异</dt><dd>{valueText(previous.delta, unit, true)}</dd></div>
+        </>}
+      </dl>
+      {reply && <p className="iq-answer" role="status">{reply.answer}</p>}
+    </section>
+    <section className="panel content-panel iq-facts" aria-label="指标依据">
+      <h2>指标依据</h2>
+      <dl className="iq-basis">
+        <div><dt>指标定义</dt><dd><RecordLink item={metric} />{metric.formulaVersion && <small>口径 {metric.formulaVersion}</small>}</dd></div>
+        <div><dt>统计对象</dt><dd><RecordLink item={scope} /></dd></div>
+        <div><dt>本期</dt><dd><RecordLink item={period}>{periodText(period)}</RecordLink></dd></div>
+        {previous && <div><dt>对照期间</dt><dd><RecordLink item={previous.period}>{periodText(previous.period)}</RecordLink> <RecordLink item={previous.observation}>对照期间观测</RecordLink></dd></div>}
+        {observation && <div><dt>本期观测</dt><dd><RecordLink item={observation} /><small>{status}</small></dd></div>}
+        {target && <div><dt>目标与关键结果</dt><dd><RecordLink item={target.goal} /> <RecordLink item={target.keyResult} /></dd></div>}
+        {metric.formula && <div><dt>计算公式</dt><dd>{metric.formula}</dd></div>}
+        {metric.population && <div><dt>统计口径</dt><dd>{metric.population}</dd></div>}
+        {facts.numerator !== null && facts.denominator !== null && <div><dt>分子与分母</dt><dd>{valueText(facts.numerator, '')} / {valueText(facts.denominator, '')}</dd></div>}
+        {snapshot && <div><dt>统计快照</dt><dd><RecordLink item={snapshot} /></dd></div>}
+      </dl>
+      <h3>原始业务记录</h3>
+      {sources.length ? <ul className="iq-sources">
+        {sources.map(item => <li key={item.id}><RecordLink item={item} />{item.status && <small>{item.status}</small>}</li>)}
+      </ul> : <p className="muted">本期暂无原始业务记录</p>}
+    </section>
+  </>;
+}
+
+export default function IndicatorInquiry({ contextId, backLabel, back }: Props) {
+  const [view, setView] = useState<View | null>(null);
+  const [filters, setFilters] = useState<Partial<Selection>>({});
+  const [question, setQuestion] = useState('');
+  const [reply, setReply] = useState<Reply | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    const query = new URLSearchParams(contextId ? { contextId } : undefined);
+    for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
+    api(`${endpoint}?${query}`).then((result: View) => {
+      if (active) setView(result);
+    }).catch((failure: Error) => {
+      if (active) setError(failure.message);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [contextId, filters]);
+
+  const selected = view?.selected;
+  function choose(key: keyof Selection, value: string) {
+    setLoading(true);
+    setError('');
+    setReply(null);
+    setFilters({ ...selected, [key]: value,
+      ...(key === 'metricId' && { scopeId: '', periodId: '', keyResultId: '' }),
+      ...(key === 'scopeId' && { periodId: '', keyResultId: '' }),
+      ...(key === 'periodId' && { keyResultId: '' }),
+    });
+  }
+
+  async function ask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected || !view?.facts || loading || busy || !question.trim()) return;
+    setError('');
+    setBusy(true);
+    try {
+      const response: Reply = await api(endpoint, { contextId, ...selected, question: question.trim() });
+      setReply(response);
+      setView(current => current && { ...current, history: [response, ...current.history.filter(item => item.id !== response.id)] });
+    } catch (failure) { setError((failure as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  async function readAnswer(id: string) {
+    setError('');
+    setReply(null);
+    setBusy(true);
+    try {
+      const response: Reply = await api(`${endpoint}/${encodeURIComponent(id)}`);
+      setReply({ ...response, historical: true });
+    }
+    catch (failure) { setError((failure as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  const facts = reply?.facts || view?.facts;
+  const unavailable = loading || busy;
+  return <div className="indicator-inquiry">
+    <header className="page-heading"><div>
+      <button className="back-link" type="button" onClick={back}><ArrowLeft size={15} aria-hidden="true" />{backLabel}</button>
+      <h1>经营问数</h1>
+      {view?.context && <p>{view.context.title}</p>}
+    </div></header>
+    {loading && <p role="status">正在读取指标…</p>}
+    {view && <>
+      {view.metrics.length > 0 ? <form className="panel content-panel" onSubmit={ask}>
+        <div className="form-grid iq-filters">
+          <label className="field"><span>指标</span>
+            <select value={selected?.metricId} disabled={unavailable} onChange={event => choose('metricId', event.target.value)}>
+              <option value="" disabled>选择指标</option>
+              {view.metrics.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+            </select>
+          </label>
+          <label className="field"><span>统计对象</span>
+            <select value={selected?.scopeId} disabled={unavailable || !view.scopes.length} onChange={event => choose('scopeId', event.target.value)}>
+              <option value="" disabled>{view.scopes.length ? '选择统计对象' : '暂无统计对象'}</option>
+              {view.scopes.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+            </select>
+          </label>
+          <label className="field"><span>统计期间</span>
+            <select value={selected?.periodId} disabled={unavailable || !view.periods.length} onChange={event => choose('periodId', event.target.value)}>
+              <option value="" disabled>{view.periods.length ? '选择统计期间' : '暂无统计期间'}</option>
+              {view.periods.map(item => <option key={item.id} value={item.id}>{periodText(item)}</option>)}
+            </select>
+          </label>
+          {view.keyResults.length > 0 && <label className="field"><span>关键结果</span>
+            <select value={selected?.keyResultId} disabled={unavailable} onChange={event => choose('keyResultId', event.target.value)}>
+              <option value="" disabled>选择关键结果</option>
+              {view.keyResults.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+            </select>
+          </label>}
+          <label className="field wide-field"><span>经营问题</span>
+            <textarea rows={3} maxLength={400} required value={question} disabled={unavailable} onChange={event => { setQuestion(event.target.value); setError(''); }}
+              placeholder="例如：本期进度离目标还有多少差距？" />
+          </label>
+        </div>
+        <button className="primary" type="submit" disabled={unavailable || !view.facts || !question.trim()}>
+          <Sparkles size={16} aria-hidden="true" />{busy ? '正在核对指标…' : '查看回答'}
+        </button>
+      </form> : <section className="panel content-panel">暂无关联指标</section>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {!loading && facts && <InquiryFacts facts={facts} reply={reply} />}
+      {view.history.length > 0 && <section className="panel content-panel iq-facts" aria-label="最近问数">
+        <h2>最近问数</h2>
+        <ul className="iq-history">{view.history.map(item => <li key={item.id}>
+          <button className="text-button" type="button" disabled={unavailable} aria-pressed={reply?.id === item.id}
+            onClick={() => readAnswer(item.id)}>{item.question}</button>
+          <time dateTime={item.askedAt}>{dateText(item.askedAt)}</time>
+        </li>)}</ul>
+      </section>}
+    </>}
+    {!view && error && <p className="error" role="alert">{error}</p>}
+  </div>;
+}

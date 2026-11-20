@@ -849,16 +849,27 @@ define('metric.calculate', '计算并生成指标观测', 'MetricDefinition', ''
     assert(plan, '统计范围缺少测试计划');
     const version = requireRecord(context.records, list(plan.data.targetsVersion)[0], 'ProductVersion');
     const cases = [...new Set(list(plan.data.planCase))].map(id => get(context.records, id)).filter(Boolean);
-    sources = cases.map(item => latest(resultsFor(context.records, item, plan, version))).filter(Boolean);
-    denominator = cases.length; numerator = sources.filter(item => String(item.data.resultCode).toLowerCase() === 'pass').length;
+    const results = cases.map(item => latest(resultsFor(context.records, item, plan, version).filter(result => {
+      if (!result.data.recordedAt) return false;
+      const day = today(result.data.recordedAt);
+      return day >= period.data.periodStart && day < period.data.periodEnd;
+    }))).filter(Boolean);
+    sources = [plan, ...cases, ...results];
+    denominator = cases.length; numerator = results.filter(item => String(item.data.resultCode).toLowerCase() === 'pass').length;
     if (denominator) value = numerator / denominator;
   } else {
-    sources = typed(context.records, 'CostRecord').filter(item => item.data.amountFor === scope.id && item.data.inPeriod === period.id && status(item, context.records) === '已确认');
+    sources = typed(context.records, 'CostRecord').filter(item => item.data.amountFor === scope.id && item.data.inPeriod === period.id
+      && status(item, context.records) === '已确认' && (item.data.recordBasis === 'Actual'
+        || !item.data.recordBasis && /实际|已发生/u.test(item.data.amountKind) && !/预测|预计/u.test(item.data.amountKind)));
     assert(sources.every(item => item.data.currency === sources[0]?.data.currency && item.data.taxBasis === sources[0]?.data.taxBasis), '成本币种或税口径不一致，不能汇总');
     if (sources.length) value = sources.reduce((sum, item) => sum + item.data.amount, 0);
     unit = sources[0]?.data.currency || 'CNY';
   }
-  const snapshot = documentEvidence(context.records, '指标计算输入快照', JSON.stringify({ method: context.input.method, formula: context.record.data.formulaText, formulaVersion: context.record.data.versionLabel, period: period.data, sources: sources.map(item => ({ id: item.id, version: item.version, data: item.data })), explanation: context.input.evidence }), sources.map(item => item.id));
+  const snapshot = documentEvidence(context.records, '指标计算输入快照', JSON.stringify({ method: context.input.method, formula: context.record.data.formulaText,
+    formulaVersion: context.record.data.versionLabel, population: context.record.data.populationDefinition, period: period.data,
+    sources: sources.map(item => ({ id: item.id, version: item.version, data: item.data, status: item.data.resultCode || status(item, context.records) })),
+    explanation: context.input.evidence,
+  }), [...new Set([context.record.id, scope.id, period.id, ...sources.map(item => item.id)])]);
   const observation = add(context.records, 'MetricObservation', `${name(context.record)} · ${name(period)}`, { metricDefinition: context.record.id, observes: scope.id, inPeriod: period.id, numericValue: value, missingReason: value == null ? 'NotCollected' : undefined, isComplete: value != null, unitCode: unit, supportedBy: snapshot.id, aboutEntity: sources.map(item => item.id), recordedAt: now(), description: JSON.stringify({ method: context.input.method, numerator, denominator, formulaVersion: context.record.data.versionLabel, cutoff: now(), explanation: context.input.evidence }) });
   transition(context.records, observation, value == null ? '待补数据' : '待复核', context.user); context.details = { observationId: observation.id, value, numerator, denominator };
 });
