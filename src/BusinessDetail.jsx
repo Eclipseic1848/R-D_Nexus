@@ -267,6 +267,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
   const stateOf = item => typeof status === 'function' ? status(item) : model.byId.get(item.data.currentStatus)?.data.nameZh || '草稿';
   const applicationFollowUp = record.type === 'Issue' && record.data.recordBasis === 'ApplicationMaterialFollowUp';
   const fieldName = (key, type = record.type) => (type === 'WorkAllocation' ? allocationLabels[key] : schedulingLabels[type]?.[key] || procurementLabels[type]?.[key] || quoteLabels[type]?.[key] || indicatorLabels[type]?.[key]
+    || (type === 'PriceRecord' && key === 'effectiveTo' && '有效截止日')
     || (type === 'EntityReference' && mappingLabels[key])
     || (type === 'ApplicationCase' ? applicationLabels[key] : applicationFollowUp && applicationFollowUpLabels[key]))
     || columnLabels[key] || catalog.attributes[key]?.name || catalog.relations[key]?.name || key;
@@ -276,7 +277,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
     if (key === 'status' || key === 'currentStatus') return badge(item);
     const raw = item.data[key];
     if (raw == null || raw === '' || Array.isArray(raw) && !raw.length) return <span className="bd-unset">未填写</span>;
-    if (key === 'effectiveTo' && (item.type === 'WorkAllocation' || item.type === 'Quote' || schedulingLabels[item.type])) return <span>{previousCalendarDate(raw)}</span>;
+    if (key === 'effectiveTo' && (['WorkAllocation', 'Quote', 'PriceRecord'].includes(item.type) || schedulingLabels[item.type])) return <span>{previousCalendarDate(raw)}</span>;
     if (key === 'periodEnd' && item.type === 'TimePeriod') return <span>{previousCalendarDate(raw)}</span>;
     if (key === 'numericValue' && item.type === 'MetricObservation') return <span>{formatIndicatorValue(raw, item.data.unitCode)}</span>;
     if (key === 'mappingStatus' && item.type === 'EntityReference') return <span>{formatMappingStatus(raw)}</span>;

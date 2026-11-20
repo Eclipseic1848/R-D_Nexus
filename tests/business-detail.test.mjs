@@ -77,6 +77,16 @@ test('任务与正式工作安排相互回查，日期显示包含结束当日',
   assert.match(render({ ...task, type: 'DeploymentActivity' }, records), /aria-label="工作安排"[\s\S]*联调人员安排/u);
 });
 
+test('从价值测算回查价格时，原价格档案显示实际有效的最后一天', () => {
+  const records = seed();
+  const price = records.find(item => item.type === 'PriceRecord');
+  Object.assign(price.data, { effectiveFrom: '2026-10-31', effectiveTo: '2026-11-01' });
+  const html = render(price, records);
+  assert.match(html, /<dt>生效日期<\/dt><dd><span>2026-10-31<\/span>/u);
+  assert.match(html, /<dt>有效截止日<\/dt><dd><span>2026-10-31<\/span>/u);
+  assert.equal(price.data.effectiveTo, '2026-11-01');
+});
+
 test('设备与任务详情回查资源预约和校准资料，预约日期以结束当日展示', () => {
   const records = seed();
   const equipment = records.find(item => item.id === 'REC-EQUIPMENT-001');

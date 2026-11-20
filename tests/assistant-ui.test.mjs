@@ -405,4 +405,6 @@ test('巡检整改保留发现和原证据，项目经理可编辑要求、复�
   assert.deepEqual(opened, [evidenceRecord.id]);
   const saved = { ...result.proposal, status: 'applied', recordIds: ['TASK-032'] };
   assert.match(render(AssistantProposal, { proposal: saved }), /查看整改任务/u);
+  assert.doesNotMatch(render(AssistantMessage, { ...props, canStartRectification: false }), /data-confirm-proposal|data-cancel-proposal/u);
+  assert.match(render(AssistantMessage, { ...props, canStartRectification: false, message: { ...result, proposal: saved } }), /查看整改任务/u);
 });

@@ -99,7 +99,14 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
       db.prepare('INSERT INTO audit(at,actor,action,subject,result,detail) VALUES(?,?,?,?,?,?)').run(new Date().toISOString(), actor, action, subject, result, detail);
     },
     audits: () => db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 300').all().map(displayAudit),
-    threads: (username, kind = 'workflow') => db.prepare("SELECT json FROM assistant_threads WHERE username=? AND COALESCE(json_extract(json, '$.kind'), 'workflow')=? ORDER BY updatedAt DESC LIMIT 30").all(username, kind).map(row => JSON.parse(row.json)),
+    threads: (username, kind = 'workflow', contextId = null, capabilityId = null) => db.prepare(`
+      SELECT json FROM assistant_threads WHERE username=? AND COALESCE(json_extract(json, '$.kind'), 'workflow')=?
+        AND (? IS NULL OR json_extract(json, '$.contextId')=?) AND (? IS NULL OR json_extract(json, '$.capabilityId')=?)
+      ORDER BY updatedAt DESC LIMIT 30`).all(username, kind, contextId, contextId, capabilityId, capabilityId).map(row => JSON.parse(row.json)),
+    workflowContextIds: (username, capabilityId) => db.prepare(`
+      SELECT DISTINCT json_extract(json, '$.contextId') AS id FROM assistant_threads
+      WHERE username=? AND COALESCE(json_extract(json, '$.kind'), 'workflow')='workflow'
+        AND json_extract(json, '$.capabilityId')=?`).all(username, capabilityId).map(row => row.id),
     thread(username, id) { const row = db.prepare('SELECT json FROM assistant_threads WHERE username=? AND id=?').get(username, id); return row ? JSON.parse(row.json) : null; },
     projectPlanningThread(username, requirementId) {
       const row = db.prepare("SELECT json FROM assistant_threads WHERE username=? AND json_extract(json, '$.kind')='project-planning' AND json_extract(json, '$.requirementId')=? ORDER BY updatedAt DESC LIMIT 1").get(username, requirementId);
