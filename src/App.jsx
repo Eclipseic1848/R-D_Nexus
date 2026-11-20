@@ -36,7 +36,45 @@ function Modal({ title, children, close, wide, busy }) {
 }
 function Login({ onLogin, notice }) {
   const [username, setUsername] = useState(''), [password, setPassword] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  return <div className="login-page"><section className="login-brand"><img src="/rd-center-mark.png" alt="研发中心管理平台标志" /><span>HOWSO · R&D MANAGEMENT</span><h1>研发中心管理平台</h1><div className="login-orbit"><Network size={84} /><span>需求</span><span>产品</span><span>项目</span><span>成果</span></div><small>华苏科技 · 研发中心管理平台</small></section><section className="login-form"><div><h2>登录</h2>{notice && <p className="form-intro" role="status">{notice}</p>}<form onSubmit={async e => { e.preventDefault(); setBusy(true); setError(''); try { await api('/login', { username, password }); await onLogin(); } catch (err) { setError(err.message); } finally { setBusy(false); } }}><label className="field"><span>账号</span><input autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} required /></label><label className="field"><span>密码</span><input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required /></label>{error && <p className="error" role="alert">{error}</p>}<button className="primary login-submit" disabled={busy}>{busy ? '正在登录…' : '登录工作空间'}<ArrowRight size={17} /></button></form></div></section></div>;
+  const submit = async event => {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api('/login', { username, password });
+      await onLogin();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <main className="login-page">
+    <div className="login-visual" aria-hidden="true">
+      <img src="/rd-login-assembly.jpg" alt="" fetchPriority="high" />
+    </div>
+    <section className="login-form" aria-labelledby="login-title">
+      <div>
+        <div className="login-identity"><img src="/rd-center-mark.png" alt="" width="42" height="42" /><span>研枢</span></div>
+        <h1 id="login-title">登录</h1>
+        {notice && <p className="form-intro" role="status">{notice}</p>}
+        <form onSubmit={submit}>
+          <label className="field">
+            <span>账号</span>
+            <input name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={event => setUsername(event.target.value)} required />
+          </label>
+          <label className="field">
+            <span>密码</span>
+            <input name="password" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required />
+          </label>
+          {error && <p className="error" role="alert">{error}</p>}
+          <button className="primary login-submit" disabled={busy}>
+            {busy ? '正在登录…' : '登录工作空间'}<ArrowRight size={19} aria-hidden="true" />
+          </button>
+        </form>
+      </div>
+    </section>
+  </main>;
 }
 
 function PasswordForm({ account, username, busy, error, clearError, cancel, save }) {
