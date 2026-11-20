@@ -96,7 +96,7 @@ test('正式模式仅允许管理员从 Excel 预览名册差异，人员和账�
 });
 
 test('按上海业务日期判定有效任职，明确报告歧义和无法定位的部门', () => {
-  const source = [{ sheet: '样例表', row: 4, cells: ['样例甲G', '00017', '演示中心', '样例一部', '示例开发岗'] }];
+  const source = [{ sheet: '样例表', row: 4, cells: ['样例甲Z', '00017', '演示中心', '样例一部', '示例开发岗'] }];
   assert.equal(previewRoster(source, records, '2026-11-20').rows[0].status, 'same');
   assert.match(previewRoster(source, records, '2026-11-19').rows[0].reason, /多条有效任职/);
   const duplicateDepartment = row('OrganizationalUnit', 'TEAM-A2', { nameZh: '样例一部', orgUnitOf: 'CENTER' });

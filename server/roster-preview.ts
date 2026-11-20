@@ -16,7 +16,7 @@ const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 const ids = (value: unknown) => [...new Set((Array.isArray(value) ? value : [value]).map(text).filter(Boolean))];
 const active = (record: RecordRow) => !record.archived && !record.deleted;
 const nameOf = (record: RecordRow | undefined) => text(record?.data.nameZh);
-const rosterName = (value: unknown) => text(value).replace(/(\p{Script=Han})\s*[ABGH]$/u, '$1');
+const rosterName = (value: unknown) => text(value).replace(/(\p{Script=Han})\s*[A-Za-z]$/u, '$1');
 
 export function previewRoster(source: SourceRow[], records: RecordRow[], today = shanghaiDate()) {
   const people = records.filter(item => item.type === 'Person');
