@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { createApp } from '../server/index.mjs';
+import { nextCalendarDate, shanghaiDate } from '../server/time.mjs';
+
+test('项目周报沿用验收和日报依据，部门及中心投入按权限和状态独立计算', async () => {
+  const password = randomBytes(18).toString('base64url');
+  const initialAdmin = { username: 'weekly.admin', name: '隔离管理员' };
+  let modelCalls = 0;
+  const app = createApp({ filename: ':memory:', initialAdmin, initialPassword: password, weeklyReportRuntimeOptions: {
+    run: async ({ input }) => {
+      modelCalls++;
+      assert.ok(input.facts.some(item => item.category === '已验收产出'));
+      return { value: { rows: [{ index: 0, text: '已按验收记录完成接口联调。' }] } };
+    },
+  } });
+  try {
+    await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+    const origin = 'http://127.0.0.1:' + app.server.address().port;
+    async function login(username) {
+      const response = await fetch(origin + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }) });
+      assert.equal(response.status, 200, username);
+      const cookie = response.headers.get('set-cookie').split(';')[0];
+      return async (path, expected = 200, body, method = body ? 'POST' : 'GET') => {
+        const result = await fetch(origin + path, { method, headers: { 'Content-Type': 'application/json', Cookie: cookie },
+          body: body ? JSON.stringify(body) : undefined });
+        const json = await result.json();
+        assert.equal(result.status, expected, path + '：' + (json.error || result.status));
+        return json;
+      };
+    }
+    const admin = await login(initialAdmin.username);
+    const create = async (type, data, client = admin) => (await client('/api/records', 201, { type, data })).record;
+    const center = await create('OrganizationalUnit', { nameZh: '研发中心' });
+    const first = await create('OrganizationalUnit', { nameZh: '研发一部', orgUnitOf: center.id });
+    const second = await create('OrganizationalUnit', { nameZh: '研发二部', orgUnitOf: center.id });
+    const account = async (username, name, role, organization, managementOrgId) => {
+      const person = await create('Person', { nameZh: name, belongsToOrg: [organization.id] });
+      await admin('/api/accounts', 201, { username, name, role, personId: person.id, password, ...(managementOrgId && { managementOrgId }) });
+      return { person, client: await login(username) };
+    };
+    const a = await account('weekly.lead-a', '研发一部经理', 'manager', first);
+    const b = await account('weekly.lead-b', '研发二部经理', 'manager', second);
+    const director = await account('weekly.director', '研发中心总监', 'director', first, center.id);
+    const engineer = await account('weekly.dev', '跨项目研发工程师', 'member', first);
+    const projectA = await create('Project', { nameZh: '接口项目', ownedBy: a.person.id, belongsToOrg: [first.id] });
+    const projectB = await create('Project', { nameZh: '交付项目', ownedBy: b.person.id, belongsToOrg: [second.id] });
+    const task = (project, title) => create('Task', { nameZh: title, taskInProject: project.id, ownedBy: engineer.person.id });
+    const { client: member, person: { id: personId } } = engineer;
+    const action = async (client, item, id, input = {}) => (await client('/api/records/' + item.id + '/actions/' + id, 200, {
+      requestId: randomUUID(), version: item.version, input,
+    })).record;
+    const accepted = await action(member, await task(projectA, '接口联调'), 'task.start');
+    await action(a.client, await action(member, accepted, 'task.complete', { evidence: '已提交联调回执' }),
+      'task.accept', { reason: '已核对回执' });
+    const waiting = await action(member, await task(projectA, '验证待协调'), 'task.start');
+    await action(member, waiting, 'task.block', { evidence: '等待验证环境开通' });
+    const external = await task(projectB, '现场交付');
+    const current = shanghaiDate();
+    const yesterday = new Date(Date.parse(current) - 86_400_000).toISOString().slice(0, 10);
+    const milestone = await create('Milestone', { nameZh: '接口通过验证', milestoneOf: projectA.id, plannedEnd: yesterday });
+    const issue = await create('Issue', { nameZh: '现场鉴权问题', description: '待项目组与运维协调', affects: [projectA.id] });
+    const base = '/api/weekly-review/project/' + projectA.id;
+    const department = '/api/weekly-review/department';
+    const initial = await a.client(base);
+    assert.deepEqual(new Set(initial.facts.map(item => item.category)), new Set(['已验收产出', '里程碑偏差', '阻塞事项', '待协调事项']));
+    assert.ok(initial.facts.some(item => item.references.some(link => link.id === milestone.id)));
+    assert.ok(initial.facts.some(item => item.references.some(link => link.id === issue.id)));
+    assert.ok(initial.facts.some(item => item.references.some(link => link.type === 'DocumentVersion')));
+    await member(base, 403);
+    await b.client(base, 403);
+    await b.client(department + '?organizationId=' + first.id, 403);
+
+    const assign = async (job, client, from, end, hours) => {
+      const item = await create('WorkAllocation', { nameZh: '工作安排', workFor: job.id, workAssignee: personId,
+        effectiveFrom: from, effectiveTo: end, effortValue: hours, effortUnit: 'person-hour' });
+      return action(client, item, 'work.assign', { reason: '确认安排' });
+    };
+    const { start, exclusiveEnd } = initial.period;
+    const plan = await assign(waiting, a.client, start, exclusiveEnd, 8);
+    const cross = await assign(external, b.client, start, nextCalendarDate(exclusiveEnd), 15);
+    const report = async (job, hours, name) => create('WorkLog', {
+      nameZh: name, workFor: job.id, workAssignee: personId, effortValue: hours, effortUnit: 'person-hour', reportedDate: current,
+      description: '对应工作进展',
+    }, member);
+    const actual = await action(member, await report(accepted, 3, '接口实际投入'), 'worklog.submit');
+    await action(a.client, actual, 'worklog.confirm', { reason: '核对投入' });
+    const review = await action(member, await report(external, 2.5, '交付实际投入'), 'worklog.submit');
+    const returning = await action(member, await report(waiting, 1, '需核对工时'), 'worklog.submit');
+    await action(a.client, returning, 'worklog.return', { reason: '补充工作说明' });
+    await report(accepted, 4, '未提交草稿');
+
+    const data = await director.client(department);
+    const row = data.people.find(item => item.id === personId);
+    assert.deepEqual([row.planned, row.submitted, row.confirmed, row.returned], [8, 2.5, 3, 1]);
+    assert.equal(row.entries.find(item => item.id === review.id).project.id, projectB.id);
+    assert.equal(row.entries.find(item => item.id === actual.id).project.id, projectA.id);
+    assert.equal(row.entries.find(item => item.id === cross.id).kind, 'crossWeek');
+    assert.equal(row.missing[0].id, plan.id);
+    assert.equal(new Set(row.entries.map(item => item.id)).size, row.entries.length);
+    const local = (await a.client(department)).people.find(item => item.id === personId);
+    assert.equal(local.submitted, 0);
+    assert.equal(local.confirmed, 3);
+    assert.equal((await b.client(department)).people.some(item => item.id === personId), false);
+
+    await a.client(base + '/save', 409, { date: current, basisToken: '旧依据', description: '不应保存' });
+    const fresh = await a.client(base);
+    const organized = await a.client(base + '/organize', 200, { date: current, basisToken: fresh.basisToken });
+    assert.match(organized.description, /已按验收记录完成接口联调/);
+    assert.equal(modelCalls, 1);
+    const saved = await a.client(base + '/save', 200, { date: current, basisToken: fresh.basisToken, description: organized.description });
+    assert.ok(saved.saved.references.length);
+    const changed = await a.client(base + '/save', 200, { date: current, basisToken: saved.basisToken, description: organized.description + '\n负责人已复核。' });
+    assert.equal(changed.recordId, saved.recordId);
+    assert.match(changed.saved.description, /负责人已复核/);
+    await member('/api/records/' + changed.recordId, 404);
+    await a.client('/api/records/' + changed.recordId);
+  } finally { await app.close(); }
+});

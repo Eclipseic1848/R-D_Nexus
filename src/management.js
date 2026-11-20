@@ -20,6 +20,7 @@ export const assistantWorkspaces = [
 
 const recordAssistantWorkspaces = [
   { path: 'feedback-analysis/', label: '从反馈整理需求', available: r => r.type === 'Feedback' && r.canEdit && !r.frozen },
+  { path: 'project-weekly-review/', label: '整理项目周报', available: (r, s, c) => r.canEdit && isManagementRole(s.user.role) && isA(c, r.type, 'Project') },
   { path: 'product-version-planning/', label: '规划产品版本', readLabel: '查看版本范围', available: (r, s) => s.versionPlanningRequirementIds?.includes(r.id) },
   { path: 'project-planning/', label: '拟订项目计划', available: (r, s) => s.projectPlanningRequirementIds?.includes(r.id) },
   { path: 'work-report/task/', label: '帮我填日报', available: (r, s) => s.user.role !== 'viewer' && s.workReportTaskIds?.includes(r.id) },

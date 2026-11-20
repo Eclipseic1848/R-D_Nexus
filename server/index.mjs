@@ -31,6 +31,7 @@ import { answerIndicatorInquiry, indicatorInquiryRefs } from './indicator-answer
 import { governanceEvidenceName, governanceEvidenceNames, governanceReview } from './governance-review.ts';
 import { runCoreMindJson } from './coremind-runtime.mjs';
 import { createWorkReportWorkspace } from './work-report.mjs';
+import { departmentWeeklyView, projectWeeklyReportKind, projectWeeklyView } from './weekly-review.ts';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
 import { nextCalendarDate, shanghaiDate, shanghaiDateTime, validCalendarDate } from './time.mjs';
 import { accountUsernamePattern } from './work-database.ts';
@@ -110,7 +111,7 @@ export function canRead(user, record, records = [], visited = new Set()) {
     || (record.type === 'Issue' && record.data.recordBasis === applicationFollowUpKind ? ['affects', 'governedBy', 'supportedBy']
       : record.type === 'ValueClaim' && values(record.data.valueCalculatedFrom).length ? ['valueCalculatedFrom', 'supportedBy']
       : record.type === 'Document' && (indicatorEvidenceNames.has(record.data.nameZh) || governanceEvidenceNames.has(record.data.nameZh)) ? ['aboutEntity']
-      : isProductVersionPlan(record) || (record.type === 'Report' && record.data.reportKind === costReportKind) ? ['aboutEntity', 'plansFor', 'supportedBy'] : []);
+      : isProductVersionPlan(record) || (record.type === 'Report' && [costReportKind, projectWeeklyReportKind].includes(record.data.reportKind)) ? ['aboutEntity', 'plansFor', 'supportedBy'] : []);
   if (sourceFields.length && !visited.has(record.id)) {
     visited.add(record.id);
     const sources = sourceFields.flatMap(key => values(record.data[key]));
@@ -340,7 +341,7 @@ function localOriginAllowed(origin, host) {
     && ['4187', '4188', host.split(':').at(-1)].includes(url.port);
 }
 
-export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, dailyRuntimeOptions, workReportRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions } = {}) {
+export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, dailyRuntimeOptions, workReportRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions } = {}) {
   const entry = publicOrigin ? URL.parse(publicOrigin) : null;
   if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
     throw new Error('RD_NEXUS_ORIGIN 须填写完整的 HTTP 访问地址，可含端口');
@@ -603,6 +604,71 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         return send(200, {
           origin: { customerText, assessment, materials, confirmedAt, ...(username === user.id && { threadId }) },
         });
+      }
+      if (route === '/api/weekly-review/department' && req.method === 'GET') {
+        return send(200, departmentWeeklyView({ user, records: store.records(), canRead, canWrite,
+          date: requestUrl.searchParams.get('date'), organizationId: requestUrl.searchParams.get('organizationId') }));
+      }
+      const weeklyProject = /^\/api\/weekly-review\/project\/([^/]+)(?:\/(organize|save))?$/.exec(route);
+      if (weeklyProject && ((!weeklyProject[2] && req.method === 'GET') || (weeklyProject[2] && req.method === 'POST'))) {
+        const input = req.method === 'POST' ? await bodyOf(req) : { date: requestUrl.searchParams.get('date') };
+        user = store.session(token);
+        if (!user) fail(401, '请先登录');
+        const projectId = decodeURIComponent(weeklyProject[1]);
+        const inspect = () => {
+          const before = store.records();
+          const view = projectWeeklyView({ projectId, date: input.date, records: before, user, canRead, canWrite });
+          return { before, view: { ...view, basisToken: digest(view) } };
+        };
+        const { view } = inspect();
+        if (!weeklyProject[2]) return send(200, view);
+        if (input.basisToken !== view.basisToken) fail(409, '周报依据已更新，请重新打开核对');
+        if (weeklyProject[2] === 'organize') {
+          if (!view.facts.length) fail(422, '这一周暂无可用于整理的项目记录');
+          const { run = runCoreMindJson, ...options } = weeklyReportRuntimeOptions || {};
+          const { value } = await run({ assistantId: 'project-weekly-review', sessionId: randomUUID(),
+            systemPrompt: '依据所给项目事实改写周报。仅返回 JSON 对象 {"rows":[{"index":事实序号,"text":"一条可回查的周报陈述"}]}。按给定依据整理，保留日期、状态、数量和不确定性。不要新增验收、承诺、负责人或日期。没有把握时可省略该条，由系统保留原记录。每条不超过500字。',
+            input: { project: view.project.title, period: view.period,
+              facts: view.facts.slice(0, 30).map((item, index) => ({ index, category: item.category, text: item.text.slice(0, 700) })) },
+          }, options);
+          user = store.session(token);
+          if (!user) fail(401, '请先登录');
+          if (inspect().view.basisToken !== view.basisToken) fail(409, '整理期间周报依据已更新，请重新核对');
+          if (!Array.isArray(value?.rows) || value.rows.length > 30) fail(502, '项目周报未整理完成，请重试');
+          const edited = new Map();
+          for (const item of value.rows) {
+            if (!Number.isInteger(item?.index) || item.index < 0 || item.index >= Math.min(30, view.facts.length)
+              || edited.has(item.index) || typeof item.text !== 'string' || !item.text.trim() || item.text.length > 500) {
+              fail(502, '项目周报未整理完成，请重试');
+            }
+            edited.set(item.index, item.text.trim());
+          }
+          const description = ['已验收产出', '里程碑偏差', '阻塞事项', '待协调事项'].map(category => {
+            const lines = view.facts.flatMap((fact, index) => fact.category === category ? ['- ' + (edited.get(index) || fact.text)] : []);
+            const omitted = lines.length - 5;
+            return [category, ...lines.slice(0, 5).map(line => line.slice(0, 250)),
+              ...(omitted > 0 ? ['另有 ' + omitted + ' 条原始记录可回查。'] : [])].join('\n');
+          }).join('\n\n');
+          return send(200, { description });
+        }
+        const description = businessText(input.description, '项目周报');
+        const result = store.transaction(() => {
+          const { before, view: fresh } = inspect();
+          if (fresh.basisToken !== view.basisToken) fail(409, '周报依据已更新，请重新打开核对');
+          const existing = before.find(item => item.type === 'Report' && !item.deleted && !item.archived && item.data.reportKind === projectWeeklyReportKind
+            && values(item.data.aboutEntity)[0] === projectId && item.data.plannedStart === fresh.period.start);
+          if (existing && existing.id !== fresh.saved?.id) fail(403, '请由有权查看该周报依据的主管维护');
+          if (existing) editable(existing, user, before);
+          const aboutEntity = [...new Set([projectId, ...fresh.facts.flatMap(item => item.references.map(ref => ref.id))])];
+          const data = { nameZh: fresh.project.title + ' · ' + fresh.period.start + '项目周报', description,
+            reportKind: projectWeeklyReportKind, aboutEntity, plannedStart: fresh.period.start, plannedEnd: fresh.period.end,
+            ...(existing ? {} : { securityLevel: 'confidential', reportedDate: shanghaiDate() }) };
+          const record = existing ? { ...existing, data: { ...existing.data, ...data } } : prepareCreate({ type: 'Report', data }, before, user);
+          const after = existing ? before.map(item => item.id === record.id ? record : item) : [...before, record];
+          checkReferences(record.data, after, user);
+          return commit(before, after, user, existing ? 'record.update' : 'record.create', [record.id], randomUUID(), '已保存项目周报');
+        });
+        return send(200, { ...inspect().view, recordId: result.record.id });
       }
       if (route === '/api/assistant' && req.method === 'GET') {
         const records = store.records();

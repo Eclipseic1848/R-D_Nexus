@@ -98,6 +98,9 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     add('risks', '项目风险', ofType('Risk').filter(affected), ['ownedBy', 'likelihood', 'impactScore', 'status'], 'Risk', { affects: [record.id] });
     add('issues', '问题与整改', ofType('Issue').filter(affected), ['ownedBy', 'resolvedBy', 'status', 'plannedEnd'], 'Issue', { affects: [record.id] });
     add('deliverables', '交付成果', ofType('Deliverable').filter(item => pointsTo(item, 'deliverableOf', record.id)), ['acceptanceCriteria', 'hasArtifact', 'status'], 'Deliverable', { deliverableOf: [record.id] });
+    const weeklyReports = ofType('Report').filter(item => item.data.reportKind === '项目周报' && values(item.data.aboutEntity)[0] === record.id)
+      .sort((left, right) => String(right.data.plannedStart).localeCompare(String(left.data.plannedStart)));
+    if (weeklyReports.length) add('weekly-reports', '项目周报', weeklyReports, ['plannedStart', 'plannedEnd', 'reportedDate']);
   } else if (kind === 'product') {
     const versions = unique([...ofType('ProductVersion').filter(item => item.data.versionOf === record.id), ...linked(record, 'hasVersion')]).filter(item => item.type === 'ProductVersion');
     const revisions = versionRequirements(versions);

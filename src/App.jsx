@@ -16,6 +16,7 @@ import ProjectPlanning from './ProjectPlanning';
 import ProductVersionPlanning from './ProductVersionPlanning';
 import ValueMeasurement from './ValueMeasurement';
 import StaffingMatch from './StaffingMatch';
+import { DepartmentWeeklyReview, ProjectWeeklyReview } from './WeeklyReview';
 import ResourceScheduling from './ResourceScheduling';
 import { assistantWorkspaces, currentPositionTitle, formProfiles, homeRouteFor, recordAssistantEntries } from './management';
 
@@ -205,6 +206,8 @@ export function App() {
   const isWorkReport = workReportRoute === 'work-report';
   const workReportLog = workReportSource === 'log' && byId[workReportContextId]?.type === 'WorkLog' ? byId[workReportContextId] : null;
   const canFillWorkReport = state.user.role !== 'viewer' && state.createTypes?.includes('WorkLog');
+  const weeklyProjectId = route.startsWith('project-weekly-review/') ? route.slice('project-weekly-review/'.length) : '';
+  const isDepartmentWeekly = route === 'department-weekly-review';
   const staffingTaskId = route.startsWith('staffing-match/task/') ? route.slice('staffing-match/task/'.length) : undefined;
   const staffingFromWork = route === 'staffing-match/work';
   const isStaffing = route === 'staffing-match' || staffingFromWork || !!staffingTaskId;
@@ -224,9 +227,9 @@ export function App() {
   const assistantContextId = route.startsWith('assistant/') ? route.slice((assistantRoute?.path || 'assistant/').length) : null;
   const focusedAssistant = assistantRoute || (state.dailyTaskIds?.includes(assistantContextId) ? assistantWorkspaces.find(item => item.capability === 'daily.compose') : undefined);
   const focusedCapability = focusedAssistant?.capability;
-  const focusedTitle = focusedAssistant?.title;
+  const focusedTitle = weeklyProjectId ? '项目周报' : isDepartmentWeekly ? '部门人员投入复核' : focusedAssistant?.title;
   const group = record ? catalog.groups.find(g => g.members.includes(record.type)) : activeGroup;
-  const activeDomain = group?.id || focusedAssistant?.module || (isWorkReport ? workReportSource === 'organization' ? 'D01' : 'work' : (isResourceScheduling || isProcurementPreparation) ? 'D06' : preparationCaseId ? 'D07' : isQuotePreparation ? 'D08' : isIndicatorInquiry ? (inquirySource === 'home' ? 'home' : 'D10') : isGovernanceReview ? (['ontology', 'data'].includes(governanceEntry) ? governanceEntry : 'D11') : isStaffing ? staffingTaskId ? 'D04' : staffingFromWork ? 'work' : 'D01' : valueRecordId ? 'D09' : versionRequirementId ? 'D03' : planningRequirementId ? 'D04' : isAnalysis || feedbackSource ? 'D02' : route.split('/')[0]);
+  const activeDomain = (weeklyProjectId ? 'D04' : isDepartmentWeekly ? 'D01' : group?.id) || focusedAssistant?.module || (isWorkReport ? workReportSource === 'organization' ? 'D01' : 'work' : (isResourceScheduling || isProcurementPreparation) ? 'D06' : preparationCaseId ? 'D07' : isQuotePreparation ? 'D08' : isIndicatorInquiry ? (inquirySource === 'home' ? 'home' : 'D10') : isGovernanceReview ? (['ontology', 'data'].includes(governanceEntry) ? governanceEntry : 'D11') : isStaffing ? staffingTaskId ? 'D04' : staffingFromWork ? 'work' : 'D01' : valueRecordId ? 'D09' : versionRequirementId ? 'D03' : planningRequirementId ? 'D04' : isAnalysis || feedbackSource ? 'D02' : route.split('/')[0]);
   const title = record ? titleOf(record) : focusedTitle || names[route.split('/')[0]] || { 'feedback-analysis': '从反馈整理需求', recycle: '回收站', home: '管理统计', inbox: '我的待办', work: '工作填报', 'work-report': '工作填报', ontology: '本体中心', data: '数据管理', accounts: '账户管理', audit: '操作审计', assistant: '研发工作助手', 'value-measurement': '研发价值测算', 'staffing-match': '匹配人员与排期', 'resource-scheduling': '核对可用时段', 'procurement-preparation': '准备采购申请', 'application-preparation': '核对申报材料', 'quote-preparation': '准备报价', 'indicator-inquiry': '经营问数', 'governance-review': '核对治理影响', analysis: '需求分析', 'project-planning': '项目计划助手', 'product-version-planning': '产品能力与版本规划助手', search: '全局搜索' }[route.split('/')[0]] || '工作空间';
   const customerTab = record?.type === 'Opportunity' ? 'opportunities' : ['Quote', 'QuoteLine'].includes(record?.type) ? 'quotes' : null;
   const related = record ? edges.filter(e => e.source === record.id || e.target === record.id) : [];
@@ -259,6 +262,8 @@ export function App() {
       back={() => workReportContextId ? open(workReportContextId) : navigate(workReportSource === 'organization' ? 'D01/worklogs' : 'work')}
       open={open} refresh={refresh} />
   </Suspense> : <Empty text="当前账号可查看授权范围内的日报" />)}
+  {weeklyProjectId && <ProjectWeeklyReview key={weeklyProjectId} projectId={weeklyProjectId} open={open} refresh={refresh} back={() => open(weeklyProjectId)} />}
+  {isDepartmentWeekly && <DepartmentWeeklyReview open={open} back={() => navigate('D01/worklogs')} />}
   {isStaffing && <StaffingMatch key={route} initialTaskId={staffingTaskId} open={open} refresh={refresh}
     back={() => staffingTaskId ? open(staffingTaskId) : navigate(staffingFromWork ? 'work/allocations' : 'D01/allocations')} />}
   {isResourceScheduling && <ResourceScheduling key={route} open={open} refresh={refresh}
