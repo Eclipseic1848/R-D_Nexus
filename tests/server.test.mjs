@@ -46,6 +46,58 @@ async function login(client, username, password = fixturePassword) {
   assert.equal(response.status, 200); assert.match(response.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/); return response.body.user;
 }
 
+test('正式账号可修改本人密码，管理员重置他人密码后目标账号需重新登录', async () => {
+  const running = await listen(createApp({ filename: ':memory:', initialAdmin: { username: 'lin.admin', name: '林芮' }, initialPassword: fixturePassword }));
+  const changedPassword = randomBytes(18).toString('base64url');
+  const resetPassword = randomBytes(18).toString('base64url');
+  const username = 'chen.engineer';
+  try {
+    const admin = running.client(), member = running.client(), otherSession = running.client(), guest = running.client();
+    await login(admin, 'lin.admin');
+    const { body: { record: person } } = await admin('/api/records', 'POST', { type: 'Person', data: { nameZh: '陈旭' } });
+    const opened = await admin('/api/accounts', 'POST', {
+      username, name: '陈旭', personId: person.id, role: 'member', password: fixturePassword, expiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString(),
+    });
+    assert.equal(opened.status, 201);
+    await login(member, username);
+    await login(otherSession, username);
+
+    const change = { currentPassword: fixturePassword, newPassword: changedPassword };
+    const reset = { username, newPassword: resetPassword };
+    assert.equal((await guest('/api/account/password', 'POST', change)).status, 401);
+    assert.equal((await member('/api/accounts/password', 'POST', reset)).status, 403);
+    assert.equal((await admin('/api/accounts/password', 'POST', { ...reset, username: 'lin.admin' })).status, 400);
+    assert.equal((await member('/api/account/password', 'POST', { ...change, newPassword: '短密码' })).status, 400);
+    const incorrect = await member('/api/account/password', 'POST', { ...change, currentPassword: resetPassword });
+    assert.equal(incorrect.status, 400);
+    assert.equal(incorrect.body.error, '当前密码不正确');
+
+    const concurrent = await Promise.all([member, otherSession].map(client => client('/api/account/password', 'POST', change)));
+    assert.deepEqual(concurrent.map(response => response.status).sort(), [200, 401]);
+    assert.equal(concurrent.find(response => response.status === 200).body.message, '密码已修改，请重新登录');
+    assert.match(concurrent.find(response => response.status === 200).headers.get('set-cookie'), /Max-Age=0/);
+    for (const client of [member, otherSession]) assert.equal((await client('/api/session')).body.user, null);
+    assert.equal((await guest('/api/login', 'POST', { username, password: fixturePassword })).status, 401);
+    assert.equal((await login(member, username, changedPassword)).personId, person.id);
+
+    const resetResult = await admin('/api/accounts/password', 'POST', reset);
+    assert.equal(resetResult.status, 200);
+    assert.equal(resetResult.body.message, '密码已重置');
+    assert.equal((await member('/api/session')).body.user, null);
+    assert.equal((await guest('/api/login', 'POST', { username, password: changedPassword })).status, 401);
+    await login(member, username, resetPassword);
+    const accounts = await admin('/api/accounts');
+    assert.equal(accounts.status, 200);
+    assert.deepEqual(accounts.body.accounts.find(account => account.username === username), opened.body.account);
+    const audit = running.app.store.audits().filter(item => item.action.startsWith('account.password.'));
+    assert.deepEqual(audit.map(({ actor, action, subject, result }) => [actor, action, subject, result]), [
+      ['lin.admin', 'account.password.reset', person.id, '成功'],
+      [username, 'account.password.change', person.id, '成功'],
+    ]);
+    for (const password of [fixturePassword, changedPassword, resetPassword]) assert.ok(!JSON.stringify(audit).includes(password));
+  } finally { await running.app.close(); }
+});
+
 test('正式空库只开通指定管理员，个人开户后记录来源随业务办理和导入保存', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'rd-work-database-'));
   const filename = join(directory, 'work.sqlite');

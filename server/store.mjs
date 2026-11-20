@@ -13,6 +13,11 @@ export const accounts = [
 ];
 const publicUser = row => row && ({ id: row.username, name: row.name, role: row.role, personId: row.personId, expiresAt: row.expiresAt ? new Date(row.expiresAt).toISOString() : null });
 
+function passwordCredentials(password) {
+  const salt = randomBytes(16).toString('hex');
+  return { salt, hash: scryptSync(password, salt, 64).toString('hex') };
+}
+
 function displayAudit(entry) {
   if (entry.result !== '成功' || !['account.create', 'account.update'].includes(entry.action)) return entry;
   const detail = entry.detail?.replace(/，授权截止(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)$/, (original, deadline) =>
@@ -43,8 +48,8 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
   const hasUsers = db.prepare('SELECT 1 FROM users LIMIT 1');
   const insert = db.prepare('INSERT INTO users(username,name,role,personId,salt,hash) VALUES(?,?,?,?,?,?)');
   function insertUser(username, name, role, personId, password) {
-    const salt = randomBytes(16).toString('hex');
-    insert.run(username, name, role, personId, salt, scryptSync(password, salt, 64).toString('hex'));
+    const { salt, hash } = passwordCredentials(password);
+    insert.run(username, name, role, personId, salt, hash);
   }
   try {
     transaction(() => {
@@ -95,6 +100,12 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
     },
     session: token => publicUser(db.prepare('SELECT users.* FROM sessions JOIN users ON users.username=sessions.username WHERE token=? AND expires>? AND users.active=1 AND (users.expiresAt IS NULL OR users.expiresAt>?)').get(token, Date.now(), Date.now())),
     logout: token => db.prepare('DELETE FROM sessions WHERE token=?').run(token),
+    changePassword(username, password) {
+      const { salt, hash } = passwordCredentials(password);
+      const account = db.prepare('UPDATE users SET salt=?,hash=? WHERE username=? RETURNING personId').get(salt, hash, username);
+      if (account) db.prepare('DELETE FROM sessions WHERE username=?').run(username);
+      return account;
+    },
     audit(actor, action, subject, result, detail = '') {
       db.prepare('INSERT INTO audit(at,actor,action,subject,result,detail) VALUES(?,?,?,?,?,?)').run(new Date().toISOString(), actor, action, subject, result, detail);
     },
@@ -143,8 +154,8 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
     saveAccount(input) {
       if (db.prepare('SELECT username FROM users WHERE username=?').get(input.username)) db.prepare('UPDATE users SET name=?,role=?,personId=?,active=?,expiresAt=? WHERE username=?').run(input.name, input.role, input.personId, input.active ? 1 : 0, input.expiresAt, input.username);
       else {
-        const salt = randomBytes(16).toString('hex');
-        db.prepare('INSERT INTO users(username,name,role,personId,salt,hash,active,expiresAt) VALUES(?,?,?,?,?,?,?,?)').run(input.username, input.name, input.role, input.personId, salt, scryptSync(input.password, salt, 64).toString('hex'), input.active ? 1 : 0, input.expiresAt);
+        const { salt, hash } = passwordCredentials(input.password);
+        db.prepare('INSERT INTO users(username,name,role,personId,salt,hash,active,expiresAt) VALUES(?,?,?,?,?,?,?,?)').run(input.username, input.name, input.role, input.personId, salt, hash, input.active ? 1 : 0, input.expiresAt);
       }
       db.prepare('DELETE FROM sessions WHERE username=?').run(input.username);
     },
