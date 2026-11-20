@@ -11,6 +11,8 @@ import { openStore } from './store.mjs';
 import { assistantCapabilities, assistantReply, composeDailyReply, dailyTaskIds, visibleThread } from './assistant.mjs';
 import { createAnalysisWorkspace } from './analysis-workspace.mjs';
 import { attachFeedback, feedbackSources, prepareFeedbackThread } from './feedback-analysis.mjs';
+import { parseRosterSpreadsheet } from './analysis-materials.mjs';
+import { previewRoster } from './roster-preview.ts';
 import { prepareAnalysisConfirmation } from './analysis-confirmation.mjs';
 import { createAnalysisLearning } from './analysis-learning.mjs';
 import { createProjectPlanningWorkspace } from './project-planning-workspace.mjs';
@@ -1348,6 +1350,12 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const records = visibleRecords(user, store.records()).map(({ canEdit, canDelete, canRestore, ...r }) => r);
         store.audit(user.id, 'export', '', '成功', `导出授权范围内${records.length}条记录`);
         return send(200, { version: catalog.version, exportedAt: date(), exportedBy: user.name, records });
+      }
+      if (route === '/api/roster/preview' && req.method === 'POST') {
+        if (user.role !== 'admin') fail(403, '仅系统管理员可以预览人员名册');
+        const input = await bodyOf(req);
+        const source = await parseRosterSpreadsheet(input).catch(error => fail(422, error.message));
+        return send(200, previewRoster(source.rows, store.records()));
       }
       if (['/api/import/preview', '/api/import'].includes(route) && req.method === 'POST') {
         if (user.role !== 'admin') fail(403, '仅数据管理员可以导入');
