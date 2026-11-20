@@ -207,7 +207,8 @@ export function App() {
   const workReportLog = workReportSource === 'log' && byId[workReportContextId]?.type === 'WorkLog' ? byId[workReportContextId] : null;
   const canFillWorkReport = state.user.role !== 'viewer' && state.createTypes?.includes('WorkLog');
   const weeklyProjectId = route.startsWith('project-weekly-review/') ? route.slice('project-weekly-review/'.length) : '';
-  const isDepartmentWeekly = route === 'department-weekly-review';
+  const [weeklyRoute, weeklyOrigin] = route.split('/');
+  const isDepartmentWeekly = weeklyRoute === 'department-weekly-review';
   const staffingTaskId = route.startsWith('staffing-match/task/') ? route.slice('staffing-match/task/'.length) : undefined;
   const staffingFromWork = route === 'staffing-match/work';
   const isStaffing = route === 'staffing-match' || staffingFromWork || !!staffingTaskId;
@@ -263,7 +264,7 @@ export function App() {
       open={open} refresh={refresh} />
   </Suspense> : <Empty text="当前账号可查看授权范围内的日报" />)}
   {weeklyProjectId && <ProjectWeeklyReview key={weeklyProjectId} projectId={weeklyProjectId} open={open} refresh={refresh} back={() => open(weeklyProjectId)} />}
-  {isDepartmentWeekly && <DepartmentWeeklyReview open={open} back={() => navigate('D01/worklogs')} />}
+  {isDepartmentWeekly && <DepartmentWeeklyReview open={open} fromAllocations={weeklyOrigin === 'allocations'} back={() => navigate(weeklyOrigin === 'allocations' ? 'D01/allocations' : 'D01/worklogs')} />}
   {isStaffing && <StaffingMatch key={route} initialTaskId={staffingTaskId} open={open} refresh={refresh}
     back={() => staffingTaskId ? open(staffingTaskId) : navigate(staffingFromWork ? 'work/allocations' : 'D01/allocations')} />}
   {isResourceScheduling && <ResourceScheduling key={route} open={open} refresh={refresh}

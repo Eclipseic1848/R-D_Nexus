@@ -97,7 +97,7 @@ function ProjectReport({ path, initial, open, refresh }: { path: string; initial
   </>;
 }
 
-export function DepartmentWeeklyReview({ back, open }: SharedProps) {
+export function DepartmentWeeklyReview({ back, open, fromAllocations }: SharedProps & { fromAllocations: boolean }) {
   const [date, setDate] = useState('');
   const [organizationId, setOrganizationId] = useState('');
   const params = new URLSearchParams();
@@ -105,7 +105,7 @@ export function DepartmentWeeklyReview({ back, open }: SharedProps) {
   if (organizationId) params.set('organizationId', organizationId);
   const { data, error } = useReview<DepartmentWeeklyView>('/weekly-review/department?' + params);
   return <section>
-    <button className="back-link" type="button" onClick={back}><ArrowLeft size={14} />返回日报与工时</button>
+    <button className="back-link" type="button" onClick={back}><ArrowLeft size={14} />{fromAllocations ? '返回工作安排' : '返回日报与工时'}</button>
     <div className="panel content-panel">
       {error && <p role="alert" className="error">{error}</p>}
       {!data && !error && <p role="status">正在读取人员投入…</p>}
