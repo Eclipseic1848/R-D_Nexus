@@ -323,7 +323,7 @@ function RosterPreviewPage({ navigate, open }) {
   };
   return <section className="panel content-panel">
     <div className="panel-title"><div><h2>人员名册差异预览</h2><p>按工号核对平台里的人员、部门和现职。</p></div><button type="button" onClick={() => navigate('data')}>返回数据管理</button></div>
-    <form onSubmit={compare}>
+    <form noValidate onSubmit={compare}>
       <label className="field"><span>Excel 人员名册</span><input type="file" accept=".xlsx" required disabled={busy} onChange={event => selectFile(event.target.files[0] || null)} /></label>
       <div className="button-row"><button className="primary" type="submit" disabled={busy || !file}><ShieldCheck size={16} aria-hidden="true" />{busy ? '正在核对…' : '预览名册差异'}</button></div>
     </form>
