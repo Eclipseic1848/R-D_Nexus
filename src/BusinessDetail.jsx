@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { ArrowRight, ArrowUpRight, FileText, LockKeyhole, Pencil, Plus } from 'lucide-react';
-import { dateText, formatIndicatorValue, formatMappingStatus, isA, previousCalendarDate, titleOf } from './api';
+import { dateText, formatIndicatorValue, formatMappingStatus, isA, previousCalendarDate, showsWorkflowStatus, titleOf } from './api';
 import { formatQuoteDuration } from './quote-duration.ts';
 import './business-detail.css';
 
@@ -186,6 +186,7 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     : businessFields[kind] || ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'actualStart', 'actualEnd', 'versionLabel', 'revisionId']),
     ...(linked(record, 'sourcedFrom').length ? ['sourcedFrom'] : [])];
   const excluded = new Set(['entityId', 'nameZh', 'nameEn', 'description', 'acceptanceCriteria', 'isSynthetic']);
+  if (!showsWorkflowStatus(record.type)) excluded.add('currentStatus');
   if (applicationFollowUp) excluded.add('recordBasis');
   if (record.type === 'Task') {
     excluded.add('effortValue');
@@ -274,7 +275,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
   const badge = item => <span className={`bd-status ${/失败|阻塞|受阻|驳回|退回|失效/.test(stateOf(item)) ? 'bd-status-warn' : /完成|通过|确认|批准|发布|验收/.test(stateOf(item)) ? 'bd-status-done' : ''}`}>{stateOf(item)}</span>;
   const objectLink = item => <button type="button" className="bd-object-link" onClick={() => open(item.id)}>{titleOf(item)}<ArrowUpRight size={12} aria-hidden="true" /></button>;
   const value = (key, item) => {
-    if (key === 'status' || key === 'currentStatus') return badge(item);
+    if (key === 'status' || key === 'currentStatus') return showsWorkflowStatus(item.type) ? badge(item) : null;
     const raw = item.data[key];
     if (raw == null || raw === '' || Array.isArray(raw) && !raw.length) return <span className="bd-unset">未填写</span>;
     if (key === 'effectiveTo' && (['WorkAllocation', 'Quote', 'PriceRecord'].includes(item.type) || schedulingLabels[item.type])) return <span>{previousCalendarDate(raw)}</span>;

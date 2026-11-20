@@ -37,6 +37,7 @@ export function isA(catalog, type, expected) {
   return false;
 }
 
+export const showsWorkflowStatus = type => type !== 'Person';
 export const titleOf = record => record?.data?.nameZh || record?.id || '未填写';
 const shanghaiClock = new Intl.DateTimeFormat('en', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -84,6 +85,8 @@ export function formatIndicatorValue(value, unit, delta = false) {
 
 export function edgesOf(records, catalog) {
   const visible = new Set(records.map(r => r.id));
-  return records.flatMap(record => Object.entries(record.data).flatMap(([key, value]) => !catalog.relations[key] ? [] :
-    (Array.isArray(value) ? value : value ? [value] : []).filter(id => visible.has(id)).map(target => ({ source: record.id, target, key, label: catalog.relations[key].name }))));
+  return records.flatMap(record => Object.entries(record.data).flatMap(([key, value]) => {
+    if (!catalog.relations[key] || key === 'currentStatus' && !showsWorkflowStatus(record.type)) return [];
+    return (Array.isArray(value) ? value : value ? [value] : []).filter(id => visible.has(id)).map(target => ({ source: record.id, target, key, label: catalog.relations[key].name }));
+  }));
 }

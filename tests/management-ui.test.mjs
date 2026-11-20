@@ -23,6 +23,15 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
     assert.ok(!html.includes('新建档案'));
     assert.ok(!html.includes('已删除的需求'));
   }
+  const people = render('D01/people', { records: [
+    { id: 'person-roster', type: 'Person', data: { nameZh: '导入的人员' } },
+    { id: 'person-created', type: 'Person', data: { nameZh: '新建的人员', currentStatus: 'STATUS-DRAFT' } },
+  ] });
+  assert.match(people, /导入的人员[\s\S]*新建的人员/u);
+  assert.match(people, /<th>负责人<\/th>/);
+  assert.doesNotMatch(people, /<th>状态<\/th>|状态筛选|草稿/);
+  assert.match(render('D04/projects'), /<th>状态<\/th>[\s\S]*草稿/u);
+
   const work = render('work');
   assert.match(work, /<th>工作日期<\/th>/);
   const workLogRow = work.match(/<tr data-record-id="LOG-CHEN-1110">.*?<\/tr>/)?.[0] || '';
