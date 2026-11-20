@@ -95,6 +95,25 @@ test('采购申请详情沿原明细显示采购标的、数量和预算，并�
   assert.deepEqual([section.initialData.procurementLineOf, section.initialData.amountFor], [order.id, order.id]);
 });
 
+test('成果申报与待办相互回查，办理依据和期限可见', () => {
+  const records = seed();
+  const application = records.find(item => item.type === 'ApplicationCase');
+  const material = records.find(item => item.type === 'DocumentVersion');
+  const requirement = records.find(item => item.type === 'EvaluationRule');
+  const followUp = { id: 'APPLICATION-FOLLOW-UP', type: 'Issue', data: {
+    nameZh: '补齐成果主体证明', recordBasis: 'ApplicationMaterialFollowUp', affects: [application.id],
+    governedBy: [requirement.id], supportedBy: [material.id], plannedEnd: '2026-12-08',
+  } };
+  records.push(followUp);
+  const html = render(application, records);
+  assert.match(html, /aria-label="申报待办"[\s\S]*补齐成果主体证明[\s\S]*2026-12-08/u);
+  const detail = render(followUp, records);
+  assert.match(detail, /<dt>所属申报<\/dt>/u);
+  assert.match(detail, /<dt>办理依据<\/dt>/u);
+  for (const source of [application, requirement, material]) assert.ok(detail.includes(source.data.nameZh));
+  assert.doesNotMatch(detail, /ApplicationMaterialFollowUp/u);
+});
+
 test('需求、修订和测试用例可回查同一条验收条件，普通用例保留原描述', () => {
   const records = seed();
   const source = id => records.find(item => item.id === id);

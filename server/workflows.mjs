@@ -3,6 +3,7 @@ import { nextCalendarDate, shanghaiDate as today, validCalendarDate } from './ti
 import { testCaseDescriptionForRevision } from './test-design.mjs';
 import { isRegisteredRecordSource } from './provenance.ts';
 import { resourceReservationCheck } from './resource-scheduling.ts';
+import { isApplicationFollowUp } from './application-preparation.ts';
 
 const manage = ['manager'];
 const work = ['admin', 'manager', 'member'];
@@ -378,7 +379,7 @@ define('task.return', '退回任务成果返工', 'Task', '待验收', '待返�
 define('task.block', '登记阻塞', 'Task', '进行中|待处理', '已阻塞', [note], '', context => {
   add(context.records, 'Issue', `${name(context.record)} · 阻塞问题`, { affects: [context.record.id], description: context.input.evidence });
 }, work);
-export function assignProjectFollowUp(records, task, user) {
+export function openFollowUp(records, task, user) {
   transition(records, task, '待处理', user);
 }
 export function linkInspectionRectification(records, findingId, task, user) {
@@ -713,6 +714,10 @@ define('application.prepare', '提交成果申报材料审核', 'ApplicationCase
   assert(roles.some(item => hasEvidence(item, context.records)), '申报主体或权属角色缺少证明依据');
   context.record.data.supportedBy = [...new Set([...list(context.record.data.supportedBy), ...materials.map(item => item.id)])]; saveEvidence(context);
 }, work);
+define('application.follow-up.complete', '完成申报待办', 'Issue', '待处理', '已完成', [note], 'R19,R20', context => {
+  saveEvidence(context, '申报待办完成说明');
+  context.record.frozen = true;
+}, work);
 define('application.approve', '批准申报材料', 'ApplicationCase', '待审核', '待提交', [approval], 'R17,R18,R19', context => {
   const materials = list(context.record.data.supportedBy).map(id => get(context.records, id)).filter(item => item?.type === 'DocumentVersion');
   assert(materials.length, '缺少已核对材料'); materials.forEach(item => { item.frozen = true; }); simpleApproval(context);
@@ -889,6 +894,8 @@ function inapplicableReason(action, record, records, user) {
   if (!action.types.includes(record.type)) return '该动作不适用于此对象类型';
   if (!action.roles.includes(user?.role)) return '当前角色没有该业务动作权限';
   if (action.from.length && !action.from.includes(status(record, records))) return `当前为“${status(record, records)}”，需要：${action.from.join('、')}`;
+  if (action.id === 'application.follow-up.complete' && (!isApplicationFollowUp(record, records) || record.data.ownedBy !== user.personId)) return '请由申报待办经办人完成';
+  if (action.id === 'issue.close' && isApplicationFollowUp(record, records)) return '请在申报待办中登记完成情况';
   if (user.role === 'member' && (['Task', 'WorkLog'].includes(record.type) || isA(record.type, 'Requirement'))) {
     const owner = record.type === 'WorkLog' ? record.data.workAssignee : record.data.ownedBy;
     if (owner && owner !== user.personId) return '仅负责人可办理此动作';

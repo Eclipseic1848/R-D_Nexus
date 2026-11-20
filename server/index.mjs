@@ -6,7 +6,7 @@ import { dirname, resolve, extname, sep } from 'node:path';
 import { catalog, isA } from './catalog.mjs';
 import { validateAll } from './validate.mjs';
 import { seedRecords } from './seed.mjs';
-import { workflowCatalog, getActions, runAction, assignProjectFollowUp, inboxItem, linkInspectionRectification } from './workflows.mjs';
+import { workflowCatalog, getActions, runAction, openFollowUp, inboxItem, linkInspectionRectification } from './workflows.mjs';
 import { openStore } from './store.mjs';
 import { assistantCapabilities, assistantReply, composeDailyReply, dailyTaskIds, visibleThread } from './assistant.mjs';
 import { createAnalysisWorkspace } from './analysis-workspace.mjs';
@@ -23,8 +23,9 @@ import { valueMeasurement, previewValueMeasurement } from './value-measurement.t
 import { staffingMatch, staffingTasks } from './staffing-match.ts';
 import { reservableResource, resourceSchedule, resourceSchedulingOptions, schedulableReservation } from './resource-scheduling.ts';
 import { canPrepareProcurement, procurementEvidence, procurementOptions } from './procurement-preparation.ts';
+import { applicationPreparation, applicationFollowUpBasis, draftApplicationFollowUp, applicationFollowUpKind } from './application-preparation.ts';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
-import { nextCalendarDate, shanghaiDate, shanghaiDateTime } from './time.mjs';
+import { nextCalendarDate, shanghaiDate, shanghaiDateTime, validCalendarDate } from './time.mjs';
 import { accountUsernamePattern } from './work-database.ts';
 import { isBuiltInSourceChannel, isRegisteredRecordSource, recordDataForImportComparison, registerRecordSources } from './provenance.ts';
 
@@ -45,6 +46,8 @@ function valuePreview(args, actionId, input) {
 const tokenOf = req => /(?:^|;\s*)rd_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1] || '';
 const values = value => value == null ? [] : Array.isArray(value) ? value : [value];
 const inheritedReadFields = {
+  ApplicationCase: ['applicationSubject'],
+  DocumentVersion: ['documentVersionOf'],
   WorkAllocation: ['workFor', 'workAssignee'],
   ResourceAllocation: ['allocatedResource', 'allocatedTo'],
   CalibrationRecord: ['calibrationOf'],
@@ -62,7 +65,8 @@ export function canRead(user, record, records = [], visited = new Set()) {
     return canRead(user, records.find(target => target.id === record.data.sourceKey), records, visited);
   }
   const sourceFields = inheritedReadFields[record.type]
-    || (record.type === 'ValueClaim' && values(record.data.valueCalculatedFrom).length ? ['valueCalculatedFrom', 'supportedBy']
+    || (record.type === 'Issue' && record.data.recordBasis === applicationFollowUpKind ? ['affects', 'governedBy', 'supportedBy']
+      : record.type === 'ValueClaim' && values(record.data.valueCalculatedFrom).length ? ['valueCalculatedFrom', 'supportedBy']
       : isProductVersionPlan(record) || (record.type === 'Report' && record.data.reportKind === costReportKind) ? ['aboutEntity', 'plansFor', 'supportedBy'] : []);
   if (sourceFields.length && !visited.has(record.id)) {
     visited.add(record.id);
@@ -249,7 +253,7 @@ function localOriginAllowed(origin, host) {
     && ['4187', '4188', host.split(':').at(-1)].includes(url.port);
 }
 
-export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, dailyRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions } = {}) {
+export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, dailyRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions } = {}) {
   const entry = publicOrigin ? URL.parse(publicOrigin) : null;
   if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
     throw new Error('RD_NEXUS_ORIGIN 须填写完整的 HTTP 访问地址，可含端口');
@@ -417,6 +421,60 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       if (route === '/api/assistant' && req.method === 'GET') {
         const records = store.records();
         return send(200, { mode: 'workflow', capabilities: assistantCapabilities(user), dailyTaskIds: dailyTaskIds(user, records, canWrite), threads: store.threads(user.id).map(thread => visibleThread(thread, records, user, canRead)) });
+      }
+      const applicationRoute = /^\/api\/records\/([^/]+)\/application-preparation(?:\/(suggest|follow-up))?$/.exec(route);
+      if (applicationRoute && ((!applicationRoute[2] && req.method === 'GET') || (applicationRoute[2] && req.method === 'POST'))) {
+        const caseId = decodeURIComponent(applicationRoute[1]);
+        const inspect = records => applicationPreparation({ caseId, records, user, canRead, canWrite });
+        if (req.method === 'GET') {
+          const view = inspect(store.records());
+          return send(200, { ...view, basisToken: digest(view) });
+        }
+        const input = await bodyOf(req);
+        const review = records => {
+          const view = inspect(records);
+          if (!view.canSave) fail(403, '请由申报经办人办理待办');
+          if (input.basisToken !== digest(view)) fail(409, '申报要求、材料或期限已更新，请重新核对');
+          return { view, basis: applicationFollowUpBasis(view, input) };
+        };
+        if (applicationRoute[2] === 'suggest') {
+          const { view, basis } = review(store.records());
+          const draft = await draftApplicationFollowUp(view, basis, {
+            ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...applicationPreparationRuntimeOptions,
+          });
+          review(store.records());
+          return send(200, draft);
+        }
+        const { requestId, dueOn } = input;
+        const title = typeof input.title === 'string' ? input.title.trim() : '';
+        const description = typeof input.description === 'string' ? input.description.trim() : '';
+        if (!title || title.length > 240 || !description || description.length > 6000) fail(422, '请填写待办标题和办理说明');
+        if (dueOn && !validCalendarDate(dueOn)) fail(422, '请选择有效的办理日期');
+        if (typeof requestId !== 'string' || !/^[a-zA-Z0-9_.:-]{8,160}$/.test(requestId)) fail(400, '请重新打开申报待办');
+        const fingerprint = digest({ caseId, action: 'application.follow-up.save', input });
+        const confirmed = store.transaction(() => {
+          const before = store.records();
+          const existing = store.db.prepare('SELECT * FROM requests WHERE id=?').get(requestId);
+          if (existing) {
+            if (existing.username !== user.id || existing.fingerprint !== fingerprint) fail(409, '待办内容已变更，请重新核对');
+            const previous = JSON.parse(existing.response);
+            recordOf(before, previous.record.id, user);
+            return { ...previous, replayed: true };
+          }
+          const { view, basis } = review(before);
+          const deadline = basis.round ? basis.round.replyDueOn : view.programDeadline;
+          if (dueOn && deadline && dueOn > deadline) fail(422, '待办日期不得晚于本次正式截止日');
+          const task = prepareCreate({ type: 'Issue', data: { nameZh: title, affects: [caseId], aboutEntity: basis.round ? [basis.round.id] : [],
+            governedBy: basis.rules.map(rule => rule.id), supportedBy: basis.sourceIds, recordBasis: applicationFollowUpKind,
+            ...(dueOn && { plannedEnd: dueOn }), description: [description, ...basis.materialNotes].join('\n'),
+          } }, before, user);
+          const after = [...before, task];
+          openFollowUp(after, task, user);
+          const response = commit(before, after, user, 'application.follow-up.save', [task.id, caseId], requestId, '申报待办已保存');
+          store.db.prepare('INSERT INTO requests VALUES(?,?,?,?)').run(requestId, user.id, fingerprint, JSON.stringify(response));
+          return response;
+        });
+        return send(200, confirmed);
       }
       if (req.method === 'GET' && ['/api/procurement-preparation', '/api/procurement-preparation/item'].includes(route)) {
         const records = store.records();
@@ -737,7 +795,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
               next.frozen = true;
             }
             after.push(next); created.push(next);
-            if (followUp) assignProjectFollowUp(after, next, user);
+            if (followUp) openFollowUp(after, next, user);
           }
           const recordIds = created.map(item => item.id);
           if (rectificationFollowUp) linkInspectionRectification(after, proposal.contextId, created[0], user);
@@ -800,6 +858,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           staffingTaskIds: staffingTasks({ records: all, user, canRead, canWrite }).map(item => item.id),
           resourceSchedulingIds: user.role === 'manager' ? records.filter(item => reservableResource(item) || schedulableReservation(item, all, user, canWrite)).map(item => item.id) : [],
           procurementPreparationIds: records.filter(item => item.type === 'ProcurementOrder' && canPrepareProcurement(item, all, user, canWrite)).map(item => item.id),
+          applicationPreparationIds: records.filter(item => item.type === 'ApplicationCase' && !item.deleted && !item.archived).map(item => item.id),
           audit: store.audits().filter(a => user.role === 'admin' || a.actor === user.id || ids.has(a.subject)),
           notifications, workflowCatalog });
       }
@@ -899,6 +958,9 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (input.data.currentStatus !== target.data.currentStatus) fail(403, '状态只能通过业务动作变更');
           if (user.role !== 'admin' && (input.data.securityLevel !== target.data.securityLevel || (!workDatabase && input.data.isSynthetic !== target.data.isSynthetic))) fail(403, '不能修改数据访问级别或来源性质');
           const data = workDatabase ? { ...input.data, isSynthetic: target.data.isSynthetic, sourcedFrom: target.data.sourcedFrom } : input.data;
+          if (target.type === 'Issue' && target.data.recordBasis === applicationFollowUpKind
+              && ['recordBasis', 'affects', 'aboutEntity', 'governedBy', 'supportedBy'].some(key => canonical(data[key]) !== canonical(target.data[key])))
+            fail(409, '申报待办保留原核对依据，请在申报页核对新增材料');
           const next = { ...target, data };
           if (!canWrite(user, next, before)) fail(403, '不能把记录转移到未获授权的对象范围');
           checkProcurementLineOrder(next, before);

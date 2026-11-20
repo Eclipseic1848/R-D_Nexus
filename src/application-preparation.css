@@ -1,0 +1,17 @@
+.application-preparation .panel{overflow-wrap:anywhere}
+.ap-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:10px 18px;margin:12px 0 0}
+.ap-facts dt{font-size:12px;color:var(--muted);margin-bottom:4px}
+.ap-facts dd{margin:0}
+.ap-source{display:flex;width:fit-content;align-items:baseline;gap:4px}
+.ap-source svg{flex:none}
+.ap-conditions{border-top:1px solid var(--border);margin-top:14px;padding-top:12px}
+.ap-conditions ul{padding-left:18px;line-height:1.7}
+.ap-requirement{border-top:1px solid var(--border);margin-top:14px;padding-top:12px}
+.ap-requirement h3{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}
+.ap-requirement h3 .text-button{font-size:inherit}
+.ap-description{margin:8px 0;white-space:pre-wrap}
+.ap-material-choice{margin:12px 0 0;max-width:460px}
+.ap-material{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 15px;margin-top:8px}
+.ap-fields{min-width:0;border:0;margin:12px 0 0;padding:0}
+.ap-fields textarea{resize:none;min-height:90px}
+.ap-actions{display:flex;flex-wrap:wrap;gap:8px}
