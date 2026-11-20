@@ -4,9 +4,10 @@ import { testCaseDescriptionForRevision } from './test-design.mjs';
 import { isRegisteredRecordSource } from './provenance.ts';
 import { resourceReservationCheck } from './resource-scheduling.ts';
 import { isApplicationFollowUp } from './application-preparation.ts';
+import { managementRoles } from '../shared/account-roles.mjs';
 
-const manage = ['manager'];
-const work = ['admin', 'manager', 'member'];
+const manage = managementRoles;
+const work = ['admin', ...managementRoles, 'member'];
 const f = (key, label, type = 'text', extra = {}) => ({ key, label, type, required: true, ...extra });
 const ref = (key, label, targetType, extra = {}) => f(key, label, 'reference', { targetType, ...extra });
 const note = f('evidence', '办理说明与证据', 'textarea');

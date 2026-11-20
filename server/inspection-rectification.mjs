@@ -1,3 +1,4 @@
+import { isManagementRole } from '../shared/account-roles.mjs';
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
 import { projectOwners } from './project-execution.mjs';
@@ -41,12 +42,12 @@ function sourceFor(finding, records, user, canRead, canWrite) {
 }
 
 export function inspectionRectificationFindingIds(user, records, canRead, canWrite) {
-  if (user.role !== 'manager') return [];
+  if (!isManagementRole(user.role)) return [];
   return records.filter(record => record.type === 'InspectionFinding' && sourceFor(record, records, user, canRead, canWrite)).map(record => record.id);
 }
 
 function rectificationSource({ contextId, records, user, canRead, canWrite }) {
-  if (user.role !== 'manager') fail(403, '请由项目经理安排整改和复验');
+  if (!isManagementRole(user.role)) fail(403, '请由项目经理安排整改和复验');
   const finding = records.find(item => item.id === contextId);
   if (!active(finding) || finding.type !== 'InspectionFinding' || !canRead(user, finding, records)) fail(404, '请选择当前可查看的巡检发现');
   const source = sourceFor(finding, records, user, canRead, canWrite);

@@ -1,3 +1,4 @@
+import { isManagementRole } from '../shared/account-roles.mjs';
 import { isA } from './catalog.mjs';
 import { nextCalendarDate, validCalendarDate } from './time.mjs';
 
@@ -46,7 +47,7 @@ function legitimateUse(record?: ResourceRecord): record is ResourceRecord {
 }
 
 export function schedulableReservation(record: ResourceRecord, records: ResourceRecord[], user: ResourceUser, canWrite: ResourceAccess) {
-  if (user.role !== 'manager' || record.type !== 'ResourceAllocation' || !liveRecord(record) || record.frozen) return false;
+  if (!isManagementRole(user.role) || record.type !== 'ResourceAllocation' || !liveRecord(record) || record.frozen) return false;
   const state = records.find(item => item.id === record.data.currentStatus && liveRecord(item));
   return draftStatuses.has(string(state?.data.nameZh) || '草稿') && canWrite(user, record, records);
 }
@@ -114,7 +115,7 @@ export function resourceReservationCheck(records: ResourceRecord[], data: Record
 }
 
 function resourceContext({ records, user, canRead, canWrite }: ResourceSource, allocationId?: string) {
-  if (user.role !== 'manager') fail(403, '请由项目主管办理资源预约');
+  if (!isManagementRole(user.role)) fail(403, '请由项目主管办理资源预约');
   const live = records.filter(liveRecord);
   const byId = new Map(live.map(record => [record.id, record]));
   const read = (record?: ResourceRecord): record is ResourceRecord => !!record && canRead(user, record, records);

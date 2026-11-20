@@ -32,7 +32,8 @@ import { runCoreMindJson } from './coremind-runtime.mjs';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
 import { nextCalendarDate, shanghaiDate, shanghaiDateTime, validCalendarDate } from './time.mjs';
 import { accountUsernamePattern } from './work-database.ts';
-import { isAssignedTo, isManagedOrganization, isOrganizationAuthority, isPersonalBusinessRecord, managerCanMaintain } from './organization-access.ts';
+import { isAssignedTo, isOrganizationAuthority, isPersonalBusinessRecord, managerCanMaintain } from './organization-access.ts';
+import { accountRoleNames, canChooseManagementOrganization, isManagedOrganization, isManagementRole } from '../shared/account-roles.mjs';
 import { isBuiltInSourceChannel, isRegisteredRecordSource, recordDataForImportComparison, registerRecordSources } from './provenance.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -87,7 +88,7 @@ export function canRead(user, record, records = [], visited = new Set()) {
   if (user.managementOrgId !== undefined && securityLevel !== 'restricted'
       && (securityLevel === 'confidential' || isPersonalBusinessRecord(record))
       && (user.role === 'viewer' || (!isAssignedTo(user, record)
-        && !(user.role === 'manager' && managerCanMaintain(user, record, records, projectScope(record, records)))))) return false;
+        && !(isManagementRole(user.role) && managerCanMaintain(user, record, records, projectScope(record, records)))))) return false;
   if (isRegisteredRecordSource(record)) {
     if (visited.has(record.id)) return false;
     visited.add(record.id);
@@ -150,13 +151,13 @@ export function canWrite(user, record, records) {
     const quote = records.find(item => item.type === 'Quote' && item.id === record.data.quoteLineOf);
     if (quote && !canWrite(user, quote, records)) return false;
   }
-  if (user.role !== 'manager') return isAssignedTo(user, record);
+  if (!isManagementRole(user.role)) return isAssignedTo(user, record);
   const projects = projectScope(record, records);
   if (user.managementOrgId !== undefined) return managerCanMaintain(user, record, records, projects);
   return projects.every(id => records.find(item => item.id === id)?.data.ownedBy === user.personId);
 }
 function canCheckCost(user, record, records) {
-  return user.role === 'manager' && !record.archived && !record.deleted
+  return isManagementRole(user.role) && !record.archived && !record.deleted
     && costCheckCapability.contextTypes.includes(record.type) && canWrite(user, record, records);
 }
 function costCheckAccess(args) {
@@ -270,7 +271,7 @@ function prepareCreate(input, records, user) {
   return created;
 }
 function checkProjectOrganization(user, project, records) {
-  if (user.role === 'manager' && user.managementOrgId !== undefined && isA(project.type, 'Project')
+  if (isManagementRole(user.role) && user.managementOrgId !== undefined && isA(project.type, 'Project')
       && values(project.data.belongsToOrg).length && !managerCanMaintain(user, project, records, []))
     fail(403, '请选择管理范围内的项目所属组织');
 }
@@ -896,12 +897,12 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         return send(200, confirmed);
       }
       if (route === '/api/resource-scheduling' && req.method === 'GET') {
-        if (user.role !== 'manager') fail(403, '请由资源预约负责人办理');
+        if (!isManagementRole(user.role)) fail(403, '请由资源预约负责人办理');
         return send(200, resourceSchedulingOptions({ records: store.records(), user, canRead, canWrite,
           allocationId: requestUrl.searchParams.get('allocationId') ?? undefined }));
       }
       if (['/api/resource-scheduling/preview', '/api/resource-scheduling/confirm'].includes(route) && req.method === 'POST') {
-        if (user.role !== 'manager') fail(403, '请由资源预约负责人办理');
+        if (!isManagementRole(user.role)) fail(403, '请由资源预约负责人办理');
         const input = await bodyOf(req);
         const { resourceId, allocatedTo, start, end, quantity, unitCode, capacity, allocationId, reason, requestId, previewToken } = input;
         const query = { resourceId, allocatedTo, start, end, quantity, unitCode, capacity, allocationId };
@@ -955,11 +956,11 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         return send(200, confirmed);
       }
       if (route === '/api/staffing-match' && req.method === 'GET') {
-        if (user.role !== 'manager') fail(403, '请由项目负责人办理人员安排');
+        if (!isManagementRole(user.role)) fail(403, '请由项目负责人办理人员安排');
         return send(200, { tasks: staffingTasks({ records: store.records(), user, canRead, canWrite }) });
       }
       if (['/api/staffing-match/preview', '/api/staffing-match/confirm'].includes(route) && req.method === 'POST') {
-        if (user.role !== 'manager') fail(403, '请由项目负责人办理人员安排');
+        if (!isManagementRole(user.role)) fail(403, '请由项目负责人办理人员安排');
         const { taskId, start, end, hours, personId, reason, previewToken, requestId } = await bodyOf(req);
         const query = { taskId, start, end, hours };
         const review = records => staffingMatch({ records, user, canRead, canWrite, query });
@@ -1142,14 +1143,16 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (existing && input.password !== undefined) fail(400, '此入口不修改已有账号密码');
           const next = { ...existing, ...input, active: input.active ?? existing?.active ?? true };
           if (typeof next.name !== 'string' || !next.name.trim() || next.name.length > 80) fail(400, '请输入有效姓名');
-          if (!['admin', 'manager', 'member', 'viewer'].includes(next.role)) fail(400, '账号角色无效');
+          if (typeof next.role !== 'string' || !Object.hasOwn(accountRoleNames, next.role)) fail(400, '账号角色无效');
           if (typeof next.active !== 'boolean') fail(400, '请选择启用或停用');
           const before = store.records();
           if (!before.some(r => r.id === next.personId && isA(r.type, 'Person') && !r.archived && !r.deleted)) fail(400, '账号必须关联有效人员档案');
-          const managementOrgId = workDatabase && next.role === 'manager' ? next.managementOrgId ?? null : null;
+          const managesOrganization = workDatabase && isManagementRole(next.role);
+          const validScope = managesOrganization && canChooseManagementOrganization(next.role, next.personId, next.managementOrgId, before);
+          if (next.role === 'director' && !validScope) fail(400, '请为研发中心总监选择所属部门的上级管理组织');
+          if (input.managementOrgId != null && !validScope) fail(400, managesOrganization ? '请选择本人所属部门或下级组织' : '请选择可管理组织的账号角色');
+          const managementOrgId = validScope ? next.managementOrgId : null;
           const managedOrganization = before.find(item => item.id === managementOrgId);
-          if ((input.managementOrgId != null && (!workDatabase || next.role !== 'manager'))
-              || (managementOrgId !== null && !isManagedOrganization(managedOrganization))) fail(400, '请为部门经理选择有效的管理组织');
           if (workDatabase && existing && next.personId !== existing.personId) fail(409, '账号沿用原人员档案，请为另一位人员开通个人账号');
           if (workDatabase && accounts.some(account => account.personId === next.personId && account.username !== next.username)) fail(409, '该人员已有账号，请在账号列表维护');
           if (!existing && (typeof next.password !== 'string' || next.password.length < 10 || next.password.length > 200)) fail(400, '新账号密码须为10至200个字符');
@@ -1159,7 +1162,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           const result = store.transaction(() => {
             store.saveAccount({ ...next, expiresAt, managementOrgId });
             const scope = managedOrganization?.data.nameZh || '随人员所属部门';
-            return commit(before, [...before], user, existing ? 'account.update' : 'account.create', [next.personId], randomUUID(), `${existing ? '调整' : '创建'}账号${next.username}，角色${next.role}${workDatabase && next.role === 'manager' ? `，管理范围：${scope}` : ''}，${next.active ? '启用' : '停用'}${expiresAt ? `，授权截止${shanghaiDateTime(expiresAt)}` : ''}`);
+            return commit(before, [...before], user, existing ? 'account.update' : 'account.create', [next.personId], randomUUID(), `${existing ? '调整' : '创建'}账号${next.username}，角色${next.role}${managesOrganization ? `，管理范围：${scope}` : ''}，${next.active ? '启用' : '停用'}${expiresAt ? `，授权截止${shanghaiDateTime(expiresAt)}` : ''}`);
           });
           return send(existing ? 200 : 201, { ...result, account: store.accounts().find(account => account.username === next.username) });
         }
@@ -1173,17 +1176,17 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type)
           && (user.role === 'admin' || (!governanceRecords.has(type) && !sensitiveRecords.has(type) && (!workDatabase || !isOrganizationAuthority(type)))));
         const planningRequirementIds = planning.eligibleRequirementIds(records);
-        const inspectionHistory = user.role === 'manager' ? new Set(store.workflowContextIds(user.id, inspectionRectificationCapability.id)) : new Set();
+        const inspectionHistory = isManagementRole(user.role) ? new Set(store.workflowContextIds(user.id, inspectionRectificationCapability.id)) : new Set();
         return send(200, { records, user, workDatabase, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
           dailyTaskIds: dailyTaskIds(user, all, canWrite),
           testDesignRevisionIds: testDesignRevisionIds(user, all, canRead, canWrite),
           inspectionRectificationFindingIds: inspectionRectificationFindingIds(user, all, canRead, canWrite),
           inspectionRectificationHistoryIds: records.filter(item => !item.deleted && !item.archived && item.type === 'InspectionFinding'
             && inspectionHistory.has(item.id)).map(item => item.id),
-          costCheckContextIds: user.role === 'manager' ? live.filter(record => canCheckCost(user, record, all)).map(record => record.id) : [],
-          valueMeasurementIds: user.role === 'manager' ? live.filter(record => record.type === 'ValueCalculation' && !record.archived && canWrite(user, record, all)).map(record => record.id) : [],
+          costCheckContextIds: isManagementRole(user.role) ? live.filter(record => canCheckCost(user, record, all)).map(record => record.id) : [],
+          valueMeasurementIds: isManagementRole(user.role) ? live.filter(record => record.type === 'ValueCalculation' && !record.archived && canWrite(user, record, all)).map(record => record.id) : [],
           staffingTaskIds: staffingTasks({ records: all, user, canRead, canWrite }).map(item => item.id),
-          resourceSchedulingIds: user.role === 'manager' ? records.filter(item => reservableResource(item) || schedulableReservation(item, all, user, canWrite)).map(item => item.id) : [],
+          resourceSchedulingIds: isManagementRole(user.role) ? records.filter(item => reservableResource(item) || schedulableReservation(item, all, user, canWrite)).map(item => item.id) : [],
           procurementPreparationIds: records.filter(item => item.type === 'ProcurementOrder' && canPrepareProcurement(item, all, user, canWrite)).map(item => item.id),
           applicationPreparationIds: records.filter(item => item.type === 'ApplicationCase' && !item.deleted && !item.archived).map(item => item.id),
           quotePreparationOpportunityIds: records.filter(item => canPrepareOpportunityQuote(item, all, user)).map(item => item.id),
@@ -1354,7 +1357,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
               if (old && !systemRecords.has(old.type) && !canWrite(user, old, before)) fail(403, `动作涉及无权维护的对象：${old.id}`);
               const actionEvidence = systemRecords.has(changed.type) || changed.type === 'Review'
                 || (['Document', 'DocumentVersion'].includes(changed.type) && values(changed.data.aboutEntity).includes(id));
-              if (!old && user.role === 'manager' && (user.managementOrgId === undefined || !actionEvidence)) {
+              if (!old && isManagementRole(user.role) && (user.managementOrgId === undefined || !actionEvidence)) {
                 const projects = projectScope(changed, outcome.records);
                 const canManageProjects = user.managementOrgId !== undefined
                   ? managerCanMaintain(user, changed, outcome.records, projects)

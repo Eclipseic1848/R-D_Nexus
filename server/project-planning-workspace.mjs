@@ -1,3 +1,4 @@
+import { isManagementRole } from '../shared/account-roles.mjs';
 import { randomUUID } from 'node:crypto';
 import { isA } from './catalog.mjs';
 import { generateProjectPlan, prepareProjectPlan } from './project-planning.mjs';
@@ -15,7 +16,7 @@ function fail(status, message) {
 
 export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepareCreate, commit, digest, getVersionPlan }) {
   const busy = new Set();
-  const canConfirm = user => ['admin', 'manager'].includes(user.role);
+  const canConfirm = user => (user.role === 'admin' || isManagementRole(user.role));
 
   function context(user, requirementId, records) {
     const readable = records.filter(record => active(record) && canRead(user, record, records));

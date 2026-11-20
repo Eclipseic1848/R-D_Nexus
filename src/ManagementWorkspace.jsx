@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowDownToLine, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, FilePlus2, Pencil, Plus, RotateCcw, Search, Sparkles, Trash2 } from 'lucide-react';
+import { isManagementRole } from '../shared/account-roles.mjs';
 import { api, csv, dateText, download, formatIndicatorValue, formatMappingStatus, titleOf } from './api';
 import { assistantRecordTabs, businessModules, formProfiles, recordAssistantEntries } from './management';
 import { Badge, Empty } from './App';
@@ -21,8 +22,9 @@ export function ManagementWorkspace({ route, catalog, records, state, status, na
   const types = activeTab?.types || [...new Set(source.map(r => r.type))];
   const available = activeTab?.assistantPath ? [] : types.filter(t => (state.createTypes || []).includes(t));
   const primary = available.includes(activeTab?.createType) ? activeTab.createType : available[0];
-  const staffingList = activeTab?.id === 'allocations' && ['D01', 'work'].includes(domain) && state.user.role === 'manager';
-  const schedulingList = domain === 'D06' && ['resources', 'reservations'].includes(activeTab.id) && state.user.role === 'manager';
+  const manages = isManagementRole(state.user.role);
+  const staffingList = activeTab?.id === 'allocations' && ['D01', 'work'].includes(domain) && manages;
+  const schedulingList = domain === 'D06' && ['resources', 'reservations'].includes(activeTab.id) && manages;
   const procurementList = domain === 'D06' && activeTab.id === 'procurement' && state.createTypes?.includes('ProcurementOrder');
   const quoteList = domain === 'D08' && activeTab.id === 'quotes' && state.quotePreparationOpportunityIds?.length > 0;
   const indicatorList = domain === 'D10' && activeTab.id !== 'rules';

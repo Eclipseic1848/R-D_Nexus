@@ -1,3 +1,4 @@
+import { isManagementRole } from '../shared/account-roles.mjs';
 import { catalog, isA } from './catalog.mjs';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
 
@@ -51,7 +52,7 @@ const reference = ({ id, version, type, data }: ProcurementRecord) => ({ id, ver
 const byTitle = (a: { title: string }, b: { title: string }) => a.title.localeCompare(b.title, 'zh-CN');
 const purchasable = (record?: ProcurementRecord): record is ProcurementRecord =>
   !!record && catalog.relations.purchasesItem.to.some((type: string) => isA(record.type, type));
-const canPrepare = (user: ProcurementUser) => ['admin', 'manager', 'member'].includes(user.role);
+const canPrepare = (user: ProcurementUser) => (user.role === 'admin' || user.role === 'member' || isManagementRole(user.role));
 function fail(status: number, message: string): never { throw Object.assign(new Error(message), { status }); }
 
 export function canPrepareProcurement(record: ProcurementRecord, records: ProcurementRecord[], user: ProcurementUser, canWrite: ProcurementAccess) {
@@ -77,7 +78,7 @@ export function procurementOptions(args: ProcurementSource) {
   const project = ids(order?.data.aboutEntity).map(get).find(item => readable(item) && isA(item.type, 'Project'));
   const items = current.filter(record => purchasable(record) && readable(record)).map(reference).sort(byTitle);
   const projects = current.filter(record => isA(record.type, 'Project') && readable(record)
-    && (args.user.role !== 'manager' || args.canWrite(args.user, record, args.records) || record.id === project?.id))
+    && (!isManagementRole(args.user.role) || args.canWrite(args.user, record, args.records) || record.id === project?.id))
     .map(reference).sort(byTitle);
   if (!order) return { items, projects, draft: null };
   const lines = current.filter(record => record.type === 'ProcurementLine' && record.data.procurementLineOf === order.id);

@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { createApp } from '../server/index.mjs';
 
-test('正式库按管理组织办理业务，跨部门协作保留原归属和访问范围', async () => {
+test('正式库按中心总监和部门经理的管理组织办理业务', async () => {
   const password = randomBytes(18).toString('base64url');
   const initialAdmin = { username: 'rd.admin', name: '系统管理员' };
   const app = createApp({ filename: ':memory:', initialAdmin, initialPassword: password });
@@ -35,6 +35,8 @@ test('正式库按管理组织办理业务，跨部门协作保留原归属和�
     const second = await create('OrganizationalUnit', { nameZh: '研发二部', orgUnitOf: center.id });
     const secondTeam = await create('Team', { nameZh: '研发二部交付组', orgUnitOf: second.id });
     const office = await create('OrganizationalUnit', { nameZh: '总监办', orgUnitOf: center.id });
+    const otherCenter = await create('OrganizationalUnit', { nameZh: '另一个中心' });
+    const otherDept = await create('OrganizationalUnit', { nameZh: '运营部', orgUnitOf: otherCenter.id });
     const open = async (username, name, role, organization, managementOrgId) => {
       const person = await create('Person', { nameZh: name, belongsToOrg: [organization.id] });
       const { account } = await admin('/api/accounts', 201, 'POST', {
@@ -44,12 +46,37 @@ test('正式库按管理组织办理业务，跨部门协作保留原归属和�
       return { person, client: await login(username) };
     };
     const { client: lead } = await open('rd.lead', '研发一部经理', 'manager', first);
-    const { client: leadB } = await open('rd.lead-b', '研发二部经理', 'manager', second);
-    const { person: directorPerson, client: director } = await open('rd.director', '中心总监', 'manager', office, center.id);
+    const { client: leadB } = await open('rd.lead-b', '研发二部经理', 'manager', second, secondTeam.id);
+    const { person: directorPerson, client: originalOfficeLead } = await open('rd.director', '张明', 'manager', office);
+    const position = await create('Position', { nameZh: '研发中心总监' });
+    await create('Employment', {
+      nameZh: '张明 · 研发中心总监', assignmentAgent: directorPerson.id, employmentUnit: office.id, holdsPosition: position.id,
+    });
+    for (const managementOrgId of [center.id, second.id]) {
+      await admin('/api/accounts', 400, 'POST', { username: 'rd.lead', managementOrgId });
+    }
+    for (const managementOrgId of [null, office.id, otherCenter.id]) {
+      await admin('/api/accounts', 400, 'POST', { username: 'rd.director', role: 'director', managementOrgId });
+    }
+    const { account: promoted } = await admin('/api/accounts', 200, 'POST', {
+      username: 'rd.director', role: 'director', managementOrgId: center.id,
+    });
+    assert.equal(promoted.personId, directorPerson.id);
+    assert.equal(promoted.role, 'director');
+    assert.equal(promoted.managementOrgId, center.id);
+    assert.equal((await originalOfficeLead('/api/session')).user, null);
+    const director = await login('rd.director');
+    assert.equal((await director('/api/session')).user.role, 'director');
+    await director('/api/accounts', 403);
+    await director('/api/accounts/password', 403, 'POST', { username: 'rd.lead' });
+    await director('/api/import/preview', 403, 'POST', { records: [] });
+    await director('/api/import', 403, 'POST', { records: [] });
     const { person: developerA, client: memberA } = await open('rd.dev-a', '研发一部工程师', 'member', first);
     const { person: developerB, client: memberB } = await open('rd.dev-b', '研发二部工程师', 'member', secondTeam);
+    const outsideLead = await create('Person', { nameZh: '运营负责人', belongsToOrg: [otherDept.id] });
     const projectA = await create('Project', { nameZh: '研发一部项目' }, lead);
     const projectB = await create('Project', { nameZh: '研发二部项目', ownedBy: developerB.id });
+    const outsideProject = await create('Project', { nameZh: '运营中心项目', ownedBy: outsideLead.id });
     const crossTask = await create('Task', { nameZh: '跨部门协作任务', taskInProject: projectA.id, ownedBy: developerB.id });
     const taskA = await create('Task', { nameZh: '研发一部任务', taskInProject: projectA.id, ownedBy: developerA.id });
     const taskB = await create('Task', { nameZh: '研发二部任务', taskInProject: projectB.id, ownedBy: developerB.id });
@@ -60,10 +87,15 @@ test('正式库按管理组织办理业务，跨部门协作保留原归属和�
     const rename = (client, record, nameZh, expected = 200) => client(path(record), expected, 'PUT', {
       version: record.version, data: { ...record.data, nameZh },
     });
+    // 旧数据可能已把上级组织直接授予部门经理，读取时仍按有效直属组织计算权限。
+    app.store.db.prepare('UPDATE users SET managementOrgId=? WHERE username=?').run(center.id, 'rd.lead');
     assert.equal((await lead(path(projectB))).record.canEdit, false);
     await rename(lead, projectB, '修改其他部门项目', 403);
+    assert.equal((await director(path(outsideProject))).record.canEdit, false);
+    await rename(director, outsideProject, '修改外部中心项目', 403);
     await rename(lead, developerA, '修改人员档案', 403);
     await lead('/api/records', 403, 'POST', { type: 'OrganizationalUnit', data: { nameZh: '未经授权创建部门' } });
+    await director('/api/records', 403, 'POST', { type: 'OrganizationalUnit', data: { nameZh: '未经授权创建部门' } });
     assert.equal((await rename(memberB, crossTask, '整理跨部门协作任务')).record.data.nameZh, '整理跨部门协作任务');
     await lead(path(confidential), 404);
     await director(path(confidential));
@@ -73,6 +105,13 @@ test('正式库按管理组织办理业务，跨部门协作保留原归属和�
     const action = (client, record, id, expected = 200, input = {}) => client(`${path(record)}/actions/${id}`, expected, 'POST', {
       requestId: randomUUID(), version: record.version, input,
     });
+    const outsidePending = (await action(admin, outsideProject, 'project.submit', 200, { evidence: '运营中心立项依据' })).record;
+    await action(director, outsidePending, 'project.approve', 403, { reason: '立项审核意见' });
+    const assistantPath = project => `/api/assistant/project-execution/${project.id}`;
+    assert.ok((await director('/api/assistant')).capabilities.some(capability => capability.id === 'project.execution'));
+    assert.equal((await director(assistantPath(projectB))).project.id, projectB.id);
+    assert.equal((await lead(assistantPath(projectA))).project.id, projectA.id);
+    await director(assistantPath(outsideProject), 403);
     const requirementB = await create('Requirement', { nameZh: '研发二部：导出交付明细' }, memberB);
     const basis = await create('Document', { nameZh: '交付明细需求来源' }, memberB);
     const revisionB = await create('RequirementRevision', {
@@ -123,7 +162,7 @@ test('正式库按管理组织办理业务，跨部门协作保留原归属和�
     assert.equal((await action(lead, logA, 'worklog.confirm', 200, approval)).record.frozen, true);
     assert.equal((await action(director, logB, 'worklog.confirm', 200, approval)).record.frozen, true);
 
-    await admin('/api/accounts', 200, 'POST', { username: 'rd.director', managementOrgId: null });
+    await admin('/api/accounts', 200, 'POST', { username: 'rd.director', role: 'manager', managementOrgId: null });
     assert.equal((await director('/api/session')).user, null);
     const officeLead = await login('rd.director');
     await officeLead(path(logB), 404);
@@ -137,7 +176,7 @@ test('正式库按管理组织办理业务，跨部门协作保留原归属和�
     const executions = records.filter(record => record.type === 'ActionExecution'
       && ['ACTION-account-create', 'ACTION-account-update'].includes(record.data.executesAction)
       && record.data.aboutEntity.includes(directorPerson.id));
-    assert.equal(executions.length, 3);
+    assert.equal(executions.length, 4);
     for (const other of [leadB, memberB]) {
       const otherState = await other('/api/state');
       assert.ok(!otherState.audit.some(directorAudit));

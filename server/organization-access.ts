@@ -1,4 +1,5 @@
 import { isA } from './catalog.mjs';
+import { effectiveManagementOrganizationId, isManagedOrganization } from '../shared/account-roles.mjs';
 
 type ScopeRecord = {
   id: string;
@@ -8,6 +9,7 @@ type ScopeRecord = {
   deleted?: boolean;
 };
 type ScopeUser = { personId?: string | null; managementOrgId?: string | null };
+type ManagementUser = ScopeUser & { role: string };
 
 const organizationTypes = ['Organization', 'OrganizationalUnit'];
 const authorityTypes = [...organizationTypes, 'Person', 'Position', 'AccessGrant'];
@@ -22,10 +24,6 @@ const businessParents: Record<string, string> = {
 const ids = (value: unknown) => (Array.isArray(value) ? value : [value])
   .filter((id): id is string => typeof id === 'string' && id.length > 0);
 
-export function isManagedOrganization(record?: ScopeRecord) {
-  return !!record && !record.deleted && !record.archived && organizationTypes.some(type => isA(record.type, type));
-}
-
 export function isOrganizationAuthority(type: string) {
   return authorityTypes.some(parent => isA(type, parent));
 }
@@ -39,15 +37,14 @@ export function isAssignedTo(user: ScopeUser, record: ScopeRecord) {
 }
 
 export function managerCanMaintain(
-  user: ScopeUser, record: ScopeRecord, records: ScopeRecord[], projectIds: string[],
+  user: ManagementUser, record: ScopeRecord, records: ScopeRecord[], projectIds: string[],
 ) {
   const find = (id: unknown) => records.find(item => item.id === id && !item.deleted && !item.archived);
   const departmentsOf = (id: unknown) => {
     const person = find(id);
     return person && isA(person.type, 'Person') ? ids(person.data.belongsToOrg) : [];
   };
-  const direct = departmentsOf(user.personId).filter(id => isManagedOrganization(find(id)));
-  const scope = find(user.managementOrgId ?? (direct.length === 1 ? direct[0] : null));
+  const scope = find(effectiveManagementOrganizationId(user, records));
   const inScope = (orgId: unknown) => {
     const visited = new Set<string>();
     let org = find(orgId);

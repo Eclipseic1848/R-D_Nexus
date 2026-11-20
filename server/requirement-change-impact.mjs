@@ -1,3 +1,4 @@
+import { isManagementRole } from '../shared/account-roles.mjs';
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
 import { projectOwners } from './project-execution.mjs';
@@ -60,7 +61,7 @@ function affectedRecords(records, anchors) {
 }
 
 function changeSource({ records, user, contextId, canRead, canWrite }) {
-  if (user.role !== 'manager') fail(403, '请由项目经理核对需求变更影响');
+  if (!isManagementRole(user.role)) fail(403, '请由项目经理核对需求变更影响');
   const readable = records.filter(record => active(record) && canRead(user, record, records));
   const byId = new Map(readable.map(record => [record.id, record]));
   const change = byId.get(contextId);

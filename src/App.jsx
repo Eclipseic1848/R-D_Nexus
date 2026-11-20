@@ -1,9 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BookOpen, Box, BriefcaseBusiness, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, Clock3, Database, FileText, Flag, FolderKanban, History, KeyRound, Layers, LogOut, Menu, Network, Plus, Search, Settings2, ShieldCheck, Upload, Users, Wallet, X, Trash2, Sparkles } from 'lucide-react';
+import { accountRoleNames as roles } from '../shared/account-roles.mjs';
 import { api, csv, dateText, download, edgesOf, formatMappingStatus, isA, newRequestId, titleOf } from './api';
 import { RecordForm, ActionForm } from './RecordForm';
 import { RelationGraph, impactOf } from './RelationGraph';
-import { accountRoleNames as roles, PlatformPages } from './PlatformPages';
+import { PlatformPages } from './PlatformPages';
 import { DomainInsights } from './DomainInsights';
 import { ManagementWorkspace } from './ManagementWorkspace';
 import { BusinessDetail } from './BusinessDetail';
@@ -15,7 +16,7 @@ import ProductVersionPlanning from './ProductVersionPlanning';
 import ValueMeasurement from './ValueMeasurement';
 import StaffingMatch from './StaffingMatch';
 import ResourceScheduling from './ResourceScheduling';
-import { assistantWorkspaces, formProfiles, homeRouteFor, recordAssistantEntries } from './management';
+import { assistantWorkspaces, currentPositionTitle, formProfiles, homeRouteFor, recordAssistantEntries } from './management';
 
 const ProcurementPreparation = lazy(() => import('./ProcurementPreparation'));
 const ApplicationPreparation = lazy(() => import('./ApplicationPreparation'));
@@ -55,8 +56,12 @@ function Login({ onLogin, notice }) {
     </div>
     <section className="login-form" aria-labelledby="login-title">
       <div>
-        <div className="login-identity"><img src="/rd-center-mark.png" alt="" width="42" height="42" /><span>研枢</span></div>
-        <h1 id="login-title">登录</h1>
+        <header className="login-identity">
+          <img className="login-company-mark" src="/howso-logo-full.png" alt="南京华苏科技有限公司" width="134" height="38" />
+          <h1 id="login-title">研枢</h1>
+          <p className="login-platform-name">研发中心管理平台</p>
+          <p className="login-purpose">协同办理研发需求、项目、测试与交付。</p>
+        </header>
         {notice && <p className="form-intro" role="status">{notice}</p>}
         <form onSubmit={submit}>
           <label className="field">
@@ -69,7 +74,7 @@ function Login({ onLogin, notice }) {
           </label>
           {error && <p className="error" role="alert">{error}</p>}
           <button className="primary login-submit" disabled={busy}>
-            {busy ? '正在登录…' : '登录工作空间'}<ArrowRight size={19} aria-hidden="true" />
+            {busy ? '正在登录…' : '登录'}<ArrowRight size={19} aria-hidden="true" />
           </button>
         </form>
       </div>
@@ -220,7 +225,7 @@ export function App() {
   const history = record ? (state.audit || []).filter(a => JSON.stringify(a).includes(record.id)) : state.audit || [];
   const recentlyUpdated = route === 'home' ? visible.filter(item => ['D02', 'D03', 'D04'].includes(homeRouteFor(item.type, catalog)))
     .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).slice(0, 4) : [];
-  return <div className="app-shell"><aside className={`sidebar ${navOpen ? 'mobile-open' : ''}`}><a className="brand" href="#D02"><img src="/rd-center-mark.png" alt="" /><div><strong>研发管理</strong><small>HOWSO WORKSPACE</small></div></a><div className="workspace-label"><span className="workspace-avatar">研</span><div><b>研发中心</b><small>统一业务工作空间</small></div><ChevronDown size={15} /></div><nav aria-label="主导航"><button className={route === 'inbox' ? 'active' : ''} onClick={() => navigate('inbox')}><ClipboardCheck size={18} />我的待办<span className="nav-count">{pending.length}</span></button><p className="nav-section">业务管理</p>{order.map(id => { const Icon = icons[id]; return <button key={id} className={activeDomain === id ? 'active' : ''} onClick={() => navigate(id)}><Icon size={18} />{names[id]}</button>; })}<button className={activeDomain === 'work' ? 'active' : ''} onClick={() => navigate('work')}><Clock3 size={18} />工作填报</button><p className="nav-section">平台能力</p>{[['home', '管理统计', Activity], ['ontology', '本体中心', Network], ['data', '数据管理', Database], ['audit', '操作审计', History], ['recycle', '回收站', Trash2], ['accounts', '账户管理', Users]].filter(([id]) => id !== 'accounts' || state.user.role === 'admin').map(([id, name, Icon]) => <button key={id} className={activeDomain === id ? 'active' : ''} onClick={() => navigate(id)}><Icon size={18} />{name}</button>)}<button type="button" onClick={() => openModal({ kind: 'password' })}><KeyRound size={16} />修改密码</button></nav><div className="sidebar-user"><span className="avatar">{state.user.name?.slice(0, 1)}</span><div><b>{state.user.name}</b><small>{roles[state.user.role]}</small></div><button aria-label="退出登录" onClick={async () => { await api('/logout', {}); setState(null); }}><LogOut size={17} /></button></div></aside>{navOpen && <button className="nav-backdrop" onClick={() => setNavOpen(false)} aria-label="关闭导航" />}
+  return <div className="app-shell"><aside className={`sidebar ${navOpen ? 'mobile-open' : ''}`}><a className="brand" href="#D02"><img src="/rd-center-mark.png" alt="" /><div><strong>研发管理</strong><small>HOWSO WORKSPACE</small></div></a><div className="workspace-label"><span className="workspace-avatar">研</span><div><b>研发中心</b><small>统一业务工作空间</small></div><ChevronDown size={15} /></div><nav aria-label="主导航"><button className={route === 'inbox' ? 'active' : ''} onClick={() => navigate('inbox')}><ClipboardCheck size={18} />我的待办<span className="nav-count">{pending.length}</span></button><p className="nav-section">业务管理</p>{order.map(id => { const Icon = icons[id]; return <button key={id} className={activeDomain === id ? 'active' : ''} onClick={() => navigate(id)}><Icon size={18} />{names[id]}</button>; })}<button className={activeDomain === 'work' ? 'active' : ''} onClick={() => navigate('work')}><Clock3 size={18} />工作填报</button><p className="nav-section">平台能力</p>{[['home', '管理统计', Activity], ['ontology', '本体中心', Network], ['data', '数据管理', Database], ['audit', '操作审计', History], ['recycle', '回收站', Trash2], ['accounts', '账户管理', Users]].filter(([id]) => id !== 'accounts' || state.user.role === 'admin').map(([id, name, Icon]) => <button key={id} className={activeDomain === id ? 'active' : ''} onClick={() => navigate(id)}><Icon size={18} />{name}</button>)}<button type="button" onClick={() => openModal({ kind: 'password' })}><KeyRound size={16} />修改密码</button></nav><div className="sidebar-user"><span className="avatar">{state.user.name?.slice(0, 1)}</span><div><b>{state.user.name}</b><small>{currentPositionTitle(state.user.personId, records, byId) || roles[state.user.role]}</small></div><button aria-label="退出登录" onClick={async () => { await api('/logout', {}); setState(null); }}><LogOut size={17} /></button></div></aside>{navOpen && <button className="nav-backdrop" onClick={() => setNavOpen(false)} aria-label="关闭导航" />}
   <div className="workspace"><header className="topbar"><button className="icon-button mobile-menu" onClick={() => setNavOpen(!navOpen)} aria-label="打开导航"><Menu size={20} /></button><div className="breadcrumb">工作空间<ChevronRight size={14} /><span>{record ? names[group?.id] || '业务管理' : title}</span>{record && <><ChevronRight size={14} /><span>{businessName(record.type)}详情</span></>}</div><div className="topbar-right"><button className="search-trigger" onClick={() => navigate('search')}><Search size={15} />搜索业务对象<span>全局</span></button><button className="icon-button notification-button" aria-label="查看待办" onClick={() => navigate('inbox')}><Bell size={19} />{pending.length > 0 && <i />}</button><span className="topbar-avatar">{state.user.name?.slice(0, 1)}</span></div></header><main>{!isAnalysis && !planningRequirementId && !versionRequirementId && !valueRecordId && !isStaffing && !isResourceScheduling && !isProcurementPreparation && !preparationCaseId && !isQuotePreparation && !isIndicatorInquiry && !isGovernanceReview && <div className="page-heading"><div>{focusedCapability && <button className="back-link" onClick={() => assistantContextId ? open(assistantContextId) : navigate('D02/requirements')}><ArrowLeft size={14} />{focusedAssistant.back}</button>}{record && <button className="back-link" onClick={() => navigate(record.type === 'ResourceAllocation' ? 'D06/reservations' : ['ProcurementOrder', 'ProcurementLine'].includes(record.type) ? 'D06/procurement' : record.type === 'ApplicationCase' ? 'D07/applications' : customerTab ? 'D08/' + customerTab : homeRouteFor(record.type, catalog))}><ArrowLeft size={14} />返回{record.type === 'ResourceAllocation' ? '资源预约' : ['ProcurementOrder', 'ProcurementLine'].includes(record.type) ? '采购申请与订单' : record.type === 'ApplicationCase' ? '成果申报' : customerTab === 'opportunities' ? '商机' : customerTab === 'quotes' ? '报价' : names[homeRouteFor(record.type, catalog)]}</button>}<div className="heading-line"><h1>{title}</h1>{record && <Badge>{status(record)}</Badge>}</div>{record && <p>{catalog.classes[record.type]?.name} · {record.id}</p>}</div><div className="heading-actions">{record ? <>{record.canEdit && !record.frozen && <button onClick={() => edit(record)}><Settings2 size={16} />编辑{businessName(record.type)}</button>}{record.canDelete && <button onClick={() => remove(record)}><Trash2 size={16} />删除</button>}{recordAssistantEntries(record, state, catalog).map(entry => <button type="button" className="detail-agent-button" key={entry.route} onClick={() => navigate(entry.route)}><Sparkles size={16} />{entry.label}</button>)}{actions.filter(a => a.enabled !== false && !(record.type === 'ValueCalculation' && a.id.startsWith('value.'))).slice(0, 1).map(a => <button className="primary" key={a.id} data-action={a.id} disabled={busy} onClick={() => runAction(a)}>{a.label}<ArrowRight size={16} /></button>)}</> : route === 'home' ? <button type="button" onClick={() => navigate('indicator-inquiry/home')}><Sparkles size={16} />经营问数</button> : ['search', 'inbox'].includes(route) ? <button onClick={exportList}><ArrowDownToLine size={16} />导出</button> : null}</div></div>}
 
   {isAnalysis && <RequirementAnalysis key={route} user={state.user} threadId={analysisThreadId}

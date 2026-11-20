@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Download, FileJson, Layers, Network, Plus, Search, ShieldCheck, Sparkles, Upload } from 'lucide-react';
+import { accountRoleNames, canChooseManagementOrganization, effectiveManagementOrganizationId, isManagementRole } from '../shared/account-roles.mjs';
 import { api, download, dateText, shanghaiDate, shanghaiDateTime, shanghaiInstant, titleOf } from './api';
 import './platform.css';
 
@@ -91,10 +92,9 @@ function OntologyPage({ route, catalog, state, records, open, create, navigate }
   </>;
 }
 
-export const accountRoleNames = { admin: '系统管理员', manager: '部门经理', member: '业务成员', viewer: '只读访客' };
-
 const accountRoleMatrix = [
   ['admin', '管理账户、维护组织人事档案、导入数据和查看审计', '维护授权与主数据，业务审批由有权岗位办理'],
+  ['director', '办理中心管理事务及相应审批', '授权中心及下级组织、本人负责的项目'],
   ['manager', '办理日常事务及相应审批', '授权组织及下级组织、本人负责的项目'],
   ['member', '维护本人业务记录、办理分派任务和填报', '常规记录可查阅，按本人职责办理'],
   ['viewer', '查阅常规业务记录', '只读'],
@@ -115,21 +115,23 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
     return () => { active = false; };
   }, []);
   const change = (field, value) => setForm(current => ({
-    ...current, [field]: value, ...(field === 'role' && value !== 'manager' && { managementOrgId: '' }),
+    ...current, [field]: value, ...((field === 'role' || field === 'personId') && { managementOrgId: '' }),
   }));
   const personRecords = records.filter(record => isA(catalog, record.type, 'Person') && !record.deleted && !record.archived);
   const people = personRecords.filter(record => editing || !state.workDatabase || !accounts.some(account => account.personId === record.id));
   const organizations = records.filter(record => !record.deleted && !record.archived
     && (isA(catalog, record.type, 'Organization') || isA(catalog, record.type, 'OrganizationalUnit')));
   const orgById = new Map(organizations.map(record => [record.id, record]));
-  const personById = new Map(personRecords.map(record => [record.id, record]));
+  const managementOptions = state.workDatabase && isManagementRole(form.role)
+    ? organizations.filter(record => canChooseManagementOrganization(form.role, form.personId, record.id, records))
+    : [];
+  const selectedManagementOrgId = managementOptions.some(record => record.id === form.managementOrgId) ? form.managementOrgId : '';
   const managementScope = account => {
-    const direct = list(personById.get(account.personId)?.data.belongsToOrg).filter(id => orgById.has(id));
-    const organization = orgById.get(account.managementOrgId || (direct.length === 1 ? direct[0] : undefined));
+    const organization = orgById.get(effectiveManagementOrganizationId(account, records));
     return organization ? `${titleOf(organization)}及下级组织、本人负责的项目` : '本人事项及本人负责的项目';
   };
   const createPerson = () => create('Person', { nameZh: form.name }, person => {
-    setForm(current => ({ ...current, personId: person.id, name: titleOf(person) }));
+    setForm(current => ({ ...current, personId: person.id, name: titleOf(person), managementOrgId: '' }));
   });
   const edit = account => {
     const local = account.expiresAt ? shanghaiDateTime(account.expiresAt) : '';
@@ -140,9 +142,9 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
   const save = async (event) => {
     event.preventDefault(); setBusy(true); setError('');
     try {
-      const { managementOrgId, ...fields } = form;
-      const body = { ...fields, expiresAt: form.expiresAt ? shanghaiInstant(form.expiresAt) : null };
-      if (form.role === 'manager' && state.workDatabase) body.managementOrgId = managementOrgId || null;
+      const body = { ...form, expiresAt: form.expiresAt ? shanghaiInstant(form.expiresAt) : null };
+      if (isManagementRole(form.role) && state.workDatabase) body.managementOrgId = selectedManagementOrgId || null;
+      else delete body.managementOrgId;
       if (editing) delete body.password;
       await api('/accounts', body);
       setAccounts((await api('/accounts')).accounts); setForm(initial()); setEditing(false);
@@ -171,7 +173,7 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
       {accounts.map(account => {
       const expired = account.expiresAt && Date.parse(account.expiresAt) <= Date.now();
       return <article key={account.username || account.id}><div><b>{account.name}</b><small>{account.username || account.id} · {accountRoleNames[account.role]}</small><small>{!account.active ? '已停用' : expired ? '授权已到期' : '已启用'} · {account.expiresAt ? `至 ${dateText(account.expiresAt)}` : '长期有效'}</small>
-        {state.workDatabase && account.role === 'manager' && <small>管理范围 · {managementScope(account)}</small>}
+        {state.workDatabase && isManagementRole(account.role) && <small>管理范围 · {managementScope(account)}</small>}
       </div><div className="button-row"><button type="button" className="text-button" disabled={busy} onClick={() => edit(account)}>编辑</button>{(account.username || account.id) !== state.user.id && <button type="button" className="text-button" disabled={busy} onClick={() => resetPassword(account)}>重置密码</button>}<button type="button" className="text-button" disabled={busy || (account.username || account.id) === state.user.id} onClick={() => account.active ? setPendingDisable(account) : toggle(account)}>{account.active ? '停用' : '启用'}</button></div></article>;
     })}</div>
     {pendingDisable && <div className="account-confirm" role="alert"><b>确认停用 {pendingDisable.name}？</b><p>该账号将退出系统，启用后可重新登录。</p><div className="button-row"><button type="button" disabled={busy} onClick={() => setPendingDisable(null)}>取消</button><button type="button" className="danger-button" disabled={busy} onClick={() => toggle(pendingDisable)}>确认停用</button></div></div>}
@@ -180,14 +182,14 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
       <label className="field"><span>姓名</span><input value={form.name} disabled={busy} required maxLength={80} onChange={event => change('name', event.target.value)} /></label>
       <label className="field"><span>角色</span><select value={form.role} disabled={busy || editing && form.username === state.user.id} onChange={event => change('role', event.target.value)}>{Object.entries(accountRoleNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <div className="field"><label htmlFor="account-person">关联人员档案</label><select id="account-person" value={form.personId} required disabled={busy || editing && state.workDatabase} onChange={event => change('personId', event.target.value)}><option value="">选择人员</option>{people.map(record => <option key={record.id} value={record.id}>{titleOf(record)} · {record.id}</option>)}</select>{!editing && <div><button type="button" className="text-button" disabled={busy} onClick={createPerson}><Plus size={14} />新建人员</button></div>}</div>
-      {state.workDatabase && form.role === 'manager' && <label className="field"><span>管理组织</span>
-        <select value={form.managementOrgId} disabled={busy} aria-describedby="account-management-scope" onChange={event => change('managementOrgId', event.target.value)}>
-          <option value="">沿用人员所属组织</option>
-          {form.managementOrgId && !orgById.has(form.managementOrgId) && <option value={form.managementOrgId} disabled>原管理组织已归档或移除</option>}
-          {organizations.map(record => <option key={record.id} value={record.id}>{titleOf(record)}</option>)}
+      {state.workDatabase && isManagementRole(form.role) && <div className="field">
+        <label htmlFor="account-management-org">{form.role === 'director' ? '管理中心' : '管理组织'}</label>
+        <select id="account-management-org" value={selectedManagementOrgId} required={form.role === 'director'} disabled={busy} aria-describedby="account-management-scope" onChange={event => change('managementOrgId', event.target.value)}>
+          <option value="">{form.role === 'director' ? '选择管理中心' : '沿用人员所属组织'}</option>
+          {managementOptions.map(record => <option key={record.id} value={record.id}>{titleOf(record)}</option>)}
         </select>
-        <small id="account-management-scope">管理范围 · {managementScope(form)}</small>
-      </label>}
+        <small id="account-management-scope">管理范围 · {managementScope({ ...form, managementOrgId: selectedManagementOrgId })}</small>
+      </div>}
       {!editing && <label className="field"><span>初始密码</span><input type="password" value={form.password} disabled={busy} required minLength={10} maxLength={200} autoComplete="new-password" onChange={event => change('password', event.target.value)} /><small>10至200个字符</small></label>}
       <label className="field"><span>授权截止时间</span><input type="datetime-local" step="any" value={form.expiresAt} disabled={busy || editing && form.username === state.user.id} onChange={event => change('expiresAt', event.target.value)} /><small>留空表示长期有效</small></label>
       <div className="button-row"><button className="primary" type="submit" disabled={busy}>{busy ? '正在保存…' : editing ? '保存授权' : '创建账户'}</button>{editing && <button type="button" disabled={busy} onClick={() => { setEditing(false); setForm(initial()); setError(''); }}>取消编辑</button>}</div>

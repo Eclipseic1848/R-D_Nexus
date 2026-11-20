@@ -28,7 +28,7 @@
 
 Run the local server yourself and open the preview in the browser available to this environment. Do not give the user server-start instructions when you can run it.
 
-登录页用单幅研发主题主视觉和简洁表单，文案保留品牌、必要的登录操作和反馈。
+登录页保留华苏企业标志、研枢名称、研发中心管理平台全称和简洁用途说明，突出必要的登录操作和反馈。
 
 Before making substantial visual changes, use the Product Design plugin's `get-context` skill when the visual source is unclear or no longer matches the current goal. When the user gives durable prototype-specific design feedback, preferences, or decisions, record them in `AGENTS.md`.
 
