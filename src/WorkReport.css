@@ -1,0 +1,23 @@
+.work-report-date{display:flex;align-items:end;gap:24px;margin-bottom:16px}
+.work-report-date .field{width:min(100%,180px)}
+.work-report-date p{margin:0 0 10px;font-size:13px}
+.work-report-date strong{margin-left:8px}
+.work-report-layout{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(0,1fr);gap:16px;align-items:start}
+.work-report-layout h2{font-size:16px;margin:0}
+.work-report-layout .field textarea{resize:vertical;min-height:78px}
+.work-report-list-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:22px 0 12px}
+.work-report-row{border:1px solid var(--border);border-radius:7px;padding:14px;margin:12px 0;min-width:0}
+.work-report-row legend{padding:0 5px;font-size:12px;color:var(--ink-soft)}
+.work-report-row-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,145px);gap:12px;margin-bottom:12px}
+.work-report-row>.text-button{margin-top:10px}
+.work-report-proposal{background:var(--surface-soft);border:1px solid var(--border);border-radius:7px;padding:14px;overflow-wrap:anywhere}
+.work-report-proposal ul,.work-report-submitted ul{list-style:none;padding:0;margin:12px 0 0}
+.work-report-proposal li,.work-report-submitted li{border-bottom:1px solid var(--border-soft);padding:10px 0}
+.work-report-proposal li strong,.work-report-proposal li span{display:block;margin-bottom:6px}
+.work-report-submitted li{overflow-wrap:anywhere}
+.work-report-submitted li div{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.work-report-submitted li p{white-space:pre-wrap;margin:8px 0}
+.work-report-submitted li p,.work-report-submitted>p{font-size:13px;color:var(--muted)}
+.work-report-message{margin:0 0 16px;color:var(--success-ink)}
+@media(max-width:850px){.work-report-layout{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:480px){.work-report-date{gap:12px;align-items:start;flex-direction:column}.work-report-date p{margin:0}.work-report-row-fields{grid-template-columns:minmax(0,1fr)}}

@@ -38,6 +38,9 @@ test('工作助手显示业务任务入口和历史，不展示内部运行说�
   assert.match(html, /历史对话/);
   assert.match(html, /业务对象/);
   assert.doesNotMatch(html, /模型待接入|工作流模式|保存前再次校验/);
+  const dailyHistory = render(AssistantWorkspace, { contextId: 'TASK-031', focusedCapability: 'daily.compose' });
+  assert.match(dailyHistory, /日报整理记录/);
+  assert.doesNotMatch(dailyHistory, /aw-composer|新日报/);
 });
 
 test('需求草稿可选关联项目，项目任务编排固定在当前项目', () => {

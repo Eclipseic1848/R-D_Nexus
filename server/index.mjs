@@ -29,6 +29,7 @@ import { indicatorInquiry } from './indicator-inquiry.ts';
 import { answerIndicatorInquiry, indicatorInquiryRefs } from './indicator-answer.ts';
 import { governanceEvidenceName, governanceEvidenceNames, governanceReview } from './governance-review.ts';
 import { runCoreMindJson } from './coremind-runtime.mjs';
+import { createWorkReportWorkspace } from './work-report.mjs';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
 import { nextCalendarDate, shanghaiDate, shanghaiDateTime, validCalendarDate } from './time.mjs';
 import { accountUsernamePattern } from './work-database.ts';
@@ -312,7 +313,7 @@ function localOriginAllowed(origin, host) {
     && ['4187', '4188', host.split(':').at(-1)].includes(url.port);
 }
 
-export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, dailyRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions } = {}) {
+export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, dailyRuntimeOptions, workReportRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions } = {}) {
   const entry = publicOrigin ? URL.parse(publicOrigin) : null;
   if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
     throw new Error('RD_NEXUS_ORIGIN 须填写完整的 HTTP 访问地址，可含端口');
@@ -354,6 +355,16 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     store.audit(user.id, action, ids[0] || '', '成功', message);
     return { message, executionId, record: updated.find(r => r.id === ids[0]) };
   }
+  const workReports = createWorkReportWorkspace({ store, canRead, canWrite, runtimeOptions: workReportRuntimeOptions,
+    submitWorkLog(before, user, data) {
+      const record = prepareCreate({ type: 'WorkLog', data }, before, user);
+      const deleted = new Map(before.filter(item => item.deleted).map(item => [item.id, item]));
+      const working = [...before.map(item => item.deleted ? { ...item, archived: true } : item), record];
+      const { records, message } = runAction(working, record.id, 'worklog.submit', {}, user);
+      const after = records.map(item => deleted.get(item.id) || item);
+      return commit(before, after, user, 'worklog.submit', [record.id], randomUUID(), message).record.id;
+    },
+  });
   const planning = createProjectPlanningWorkspace({
     store, canRead, canWrite, prepareCreate, commit, digest,
     getVersionPlan: (user, requirementId, records) => versionPlanning.latestPlan(user, requirementId, records),
@@ -547,6 +558,19 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         if (contextId) recordOf(records, contextId, user);
         const threads = store.threads(user.id, 'workflow', contextId, capabilityId).map(thread => visibleThread(thread, records, user, canRead));
         return send(200, { mode: 'workflow', capabilities: assistantCapabilities(user), dailyTaskIds: dailyTaskIds(user, records, canWrite), threads });
+      }
+      if (route === '/api/work-reports' && req.method === 'GET') {
+        return send(200, workReports.view(user, requestUrl.searchParams.get('date')));
+      }
+      if ((route === '/api/work-reports/draft' && req.method === 'PUT')
+          || (['/api/work-reports/organize', '/api/work-reports/submit'].includes(route) && req.method === 'POST')) {
+        const input = await bodyOf(req);
+        const current = store.session(token);
+        if (!current) fail(401, '请先登录');
+        const result = route.endsWith('/draft') ? workReports.update(current, input)
+          : route.endsWith('/submit') ? workReports.submit(current, input) : await workReports.organize(current, input);
+        if (!store.session(token)) fail(401, '请重新登录');
+        return send(200, result);
       }
       const inquiryHistory = /^\/api\/indicator-inquiry\/([a-f0-9-]+)$/.exec(route);
       if (inquiryHistory && req.method === 'GET') {
@@ -1179,6 +1203,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const inspectionHistory = isManagementRole(user.role) ? new Set(store.workflowContextIds(user.id, inspectionRectificationCapability.id)) : new Set();
         return send(200, { records, user, workDatabase, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
           dailyTaskIds: dailyTaskIds(user, all, canWrite),
+          dailyHistoryIds: [...new Set(store.workflowContextIds(user.id, 'daily.compose'))].filter(id => ids.has(id)),
           testDesignRevisionIds: testDesignRevisionIds(user, all, canRead, canWrite),
           inspectionRectificationFindingIds: inspectionRectificationFindingIds(user, all, canRead, canWrite),
           inspectionRectificationHistoryIds: records.filter(item => !item.deleted && !item.archived && item.type === 'InspectionFinding'

@@ -15,13 +15,16 @@ export const assistantWorkspaces = [
   { path: 'assistant/delivery-check/', capability: 'delivery.check', title: '交付验收与合同义务助手', back: '返回交付批次', module: 'D04', label: '核对交付验收', available: r => r.type === 'DeliveryBatch' },
   { path: 'assistant/cost-check/', capability: 'cost.check', title: '投入成本核对助手', back: '返回业务详情', module: 'D09', label: '核对投入成本', contextId: r => r.type === 'Budget' ? r.data.amountFor : r.id,
     available: (r, s) => s.costCheckContextIds?.includes(r.type === 'Budget' ? r.data.amountFor : r.id) },
-  { path: 'assistant/daily/', capability: 'daily.compose', title: '日报与工时助手', back: '返回任务详情', module: 'work', label: '整理日报', available: (r, s) => s.dailyTaskIds?.includes(r.id) },
+  { path: 'assistant/daily/', capability: 'daily.compose', title: '日报整理记录', back: '返回任务详情', module: 'work', label: '查看日报整理记录', available: (r, s) => s.dailyHistoryIds?.includes(r.id) },
 ];
 
 const recordAssistantWorkspaces = [
   { path: 'product-version-planning/', label: '规划产品版本', readLabel: '查看版本范围', available: (r, s) => s.versionPlanningRequirementIds?.includes(r.id) },
   { path: 'project-planning/', label: '拟订项目计划', available: (r, s) => s.projectPlanningRequirementIds?.includes(r.id) },
   ...assistantWorkspaces,
+  { path: 'work-report/task/', label: '帮我填日报', available: (r, s) => s.user.role !== 'viewer' && s.dailyTaskIds?.includes(r.id) },
+  { path: 'work-report/log/', label: '补写当天日报', available: (r, s) => r.type === 'WorkLog' && s.user.role !== 'viewer'
+    && r.data.workAssignee === s.user.personId && s.createTypes?.includes('WorkLog') },
   { path: 'assistant/inspection-rectification/', label: '查看整改记录', available: (r, s) => !s.inspectionRectificationFindingIds?.includes(r.id) && s.inspectionRectificationHistoryIds?.includes(r.id) },
   { path: 'staffing-match/task/', label: '匹配人员与排期', available: (r, s) => s.staffingTaskIds?.includes(r.id) },
   { path: 'resource-scheduling/resource/', label: '核对可用时段', available: (r, s) => r.type !== 'ResourceAllocation' && s.resourceSchedulingIds?.includes(r.id) },
@@ -67,7 +70,7 @@ export const assistantRecordTabs = {
   D03: { ...tab('version-scope', '版本范围规划', ['Requirement', 'MarketRequirement', 'CustomerRequirement', 'TechnicalRequirement'], 'Requirement', ['priorityRank', 'targetsVersion']), assistantPath: 'product-version-planning/' },
   D04: { ...tab('project-plans', '需求项目计划', ['Requirement', 'MarketRequirement', 'CustomerRequirement', 'TechnicalRequirement'], 'Requirement', ['priorityRank', 'targetsVersion']), assistantPath: 'project-planning/' },
   D05: { ...tab('test-design', '用例拟订', ['RequirementRevision'], 'RequirementRevision', ['revisionOfRequirement', 'versionLabel', 'targetsVersion']), assistantPath: 'assistant/test-design/' },
-  work: { ...tab('tasks', '待填报任务', ['Task', 'DeploymentActivity'], 'Task', ['taskInProject', 'plannedEnd']), assistantPath: 'assistant/daily/' },
+  work: { ...tab('tasks', '可填报任务', ['Task', 'DeploymentActivity'], 'Task', ['taskInProject', 'plannedEnd']), assistantPath: 'work-report/task/' },
 };
 
 export const businessModules = {
