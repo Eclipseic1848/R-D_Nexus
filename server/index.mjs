@@ -49,6 +49,7 @@ function valuePreview(args, actionId, input) {
   return { ...preview, previewToken: digest({ actionId, input, basis: preview.basis }) };
 }
 const tokenOf = req => /(?:^|;\s*)rd_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1] || '';
+const expiredSessionCookie = 'rd_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0';
 const values = value => value == null ? [] : Array.isArray(value) ? value : [value];
 const indicatorContextTypes = new Set(['BusinessGoal', 'Objective', 'KeyResult', 'MetricDefinition', 'MetricObservation']);
 const observationScope = ['metricDefinition', 'observes', 'inPeriod'];
@@ -303,6 +304,15 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
   const selectFiles = store.db.prepare('SELECT id,recordId,name,mediaType,size,sha256,createdAt,createdBy FROM files WHERE recordId=?');
   const filesForRecord = id => selectFiles.all(id);
   const attempts = new Map();
+  function attemptWindow(key) {
+    const now = Date.now();
+    let limit = attempts.get(key);
+    if (!limit || limit.until < now) {
+      limit = { count: 0, until: now + 60_000 };
+      attempts.set(key, limit);
+    }
+    return limit;
+  }
   function learningAccess(user, recordId, write) {
     const records = store.records();
     const record = records.find(item => item.id === recordId);
@@ -375,7 +385,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const data = await bodyOf(req);
         if (typeof data.username !== 'string' || typeof data.password !== 'string' || data.username.length > 100 || data.password.length > 200) fail(400, '请输入有效的账号与密码');
         const key = req.socket.remoteAddress;
-        let limit = attempts.get(key); if (!limit || limit.until < Date.now()) { limit = { count: 0, until: Date.now() + 60_000 }; attempts.set(key, limit); }
+        const limit = attemptWindow(key);
         if (limit.count >= 8) fail(429, '尝试次数过多，请一分钟后重试');
         const authenticated = store.authenticate(data.username, data.password);
         if (!authenticated) { limit.count++; store.audit(data.username, 'login', '', '失败', '登录未通过'); fail(401, '账号或密码错误'); }
@@ -386,7 +396,36 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       }
       if (route.startsWith('/api/') && !user) fail(401, '请先登录');
       if (route === '/api/logout' && req.method === 'POST') {
-        store.logout(token); res.setHeader('Set-Cookie', 'rd_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'); return send(200, { message: '已退出登录' });
+        store.logout(token); res.setHeader('Set-Cookie', expiredSessionCookie); return send(200, { message: '已退出登录' });
+      }
+      if (req.method === 'POST' && (route === '/api/account/password' || route === '/api/accounts/password')) {
+        const reset = route === '/api/accounts/password';
+        if (reset && user.role !== 'admin') fail(403, '仅系统管理员可以重置账号密码');
+        const input = await bodyOf(req);
+        const username = reset ? input.username : user.id;
+        if (reset && (typeof username !== 'string' || !accountUsernamePattern.test(username))) fail(400, '请选择要重置密码的账号');
+        if (reset && username === user.id) fail(400, '请在修改密码中修改自己的密码');
+        if (typeof input.newPassword !== 'string' || input.newPassword.length < 10 || input.newPassword.length > 200) fail(400, '新密码须为10至200个字符');
+        if (!reset && (typeof input.currentPassword !== 'string' || input.currentPassword.length > 200 || !input.currentPassword)) fail(400, '请输入有效的当前密码');
+        const key = 'change-password:' + username;
+        store.transaction(() => {
+          if (!store.session(token)) fail(401, '请先登录');
+          if (!reset) {
+            const limit = attemptWindow(key);
+            if (limit.count >= 8) fail(429, '尝试次数过多，请一分钟后重试');
+            if (!store.authenticate(username, input.currentPassword)) {
+              limit.count++;
+              fail(400, '当前密码不正确');
+            }
+            if (input.currentPassword === input.newPassword) fail(400, '新密码须与当前密码不同');
+          }
+          const account = store.changePassword(username, input.newPassword);
+          if (!account) fail(404, '账号不存在');
+          store.audit(user.id, reset ? 'account.password.reset' : 'account.password.change', account.personId, '成功', (reset ? '重置' : '修改') + '账号 ' + username + ' 的密码');
+        });
+        attempts.delete(key);
+        if (!reset) res.setHeader('Set-Cookie', expiredSessionCookie);
+        return send(200, { message: reset ? '密码已重置' : '密码已修改，请重新登录' });
       }
       if (route === '/api/catalog' && req.method === 'GET') return send(200, catalog);
       if (route === '/api/requirement-analysis' && req.method === 'GET') {
