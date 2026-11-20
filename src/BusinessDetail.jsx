@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { ArrowRight, ArrowUpRight, FileText, LockKeyhole, Pencil, Plus } from 'lucide-react';
 import { dateText, isA, previousCalendarDate, titleOf } from './api';
+import { formatQuoteDuration } from './quote-duration.ts';
 import './business-detail.css';
 
 const values = value => value == null || value === '' ? [] : Array.isArray(value) ? value : [value];
@@ -120,6 +121,12 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
   } else if (record.type === 'ApplicationCase') {
     const followUps = ofType('Issue').filter(item => item.data.recordBasis === 'ApplicationMaterialFollowUp' && pointsTo(item, 'affects', record.id));
     if (followUps.length) add('application-follow-ups', '申报待办', followUps, ['ownedBy', 'plannedEnd', 'status']);
+  } else if (record.type === 'Opportunity') {
+    const quotes = ofType('Quote').filter(item => pointsTo(item, 'forOpportunity', record.id));
+    add('opportunity-quotes', '关联报价', quotes, ['hasCustomer', 'effectiveTo', 'status']);
+  } else if (record.type === 'Quote') {
+    const lines = ofType('QuoteLine').filter(item => pointsTo(item, 'quoteLineOf', record.id));
+    add('quote-lines', '报价明细', lines, ['quantity', 'unitPrice', 'taxBasis', 'amount', 'description', 'supportedBy']);
   } else if (record.type === 'InspectionFinding') {
     const tasks = linked(record, 'resolvedBy').filter(item => isA(catalog, item.type, 'Task'));
     const evidence = linked(record, 'supportedBy');
@@ -149,6 +156,9 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     : record.type === 'ProcurementOrder' ? ['ownedBy', 'currentStatus', 'aboutEntity', 'suppliedBy', 'supportedBy']
     : record.type === 'ProcurementLine' ? ['procurementLineOf', 'purchasesItem', 'quantity', 'unitPrice', 'amount', 'supportedBy']
     : record.type === 'ApplicationCase' ? ['applicationSubject', 'applicationKind', 'applicationOffice', 'applicationProject', 'governedBy', 'ownedBy', 'internalDueOn', 'currentStatus']
+    : record.type === 'Opportunity' ? ['hasCustomer', 'ownedBy', 'currentStatus', 'reportedDate', 'plannedEnd', 'convertedToRequirement', 'aboutEntity', 'supportedBy']
+    : record.type === 'Quote' ? ['forOpportunity', 'hasCustomer', 'ownedBy', 'currentStatus', 'effectiveFrom', 'effectiveTo', 'supportedBy']
+    : record.type === 'QuoteLine' ? ['quoteLineOf', 'quotedItem', 'quantity', 'unitCode', 'unitPrice', 'amount', 'taxBasis', 'serviceTerm', 'supportedBy']
     : applicationFollowUp ? ['ownedBy', 'currentStatus', 'plannedEnd', 'affects', 'governedBy', 'aboutEntity', 'supportedBy']
     : businessFields[kind] || ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'actualStart', 'actualEnd', 'versionLabel', 'revisionId']),
     ...(linked(record, 'sourcedFrom').length ? ['sourcedFrom'] : [])];
@@ -205,6 +215,11 @@ const procurementLabels = {
 };
 const applicationLabels = { applicationSubject: '申报成果', applicationKind: '申报类别', applicationOffice: '受理机构', applicationProject: '关联项目', governedBy: '适用申报要求', internalDueOn: '内部办理期限' };
 const applicationFollowUpLabels = { plannedEnd: '内部期限', affects: '所属申报', governedBy: '关联申报要求', aboutEntity: '关联审查轮次', supportedBy: '办理依据' };
+const quoteLabels = {
+  Opportunity: { convertedToRequirement: '客户需求', aboutEntity: '关联项目与报价标的', supportedBy: '方案与业务资料' },
+  Quote: { forOpportunity: '关联商机', hasCustomer: '报价客户', effectiveFrom: '报价生效日期', effectiveTo: '报价有效截止日', supportedBy: '报价依据' },
+  QuoteLine: { quoteLineOf: '所属报价', quotedItem: '报价标的', quantity: '报价数量', unitPrice: '报价单价', taxBasis: '税口径', amount: '报价小计', serviceTerm: '服务期限', supportedBy: '费用依据', description: '金额依据说明' },
+};
 
 function AcceptanceFocus({ id }) {
   useEffect(() => {
@@ -220,7 +235,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
   const model = buildBusinessDetail(record, records, catalog, user);
   const stateOf = item => typeof status === 'function' ? status(item) : model.byId.get(item.data.currentStatus)?.data.nameZh || '草稿';
   const applicationFollowUp = record.type === 'Issue' && record.data.recordBasis === 'ApplicationMaterialFollowUp';
-  const fieldName = (key, type = record.type) => (type === 'WorkAllocation' ? allocationLabels[key] : schedulingLabels[type]?.[key] || procurementLabels[type]?.[key]
+  const fieldName = (key, type = record.type) => (type === 'WorkAllocation' ? allocationLabels[key] : schedulingLabels[type]?.[key] || procurementLabels[type]?.[key] || quoteLabels[type]?.[key]
     || (type === 'ApplicationCase' ? applicationLabels[key] : applicationFollowUp && applicationFollowUpLabels[key]))
     || columnLabels[key] || catalog.attributes[key]?.name || catalog.relations[key]?.name || key;
   const badge = item => <span className={`bd-status ${/失败|阻塞|受阻|驳回|退回|失效/.test(stateOf(item)) ? 'bd-status-warn' : /完成|通过|确认|批准|发布|验收/.test(stateOf(item)) ? 'bd-status-done' : ''}`}>{stateOf(item)}</span>;
@@ -229,10 +244,20 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
     if (key === 'status' || key === 'currentStatus') return badge(item);
     const raw = item.data[key];
     if (raw == null || raw === '' || Array.isArray(raw) && !raw.length) return <span className="bd-unset">未填写</span>;
-    if (key === 'effectiveTo' && (item.type === 'WorkAllocation' || schedulingLabels[item.type])) return <span>{previousCalendarDate(raw)}</span>;
+    if (key === 'effectiveTo' && (item.type === 'WorkAllocation' || item.type === 'Quote' || schedulingLabels[item.type])) return <span>{previousCalendarDate(raw)}</span>;
     if (key === 'effortValue' && item.type === 'WorkAllocation') return <span>{effortText(item.data)}</span>;
-    if (key === 'quantity' && ['ResourceAllocation', 'ProcurementLine'].includes(item.type)) return <span>{[effortNumber.format(raw), item.data.unitCode].filter(Boolean).join(' ')}</span>;
-    if ((key === 'unitPrice' || key === 'amount') && item.type === 'ProcurementLine') return <span>{[effortNumber.format(raw), item.data.currency].filter(Boolean).join(' ')}</span>;
+    if (key === 'quantity' && ['ResourceAllocation', 'ProcurementLine', 'QuoteLine'].includes(item.type)) return <span>{[effortNumber.format(raw), item.data.unitCode].filter(Boolean).join(' ')}</span>;
+    if (key === 'serviceTerm' && item.type === 'QuoteLine') return <span>{formatQuoteDuration(raw)}</span>;
+    if (key === 'amount' && item.type === 'QuoteLine') {
+      const { quantity, unitCode, unitPrice, currency } = item.data;
+      return <span>
+        {[effortNumber.format(raw), currency].filter(Boolean).join(' ')}
+        {Number.isFinite(quantity) && Number.isFinite(unitPrice) && <small className="bd-direct-type">
+          {[effortNumber.format(quantity), unitCode, '×', effortNumber.format(unitPrice), currency].filter(Boolean).join(' ')}
+        </small>}
+      </span>;
+    }
+    if ((key === 'unitPrice' || key === 'amount') && ['ProcurementLine', 'QuoteLine'].includes(item.type)) return <span>{[effortNumber.format(raw), item.data.currency].filter(Boolean).join(' ')}</span>;
     if (catalog.relations[key]) {
       const linked = values(raw).map(id => model.byId.get(id)).filter(Boolean);
       return linked.length ? <div className="bd-reference-values">{linked.map(target => <span key={target.id}>{objectLink(target)}</span>)}</div> : <span className="bd-unset">暂无可见记录</span>;
@@ -253,7 +278,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
   ];
   const shown = new Set([...model.sections.flatMap(section => section.rows), ...model.rectification.flatMap(([, items]) => items)].map(item => item.id));
   const showAllRelations = model.kind === 'other' && !model.resource && !applicationFollowUp && !isA(catalog, record.type, 'Task')
-    && !['RequirementRevision', 'InspectionFinding', 'WorkAllocation', 'ResourceAllocation', 'CalibrationRecord', 'ProcurementOrder', 'ProcurementLine', 'ApplicationCase'].includes(record.type);
+    && !['RequirementRevision', 'InspectionFinding', 'WorkAllocation', 'ResourceAllocation', 'CalibrationRecord', 'ProcurementOrder', 'ProcurementLine', 'ApplicationCase', 'Opportunity', 'Quote', 'QuoteLine'].includes(record.type);
   const extraRelations = showAllRelations ? model.direct : model.direct.filter(item => !shown.has(item.record.id) && !model.fields.some(key => pointsTo(record, key, item.record.id)));
   return <div className="business-detail" data-business-detail={model.kind}>
     {focusId && <AcceptanceFocus id={focusId} />}
@@ -270,7 +295,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
                 <span className="bd-direct-type">{titleOf(item)}</span>
               </div>)}
             </dd></div>}
-          </> : <div className="bd-field bd-field-full"><dt>{model.kind === 'requirement' ? '需求描述' : record.type === 'ProcurementOrder' ? '采购用途' : '业务描述'}</dt><dd className="bd-description">{record.data.description || <span className="bd-unset">尚未填写业务描述</span>}</dd></div>}
+          </> : <div className="bd-field bd-field-full"><dt>{model.kind === 'requirement' ? '需求描述' : record.type === 'ProcurementOrder' ? '采购用途' : record.type === 'Quote' ? '报价说明' : quoteLabels[record.type]?.description || '业务描述'}</dt><dd className="bd-description">{record.data.description || <span className="bd-unset">尚未填写业务描述</span>}</dd></div>}
           {model.fields.map(key => <div className="bd-field" key={key}><dt>{fieldName(key)}</dt><dd>{value(key, record)}</dd></div>)}
           {record.data.acceptanceCriteria && <div className="bd-field bd-field-full"><dt>验收条件</dt><dd className="bd-description">{record.data.acceptanceCriteria}</dd></div>}
         </dl>

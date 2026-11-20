@@ -24,6 +24,8 @@ import { staffingMatch, staffingTasks } from './staffing-match.ts';
 import { reservableResource, resourceSchedule, resourceSchedulingOptions, schedulableReservation } from './resource-scheduling.ts';
 import { canPrepareProcurement, procurementEvidence, procurementOptions } from './procurement-preparation.ts';
 import { applicationPreparation, applicationFollowUpBasis, draftApplicationFollowUp, applicationFollowUpKind } from './application-preparation.ts';
+import { quotePreparation, parseQuoteDraft } from './quote-preparation.ts';
+import { runCoreMindJson } from './coremind-runtime.mjs';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
 import { nextCalendarDate, shanghaiDate, shanghaiDateTime, validCalendarDate } from './time.mjs';
 import { accountUsernamePattern } from './work-database.ts';
@@ -52,6 +54,8 @@ const inheritedReadFields = {
   ResourceAllocation: ['allocatedResource', 'allocatedTo'],
   CalibrationRecord: ['calibrationOf'],
   ProcurementLine: ['procurementLineOf', 'purchasesItem', 'supportedBy'],
+  Quote: ['hasCustomer', 'forOpportunity', 'supportedBy'],
+  QuoteLine: ['quoteLineOf', 'quotedItem', 'supportedBy'],
   ValueCalculation: ['calculationFor', 'calculationRule', 'inPeriod', 'baselinePrice', 'actualPrice', 'calculationInput', 'calculationUsage'],
 };
 
@@ -111,6 +115,10 @@ export function canWrite(user, record, records) {
   if (isRegisteredRecordSource(record) || isBuiltInSourceChannel(record)) return false;
   if (user.role === 'admin') return true;
   if (governanceRecords.has(record.type)) return false;
+  if (record.type === 'QuoteLine') {
+    const quote = records.find(item => item.type === 'Quote' && item.id === record.data.quoteLineOf);
+    if (quote && !canWrite(user, quote, records)) return false;
+  }
   const projects = projectScope(record, records).map(id => records.find(r => r.id === id));
   if (user.role === 'manager') return !projects.length || projects.every(p => p?.data.ownedBy === user.personId);
   return !sensitiveRecords.has(record.type) && (record.data.ownedBy === user.personId || record.data.workAssignee === user.personId);
@@ -154,7 +162,7 @@ function visibleRecords(user, records) {
   return visible.map(record => {
     const data = { ...record.data };
     for (const key of Object.keys(data)) if (catalog.relations[key]) data[key] = Array.isArray(data[key]) ? data[key].filter(id => allowed.has(id)) : allowed.has(data[key]) ? data[key] : null;
-    const maintain = !record.frozen && !systemRecords.has(record.type) && canWrite(user, record, records) && procurementLineOpen(record, records);
+    const maintain = !record.frozen && !systemRecords.has(record.type) && canWrite(user, record, records) && lineDraftOpen(record, records);
     return { ...record, data, canEdit: maintain && !record.archived && !record.deleted, canDelete: maintain && !record.deleted, canRestore: maintain && !!record.deleted };
   });
 }
@@ -164,17 +172,27 @@ function recordOf(records, id, user) {
   return record;
 }
 function checkVersion(record, version) { if (!Number.isInteger(version) || record.version !== version) fail(409, '记录已被更新，请刷新后重新操作'); }
-function procurementLineOpen(record, records) {
-  if (record.type !== 'ProcurementLine') return true;
-  const order = records.find(item => item.id === record.data.procurementLineOf);
-  const status = order && records.find(item => item.id === order.data.currentStatus);
-  return !order || (!order.frozen && !order.archived && !order.deleted && (!status || status.data.nameZh === '草稿'));
+function openDraft(record, records) {
+  const status = records.find(item => item.id === record.data.currentStatus);
+  return !record.frozen && !record.archived && !record.deleted && (!status || status.data.nameZh === '草稿');
 }
-function checkProcurementLineOrder(record, records) {
-  if (!procurementLineOpen(record, records)) fail(409, '采购申请已提交，明细随审批和到货流程办理');
+const lineParentField = { ProcurementLine: 'procurementLineOf', QuoteLine: 'quoteLineOf' };
+function lineDraftOpen(record, records) {
+  const field = lineParentField[record.type];
+  const parent = field && records.find(item => item.id === record.data[field]);
+  return !parent || openDraft(parent, records);
+}
+function checkLineDraft(record, records) {
+  if (!lineDraftOpen(record, records)) fail(409, record.type === 'QuoteLine' ? '报价已进入审批，明细随报价版本一并保留' : '采购申请已提交，明细随审批和到货流程办理');
 }
 const procurementLines = (records, orderId) => records.filter(item => item.type === 'ProcurementLine'
   && item.data.procurementLineOf === orderId && !item.deleted && !item.archived);
+const quoteLines = (records, quoteId) => records.filter(item => item.type === 'QuoteLine'
+  && item.data.quoteLineOf === quoteId && !item.deleted && !item.archived);
+const canPrepareOpportunityQuote = (record, records, user) => record.type === 'Opportunity' && !record.archived && !record.deleted
+  && canWrite(user, record, records) && values(record.data.hasCustomer).every(id => canRead(user, records.find(item => item.id === id), records));
+const canPrepareExistingQuote = (record, records, user) => record.type === 'Quote' && openDraft(record, records)
+  && canWrite(user, record, records) && quoteLines(records, record.id).every(line => !line.frozen && canWrite(user, line, records));
 const procurementDraftToken = (order, records) => digest({ id: order.id, version: order.version,
   lines: procurementLines(records, order.id).map(line => [line.id, line.version]).sort() });
 function referencesTo(id, records) {
@@ -187,7 +205,7 @@ function editable(record, user, records) {
   if (record.deleted) fail(409, '记录已删除，请先在回收站恢复');
   if (record.archived) fail(409, '记录已归档');
   if (record.frozen) fail(409, '记录已冻结，请通过业务变更形成新修订');
-  checkProcurementLineOrder(record, records);
+  checkLineDraft(record, records);
 }
 function checkReferences(data, records, user) {
   for (const [key, value] of Object.entries(data)) {
@@ -212,7 +230,7 @@ function prepareCreate(input, records, user) {
   const created = record(input.type, id, { ...input.data, entityId: id, isSynthetic: true, ownedBy: input.data.ownedBy || owner, ...(draft ? { currentStatus: draft.id } : {}) });
   const scope = [...records, created];
   if (!canWrite(user, created, scope)) fail(403, '无权在此范围新建对象');
-  checkProcurementLineOrder(created, scope);
+  checkLineDraft(created, scope);
   checkReferences(created.data, scope, user);
   return created;
 }
@@ -253,7 +271,7 @@ function localOriginAllowed(origin, host) {
     && ['4187', '4188', host.split(':').at(-1)].includes(url.port);
 }
 
-export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, dailyRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions } = {}) {
+export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, dailyRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions } = {}) {
   const entry = publicOrigin ? URL.parse(publicOrigin) : null;
   if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
     throw new Error('RD_NEXUS_ORIGIN 须填写完整的 HTTP 访问地址，可含端口');
@@ -291,6 +309,16 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
   const versionPlanning = createProductVersionPlanningWorkspace({
     store, canRead, canWrite, prepareCreate, commit, digest, requirementContext: planning.get,
   });
+  function inspectQuote(records, user, opportunityId, quoteId) {
+    const quote = quoteId ? recordOf(records, quoteId, user) : null;
+    if (quote && !canPrepareExistingQuote(quote, records, user)) fail(403, '请由报价经办人维护草稿');
+    const linked = values(quote?.data.forOpportunity);
+    const visible = visibleRecords(user, records);
+    const opportunities = visible.filter(item => item.type === 'Opportunity' && !item.archived && !item.deleted
+      && (linked.length ? linked.includes(item.id) : canPrepareOpportunityQuote(item, records, user)));
+    if (opportunityId && !opportunities.some(item => item.id === opportunityId)) fail(403, '请选择可办理的关联商机');
+    return quotePreparation({ records: visible, opportunities, opportunityId, quoteId });
+  }
   const server = httpServer(async (req, res) => {
     const send = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' }); res.end(JSON.stringify(data)); };
     let user, route;
@@ -471,6 +499,90 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           const after = [...before, task];
           openFollowUp(after, task, user);
           const response = commit(before, after, user, 'application.follow-up.save', [task.id, caseId], requestId, '申报待办已保存');
+          store.db.prepare('INSERT INTO requests VALUES(?,?,?,?)').run(requestId, user.id, fingerprint, JSON.stringify(response));
+          return response;
+        });
+        return send(200, confirmed);
+      }
+      if (route === '/api/quote-preparation' && req.method === 'GET') {
+        const opportunityId = requestUrl.searchParams.get('opportunityId') || undefined;
+        const quoteId = requestUrl.searchParams.get('quoteId') || undefined;
+        return send(200, inspectQuote(store.records(), user, opportunityId, quoteId));
+      }
+      if (['/api/quote-preparation/suggest', '/api/quote-preparation/save'].includes(route) && req.method === 'POST') {
+        const input = await bodyOf(req);
+        const { opportunityId, quoteId, requestId } = input;
+        const review = records => {
+          const view = inspectQuote(records, user, opportunityId, quoteId);
+          if (!view.opportunity || view.opportunity.id !== opportunityId) fail(422, '请选择关联商机');
+          if (view.basisToken !== input.basisToken) fail(409, '报价或测算依据已更新，请重新打开草稿核对');
+          return view;
+        };
+        if (route.endsWith('/suggest')) {
+          const view = review(store.records());
+          const { run = runCoreMindJson, ...runtimeOptions } = quotePreparationRuntimeOptions || {};
+          const source = item => ({ title: item.title, ...(item.revision && { 修订: item.revision }), description: item.description });
+          const { value } = await run({ assistantId: 'quote-preparation', sessionId: undefined,
+            systemPrompt: '根据所给商机、客户需求和技术资料拟写中文报价说明。说明本次报价涵盖的交付范围、依据以及还需确认的范围。资料未说明或说法不一致的范围写成待确认事项。数量、单价、币种、税率和金额由经办人另行核对，只输出 JSON 对象 {"description":"报价说明"}。',
+            input: { 商机: source(view.opportunity), 客户: view.opportunity.customers.map(item => item.title),
+              客户需求: view.requirements.map(source), 技术资料: view.plans.map(source) },
+          }, { ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...runtimeOptions });
+          const description = typeof value.description === 'string' ? value.description.trim() : '';
+          if (!description || description.length > 6000) fail(502, '报价说明未整理完整，请重新拟订');
+          review(store.records());
+          return send(200, { description });
+        }
+        if (typeof requestId !== 'string' || !/^[a-zA-Z0-9_.:-]{8,160}$/.test(requestId)) fail(400, '请重新打开报价草稿');
+        const fingerprint = digest({ action: 'quote.prepare', input });
+        const confirmed = store.transaction(() => {
+          const before = store.records();
+          const existing = store.db.prepare('SELECT * FROM requests WHERE id=?').get(requestId);
+          if (existing) {
+            if (existing.username !== user.id || existing.fingerprint !== fingerprint) fail(409, '报价草稿已变更，请重新核对');
+            const previous = JSON.parse(existing.response);
+            recordOf(before, previous.record.id, user);
+            return { ...previous, replayed: true };
+          }
+          const view = review(before);
+          const draft = parseQuoteDraft(input, view);
+          const previous = quoteId && recordOf(before, quoteId, user);
+          const versions = [...view.requirements, ...view.plans].flatMap(item => [item, ...item.evidence]);
+          const support = versions.filter(item => item.type !== 'SourceRecord'
+            && (isA(item.type, 'InformationObject') || isA(item.type, 'Resource'))).map(item => item.id);
+          const related = [...new Set([...values(previous?.data.forOpportunity), opportunityId])];
+          const customers = values(previous?.data.hasCustomer);
+          const data = { ...previous?.data, nameZh: draft.title, description: draft.description,
+            forOpportunity: related, hasCustomer: customers.length ? customers : view.opportunity.customers.map(item => item.id),
+            supportedBy: [...new Set([...values(previous?.data.supportedBy), ...support])],
+            effectiveFrom: draft.start, effectiveTo: draft.end,
+          };
+          if (!previous) data.businessCode = [`BJ-${shanghaiDate().replaceAll('-', '')}-${randomUUID().slice(0, 8).toUpperCase()}`];
+          const quote = previous ? { ...previous, data } : prepareCreate({ type: 'Quote', data }, before, user);
+          const after = [...before.filter(item => item.id !== quote.id), quote];
+          checkReferences(data, after, user);
+          const oldLines = new Map(quoteLines(before, quote.id).map(line => [line.id, line]));
+          const selectableCosts = new Set(view.costs.map(item => item.id));
+          for (const line of draft.lines) {
+            const old = oldLines.get(line.id);
+            const originalEvidence = values(old?.data.supportedBy).filter(id => !selectableCosts.has(id));
+            const lineData = { ...old?.data, nameZh: line.title, quotedItem: line.itemId, quoteLineOf: quote.id, amountFor: quote.id,
+              quantity: line.quantity, unitCode: line.unitCode, unitPrice: line.unitPrice, currency: line.currency, taxBasis: line.taxBasis,
+              amount: line.amount, amountKind: '报价金额', description: line.note,
+              supportedBy: [...new Set([...originalEvidence, ...line.costIds])],
+            };
+            if (line.serviceTerm) lineData.serviceTerm = line.serviceTerm;
+            else delete lineData.serviceTerm;
+            if (old) {
+              checkReferences(lineData, after, user);
+              after[after.indexOf(old)] = { ...old, data: lineData };
+              oldLines.delete(old.id);
+            } else after.push(prepareCreate({ type: 'QuoteLine', data: lineData }, after, user));
+          }
+          for (const old of oldLines.values()) {
+            if (referencesTo(old.id, after).length) fail(422, `「${old.data.nameZh || old.id}」已有业务引用，请恢复该明细后保存`);
+            after[after.indexOf(old)] = { ...old, deleted: true, deletedAt: date(), deletedBy: user.id };
+          }
+          const response = commit(before, after, user, 'quote.prepare', [quote.id, opportunityId], requestId, '报价草稿已保存');
           store.db.prepare('INSERT INTO requests VALUES(?,?,?,?)').run(requestId, user.id, fingerprint, JSON.stringify(response));
           return response;
         });
@@ -859,6 +971,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           resourceSchedulingIds: user.role === 'manager' ? records.filter(item => reservableResource(item) || schedulableReservation(item, all, user, canWrite)).map(item => item.id) : [],
           procurementPreparationIds: records.filter(item => item.type === 'ProcurementOrder' && canPrepareProcurement(item, all, user, canWrite)).map(item => item.id),
           applicationPreparationIds: records.filter(item => item.type === 'ApplicationCase' && !item.deleted && !item.archived).map(item => item.id),
+          quotePreparationOpportunityIds: records.filter(item => canPrepareOpportunityQuote(item, all, user)).map(item => item.id),
+          quotePreparationQuoteIds: records.filter(item => canPrepareExistingQuote(item, all, user)).map(item => item.id),
           audit: store.audits().filter(a => user.role === 'admin' || a.actor === user.id || ids.has(a.subject)),
           notifications, workflowCatalog });
       }
@@ -893,7 +1007,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           const combined = workDatabase ? registerRecordSources(before, rows, { user, action: 'import', requestId, importFile: sourceName }) : rows;
           validateAll(combined);
           for (const addedRecord of added) {
-            checkProcurementLineOrder(addedRecord, combined);
+            checkLineDraft(addedRecord, combined);
             checkReferences(addedRecord.data, combined, user);
           }
         } catch (error) { errors.push({ id: error.recordId, field: error.field, error: error.message }); }
@@ -935,7 +1049,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (!canWrite(user, target, before)) fail(403, '无权删除或恢复此对象');
           checkVersion(target, input.version);
           if (systemRecords.has(target.type) || target.frozen) fail(403, '正式办理、审计及冻结记录不能删除或恢复');
-          checkProcurementLineOrder(target, before);
+          checkLineDraft(target, before);
           const restoring = section === 'restore';
           if (restoring ? !target.deleted : target.deleted) fail(409, restoring ? '记录不在回收站，无需恢复' : '记录已在回收站');
           if (restoring) checkReferences(target.data, before.map(r => r.id === id ? { ...r, deleted: false } : r), user);
@@ -963,7 +1077,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             fail(409, '申报待办保留原核对依据，请在申报页核对新增材料');
           const next = { ...target, data };
           if (!canWrite(user, next, before)) fail(403, '不能把记录转移到未获授权的对象范围');
-          checkProcurementLineOrder(next, before);
+          checkLineDraft(next, before);
           checkReferences(next.data, before, user);
           const result = store.transaction(() => commit(before, before.map(r => r.id === id ? next : r), user, 'record.update', [id], randomUUID(), `更新${target.data.nameZh || id}`));
           return send(200, result);
@@ -993,6 +1107,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (!available?.enabled) fail(403, available?.reason || '此对象不支持此操作');
           if (['procurement.submit', 'procurement.approve'].includes(actionId) && procurementLines(before, id).some(line => !canRead(user, line, before)))
             fail(403, '采购明细有当前岗位无法核对的依据，请由申请人核对资料权限');
+          if (actionId === 'quote.approve' && quoteLines(before, id).some(line => !canRead(user, line, before)))
+            fail(403, '报价明细有当前岗位无法核对的依据，请由经办人核对资料权限');
           if (['value.calculate', 'value.confirm'].includes(actionId) && input.previewToken !== undefined) {
             const preview = valuePreview({ contextId: id, records: before, user, canRead, canWrite }, actionId, input.input);
             if (preview.previewToken !== input.previewToken) fail(409, '测算依据已更新，请重新复算');

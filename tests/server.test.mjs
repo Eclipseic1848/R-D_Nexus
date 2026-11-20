@@ -471,6 +471,78 @@ test('采购准备沿用草稿编号和证据，提交后从主管待办批准',
   } finally { await running.app.close(); }
 });
 
+test('报价经办人保存和调整草稿，主管批准后明细随报价版本保留', async () => {
+  const endpoint = '/api/quote-preparation';
+  const seed = () => [
+    ...fixture(),
+    row('Organization', 'QUOTE-CUSTOMER'), row('Product', 'QUOTE-PRODUCT'),
+    row('Opportunity', 'QUOTE-OPPORTUNITY', { ownedBy: 'PERSON-CHEN', hasCustomer: ['QUOTE-CUSTOMER'],
+      supportedBy: ['QUOTE-PLAN'], description: '报表服务和交付培训' }),
+    row('Document', 'QUOTE-PLAN', { description: '按月提供运行报表，交付时开展一次培训。' }),
+    row('Document', 'QUOTE-OTHER-PLAN', { description: '另一个项目的工作说明。' }),
+  ];
+  const running = await listen(createApp({ filename: ':memory:', seed, initialPassword: fixturePassword,
+    quotePreparationRuntimeOptions: { run: async args => {
+      assert.equal(args.assistantId, 'quote-preparation');
+      assert.deepEqual(args.input.技术资料.map(item => item.title), ['QUOTE-PLAN']);
+      return { value: { description: '提供月度报表和交付培训。' } };
+    } },
+  }));
+  try {
+    const member = running.client(), manager = running.client(), viewer = running.client();
+    await login(member, 'member'); await login(manager, 'manager'); await login(viewer, 'viewer');
+    const opportunityId = 'QUOTE-OPPORTUNITY';
+    const view = await member(`${endpoint}?opportunityId=${opportunityId}`);
+    assert.equal(view.status, 200, JSON.stringify(view.body));
+    assert.equal((await viewer(`${endpoint}?opportunityId=${opportunityId}`)).status, 403);
+    const proposal = await member(`${endpoint}/suggest`, 'POST', { opportunityId, basisToken: view.body.basisToken });
+    assert.equal(proposal.status, 200, JSON.stringify(proposal.body));
+    const input = { opportunityId, basisToken: view.body.basisToken, requestId: 'quote-prepare-test-save', title: '月度报表报价',
+      description: `${proposal.body.description}培训安排在首批报表交付后。`, start: '2026-12-01', end: '2026-12-31',
+      lines: [{ itemId: 'QUOTE-PRODUCT', title: '报表服务', quantity: '3.3', unitCode: '人时', currency: 'CNY',
+        unitPrice: '120.05', taxBasis: '含税', serviceTerm: 'P1M', note: '按实施工时与报价单价计算', costIds: [] },
+      { itemId: 'QUOTE-PRODUCT', title: '交付培训', quantity: 1, unitCode: '次', currency: 'CNY',
+        unitPrice: 150, taxBasis: '不含税', serviceTerm: '', note: '按次报价', costIds: [] }] };
+    assert.equal((await member(`${endpoint}/save`, 'POST', { ...input, basisToken: '原资料' })).status, 409);
+    const saved = await member(`${endpoint}/save`, 'POST', input);
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const { id, data } = saved.body.record;
+    assert.ok(data.businessCode.length);
+    assert.deepEqual(data.forOpportunity, [opportunityId]);
+    assert.deepEqual(data.supportedBy, ['QUOTE-PLAN']);
+    assert.equal(data.effectiveTo, '2027-01-01');
+    assert.ok((await member(`${endpoint}/save`, 'POST', input)).body.replayed);
+    const reopen = (await member(`${endpoint}?quoteId=${id}`)).body;
+    assert.equal(reopen.draft.end, input.end);
+    const draftLine = reopen.draft.lines.find(item => item.title === '报表服务');
+    const noTermLine = reopen.draft.lines.find(item => item.title === '交付培训');
+    assert.equal(draftLine.serviceTerm, 'P1M');
+    const edit = { ...input, quoteId: id, basisToken: reopen.basisToken, requestId: 'quote-prepare-test-edit',
+      lines: [{ ...draftLine, quantity: '4', serviceTerm: '' }, noTermLine] };
+    const reference = await member('/api/records', 'POST', { type: 'Document', data: { nameZh: '培训范围核对', aboutEntity: [noTermLine.id] } });
+    assert.equal(reference.status, 201);
+    const removal = await member(`${endpoint}/save`, 'POST', { ...edit, requestId: 'quote-prepare-test-remove', lines: [edit.lines[0]] });
+    assert.equal(removal.status, 422);
+    assert.match(removal.body.error, /恢复该明细/);
+    const amended = await member(`${endpoint}/save`, 'POST', edit);
+    assert.equal(amended.status, 200, JSON.stringify(amended.body));
+    assert.equal(amended.body.record.id, id);
+    assert.deepEqual(amended.body.record.data.businessCode, data.businessCode);
+    assert.equal((await member(`${endpoint}/save`, 'POST', { ...edit, requestId: 'quote-prepare-test-old-edit' })).status, 409);
+    const approved = await manager(`/api/records/${id}/actions/quote.approve`, 'POST', {
+      version: amended.body.record.version, requestId: 'quote-prepare-test-approve', input: { reason: '已核对服务范围和金额' },
+    });
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    const line = (await member(`/api/records/${draftLine.id}`)).body.record;
+    assert.equal(line.data.amount, 480.2);
+    assert.equal(Object.hasOwn(line.data, 'serviceTerm'), false);
+    assert.equal(line.canEdit, false);
+    assert.equal((await member(`/api/records/${line.id}`, 'DELETE', { version: line.version })).status, 409);
+    assert.equal((await member('/api/records', 'POST', { type: 'QuoteLine', data: { ...line.data, entityId: 'QUOTE-EXTRA-LINE' } })).status, 409);
+    assert.equal((await member(`${endpoint}?quoteId=${id}`)).status, 403);
+  } finally { await running.app.close(); }
+});
+
 test('成果申报在原案核对规则和材料，保存并完成本人的待办', async () => {
   const caseId = 'APP-TEST-CASE', matched = 'APP-TEST-MANUAL-RULE', missing = 'APP-TEST-REPORT-RULE';
   const seed = () => [

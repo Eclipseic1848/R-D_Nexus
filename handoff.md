@@ -41,6 +41,7 @@
 | 设备与环境调配助手 | 从「设备与环境」或「资源预约」点「核对可用时段」。按日期查看并发占用、容量余量和设备校准原件。可确认新预约或沿用原草稿编号，由经办人领用、归还和回查。 |
 | 采购准备助手 | 从「资源与采购 → 采购申请与订单」点「准备采购申请」。逐条核对规格、库存和询价原件，编辑并保存后由经办人提交，主管从待办核对明细与依据后审批。 |
 | 成果申报助手 | 从「知识与成果 → 成果申报」点「核对申报材料」。按要求版本回查本案材料及补正通知，核对截止日期，拟订、编辑并保存待办。 |
+| 商机与报价准备助手 | 从「客户与经营 → 商机／报价」点「准备报价」或「调整报价草稿」。核对客户范围、方案修订及成本凭证，拟写说明并登记数量、单价、期限和税口径。保存后从原报价回查测算，主管沿原流程审批。 |
 | 正式工作库和个人账号 | 空库只登记首位管理员与必要基础档案。管理员从「账户管理」新建人员并按岗位开户。业务详情可回查页面登记、文件导入、业务办理和经确认的智能体结果来源。 |
 | 本机 HTTP 部署和恢复 | 按工作目录备份 SQLite 和 CoreMind 状态。恢复到新目录后，个人账号、业务原附件和会话可继续使用。 |
 
@@ -80,6 +81,8 @@ TypeScript 迁移后用新的隔离库复验同一经理路径，合同条款可
 
 成果申报已在本机普通 HTTP 和正式隔离库完成 9 项 Edge 浏览器验收，并用真实 DeepSeek 复验待办拟订。经办人按 2026.2 版要求回查 R2 原操作手册，选定「版本测试记录」缺项，编辑并保存待办后从原案及「我的待办」回查、完成。另一申报的补正通知分别显示 12 月 2 日内部提醒和 12 月 11 日正式答复截止。覆盖无项目申报、只读权限、390 像素窄屏和原件下载。见 [Issue #17](https://github.com/Eclipseic1848/R-D_Nexus/issues/17)。
 
+商机与报价准备已在本机普通 HTTP 和正式隔离库通过 9 项 Edge 浏览器验收。经办人核对 R2 技术方案并下载三份原件，用真实 DeepSeek 拟订说明，再人工确认并分别保存 CNY 不含税 37,500.75、CNY 含税 6,421.12、USD 不含税 950.70。续办沿用原报价和明细，主管从原报价审批。另验证依据更新后保留已填金额、旧草稿的服务期限可留空、审批后回查、只读权限及 390 像素窄屏。见 [Issue #18](https://github.com/Eclipseic1848/R-D_Nexus/issues/18)。
+
 迁移验收已用真实 DeepSeek 在隔离数据库走通需求分析、恢复会话、确认入池、发布知识和 Skill、第二会话引用与加载、确认项目计划、任务与里程碑回查及重复确认返回同一回执。F 盘另做了真实模型调用验证和桌面、390px 浏览器检查。迁移时校验了 25,505 个非活动文件的 SHA-256，活动库通过 SQLite 一致性备份迁移并逐表核对，包括业务记录、附件、对话和登录会话。
 
 
@@ -92,7 +95,7 @@ TypeScript 迁移后用新的隔离库复验同一经理路径，合同条款可
 
 已完成的助手和协同待办均有隔离环境验收。此前用户说明没有现成知识库或可查询的业务系统，冷启动以现场提交的需求、资料和经办人输入为依据。真实业务试运行和生产部署各需对应的验收。
 
-本机 HTTP 部署、隔离备份恢复和多岗位业务验收已完成。服务器到位后按 [本机部署与恢复](docs/本机部署与恢复.md) 迁移。成果申报已完成，按 [建设路线图](https://github.com/Eclipseic1848/R-D_Nexus/issues/2)，下一业务项为 [商机与报价准备助手](https://github.com/Eclipseic1848/R-D_Nexus/issues/18)。遇到会改变建设范围的分歧时，每次只问一个具体问题。
+本机 HTTP 部署、隔离备份恢复和多岗位业务验收已完成。服务器到位后按 [本机部署与恢复](docs/本机部署与恢复.md) 迁移。商机与报价准备已完成，按 [建设路线图](https://github.com/Eclipseic1848/R-D_Nexus/issues/2)，下一业务项为 [目标跟踪与经营问数助手](https://github.com/Eclipseic1848/R-D_Nexus/issues/19)。遇到会改变建设范围的分歧时，每次只问一个具体问题。
 
 ## 总体路线图和版本计划
 
@@ -131,6 +134,7 @@ TypeScript 迁移后用新的隔离库复验同一经理路径，合同条款可
 | 设备与环境预约、并发容量和校准依据 | `src/ResourceScheduling.tsx`、`server/resource-scheduling.ts`、`server/index.mjs`、`server/workflows.mjs` |
 | 采购申请准备、采购依据及审批 | `src/ProcurementPreparation.tsx`、`server/procurement-preparation.ts`、`server/index.mjs`、`server/workflows.mjs` |
 | 成果申报材料、适用要求和补正待办 | `src/ApplicationPreparation.tsx`、`server/application-preparation.ts`、`server/index.mjs`、`server/workflows.mjs` |
+| 商机报价、方案版本与费用测算 | `src/QuotePreparation.tsx`、`server/quote-preparation.ts`、`server/index.mjs`、`server/money.ts` |
 | CoreMind 配置、端到端会话与工具授权 | `server/coremind-runtime.mjs`、`tests/requirement-analysis.test.mjs` |
 | 业务接口、权限、持久化、校验与动作 | `server/index.mjs`、`server/store.mjs`、`server/catalog.mjs`、`server/data/`、`server/validate.mjs`、`server/workflows.mjs` |
 | 正式库首位管理员和业务来源 | `server/work-database.ts`、`server/provenance.ts`、`server/store.mjs` |
