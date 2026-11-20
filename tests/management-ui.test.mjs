@@ -94,4 +94,13 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
   Object.assign(records.find(record => record.type === 'MetricObservation').data, { numericValue: 0.6, unitCode: 'ratio' });
   assert.match(render('D10/observations', { state: indicatorUser }), /<span>60%<\/span>/u);
   assert.doesNotMatch(render('D10/rules', { state: indicatorUser }), /经营问数/u);
+  const mapping = records.find(record => record.type === 'EntityReference');
+  mapping.data.mappingStatus = 'Confirmed';
+  const governanceUser = { ...state, governanceReviewIds: [mapping.id] };
+  const sources = render('D11/sources', { state: governanceUser });
+  assert.match(sources.split('<div class="management-filters">')[0], /核对治理影响/u);
+  const mappingRow = sources.split(`data-record-id="${mapping.id}"`)[1]?.split('</tr>')[0];
+  assert.match(mappingRow, /核对治理影响/u);
+  assert.match(mappingRow, /已确认/u);
+  assert.doesNotMatch(render('D11/authorizations', { state: governanceUser }), /核对治理影响/u);
 });

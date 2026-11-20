@@ -893,7 +893,25 @@ define('governance.authorize', '登记授权依据', 'AccessGrant', '草稿|待�
   dateRange(context.record.data.effectiveFrom, context.record.data.effectiveTo); simpleApproval(context);
 }, ['admin'], '登记已批准的授权范围、权限策略和有效期。账号访问权限在账户管理中设置。');
 define('governance.revoke', '登记授权撤销依据', 'AccessGrant', '已生效', '已撤销', [approval], 'R17', context => { simpleApproval(context); context.record.data.effectiveTo = today(); }, ['admin'], '登记撤销决定。账号访问权限在账户管理中调整。');
-define('source.verify', '核对来源与身份映射', 'SourceRecord,EntityReference', '草稿|待核对', '已核对', [note], 'R01', context => { saveEvidence(context); context.record.frozen = true; }, ['admin']);
+const mappingDecision = { ...options('mappingDecision', '核对结果', ['确认映射', '不采用']), required: false };
+define('source.verify', '核对来源与身份映射', 'SourceRecord,EntityReference', '草稿|待核对', '已核对', [mappingDecision, note], 'R01', context => {
+  if (context.record.type === 'EntityReference') {
+    const data = context.record.data;
+    if (context.input.mappingDecision === '不采用') data.mappingStatus = 'Rejected';
+    else {
+      assert(data.sourceNamespace?.trim() && data.sourceKey?.trim(), '请填写来源命名空间和外部编号');
+      requireRecord(context.records, data.mapsToEntity);
+      const prior = typed(context.records, 'EntityReference').find(item => item.id !== context.record.id
+        && item.data.mappingStatus === 'Confirmed' && item.data.sourceNamespace?.trim() === data.sourceNamespace.trim()
+        && item.data.sourceKey?.trim() === data.sourceKey.trim());
+      assert(!prior, prior?.data.mapsToEntity === data.mapsToEntity
+        ? '此来源编号已有相同的正式映射，请选择不采用' : '此来源编号已有其他正式映射，请先核对原映射或选择不采用');
+      data.mappingStatus = 'Confirmed';
+    }
+  }
+  saveEvidence(context);
+  context.record.frozen = true;
+}, ['admin']);
 
 for (const action of definitions) {
   if (action.types.includes('Requirement')) action.types.push('MarketRequirement', 'CustomerRequirement', 'TechnicalRequirement');
@@ -930,7 +948,8 @@ export function getActions(record, records, user) {
   return definitions.filter(action => action.types.includes(record.type)).map(action => {
     const unavailable = inapplicableReason(action, record, records, user);
     const reason = unavailable || blockingReason(action, record, records);
-    return { ...action, applicable: !unavailable, enabled: !reason, reason };
+    const fields = action.id === 'source.verify' && record.type === 'SourceRecord' ? action.fields.filter(field => field !== mappingDecision) : action.fields;
+    return { ...action, fields, applicable: !unavailable, enabled: !reason, reason };
   });
 }
 

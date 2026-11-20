@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { ArrowRight, ArrowUpRight, FileText, LockKeyhole, Pencil, Plus } from 'lucide-react';
-import { dateText, formatIndicatorValue, isA, previousCalendarDate, titleOf } from './api';
+import { dateText, formatIndicatorValue, formatMappingStatus, isA, previousCalendarDate, titleOf } from './api';
 import { formatQuoteDuration } from './quote-duration.ts';
 import './business-detail.css';
 
@@ -169,6 +169,8 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     if (reviews.length) add('cost-checks', '投入成本核对', reviews, ['reportedDate', 'ownedBy', 'status']);
   }
+  const governanceBasis = linked(record, 'supportedBy').filter(item => item.type === 'DocumentVersion' && item.data.nameZh === '治理核对依据 · 1.0');
+  if (governanceBasis.length) add('governance-basis', '治理核对依据', governanceBasis, ['reportedDate']);
   const preferredFields = [...(record.type === 'WorkAllocation' ? ['workAssignee', 'workFor', 'effectiveFrom', 'effectiveTo', 'effortValue', 'currentStatus', 'supportedBy']
     : record.type === 'ResourceAllocation' ? ['allocatedResource', 'allocatedTo', 'effectiveFrom', 'effectiveTo', 'quantity', 'currentStatus', 'supportedBy']
     : record.type === 'CalibrationRecord' ? ['calibrationOf', 'effectiveFrom', 'effectiveTo', 'currentStatus', 'supportedBy']
@@ -179,6 +181,7 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     : record.type === 'Quote' ? ['forOpportunity', 'hasCustomer', 'ownedBy', 'currentStatus', 'effectiveFrom', 'effectiveTo', 'supportedBy']
     : record.type === 'QuoteLine' ? ['quoteLineOf', 'quotedItem', 'quantity', 'unitCode', 'unitPrice', 'amount', 'taxBasis', 'serviceTerm', 'supportedBy']
     : record.type === 'MetricObservation' ? ['metricDefinition', 'observes', 'inPeriod', record.data.textValue ? 'textValue' : 'numericValue', 'currentStatus', 'supportedBy', 'aboutEntity']
+    : record.type === 'EntityReference' ? ['sourceNamespace', 'sourceKey', 'mapsToEntity', 'mappingStatus', 'ownedBy', 'supportedBy']
     : applicationFollowUp ? ['ownedBy', 'currentStatus', 'plannedEnd', 'affects', 'governedBy', 'aboutEntity', 'supportedBy']
     : businessFields[kind] || ['ownedBy', 'currentStatus', 'plannedStart', 'plannedEnd', 'reportedDate', 'actualStart', 'actualEnd', 'versionLabel', 'revisionId']),
     ...(linked(record, 'sourcedFrom').length ? ['sourcedFrom'] : [])];
@@ -247,6 +250,7 @@ const indicatorLabels = {
     supportedBy: '统计快照', aboutEntity: '原始业务记录' },
   TimePeriod: { periodStart: '统计起始日', periodEnd: '统计截止日' },
 };
+const mappingLabels = { sourceNamespace: '来源命名空间', sourceKey: '外部编号', mapsToEntity: '映射对象', mappingStatus: '映射状态' };
 
 function AcceptanceFocus({ id }) {
   useEffect(() => {
@@ -263,6 +267,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
   const stateOf = item => typeof status === 'function' ? status(item) : model.byId.get(item.data.currentStatus)?.data.nameZh || '草稿';
   const applicationFollowUp = record.type === 'Issue' && record.data.recordBasis === 'ApplicationMaterialFollowUp';
   const fieldName = (key, type = record.type) => (type === 'WorkAllocation' ? allocationLabels[key] : schedulingLabels[type]?.[key] || procurementLabels[type]?.[key] || quoteLabels[type]?.[key] || indicatorLabels[type]?.[key]
+    || (type === 'EntityReference' && mappingLabels[key])
     || (type === 'ApplicationCase' ? applicationLabels[key] : applicationFollowUp && applicationFollowUpLabels[key]))
     || columnLabels[key] || catalog.attributes[key]?.name || catalog.relations[key]?.name || key;
   const badge = item => <span className={`bd-status ${/失败|阻塞|受阻|驳回|退回|失效/.test(stateOf(item)) ? 'bd-status-warn' : /完成|通过|确认|批准|发布|验收/.test(stateOf(item)) ? 'bd-status-done' : ''}`}>{stateOf(item)}</span>;
@@ -274,6 +279,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
     if (key === 'effectiveTo' && (item.type === 'WorkAllocation' || item.type === 'Quote' || schedulingLabels[item.type])) return <span>{previousCalendarDate(raw)}</span>;
     if (key === 'periodEnd' && item.type === 'TimePeriod') return <span>{previousCalendarDate(raw)}</span>;
     if (key === 'numericValue' && item.type === 'MetricObservation') return <span>{formatIndicatorValue(raw, item.data.unitCode)}</span>;
+    if (key === 'mappingStatus' && item.type === 'EntityReference') return <span>{formatMappingStatus(raw)}</span>;
     if (key === 'effortValue' && item.type === 'WorkAllocation') return <span>{effortText(item.data)}</span>;
     if (key === 'quantity' && ['ResourceAllocation', 'ProcurementLine', 'QuoteLine'].includes(item.type)) return <span>{[effortNumber.format(raw), item.data.unitCode].filter(Boolean).join(' ')}</span>;
     if (key === 'serviceTerm' && item.type === 'QuoteLine') return <span>{formatQuoteDuration(raw)}</span>;

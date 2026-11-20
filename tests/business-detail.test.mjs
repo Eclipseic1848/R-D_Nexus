@@ -17,6 +17,21 @@ const user = { role: 'manager', personId: 'PERSON-MANAGER' };
 const seed = () => seedRecords().map(record => ({ ...record, canEdit: true }));
 const render = (record, records, extra = {}) => renderToString(createElement(BusinessDetail, { record, records, catalog, user, open() {}, create() {}, edit() {}, runAction() {}, actions: [], ...extra }));
 
+test('外部标识映射详情显示来源、当前对象和治理核对依据', () => {
+  const records = seed();
+  const mapping = records.find(record => record.type === 'EntityReference');
+  const evidence = { id: 'GOV-BASIS', type: 'DocumentVersion', frozen: true, data: { nameZh: '治理核对依据 · 1.0', aboutEntity: [mapping.id] } };
+  records.push(evidence);
+  Object.assign(mapping.data, { sourceNamespace: 'ERP', sourceKey: 'PRJ-0040', mappingStatus: 'Confirmed', mapsToEntity: 'PRJ-A', supportedBy: [evidence.id] });
+  const detail = buildBusinessDetail(mapping, records, catalog, user);
+  assert.equal(detail.sections.find(section => section.id === 'governance-basis')?.rows[0].id, evidence.id);
+  const html = render(mapping, records);
+  assert.match(html, /外部编号[\s\S]*PRJ-0040/u);
+  assert.match(html, /映射对象[\s\S]*映射状态[\s\S]*已确认/u);
+  assert.match(html, /aria-label="治理核对依据"/u);
+  assert.doesNotMatch(html, /Confirmed/u);
+});
+
 test('需求详情通过具体修订关联验收用例，归档记录不进入详情列表', () => {
   const records = seed(); const requirement = records.find(record => record.id === 'REQ-017');
   const archived = structuredClone(records.find(record => record.id === 'TASK-031'));

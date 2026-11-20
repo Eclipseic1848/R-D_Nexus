@@ -27,6 +27,7 @@ import { applicationPreparation, applicationFollowUpBasis, draftApplicationFollo
 import { quotePreparation, parseQuoteDraft } from './quote-preparation.ts';
 import { indicatorInquiry } from './indicator-inquiry.ts';
 import { answerIndicatorInquiry, indicatorInquiryRefs } from './indicator-answer.ts';
+import { governanceEvidenceName, governanceEvidenceNames, governanceReview } from './governance-review.ts';
 import { runCoreMindJson } from './coremind-runtime.mjs';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
 import { nextCalendarDate, shanghaiDate, shanghaiDateTime, validCalendarDate } from './time.mjs';
@@ -54,6 +55,7 @@ const observationScope = ['metricDefinition', 'observes', 'inPeriod'];
 const indicatorSnapshotName = '指标计算输入快照';
 const indicatorEvidenceNames = new Set([indicatorSnapshotName, '复核发布指标快照']);
 const inquiryKind = 'indicator-inquiry';
+const governanceReviewTypes = new Set(['ControlledConcept', 'EntityReference', 'SourceRecord', 'DataSource', 'EvaluationRule']);
 const inheritedReadFields = {
   ApplicationCase: ['applicationSubject'],
   DocumentVersion: ['documentVersionOf'],
@@ -65,6 +67,8 @@ const inheritedReadFields = {
   QuoteLine: ['quoteLineOf', 'quotedItem', 'supportedBy'],
   KeyResult: ['keyResultOf', 'metricDefinition'],
   MetricObservation: [...observationScope, 'aboutEntity', 'supportedBy'],
+  EntityReference: ['mapsToEntity'],
+  SourceRecord: ['sourceOfRecord', 'aboutEntity', 'supportedBy'],
   ValueCalculation: ['calculationFor', 'calculationRule', 'inPeriod', 'baselinePrice', 'actualPrice', 'calculationInput', 'calculationUsage'],
 };
 
@@ -77,17 +81,17 @@ export function canRead(user, record, records = [], visited = new Set()) {
     visited.add(record.id);
     return canRead(user, records.find(target => target.id === record.data.sourceKey), records, visited);
   }
-  const indicatorEvidence = record.type === 'DocumentVersion' && record.frozen
-    && indicatorEvidenceNames.has(record.data.nameZh?.replace(/ · 1\.0$/u, ''));
-  const sourceFields = indicatorEvidence ? ['documentVersionOf', 'aboutEntity'] : inheritedReadFields[record.type]
+  const generatedEvidenceName = record.type === 'DocumentVersion' && record.frozen && record.data.nameZh?.replace(/ · 1\.0$/u, '');
+  const sourceFields = indicatorEvidenceNames.has(generatedEvidenceName) || governanceEvidenceNames.has(generatedEvidenceName)
+    ? ['documentVersionOf', 'aboutEntity'] : inheritedReadFields[record.type]
     || (record.type === 'Issue' && record.data.recordBasis === applicationFollowUpKind ? ['affects', 'governedBy', 'supportedBy']
       : record.type === 'ValueClaim' && values(record.data.valueCalculatedFrom).length ? ['valueCalculatedFrom', 'supportedBy']
-      : record.type === 'Document' && indicatorEvidenceNames.has(record.data.nameZh) ? ['aboutEntity']
+      : record.type === 'Document' && (indicatorEvidenceNames.has(record.data.nameZh) || governanceEvidenceNames.has(record.data.nameZh)) ? ['aboutEntity']
       : isProductVersionPlan(record) || (record.type === 'Report' && record.data.reportKind === costReportKind) ? ['aboutEntity', 'plansFor', 'supportedBy'] : []);
   if (sourceFields.length && !visited.has(record.id)) {
     visited.add(record.id);
     const sources = sourceFields.flatMap(key => values(record.data[key]));
-    if (indicatorEvidence && record.data.nameZh === `${indicatorSnapshotName} · 1.0`) {
+    if (generatedEvidenceName === indicatorSnapshotName) {
       const observation = records.find(item => item.type === 'MetricObservation' && values(item.data.supportedBy).includes(record.id));
       sources.push(...observationScope.flatMap(key => values(observation?.data[key])));
     }
@@ -243,14 +247,16 @@ function prepareCreate(input, records, user) {
   const owner = records.some(r => r.id === user.personId && !r.deleted) ? user.personId : undefined;
   const draft = records.find(r => !r.deleted && r.type === 'ControlledConcept' && r.data.nameZh === '草稿');
   if (input.data.currentStatus && input.data.currentStatus !== draft?.id) fail(403, '新对象须从草稿开始，通过业务动作变更状态');
-  const created = record(input.type, id, { ...input.data, entityId: id, isSynthetic: true, ownedBy: input.data.ownedBy || owner, ...(draft ? { currentStatus: draft.id } : {}) });
+  if (input.type === 'EntityReference' && input.data.mappingStatus != null && input.data.mappingStatus !== 'Proposed') fail(422, '请先登记待核对映射，再办理来源核对');
+  const created = record(input.type, id, { ...input.data, entityId: id, isSynthetic: true, ownedBy: input.data.ownedBy || owner,
+    ...(input.type === 'EntityReference' && { mappingStatus: 'Proposed' }), ...(draft ? { currentStatus: draft.id } : {}) });
   const scope = [...records, created];
   if (!canWrite(user, created, scope)) fail(403, '无权在此范围新建对象');
   checkLineDraft(created, scope);
   checkReferences(created.data, scope, user);
   return created;
 }
-function procurementText(value, label, required = true) {
+function businessText(value, label, required = true) {
   if (typeof value !== 'string' || value.trim().length > 6000 || required && !value.trim()) fail(422, `请填写有效的${label}`);
   return value.trim();
 }
@@ -287,7 +293,7 @@ function localOriginAllowed(origin, host) {
     && ['4187', '4188', host.split(':').at(-1)].includes(url.port);
 }
 
-export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, dailyRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions } = {}) {
+export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, dailyRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions } = {}) {
   const entry = publicOrigin ? URL.parse(publicOrigin) : null;
   if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
     throw new Error('RD_NEXUS_ORIGIN 须填写完整的 HTTP 访问地址，可含端口');
@@ -340,6 +346,13 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       const target = records.find(item => item.id === id);
       return target && !target.deleted && canRead(user, target, records);
     });
+  }
+  function inspectGovernance(records, user, input) {
+    const { contextId, catalogKind, catalogId, candidate } = input;
+    const visible = visibleRecords(user, records);
+    const view = governanceReview({ records: visible, contextId, catalogKind, catalogId, candidate });
+    const subject = visible.find(item => item.id === view.context?.id);
+    return { ...view, canSuggest: user.role === 'admin', canSave: user.role === 'admin' && !!subject?.canEdit, reviewToken: digest(view) };
   }
   const server = httpServer(async (req, res) => {
     const send = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' }); res.end(JSON.stringify(data)); };
@@ -507,6 +520,80 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         store.saveThread(user.id, { ...thread, updatedAt: askedAt, response });
         return send(200, response);
       }
+      if (route === '/api/governance-review' && req.method === 'GET') {
+        return send(200, inspectGovernance(store.records(), user, Object.fromEntries(requestUrl.searchParams)));
+      }
+      if (route === '/api/governance-review/inspect' && req.method === 'POST') {
+        const input = await bodyOf(req);
+        return send(200, inspectGovernance(store.records(), user, input));
+      }
+      if (['/api/governance-review/suggest', '/api/governance-review/save'].includes(route) && req.method === 'POST') {
+        if (user.role !== 'admin') fail(403, '请由治理负责人办理核对');
+        const input = await bodyOf(req);
+        const { contextId, requestId, targetId } = input;
+        const saving = route.endsWith('/save');
+        const modification = businessText(input.modification, '拟修改内容');
+        const review = records => {
+          const view = inspectGovernance(records, user, saving ? { contextId } : input);
+          if (saving && !view.canSave) fail(403, '请从可办理的治理档案保存核对结果');
+          if (view.reviewToken !== input.reviewToken) fail(409, '治理依据已更新，请重新核对相关记录');
+          if (targetId && !view.targets.some(item => item.id === targetId)) fail(422, '请选择本次要核对的映射对象');
+          return view;
+        };
+        if (!saving) {
+          const view = review(store.records());
+          const { run = runCoreMindJson, ...runtimeOptions } = governanceReviewRuntimeOptions || {};
+          const { value } = await run({ assistantId: 'governance-review', sessionId: undefined,
+            systemPrompt: '根据提供的本体目录、冲突记录和拟修改内容，拟订一段供治理负责人复核的中文说明。写明需要处理的冲突、涉及的字段和业务页面、建议核对或验证的原记录。按资料区分同名候选与正式身份，使用实际对象名称，材料未确认的事项写成待核对。只返回 JSON 对象 {"note":"核对说明"}。',
+            input: { 本体版本: view.modelVersion, 对象: view.context?.title || view.catalogSelection?.title,
+              拟修改内容: modification, 拟映射对象: view.targets.find(item => item.id === targetId)?.title,
+              冲突: view.findings.slice(0, 30).map(item => ({ 问题: item.title, 依据: item.detail, 记录: item.records.map(record => record.title) })),
+              影响范围: view.affected.map(item => ({ 对象: item.label, 字段: item.fields.map(field => field.label), 页面: item.pages.map(page => page.label) })) },
+          }, { ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...runtimeOptions });
+          const note = typeof value.note === 'string' ? value.note.trim() : '';
+          if (!note || note.length > 6000) fail(502, '核对说明未整理完整，请重新拟订');
+          review(store.records());
+          const current = store.session(token);
+          if (current?.role !== 'admin') fail(403, '当前授权已更新，请重新打开治理档案');
+          return send(200, { note });
+        }
+        const note = businessText(input.note, '核对说明');
+        if (typeof requestId !== 'string' || !/^[a-zA-Z0-9_.:-]{8,160}$/.test(requestId)) fail(400, '请重新打开治理档案');
+        const fingerprint = digest({ action: 'governance.review.save', input });
+        const result = store.transaction(() => {
+          const before = store.records();
+          const existing = store.db.prepare('SELECT * FROM requests WHERE id=?').get(requestId);
+          if (existing) {
+            if (existing.username !== user.id || existing.fingerprint !== fingerprint) fail(409, '核对内容已更新，请重新保存');
+            const previous = JSON.parse(existing.response);
+            recordOf(before, previous.record.id, user);
+            return { ...previous, replayed: true };
+          }
+          const view = review(before);
+          const subject = recordOf(before, contextId, user);
+          editable(subject, user, before);
+          const target = view.targets.find(item => item.id === targetId);
+          const currentTarget = before.find(item => item.id === subject.data.mapsToEntity);
+          const refs = [...new Set([subject.id, ...(target ? [target.id] : []), ...(currentTarget ? [currentTarget.id] : []),
+            ...view.findings.flatMap(item => item.records.map(ref => ref.id)), ...view.affected.flatMap(item => item.records.map(ref => ref.id))])];
+          const description = [`拟修改内容\n${modification}`, target && `映射对象\n${currentTarget?.data.nameZh || currentTarget?.id || '未填写'} → ${target.title}`,
+            `核对说明\n${note}`, `依据本体版本\n${view.modelVersion}`,
+            ...view.findings.map(item => `${item.title}\n${item.detail}`),
+            ...view.affected.map(item => `${item.label}\n${item.fields.map(field => field.label).join('、')}\n${item.pages.map(page => page.label).join('、')}`)].filter(Boolean).join('\n\n');
+          const document = { ...prepareCreate({ type: 'Document', data: { nameZh: governanceEvidenceName, aboutEntity: refs } }, before, user), frozen: true };
+          const evidence = { ...prepareCreate({ type: 'DocumentVersion', data: { nameZh: `${governanceEvidenceName} · 1.0`,
+            documentVersionOf: document.id, versionLabel: '1.0', aboutEntity: refs, description, reportedDate: shanghaiDate(),
+          } }, [...before, document], user), frozen: true };
+          const data = { ...subject.data, ...(target && { mapsToEntity: target.id }), supportedBy: [...values(subject.data.supportedBy), evidence.id] };
+          if (target && subject.data.mappingStatus !== 'Proposed') fail(409, '正式映射已核对，请从原档案查看依据');
+          const after = [...before.map(item => item.id === subject.id ? { ...subject, data } : item), document, evidence];
+          checkReferences(data, after, user);
+          const response = commit(before, after, user, 'governance.review.save', [subject.id, evidence.id], requestId, '治理核对结果已保存');
+          store.db.prepare('INSERT INTO requests VALUES(?,?,?,?)').run(requestId, user.id, fingerprint, JSON.stringify(response));
+          return response;
+        });
+        return send(200, result);
+      }
       const applicationRoute = /^\/api\/records\/([^/]+)\/application-preparation(?:\/(suggest|follow-up))?$/.exec(route);
       if (applicationRoute && ((!applicationRoute[2] && req.method === 'GET') || (applicationRoute[2] && req.method === 'POST'))) {
         const caseId = decodeURIComponent(applicationRoute[1]);
@@ -662,7 +749,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const { orderId, version, draftToken, projectId, requestId } = input;
         if (typeof requestId !== 'string' || !/^[a-zA-Z0-9_.:-]{8,160}$/.test(requestId)) fail(400, '请重新打开采购申请');
         if (!Array.isArray(input.lines) || !input.lines.length) fail(422, '请填写至少一项采购明细');
-        const nameZh = procurementText(input.title, '申请名称'), description = procurementText(input.purpose, '采购用途');
+        const nameZh = businessText(input.title, '申请名称'), description = businessText(input.purpose, '采购用途');
         const fingerprint = digest({ action: 'procurement.prepare', input });
         const confirmed = store.transaction(() => {
           const before = store.records();
@@ -701,8 +788,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
               sources.set(line.itemId, basis);
             }
             if (line.basisToken !== digest(basis)) fail(409, `「${basis.item.title}」的规格、库存或询价已更新，请重新核对`);
-            const title = procurementText(line.title, '明细名称'), unitCode = procurementText(line.unitCode, '数量单位');
-            const currency = procurementText(line.currency, '币种').toUpperCase();
+            const title = businessText(line.title, '明细名称'), unitCode = businessText(line.unitCode, '数量单位');
+            const currency = businessText(line.currency, '币种').toUpperCase();
             const { quantity, unitPrice } = line;
             const amount = Math.round(quantity * unitPrice * 100) / 100;
             if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(unitPrice) || unitPrice < 0 || !Number.isFinite(amount))
@@ -711,7 +798,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             const price = line.priceId ? basis.prices.find(item => item.id === line.priceId && item.usable) : null;
             if (line.priceId && !price) fail(422, `请选择「${basis.item.title}」的适用询价`);
             if (price && (price.unitCode !== unitCode || price.currency !== currency)) fail(422, '数量单位和币种须与选用询价一致');
-            const note = procurementText(line.note ?? '', price ? '预算单价调整说明' : '预算金额依据', !price || price.unitPrice !== unitPrice);
+            const note = businessText(line.note ?? '', price ? '预算单价调整说明' : '预算金额依据', !price || price.unitPrice !== unitPrice);
             if (price?.supplier) chosenSuppliers.add(price.supplier.id);
             const priorQuoteFiles = new Set((oldPricing.get(old?.id) || []).flatMap(item => values(item.data.supportedBy)));
             const priorEvidence = values(old?.data.supportedBy).filter(id => id !== old?.data.purchasesItem && !priorQuoteFiles.has(id)
@@ -1031,6 +1118,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           quotePreparationOpportunityIds: records.filter(item => canPrepareOpportunityQuote(item, all, user)).map(item => item.id),
           quotePreparationQuoteIds: records.filter(item => canPrepareExistingQuote(item, all, user)).map(item => item.id),
           indicatorInquiryIds: live.filter(item => !item.archived && ids.has(item.id) && indicatorContextTypes.has(item.type)).map(item => item.id),
+          governanceReviewIds: records.filter(item => !item.deleted && !item.archived && governanceReviewTypes.has(item.type)
+            && !isRegisteredRecordSource(item) && !isBuiltInSourceChannel(item)).map(item => item.id),
           audit: store.audits().filter(a => user.role === 'admin' || a.actor === user.id || ids.has(a.subject)),
           notifications, workflowCatalog });
       }
@@ -1056,6 +1145,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (old?.deleted) { errors.push({ row: index + 1, id: item.id, error: '记录已删除，请在回收站恢复原记录' }); continue; }
           if (workDatabase && item.data.isSynthetic != null && item.data.isSynthetic !== false) { errors.push({ row: index + 1, id: item.id, error: '请选择真实业务记录导入' }); continue; }
           if (old) { if (old.type === item.type && importContent(old.data) === importContent(item.data)) duplicates.push(item.id); else errors.push({ row: index + 1, id: item.id, error: '编号已存在且内容冲突，请在对象档案办理更正' }); continue; }
+          if (item.type === 'EntityReference' && item.data.mappingStatus !== 'Proposed') { errors.push({ row: index + 1, id: item.id, field: 'mappingStatus', error: '请导入待核对映射，再办理来源核对' }); continue; }
           const importedState = before.find(r => r.id === item.data.currentStatus);
           if (systemRecords.has(item.type) || item.frozen || item.archived || item.deleted || item.deletedAt || item.deletedBy || (item.data.currentStatus && importedState?.data.nameZh !== '草稿')) { errors.push({ row: index + 1, id: item.id, error: '请选择草稿记录导入，审批等已办记录请在对应业务中查询' }); continue; }
           added.push(record(item.type, item.id, workDatabase ? { ...item.data, isSynthetic: item.data.isSynthetic } : item.data));
@@ -1128,6 +1218,10 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (!input.data || Array.isArray(input.data)) fail(400, '缺少对象内容');
           if (input.data.entityId !== id) fail(400, '统一标识不可修改');
           if (input.data.currentStatus !== target.data.currentStatus) fail(403, '状态只能通过业务动作变更');
+          if (target.type === 'EntityReference' && input.data.mappingStatus !== target.data.mappingStatus) fail(403, '请通过来源与身份映射核对登记结果');
+          if (target.type === 'EntityReference' && target.data.mappingStatus === 'Confirmed'
+              && ['sourceNamespace', 'sourceKey', 'mapsToEntity'].some(key => canonical(target.data[key]) !== canonical(input.data[key])))
+            fail(409, '正式映射已核对，请打开原档案查看确认依据');
           if (user.role !== 'admin' && (input.data.securityLevel !== target.data.securityLevel || (!workDatabase && input.data.isSynthetic !== target.data.isSynthetic))) fail(403, '不能修改数据访问级别或来源性质');
           const data = workDatabase ? { ...input.data, isSynthetic: target.data.isSynthetic, sourcedFrom: target.data.sourcedFrom } : input.data;
           if (target.type === 'Issue' && target.data.recordBasis === applicationFollowUpKind
