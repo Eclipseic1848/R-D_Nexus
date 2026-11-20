@@ -19,13 +19,14 @@ function view(thread) {
     materials: thread.materials.map(material => ({
       id: material.id,
       name: material.name,
+      ...(material.feedbackId && { feedbackId: material.feedbackId, originalOnly: material.originalOnly }),
       truncated: material.truncated,
       excerpts: material.excerpts.map(({ id, location }) => ({ id, location })),
     })),
   };
 }
 
-export function createAnalysisWorkspace(store, learning) {
+export function createAnalysisWorkspace(store, learning, canReadSources = () => true) {
   const busyUsers = new Set();
   function findThread(username, id) {
     const thread = store.thread(username, id);
@@ -33,8 +34,12 @@ export function createAnalysisWorkspace(store, learning) {
     return thread;
   }
   return {
-    threads: username => store.threads(username, kind).map(view),
-    thread: (username, id) => view(findThread(username, id)),
+    threads: (username, user) => store.threads(username, kind).filter(thread => canReadSources(user, thread)).map(view),
+    thread: (username, id, user) => {
+      const thread = findThread(username, id);
+      if (!canReadSources(user, thread)) fail(404, '找不到这次需求分析');
+      return view(thread);
+    },
     forConfirmation(username, id) {
       if (busyUsers.has(username)) fail(409, '等本轮分析完成后再确认结果');
       return findThread(username, id);
@@ -58,6 +63,7 @@ export function createAnalysisWorkspace(store, learning) {
         id: randomUUID(), kind, title: '', messages: [], materials: [], createdAt: new Date().toISOString(),
       };
 
+      if (!canReadSources(user, thread)) fail(403, '无权读取原反馈');
       busyUsers.add(username);
       try {
         const materials = [...thread.materials];

@@ -168,6 +168,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved }) {
       const requested = requestedId && (recent.find(item => item.id === requestedId)
         || (await api(`/requirement-analysis/${encodeURIComponent(requestedId)}`)).thread);
       setThreads(requested && !recent.some(item => item.id === requested.id) ? [requested, ...recent] : recent);
+      if (requested?.feedbackIds?.length && !requested.analysis) setMessage('请根据以上客户反馈和原始附件整理需求。');
       setActiveId(current => requested?.id || (recent.some(item => item.id === current) ? current : recent[0]?.id) || '');
     } catch (error) {
       setLoadError(error.message);
@@ -309,7 +310,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved }) {
       </div>
       {thread?.materials?.length > 0 && <details className="rna-material-history">
         <summary><Paperclip size={14} />本次资料 <span>{thread.materials.length} 份</span></summary>
-        <ul>{thread.materials.map(material => <li key={material.id}>{material.name}{material.truncated && <small> · 已读取部分内容</small>}</li>)}</ul>
+        <ul>{thread.materials.map(material => <li key={material.id}>{material.feedbackId ? <a href={'/api/files/' + encodeURIComponent(material.id)} download>{material.name}</a> : material.name}{material.originalOnly && <small> · 查看原件</small>}{material.truncated && <small> · 已读取部分内容</small>}</li>)}</ul>
       </details>}
       <form className="rna-composer" ref={form} onSubmit={send}>
         {materials.length > 0 && <div className="rna-attachments" aria-label="待发送资料">

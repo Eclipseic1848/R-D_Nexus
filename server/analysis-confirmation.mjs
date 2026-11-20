@@ -65,11 +65,12 @@ export function prepareAnalysisConfirmation(thread, input, username) {
       threadId: thread.id,
       itemId: current.id,
       username,
-      customerText: thread.messages.find(message => message.role === 'user' && message.content)?.content || '',
+      customerText: thread.feedbackIds?.length ? thread.messages.filter(message => message.feedbackId).map(message => message.content).join('\n\n') : thread.messages.find(message => message.role === 'user' && message.content)?.content || '',
       assessment,
       materials: thread.materials.map(material => ({
         id: material.id,
         name: material.name,
+        ...(material.feedbackId && { feedbackId: material.feedbackId }),
         truncated: material.truncated,
         excerpts: material.excerpts.map(({ id, location, text }) => ({ id, location, text })),
       })),

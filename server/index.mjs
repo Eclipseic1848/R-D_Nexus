@@ -10,6 +10,7 @@ import { workflowCatalog, getActions, runAction, openFollowUp, inboxItem, linkIn
 import { openStore } from './store.mjs';
 import { assistantCapabilities, assistantReply, composeDailyReply, dailyTaskIds, visibleThread } from './assistant.mjs';
 import { createAnalysisWorkspace } from './analysis-workspace.mjs';
+import { attachFeedback, feedbackSources, prepareFeedbackThread } from './feedback-analysis.mjs';
 import { prepareAnalysisConfirmation } from './analysis-confirmation.mjs';
 import { createAnalysisLearning } from './analysis-learning.mjs';
 import { createProjectPlanningWorkspace } from './project-planning-workspace.mjs';
@@ -90,6 +91,10 @@ export function canRead(user, record, records = [], visited = new Set()) {
       && (securityLevel === 'confidential' || isPersonalBusinessRecord(record))
       && (user.role === 'viewer' || (!isAssignedTo(user, record)
         && !(isManagementRole(user.role) && managerCanMaintain(user, record, records, projectScope(record, records)))))) return false;
+  if (isA(record.type, 'Requirement') && record.data.aboutEntity?.length && !visited.has(record.id)) {
+    const sources = records.filter(item => item.type === 'Feedback' && values(record.data.aboutEntity).includes(item.id));
+    if (sources.some(source => !canRead(user, source, records, new Set([...visited, record.id])))) return false;
+  }
   if (isRegisteredRecordSource(record)) {
     if (visited.has(record.id)) return false;
     visited.add(record.id);
@@ -341,7 +346,11 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     canReadRecord: (user, id) => learningAccess(user, id, false),
     canPublishRecord: (user, id) => learningAccess(user, id, true),
   });
-  const analysisWorkspace = createAnalysisWorkspace(store, learning);
+  const analysisWorkspace = createAnalysisWorkspace(store, learning, (user, thread) => {
+    if (!thread.feedbackIds?.length) return true;
+    const records = store.records();
+    return thread.feedbackIds.every(id => canRead(user, records.find(row => row.id === id), records));
+  });
   function commit(before, after, user, action, ids, requestId, message, importFile) {
     const account = store.accounts().find(item => item.username === user.id);
     if (!account?.active || account.role !== user.role || account.personId !== user.personId
@@ -459,8 +468,27 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         return send(200, { message: reset ? '密码已重置' : '密码已修改，请重新登录' });
       }
       if (route === '/api/catalog' && req.method === 'GET') return send(200, catalog);
+      if (route === '/api/feedback-analysis' && req.method === 'POST') {
+        const input = await bodyOf(req);
+        const before = store.records();
+        const resolveSources = records => feedbackSources(input.feedbackIds, id => recordOf(records, id, user), row => editable(row, user, records));
+        const sources = resolveSources(before);
+        if (input.requirementId) {
+          const target = recordOf(before, input.requirementId, user);
+          if (!isA(target.type, 'Requirement') || target.archived || target.deleted) fail(422, '请选择有效需求');
+          if (!canWrite(user, target, before)) fail(403, '请选择有权办理的需求');
+          const linked = attachFeedback(before, sources, target.id);
+          if (linked.ids.length) store.transaction(() => commit(before, linked.records, user, 'feedback.link', linked.ids, randomUUID(), '将客户反馈关联已有需求'));
+          return send(200, { recordId: target.id });
+        }
+        const thread = await prepareFeedbackThread(store, sources);
+        const current = resolveSources(store.records());
+        if (current.some((row, index) => row.version !== sources[index].version)) fail(409, '反馈已更新，请重新整理');
+        store.transaction(() => { store.saveThread(user.id, thread); store.audit(user.id, 'feedback.analyze', sources[0].id, '成功', '从客户反馈开始需求分析'); });
+        return send(201, { threadId: thread.id });
+      }
       if (route === '/api/requirement-analysis' && req.method === 'GET') {
-        return send(200, { threads: analysisWorkspace.threads(user.id) });
+        return send(200, { threads: analysisWorkspace.threads(user.id, user) });
       }
       if (route === '/api/requirement-analysis/chat' && req.method === 'POST') {
         return send(200, { thread: await analysisWorkspace.chat(user, await bodyOf(req)) });
@@ -493,7 +521,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       }
       const analysisRoute = /^\/api\/requirement-analysis\/([a-f0-9-]+)$/.exec(route);
       if (analysisRoute && req.method === 'GET') {
-        return send(200, { thread: analysisWorkspace.thread(user.id, analysisRoute[1]) });
+        return send(200, { thread: analysisWorkspace.thread(user.id, analysisRoute[1], user) });
       }
       if (route === '/api/requirement-analysis/confirm' && req.method === 'POST') {
         if (user.role === 'viewer') fail(403, '请由需求经办人确认保存');
@@ -505,7 +533,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const before = store.records();
         const target = previous && recordOf(before, previous.recordId, user);
         if (target && previous.fingerprint === fingerprint && !target.deleted && !target.archived) {
-          return send(200, { recordId: target.id, thread: analysisWorkspace.thread(user.id, thread.id) });
+          return send(200, { recordId: target.id, thread: analysisWorkspace.thread(user.id, thread.id, user) });
         }
         const { recordInput, snapshot } = prepareAnalysisConfirmation(thread, input, user.id);
         let next;
@@ -518,14 +546,17 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (target.version !== previous.recordVersion) fail(409, '需求详情已更新，请打开需求核对最新内容');
           next = { ...target, data: { ...target.data, ...recordInput.data } };
         } else {
+          if (thread.feedbackIds?.length) recordInput.data.aboutEntity = thread.feedbackIds;
           next = prepareCreate(recordInput, before, user);
         }
         const confirmedAt = date();
         store.transaction(() => {
           const after = target ? before.map(record => record.id === next.id ? next : record) : [...before, next];
-          const outcome = commit(before, after, user, 'requirement.analysis.confirm', [next.id], randomUUID(), target ? '更新需求评估草稿' : '确认分析并保存需求');
+          const sources = thread.feedbackIds ? feedbackSources(thread.feedbackIds, id => recordOf(before, id, user), row => editable(row, user, before)) : [];
+          const linked = attachFeedback(after, sources, next.id);
+          const outcome = commit(before, linked.records, user, 'requirement.analysis.confirm', [next.id, ...linked.ids], randomUUID(), target ? '更新需求评估草稿' : '确认分析并保存需求');
           const materials = snapshot.materials.map(material => {
-            const fileId = store.copyAnalysisMaterial(thread.id, material, next.id, user.id);
+            const fileId = material.feedbackId ? material.id : store.copyAnalysisMaterial(thread.id, material, next.id, user.id);
             return { ...material, ...(fileId && { downloadUrl: `/api/files/${fileId}` }) };
           });
           store.saveAnalysisOrigin(next.id, { ...snapshot, materials, confirmedAt, recordVersion: outcome.record.version, fingerprint });
@@ -539,7 +570,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             },
           });
         });
-        return send(target ? 200 : 201, { recordId: next.id, thread: analysisWorkspace.thread(user.id, thread.id) });
+        return send(target ? 200 : 201, { recordId: next.id, thread: analysisWorkspace.thread(user.id, thread.id, user) });
       }
       const originRoute = /^\/api\/records\/([^/]+)\/analysis-origin$/.exec(route);
       if (originRoute && req.method === 'GET') {
