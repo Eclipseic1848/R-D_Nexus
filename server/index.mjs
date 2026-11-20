@@ -71,6 +71,9 @@ const inheritedReadFields = {
   ProcurementLine: ['procurementLineOf', 'purchasesItem', 'supportedBy'],
   Quote: ['hasCustomer', 'forOpportunity', 'supportedBy'],
   QuoteLine: ['quoteLineOf', 'quotedItem', 'supportedBy'],
+  TestRequest: ['targetsVersion', 'requestPlan', 'aboutEntity'],
+  TestExecution: ['executionRequest'],
+  TestResult: ['resultOfExecution'],
   KeyResult: ['keyResultOf', 'metricDefinition'],
   MetricObservation: [...observationScope, 'aboutEntity', 'supportedBy'],
   EntityReference: ['mapsToEntity'],
@@ -161,6 +164,24 @@ export function canWrite(user, record, records) {
   const projects = projectScope(record, records);
   if (user.managementOrgId !== undefined) return managerCanMaintain(user, record, records, projects);
   return projects.every(id => records.find(item => item.id === id)?.data.ownedBy === user.personId);
+}
+const testRequestActions = new Set(['test.request.submit', 'test.request.accept', 'test.request.execute']);
+function canRunRecordAction(user, record, records, actionId, input) {
+  if (actionId === 'test.request.submit' && record.type === 'ProductVersion') {
+    return canWrite(user, record, records) || (user.role === 'member' && records.some(task => task.type === 'Task'
+      && !task.archived && !task.deleted && isAssignedTo(user, task) && canRead(user, task, records)
+      && values(task.data.targetsVersion).includes(record.id)));
+  }
+  if (record.type !== 'TestRequest' || !['test.request.accept', 'test.request.execute'].includes(actionId))
+    return canWrite(user, record, records);
+  // 提测交接按测试负责人的组织办理，开发项目的维护范围仍由原负责人管理。
+  if (isManagementRole(user.role) && (isAssignedTo(user, record) || (user.managementOrgId === undefined
+    ? canWrite(user, record, records) : managerCanMaintain(user, record, records, [])))) return true;
+  if (actionId !== 'test.request.execute') return false;
+  if (user.role === 'admin' || user.role === 'member' && isAssignedTo(user, record)) return true;
+  return user.role === 'member' && records.some(item => item.type === 'TestCase'
+    && !item.archived && !item.deleted && (!input || item.id === input.caseId)
+    && values(record.data.aboutEntity).includes(item.id) && canWrite(user, item, records));
 }
 function canCheckCost(user, record, records) {
   return isManagementRole(user.role) && !record.archived && !record.deleted
@@ -260,6 +281,7 @@ function record(type, id, data) { const now = date(); return { id, type, data: {
 function prepareCreate(input, records, user) {
   if (typeof input.type !== 'string' || !Object.hasOwn(catalog.classes, input.type) || !input.data || typeof input.data !== 'object' || Array.isArray(input.data)) fail(400, '对象类型或内容无效');
   if (systemRecords.has(input.type)) fail(403, '正式办理与审计记录只能由业务动作生成');
+  if (input.type === 'TestExecution' && input.data.executionRequest) fail(403, '请从提测单登记执行和结果');
   const id = input.data.entityId || `${input.type}-${randomUUID()}`;
   if (typeof id !== 'string' || id.length > 160 || !/^[\p{L}\p{N}_.:-]+$/u.test(id)) fail(400, '统一标识只能包含文字、数字、点、横线、下划线或冒号');
   if (records.some(r => r.id === id)) fail(409, '统一标识已存在');
@@ -1225,7 +1247,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       if (route === '/api/state' && req.method === 'GET') {
         const all = store.records(), records = visibleRecords(user, all), ids = new Set(records.map(r => r.id));
         const live = all.filter(record => !record.deleted);
-        const notifications = records.filter(record => record.canEdit || (record.frozen && ['ProcurementOrder', 'DeliveryBatch'].includes(record.type)
+        const notifications = records.filter(record => record.canEdit || (record.type === 'TestRequest'
+          && canRunRecordAction(user, record, all, 'test.request.accept')) || (record.frozen && ['ProcurementOrder', 'DeliveryBatch'].includes(record.type)
           && !record.deleted && !record.archived && canWrite(user, record, all)))
           .map(record => inboxItem(record, live, user)).filter(Boolean);
         const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type)
@@ -1318,9 +1341,15 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const input = ['POST', 'PUT', 'DELETE'].includes(req.method) ? await bodyOf(req) : null;
         const before = store.records(), target = recordOf(before, id, user);
         if (section === 'actions' && req.method === 'GET') {
-          const canOperate = canWrite(user, target, before);
           const actions = target.deleted ? [] : getActions(target, before.filter(r => !r.deleted), user);
-          return send(200, { actions: canOperate ? actions : actions.map(action => ({ ...action, applicable: false, enabled: false, reason: '无此对象的办理权限' })) });
+          return send(200, { actions: actions.map(action => {
+            if (!canRunRecordAction(user, target, before, action.id))
+              return { ...action, applicable: false, enabled: false, reason: '无此对象的办理权限' };
+            if (action.id !== 'test.request.execute') return action;
+            const caseIds = before.filter(item => item.type === 'TestCase' && values(target.data.aboutEntity).includes(item.id)
+              && canRead(user, item, before) && canRunRecordAction(user, target, before, action.id, { caseId: item.id })).map(item => item.id);
+            return { ...action, fields: action.fields.map(field => field.key === 'caseId' ? { ...field, optionIds: caseIds } : field) };
+          }) });
         }
         if (section === 'files' && req.method === 'GET') return send(200, { files: filesForRecord(id) });
         if (!section && req.method === 'GET') return send(200, { record: visibleRecords(user, before).find(r => r.id === id) });
@@ -1351,6 +1380,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (!input.data || Array.isArray(input.data)) fail(400, '缺少对象内容');
           if (input.data.entityId !== id) fail(400, '统一标识不可修改');
           if (input.data.currentStatus !== target.data.currentStatus) fail(403, '状态只能通过业务动作变更');
+          if (target.type === 'TestExecution' && (input.data.executionRequest || null) !== (target.data.executionRequest || null))
+            fail(403, '请从提测单登记执行和结果');
           if (target.type === 'EntityReference' && input.data.mappingStatus !== target.data.mappingStatus) fail(403, '请通过来源与身份映射核对登记结果');
           if (target.type === 'EntityReference' && target.data.mappingStatus === 'Confirmed'
               && ['sourceNamespace', 'sourceKey', 'mapsToEntity'].some(key => canonical(target.data[key]) !== canonical(input.data[key])))
@@ -1382,7 +1413,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         if (section === 'actions' && actionId && req.method === 'POST') {
           if (target.deleted) fail(409, '记录已删除，请先在回收站恢复');
           if (typeof input.requestId !== 'string' || !/^[a-zA-Z0-9_.:-]{8,160}$/.test(input.requestId)) fail(400, '请刷新记录后重新办理');
-          if (!canWrite(user, target, before)) fail(403, '无此对象的办理权限');
+          if (!canRunRecordAction(user, target, before, actionId, input.input || {})) fail(403, '无此对象的办理权限');
           const fingerprint = digest({ id, actionId, input: input.input || {} });
           const existing = store.db.prepare('SELECT * FROM requests WHERE id=?').get(input.requestId);
           if (existing) {
@@ -1410,10 +1441,11 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             for (const changed of outcome.records) {
               const old = before.find(r => r.id === changed.id);
               if (old && canonical([old.data, old.frozen, old.archived]) === canonical([changed.data, changed.frozen, changed.archived])) continue;
-              if (old && !systemRecords.has(old.type) && !canWrite(user, old, before)) fail(403, `动作涉及无权维护的对象：${old.id}`);
+              if (old && !(old.id === id && testRequestActions.has(actionId))
+                  && !systemRecords.has(old.type) && !canWrite(user, old, before)) fail(403, `动作涉及无权维护的对象：${old.id}`);
               const actionEvidence = systemRecords.has(changed.type) || changed.type === 'Review'
                 || (['Document', 'DocumentVersion'].includes(changed.type) && values(changed.data.aboutEntity).includes(id));
-              if (!old && isManagementRole(user.role) && (user.managementOrgId === undefined || !actionEvidence)) {
+              if (!old && isManagementRole(user.role) && !testRequestActions.has(actionId) && (user.managementOrgId === undefined || !actionEvidence)) {
                 const projects = projectScope(changed, outcome.records);
                 const canManageProjects = user.managementOrgId !== undefined
                   ? managerCanMaintain(user, changed, outcome.records, projects)
@@ -1422,7 +1454,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
               }
               checkReferences(changed.data, outcome.records, user);
             }
-            const response = commit(before, outcome.records, user, actionId, [id], input.requestId, outcome.message || available.label);
+            const auditIds = actionId === 'test.request.submit' ? [id, outcome.details.requestId] : [id];
+            const response = commit(before, outcome.records, user, actionId, auditIds, input.requestId, outcome.message || available.label);
             if (outcome.details) response.details = outcome.details;
             store.db.prepare('INSERT INTO requests VALUES(?,?,?,?)').run(input.requestId, user.id, fingerprint, JSON.stringify(response));
             return response;

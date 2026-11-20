@@ -110,9 +110,9 @@ export const businessModules = {
     tab('changes', '变更与决策', ['ChangeRequest', 'Decision'], 'ChangeRequest', ['nameZh', 'affects', 'decisionAbout', 'ownedBy', 'currentStatus']),
   ] },
   D05: { label: '测试与质量', tabs: [
-    tab('plans', '测试计划与提测', ['TestPlan', 'TestRequest'], 'TestPlan', ['nameZh', 'targetsVersion', 'ownedBy', 'currentStatus', 'plannedEnd']),
+    tab('plans', '测试计划与提测', ['TestPlan', 'TestRequest'], 'TestPlan', ['nameZh', 'targetsVersion', 'plannedEnvironment', 'ownedBy', 'currentStatus']),
     tab('cases', '测试用例', ['TestCase'], 'TestCase', ['nameZh', 'testCaseKey', 'coversRequirement', 'ownedBy']),
-    tab('executions', '执行与结果', ['TestExecution', 'TestResult'], 'TestExecution', ['nameZh', 'executionPlan', 'resultOfExecution', 'resultCode', 'actualEnd']),
+    tab('executions', '执行与结果', ['TestExecution', 'TestResult'], 'TestExecution', ['nameZh', 'executionRequest', 'executionPlan', 'resultOfExecution', 'resultCode', 'actualEnd']),
     tab('inspections', '质量巡检', ['Inspection', 'InspectionFinding'], 'Inspection'),
     tab('reviews', '评审与验收', ['Review', 'Approval', 'AcceptanceRecord'], 'Review', ['nameZh', 'reviews', 'acceptanceOf', 'ownedBy', 'currentStatus']),
     tab('releases', '发布记录', ['Release'], 'Release', ['nameZh', 'targetsVersion', 'ownedBy', 'actualEnd', 'currentStatus']),

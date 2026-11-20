@@ -46,6 +46,113 @@ async function login(client, username, password = fixturePassword) {
   assert.equal(response.status, 200); assert.match(response.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/); return response.body.user;
 }
 
+test('研发从版本提交提测，测试部门受理后按原范围执行并回查结果', async () => {
+  const initialAdmin = { username: 'rd.admin', name: '系统管理员' };
+  const running = await listen(createApp({ filename: ':memory:', initialAdmin, initialPassword: fixturePassword }));
+  try {
+    const admin = running.client(), developer = running.client(), developmentLead = running.client(), testLead = running.client(), tester = running.client();
+    const seed = seedRecords();
+    const record = id => seed.find(item => item.id === id);
+    record('PERSON-CHEN').data.belongsToOrg = ['DEV-DEPARTMENT'];
+    record('PERSON-ZHOU').data.belongsToOrg = ['DEV-DEPARTMENT'];
+    record('PERSON-LI').data.belongsToOrg = ['TEST-DEPARTMENT'];
+    for (const item of seed) {
+      if (item.type === 'Task' && item.data.ownedBy === 'PERSON-LI') item.data.ownedBy = 'PERSON-ZHOU';
+    }
+    const plan = record('PLAN-017');
+    running.app.store.transaction(() => running.app.store.save([
+      ...seed, row('OrganizationalUnit', 'DEV-DEPARTMENT'), row('OrganizationalUnit', 'TEST-DEPARTMENT'),
+      row('Person', 'PERSON-QA-LEAD', { belongsToOrg: ['TEST-DEPARTMENT'] }),
+      row('Environment', 'ENV-UNPLANNED', { ...record('ENV-UAT').data, entityId: 'ENV-UNPLANNED', nameZh: '备用测试环境' }),
+      row('ProductVersion', 'VER-OTHER', { versionOf: 'PRODUCT-RD' }),
+    ]));
+    await login(admin, initialAdmin.username);
+    for (const [client, username, personId, role] of [
+      [developer, 'rd.developer', 'PERSON-CHEN', 'member'], [developmentLead, 'rd.dev-lead', 'PERSON-ZHOU', 'manager'],
+      [testLead, 'rd.qa-lead', 'PERSON-QA-LEAD', 'manager'], [tester, 'rd.tester', 'PERSON-LI', 'member'],
+    ]) {
+      const result = await admin('/api/accounts', 'POST', { username, personId, name: username, role, password: fixturePassword });
+      assert.equal(result.status, 201, JSON.stringify(result.body));
+      await login(client, username);
+    }
+    const get = async (client, id) => (await client(`/api/records/${id}`)).body.record;
+    const actions = async (client, id) => (await client(`/api/records/${id}/actions`)).body.actions;
+    const submit = (client, id, actionId, input, requestId, version = 1) =>
+      client(`/api/records/${id}/actions/${actionId}`, 'POST', { input, requestId, version });
+    const submitInput = { planId: 'PLAN-017', environmentId: 'ENV-UAT', evidence: '提测范围包括修订和验收用例。' };
+    assert.equal((await get(developer, 'VER-012')).canEdit, false);
+    assert.equal((await actions(developer, 'VER-012')).find(item => item.id === 'test.request.submit').enabled, true);
+    assert.equal((await submit(tester, 'VER-012', 'test.request.submit', submitInput, 'request-unauthorized')).status, 403);
+    const wrongEnvironment = await submit(developer, 'VER-012', 'test.request.submit', { ...submitInput, environmentId: 'ENV-UNPLANNED' }, 'request-bad-environment');
+    assert.equal(wrongEnvironment.status, 422, JSON.stringify(wrongEnvironment.body));
+    assert.match(wrongEnvironment.body.error, /环境不在测试计划范围/);
+    const wrongVersion = await submit(developmentLead, 'VER-OTHER', 'test.request.submit', submitInput, 'request-bad-version');
+    assert.equal(wrongVersion.status, 422, JSON.stringify(wrongVersion.body));
+    assert.match(wrongVersion.body.error, /版本不匹配/);
+    running.app.store.save([{ ...plan, data: { ...plan.data, planCase: [] } }]);
+    const incomplete = await submit(developer, 'VER-012', 'test.request.submit', submitInput, 'request-missing-case');
+    assert.equal(incomplete.status, 422, JSON.stringify(incomplete.body));
+    assert.match(incomplete.body.error, /缺少.*用例/);
+    running.app.store.save([plan]);
+    const submitted = await submit(developer, 'VER-012', 'test.request.submit', submitInput, 'request-submit-valid');
+    assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
+    const requestId = submitted.body.details.requestId;
+    const duplicate = await submit(developer, 'VER-012', 'test.request.submit', submitInput, 'request-submit-valid');
+    assert.equal(duplicate.body.replayed, true);
+    assert.equal(duplicate.body.details.requestId, requestId);
+    assert.equal((await submit(developer, 'VER-012', 'test.request.submit', submitInput, 'request-submit-duplicate')).status, 409);
+    const requested = await get(developer, requestId);
+    assert.equal(requested.data.ownedBy, 'PERSON-LI');
+    assert.deepEqual(requested.data.aboutEntity, ['REV-017-2', 'CASE-017-1', 'CASE-017-2']);
+    assert.equal((await testLead('/api/state')).body.notifications.find(item => item.id === requestId)?.actionId, 'test.request.accept');
+    const acceptInput = { reason: '研发材料齐全，测试排期确认。' };
+    assert.equal((await submit(developmentLead, requestId, 'test.request.accept', acceptInput, 'request-wrong-dept')).status, 403);
+    assert.equal((await submit(tester, requestId, 'test.request.accept', acceptInput, 'request-wrong-role')).status, 403);
+    const executeInput = { caseId: 'CASE-017-1', resultCode: 'Pass', evidence: '在提测环境复现步骤，结果与预期一致。' };
+    assert.equal((await submit(tester, requestId, 'test.request.execute', executeInput, 'request-not-accepted')).status, 403);
+    const direct = await submit(tester, 'CASE-017-1', 'test.execute', { ...submitInput, versionId: 'VER-012', resultCode: 'Pass' }, 'request-execute-outside');
+    assert.equal(direct.status, 422, JSON.stringify(direct.body));
+    assert.match(direct.body.error, /请打开提测单/);
+    running.app.store.save([{ ...plan, data: { ...plan.data, planCase: ['CASE-017-2'] } }]);
+    const changedMaterials = await submit(testLead, requestId, 'test.request.accept', acceptInput, 'request-changed-scope');
+    assert.equal(changedMaterials.status, 422, JSON.stringify(changedMaterials.body));
+    assert.match(changedMaterials.body.error, /用例已变更/);
+    running.app.store.save([plan]);
+    const accepted = await submit(testLead, requestId, 'test.request.accept', acceptInput, 'request-accept-valid');
+    assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+    assert.equal((await get(tester, accepted.body.record.data.currentStatus)).data.nameZh, '已受理');
+    assert.equal((await submit(testLead, requestId, 'test.request.accept', acceptInput, 'request-accept-valid')).body.replayed, true);
+    const currentVersion = accepted.body.record.version;
+    const action = (await actions(tester, requestId)).find(item => item.id === 'test.request.execute');
+    assert.deepEqual(action.fields.find(item => item.key === 'caseId').optionIds, ['CASE-017-1', 'CASE-017-2']);
+    const premature = await submit(tester, requestId, 'test.request.execute', executeInput, 'request-unfrozen', currentVersion);
+    assert.equal(premature.status, 422, JSON.stringify(premature.body));
+    assert.match(premature.body.error, /先冻结/);
+    running.app.store.save([plan, record('CASE-017-1'), record('CASE-017-2')].map(item => ({ ...item, frozen: true })));
+    assert.equal((await submit(developer, requestId, 'test.request.execute', executeInput, 'request-wrong-tester', currentVersion)).status, 403);
+    assert.equal((await submit(tester, requestId, 'test.request.execute', { ...executeInput, versionId: 'VER-OTHER' }, 'request-execute-wrong-version', currentVersion)).status, 422);
+    const executed = await submit(tester, requestId, 'test.request.execute', executeInput, 'request-execute-valid', currentVersion);
+    assert.equal(executed.status, 200, JSON.stringify(executed.body));
+    const executionReplay = await submit(tester, requestId, 'test.request.execute', executeInput, 'request-execute-valid', currentVersion);
+    assert.equal(executionReplay.body.replayed, true);
+    const { executionId, resultId } = executed.body.details;
+    const repeatedExecution = await submit(tester, requestId, 'test.request.execute', executeInput, 'request-execute-repeat', currentVersion);
+    assert.deepEqual(repeatedExecution.body.details, { executionId, resultId });
+    const execution = await get(developer, executionId), result = await get(developer, resultId);
+    assert.equal(execution.data.executionRequest, requestId);
+    assert.equal(execution.data.executionPlan, 'PLAN-017');
+    assert.deepEqual(execution.data.targetsVersion, ['VER-012']);
+    assert.equal(execution.data.testedIn, 'ENV-UAT');
+    assert.equal(result.data.resultOfExecution, executionId);
+    assert.equal(result.data.resultCode, 'Pass');
+    const { records } = (await developer('/api/state')).body;
+    assert.equal(records.filter(item => item.type === 'TestExecution' && item.data.executionRequest === requestId).length, 1);
+    assert.ok(records.some(item => item.type === 'Decision' && item.data.decisionAbout.includes(requestId) && item.data.ownedBy === 'PERSON-QA-LEAD'));
+  } finally {
+    await running.app.close();
+  }
+});
+
 test('正式账号可修改本人密码，管理员重置他人密码后目标账号需重新登录', async () => {
   const running = await listen(createApp({ filename: ':memory:', initialAdmin: { username: 'lin.admin', name: '林芮' }, initialPassword: fixturePassword }));
   const changedPassword = randomBytes(18).toString('base64url');
