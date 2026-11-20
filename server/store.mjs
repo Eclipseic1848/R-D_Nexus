@@ -11,8 +11,6 @@ export const accounts = [
   ['member', '陈工', 'member', 'PERSON-CHEN'],
   ['viewer', '管理观察员', 'viewer', 'PERSON-VIEWER'],
 ];
-const publicUser = row => row && ({ id: row.username, name: row.name, role: row.role, personId: row.personId, expiresAt: row.expiresAt ? new Date(row.expiresAt).toISOString() : null });
-
 function passwordCredentials(password) {
   const salt = randomBytes(16).toString('hex');
   return { salt, hash: scryptSync(password, salt, 64).toString('hex') };
@@ -26,11 +24,16 @@ function displayAudit(entry) {
 }
 
 export function openStore(filename, seed, initialPassword = process.env.RD_CENTER_INITIAL_PASSWORD, initialAdmin) {
+  const publicUser = row => row && ({
+    id: row.username, name: row.name, role: row.role, personId: row.personId,
+    expiresAt: row.expiresAt ? new Date(row.expiresAt).toISOString() : null,
+    ...(!seed && { managementOrgId: row.managementOrgId }),
+  });
   if (filename !== ':memory:') mkdirSync(dirname(filename), { recursive: true });
   const db = new DatabaseSync(filename);
   db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY, json TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS users(username TEXT PRIMARY KEY,name TEXT,role TEXT,personId TEXT,salt TEXT,hash TEXT,active INTEGER NOT NULL DEFAULT 1,expiresAt INTEGER);
+    CREATE TABLE IF NOT EXISTS users(username TEXT PRIMARY KEY,name TEXT,role TEXT,personId TEXT,salt TEXT,hash TEXT,active INTEGER NOT NULL DEFAULT 1,expiresAt INTEGER,managementOrgId TEXT);
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,username TEXT REFERENCES users(username),expires INTEGER);
     CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,username TEXT,fingerprint TEXT,response TEXT);
     CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT,at TEXT,actor TEXT,action TEXT,subject TEXT,result TEXT,detail TEXT);
@@ -43,6 +46,7 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
   const columns = db.prepare('PRAGMA table_info(users)').all().map(column => column.name);
   if (!columns.includes('active')) db.exec('ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
   if (!columns.includes('expiresAt')) db.exec('ALTER TABLE users ADD COLUMN expiresAt INTEGER');
+  if (!columns.includes('managementOrgId')) db.exec('ALTER TABLE users ADD COLUMN managementOrgId TEXT');
   const write = db.prepare('INSERT INTO records(id,json) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json');
   function transaction(fn) { db.exec('BEGIN IMMEDIATE'); try { const result = fn(); db.exec('COMMIT'); return result; } catch (e) { db.exec('ROLLBACK'); throw e; } }
   const hasUsers = db.prepare('SELECT 1 FROM users LIMIT 1');
@@ -150,12 +154,12 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
     saveAnalysisOrigin(recordId, snapshot) {
       db.prepare('INSERT INTO analysis_origins(recordId,threadId,itemId,json) VALUES(?,?,?,?) ON CONFLICT(recordId) DO UPDATE SET json=excluded.json').run(recordId, snapshot.threadId, snapshot.itemId, JSON.stringify(snapshot));
     },
-    accounts: () => db.prepare('SELECT username,name,role,personId,active,expiresAt FROM users ORDER BY rowid').all().map(row => ({ ...publicUser(row), username: row.username, active: !!row.active })),
+    accounts: () => db.prepare('SELECT username,name,role,personId,active,expiresAt,managementOrgId FROM users ORDER BY rowid').all().map(row => ({ ...publicUser(row), username: row.username, active: !!row.active })),
     saveAccount(input) {
-      if (db.prepare('SELECT username FROM users WHERE username=?').get(input.username)) db.prepare('UPDATE users SET name=?,role=?,personId=?,active=?,expiresAt=? WHERE username=?').run(input.name, input.role, input.personId, input.active ? 1 : 0, input.expiresAt, input.username);
+      if (db.prepare('SELECT username FROM users WHERE username=?').get(input.username)) db.prepare('UPDATE users SET name=?,role=?,personId=?,active=?,expiresAt=?,managementOrgId=? WHERE username=?').run(input.name, input.role, input.personId, input.active ? 1 : 0, input.expiresAt, input.managementOrgId, input.username);
       else {
         const { salt, hash } = passwordCredentials(input.password);
-        db.prepare('INSERT INTO users(username,name,role,personId,salt,hash,active,expiresAt) VALUES(?,?,?,?,?,?,?,?)').run(input.username, input.name, input.role, input.personId, salt, hash, input.active ? 1 : 0, input.expiresAt);
+        db.prepare('INSERT INTO users(username,name,role,personId,salt,hash,active,expiresAt,managementOrgId) VALUES(?,?,?,?,?,?,?,?,?)').run(input.username, input.name, input.role, input.personId, salt, hash, input.active ? 1 : 0, input.expiresAt, input.managementOrgId);
       }
       db.prepare('DELETE FROM sessions WHERE username=?').run(input.username);
     },

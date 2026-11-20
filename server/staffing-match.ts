@@ -138,7 +138,9 @@ export function staffingMatch(args: StaffingSource & { query: StaffingQuery }) {
     });
     const unavailablePeriods = leaves.filter(readable).map(row => ({ ...reference(row), title: '已批准请假', ...period(row) }));
     if (bookings.length) missing.push('期间已有生效工作安排，请核对本次可投入人时');
-    if (leaves.length) missing.push('与已批准请假重叠，请调整人员或日期');
+    if (leaves.length) {
+      missing.push(unavailablePeriods.length ? '与已批准请假重叠，请调整人员或日期' : '该时段不可安排，请调整人员或日期');
+    }
     const status = leaves.length ? 'unavailable' as const : conditions.length || missing.length ? 'review' as const : 'recommended' as const;
     return { person: reference(person), status, missing, assessments, allocations, unavailablePeriods, hiddenAllocations: bookings.length - allocations.length };
   });

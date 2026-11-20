@@ -3,7 +3,7 @@ import { Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, B
 import { api, csv, dateText, download, edgesOf, formatMappingStatus, isA, newRequestId, titleOf } from './api';
 import { RecordForm, ActionForm } from './RecordForm';
 import { RelationGraph, impactOf } from './RelationGraph';
-import { PlatformPages } from './PlatformPages';
+import { accountRoleNames as roles, PlatformPages } from './PlatformPages';
 import { DomainInsights } from './DomainInsights';
 import { ManagementWorkspace } from './ManagementWorkspace';
 import { BusinessDetail } from './BusinessDetail';
@@ -27,7 +27,6 @@ const icons = { D01: Users, D02: FileText, D03: Box, D04: FolderKanban, D05: Shi
 const names = { D01: '组织与人才', D02: '需求管理', D03: '产品管理', D04: '项目管理', D05: '测试与质量', D06: '资源与采购', D07: '知识与成果', D08: '客户与经营', D09: '成本与价值', D10: '目标与指标', D11: '数据与治理' };
 const order = ['D02', 'D04', 'D03', 'D05', 'D01', 'D06', 'D07', 'D08', 'D09', 'D10', 'D11'];
 const preferred = { D01: 'WorkLog', D02: 'Requirement', D03: 'ProductVersion', D04: 'Project', D05: 'TestPlan', D06: 'ResourceAllocation', D07: 'ApplicationCase', D08: 'Opportunity', D09: 'CostRecord', D10: 'Objective', D11: 'SourceRecord' };
-const roles = { admin: '系统管理员', manager: '研发经理', member: '研发工程师', viewer: '管理层访客' };
 export function Badge({ children }) { return <span className={`badge ${/完成|通过|确认|有效|成功|批准|发布/.test(children) ? 'green' : /失败|阻塞|驳回|退回|失效/.test(children) ? 'red' : /待|草稿|准备|处理/.test(children) ? 'amber' : ''}`}>{children}</span>; }
 export function Empty({ text = '没有符合条件的记录' }) { return <div className="empty"><Layers size={32} /><b>{text}</b></div>; }
 function Modal({ title, children, close, wide, busy }) {

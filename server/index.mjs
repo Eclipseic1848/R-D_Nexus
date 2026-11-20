@@ -32,6 +32,7 @@ import { runCoreMindJson } from './coremind-runtime.mjs';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
 import { nextCalendarDate, shanghaiDate, shanghaiDateTime, validCalendarDate } from './time.mjs';
 import { accountUsernamePattern } from './work-database.ts';
+import { isAssignedTo, isManagedOrganization, isOrganizationAuthority, isPersonalBusinessRecord, managerCanMaintain } from './organization-access.ts';
 import { isBuiltInSourceChannel, isRegisteredRecordSource, recordDataForImportComparison, registerRecordSources } from './provenance.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -57,6 +58,7 @@ const indicatorSnapshotName = '指标计算输入快照';
 const indicatorEvidenceNames = new Set([indicatorSnapshotName, '复核发布指标快照']);
 const inquiryKind = 'indicator-inquiry';
 const governanceReviewTypes = new Set(['ControlledConcept', 'EntityReference', 'SourceRecord', 'DataSource', 'EvaluationRule']);
+const accountAuditDefinitions = new Set(['ACTION-account-create', 'ACTION-account-update']);
 const inheritedReadFields = {
   ApplicationCase: ['applicationSubject'],
   DocumentVersion: ['documentVersionOf'],
@@ -77,14 +79,24 @@ export function canRead(user, record, records = [], visited = new Set()) {
   if (!record) return false;
   if (user.role === 'admin') return true;
   if (sensitiveRecords.has(record.type)) return false;
+  if (user.managementOrgId !== undefined && (accountAuditDefinitions.has(record.id)
+      || (record.type === 'ActionExecution' && accountAuditDefinitions.has(record.data.executesAction)))) return false;
+  const securityLevel = record.data.securityLevel;
+  if (securityLevel === 'restricted' && record.data.ownedBy !== user.personId) return false;
+  if (securityLevel === 'confidential' && user.role === 'viewer') return false;
+  if (user.managementOrgId !== undefined && securityLevel !== 'restricted'
+      && (securityLevel === 'confidential' || isPersonalBusinessRecord(record))
+      && (user.role === 'viewer' || (!isAssignedTo(user, record)
+        && !(user.role === 'manager' && managerCanMaintain(user, record, records, projectScope(record, records)))))) return false;
   if (isRegisteredRecordSource(record)) {
     if (visited.has(record.id)) return false;
     visited.add(record.id);
     return canRead(user, records.find(target => target.id === record.data.sourceKey), records, visited);
   }
   const generatedEvidenceName = record.type === 'DocumentVersion' && record.frozen && record.data.nameZh?.replace(/ · 1\.0$/u, '');
+  const scopedDocument = user.managementOrgId !== undefined && ['Document', 'DocumentVersion'].includes(record.type);
   const sourceFields = indicatorEvidenceNames.has(generatedEvidenceName) || governanceEvidenceNames.has(generatedEvidenceName)
-    ? ['documentVersionOf', 'aboutEntity'] : inheritedReadFields[record.type]
+    || scopedDocument ? ['documentVersionOf', 'aboutEntity'] : inheritedReadFields[record.type]
     || (record.type === 'Issue' && record.data.recordBasis === applicationFollowUpKind ? ['affects', 'governedBy', 'supportedBy']
       : record.type === 'ValueClaim' && values(record.data.valueCalculatedFrom).length ? ['valueCalculatedFrom', 'supportedBy']
       : record.type === 'Document' && (indicatorEvidenceNames.has(record.data.nameZh) || governanceEvidenceNames.has(record.data.nameZh)) ? ['aboutEntity']
@@ -98,8 +110,6 @@ export function canRead(user, record, records = [], visited = new Set()) {
     }
     if (sources.some(id => !canRead(user, records.find(item => item.id === id), records, visited))) return false;
   }
-  if (record.data.securityLevel === 'restricted') return record.data.ownedBy === user.personId;
-  if (record.data.securityLevel === 'confidential' && user.role === 'viewer') return false;
   if (systemRecords.has(record.type) && !visited.has(record.id)) {
     visited.add(record.id);
     const targets = ['auditFor', 'aboutEntity', 'stateOf', 'reviews', 'decisionAbout'].flatMap(key => values(record.data[key]));
@@ -135,14 +145,15 @@ export function canWrite(user, record, records) {
   if (!canRead(user, record, records) || user.role === 'viewer') return false;
   if (isRegisteredRecordSource(record) || isBuiltInSourceChannel(record)) return false;
   if (user.role === 'admin') return true;
-  if (governanceRecords.has(record.type)) return false;
+  if (governanceRecords.has(record.type) || (user.managementOrgId !== undefined && isOrganizationAuthority(record.type))) return false;
   if (record.type === 'QuoteLine') {
     const quote = records.find(item => item.type === 'Quote' && item.id === record.data.quoteLineOf);
     if (quote && !canWrite(user, quote, records)) return false;
   }
-  const projects = projectScope(record, records).map(id => records.find(r => r.id === id));
-  if (user.role === 'manager') return !projects.length || projects.every(p => p?.data.ownedBy === user.personId);
-  return !sensitiveRecords.has(record.type) && (record.data.ownedBy === user.personId || record.data.workAssignee === user.personId);
+  if (user.role !== 'manager') return isAssignedTo(user, record);
+  const projects = projectScope(record, records);
+  if (user.managementOrgId !== undefined) return managerCanMaintain(user, record, records, projects);
+  return projects.every(id => records.find(item => item.id === id)?.data.ownedBy === user.personId);
 }
 function canCheckCost(user, record, records) {
   return user.role === 'manager' && !record.archived && !record.deleted
@@ -253,9 +264,15 @@ function prepareCreate(input, records, user) {
     ...(input.type === 'EntityReference' && { mappingStatus: 'Proposed' }), ...(draft ? { currentStatus: draft.id } : {}) });
   const scope = [...records, created];
   if (!canWrite(user, created, scope)) fail(403, '无权在此范围新建对象');
+  checkProjectOrganization(user, created, scope);
   checkLineDraft(created, scope);
   checkReferences(created.data, scope, user);
   return created;
+}
+function checkProjectOrganization(user, project, records) {
+  if (user.role === 'manager' && user.managementOrgId !== undefined && isA(project.type, 'Project')
+      && values(project.data.belongsToOrg).length && !managerCanMaintain(user, project, records, []))
+    fail(403, '请选择管理范围内的项目所属组织');
 }
 function businessText(value, label, required = true) {
   if (typeof value !== 'string' || value.trim().length > 6000 || required && !value.trim()) fail(422, `请填写有效的${label}`);
@@ -325,7 +342,9 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
   const analysisWorkspace = createAnalysisWorkspace(store, learning);
   function commit(before, after, user, action, ids, requestId, message, importFile) {
     const account = store.accounts().find(item => item.username === user.id);
-    if (!account?.active || account.role !== user.role || account.personId !== user.personId || (account.expiresAt && Date.parse(account.expiresAt) <= Date.now())) fail(401, '当前授权已失效，请重新登录');
+    if (!account?.active || account.role !== user.role || account.personId !== user.personId
+        || account.managementOrgId !== user.managementOrgId
+        || (account.expiresAt && Date.parse(account.expiresAt) <= Date.now())) fail(401, '当前授权已失效，请重新登录');
     const executionId = addActionAudit(after, user, action, ids, requestId, message);
     const sourced = workDatabase ? registerRecordSources(before, after, { user, action, requestId, importFile }) : after;
     const updated = withVersions(before, sourced);
@@ -1127,6 +1146,10 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (typeof next.active !== 'boolean') fail(400, '请选择启用或停用');
           const before = store.records();
           if (!before.some(r => r.id === next.personId && isA(r.type, 'Person') && !r.archived && !r.deleted)) fail(400, '账号必须关联有效人员档案');
+          const managementOrgId = workDatabase && next.role === 'manager' ? next.managementOrgId ?? null : null;
+          const managedOrganization = before.find(item => item.id === managementOrgId);
+          if ((input.managementOrgId != null && (!workDatabase || next.role !== 'manager'))
+              || (managementOrgId !== null && !isManagedOrganization(managedOrganization))) fail(400, '请为部门经理选择有效的管理组织');
           if (workDatabase && existing && next.personId !== existing.personId) fail(409, '账号沿用原人员档案，请为另一位人员开通个人账号');
           if (workDatabase && accounts.some(account => account.personId === next.personId && account.username !== next.username)) fail(409, '该人员已有账号，请在账号列表维护');
           if (!existing && (typeof next.password !== 'string' || next.password.length < 10 || next.password.length > 200)) fail(400, '新账号密码须为10至200个字符');
@@ -1134,8 +1157,9 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           const expiresAt = next.expiresAt ? Date.parse(next.expiresAt) : null;
           if (input.username === user.id && (!next.active || next.role !== 'admin' || expiresAt)) fail(409, '不能停用当前管理员或使当前管理授权失效');
           const result = store.transaction(() => {
-            store.saveAccount({ ...next, expiresAt });
-            return commit(before, [...before], user, existing ? 'account.update' : 'account.create', [next.personId], randomUUID(), `${existing ? '调整' : '创建'}账号${next.username}，角色${next.role}，${next.active ? '启用' : '停用'}${expiresAt ? `，授权截止${shanghaiDateTime(expiresAt)}` : ''}`);
+            store.saveAccount({ ...next, expiresAt, managementOrgId });
+            const scope = managedOrganization?.data.nameZh || '随人员所属部门';
+            return commit(before, [...before], user, existing ? 'account.update' : 'account.create', [next.personId], randomUUID(), `${existing ? '调整' : '创建'}账号${next.username}，角色${next.role}${workDatabase && next.role === 'manager' ? `，管理范围：${scope}` : ''}，${next.active ? '启用' : '停用'}${expiresAt ? `，授权截止${shanghaiDateTime(expiresAt)}` : ''}`);
           });
           return send(existing ? 200 : 201, { ...result, account: store.accounts().find(account => account.username === next.username) });
         }
@@ -1146,7 +1170,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const notifications = records.filter(record => record.canEdit || (record.frozen && ['ProcurementOrder', 'DeliveryBatch'].includes(record.type)
           && !record.deleted && !record.archived && canWrite(user, record, all)))
           .map(record => inboxItem(record, live, user)).filter(Boolean);
-        const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type) && (user.role === 'admin' || (!governanceRecords.has(type) && !sensitiveRecords.has(type))));
+        const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type)
+          && (user.role === 'admin' || (!governanceRecords.has(type) && !sensitiveRecords.has(type) && (!workDatabase || !isOrganizationAuthority(type)))));
         const planningRequirementIds = planning.eligibleRequirementIds(records);
         const inspectionHistory = user.role === 'manager' ? new Set(store.workflowContextIds(user.id, inspectionRectificationCapability.id)) : new Set();
         return send(200, { records, user, workDatabase, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
@@ -1166,7 +1191,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           indicatorInquiryIds: live.filter(item => !item.archived && ids.has(item.id) && indicatorContextTypes.has(item.type)).map(item => item.id),
           governanceReviewIds: records.filter(item => !item.deleted && !item.archived && governanceReviewTypes.has(item.type)
             && !isRegisteredRecordSource(item) && !isBuiltInSourceChannel(item)).map(item => item.id),
-          audit: store.audits().filter(a => user.role === 'admin' || a.actor === user.id || ids.has(a.subject)),
+          audit: store.audits().filter(a => user.role === 'admin' || a.actor === user.id
+            || (workDatabase && a.action.startsWith('account.') ? a.subject === user.personId : ids.has(a.subject))),
           notifications, workflowCatalog });
       }
       if (route === '/api/export' && req.method === 'GET') {
@@ -1254,6 +1280,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
               fail(409, `仍被${names}${referencing.length > 3 ? `等${referencing.length}条记录` : ''}引用，请先处理关联后删除`);
             }
             if (store.accounts().some(account => account.personId === id)) fail(409, '该人员仍关联登录账号，请保留人员身份和办理历史');
+            if (isManagedOrganization(target) && store.accounts().some(account => account.managementOrgId === id))
+              fail(409, '该组织仍用于账户授权，请先调整账户管理范围');
           }
           const next = { ...target, deleted: !restoring, deletedAt: restoring ? null : date(), deletedBy: restoring ? null : user.id };
           const result = store.transaction(() => commit(before, before.map(r => r.id === id ? next : r), user, restoring ? 'record.restore' : 'record.delete', [id], randomUUID(), `${restoring ? '恢复' : '删除'}${target.data.nameZh || id}`));
@@ -1274,15 +1302,19 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
               && ['recordBasis', 'affects', 'aboutEntity', 'governedBy', 'supportedBy'].some(key => canonical(data[key]) !== canonical(target.data[key])))
             fail(409, '申报待办保留原核对依据，请在申报页核对新增材料');
           const next = { ...target, data };
-          if (!canWrite(user, next, before)) fail(403, '不能把记录转移到未获授权的对象范围');
+          const candidate = before.map(item => item.id === id ? next : item);
+          if (!canWrite(user, next, candidate)) fail(403, '不能把记录转移到未获授权的对象范围');
+          if (canonical(data.belongsToOrg) !== canonical(target.data.belongsToOrg)) checkProjectOrganization(user, next, candidate);
           checkLineDraft(next, before);
           checkReferences(next.data, before, user);
-          const result = store.transaction(() => commit(before, before.map(r => r.id === id ? next : r), user, 'record.update', [id], randomUUID(), `更新${target.data.nameZh || id}`));
+          const result = store.transaction(() => commit(before, candidate, user, 'record.update', [id], randomUUID(), `更新${target.data.nameZh || id}`));
           return send(200, result);
         }
         if (section === 'archive' && req.method === 'POST') {
           checkVersion(target, input.version); editable(target, user, before);
           if (workDatabase && store.accounts().some(account => account.personId === id)) fail(409, '该人员仍关联登录账号，请保留人员身份和办理历史');
+          if (isManagedOrganization(target) && store.accounts().some(account => account.managementOrgId === id))
+            fail(409, '该组织仍用于账户授权，请先调整账户管理范围');
           const referencing = referencesTo(id, before);
           if (referencing.length) fail(409, `仍有${referencing.length}条有效记录引用此对象，请先处理关联`);
           const result = store.transaction(() => commit(before, before.map(r => r.id === id ? { ...r, archived: true } : r), user, 'record.archive', [id], randomUUID(), `归档${target.data.nameZh || id}`));
@@ -1320,7 +1352,15 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
               const old = before.find(r => r.id === changed.id);
               if (old && canonical([old.data, old.frozen, old.archived]) === canonical([changed.data, changed.frozen, changed.archived])) continue;
               if (old && !systemRecords.has(old.type) && !canWrite(user, old, before)) fail(403, `动作涉及无权维护的对象：${old.id}`);
-              if (!old && user.role === 'manager' && projectScope(changed, outcome.records).some(projectId => outcome.records.find(r => r.id === projectId)?.data.ownedBy !== user.personId)) fail(403, '动作不能在只读项目中生成业务记录');
+              const actionEvidence = systemRecords.has(changed.type) || changed.type === 'Review'
+                || (['Document', 'DocumentVersion'].includes(changed.type) && values(changed.data.aboutEntity).includes(id));
+              if (!old && user.role === 'manager' && (user.managementOrgId === undefined || !actionEvidence)) {
+                const projects = projectScope(changed, outcome.records);
+                const canManageProjects = user.managementOrgId !== undefined
+                  ? managerCanMaintain(user, changed, outcome.records, projects)
+                  : projects.every(projectId => outcome.records.find(r => r.id === projectId)?.data.ownedBy === user.personId);
+                if (projects.length && !canManageProjects) fail(403, '动作不能在只读项目中生成业务记录');
+              }
               checkReferences(changed.data, outcome.records, user);
             }
             const response = commit(before, outcome.records, user, actionId, [id], input.requestId, outcome.message || available.label);
