@@ -74,7 +74,7 @@ export function RecordForm({ catalog, records, record, initialType, initialData,
 
 export function ActionForm({ action, catalog, record, records, initialInput, save, busy }) {
   const [input, setInput] = useState(() => ({ ...Object.fromEntries((action.fields || []).filter(field => field.default !== undefined).map(field => [field.key || field.name, field.default])), ...initialInput }));
-  const materials = action.id === 'test.request.submit' ? testRequestMaterials(records, record.id, input.planId, input.environmentId) : null;
+  const materials = action.id === 'test.request.submit' && record ? testRequestMaterials(records, record.id, input.planId, input.environmentId) : null;
   const changeField = (key, value) => {
     if (materials && key === 'planId') {
       const environments = records.find(item => item.id === value)?.data.plannedEnvironment || [];
