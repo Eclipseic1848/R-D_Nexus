@@ -568,7 +568,9 @@ test('巡检发现分派整改和复验，验收任务后沿原流程复核关�
     assert.equal(processing.version, firstFinding.version + 1);
     assert.deepEqual(processing.data.resolvedBy, [taskId]);
     assert.equal((await get(manager, processing.data.currentStatus)).data.nameZh, '处理中');
-    assert.ok(!(await manager('/state')).body.inspectionRectificationFindingIds.includes(findingId));
+    const managerState = (await manager('/state')).body;
+    assert.ok(!managerState.inspectionRectificationFindingIds.includes(findingId));
+    assert.ok(managerState.inspectionRectificationHistoryIds.includes(findingId));
     assert.equal((await manager('/assistant')).body.threads.find(thread => thread.id === threadId).messages.find(message => message.inspectionRectification).inspectionRectification.finding.status, '处理中');
     const task = await get(member, taskId);
     assert.deepEqual(task.data.aboutEntity, [findingId]);
@@ -596,6 +598,17 @@ test('巡检发现分派整改和复验，验收任务后沿原流程复核关�
     assert.equal((await get(manager, closureId)).data.description, '复核截图和编号均与实际修订一致，确认关闭。');
     const [proofId] = (await get(manager, taskId)).data.produces;
     assert.equal((await get(manager, proofId)).data.description, proof);
+    for (let index = 0; index < 31; index++) running.app.store.saveThread('manager', {
+      id: `other-workflow-${index}`, capabilityId: 'version.check', contextId: 'VER-012', updatedAt: '2099-01-01T00:00:00Z', messages: [],
+    });
+    assert.ok(!(await manager('/assistant')).body.threads.some(thread => thread.id === threadId));
+    assert.ok((await manager('/state')).body.inspectionRectificationHistoryIds.includes(findingId));
+    const historyPath = `/assistant?capabilityId=inspection.rectify&contextId=${encodeURIComponent(findingId)}`;
+    const history = (await manager(historyPath)).body.threads;
+    assert.deepEqual(history.map(thread => thread.id), [threadId]);
+    assert.equal(history[0].messages.find(message => message.inspectionRectification).inspectionRectification.finding.status, '已关闭');
+    assert.deepEqual(proposalOf({ body: { thread: history[0] } }).recordIds, [taskId]);
+    assert.deepEqual((await member(historyPath)).body.threads, []);
     assert.equal((await closeAction(manualId)).enabled, true);
     assert.equal((await act(manager, manualId, 'issue.close', { evidence: '复核原整改任务已经完成。' })).status, 200);
     assert.equal(running.app.store.records().filter(record => record.type === 'Task').length, taskCount + 1);

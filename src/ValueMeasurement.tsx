@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight } from 'lucide-react';
 import type { ValueEstimate, ValueMeasurement, ValueMeasurementPreview } from '../server/value-measurement.ts';
-import { api, newRequestId } from './api.js';
+import { api, newRequestId, previousCalendarDate } from './api.js';
 import './value-measurement.css';
 
 type LinkTarget = { id: string; title: string };
@@ -25,7 +25,7 @@ function PriceBasis({ title, price }: { title: string; price: ValueMeasurement['
   return <div className="vm-fact"><dt>{title}</dt><dd>{price ? <>
     <SourceLink item={price} />
     {price.unitPrice != null && <span>{decimal.format(price.unitPrice)} {price.currency} / {unitLabel(price.unitCode)}</span>}
-    <small>{[price.revisionId || `记录第 ${price.version} 版`, price.taxBasis, price.effectiveFrom && `${price.effectiveFrom} 起`, price.effectiveTo && `${price.effectiveTo} 截止`].filter(Boolean).join(' · ')}</small>
+    <small>{[price.revisionId || `记录第 ${price.version} 版`, price.taxBasis, price.effectiveFrom && `${price.effectiveFrom} 起`, price.effectiveTo && `${previousCalendarDate(price.effectiveTo)} 截止`].filter(Boolean).join(' · ')}</small>
   </> : '待登记'}</dd></div>;
 }
 
@@ -139,7 +139,7 @@ export default function ValueMeasurement({ recordId, open, refresh }: Props) {
       <h2>测算依据</h2>
       <dl className="vm-facts">
         <div className="vm-fact"><dt>测算范围</dt><dd>{scope && <SourceLink item={scope} />}<small>{[record.scopeKey, record.costCategory].filter(Boolean).join(' · ')}</small></dd></div>
-        <div className="vm-fact"><dt>计入期间</dt><dd>{period ? <><SourceLink item={period} /><small>{period.start} 至 {period.end} 前</small></> : '待登记'}</dd></div>
+        <div className="vm-fact"><dt>计入期间</dt><dd>{period ? <><SourceLink item={period} /><small>{period.start} 至 {previousCalendarDate(period.end)}</small></> : '待登记'}</dd></div>
         <div className="vm-fact"><dt>测算规则</dt><dd>{rule && <><SourceLink item={rule} />{rule.versionLabel && <small>版本 {rule.versionLabel}</small>}</>}</dd></div>
         {rule?.formulaText && <div className="vm-fact"><dt>规则口径</dt><dd>{rule.formulaText}</dd></div>}
         <PriceBasis title="基准价格" price={baselinePrice} />

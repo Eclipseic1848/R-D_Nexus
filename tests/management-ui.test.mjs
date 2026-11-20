@@ -64,6 +64,10 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
     const row = html.split(`data-record-id="${id}"`)[1]?.split('</tr>')[0];
     assert.ok(row?.includes(label), `${route} 缺少 ${label}`);
   }
+  const rectificationHistory = { ...scoped, inspectionRectificationFindingIds: [], inspectionRectificationHistoryIds: [finding.id] };
+  assert.match(render('D05/inspections', { state: rectificationHistory }), /查看整改记录/u);
+  assert.doesNotMatch(render('D05/inspections', { state: rectificationHistory }), /拟订整改与复验/u);
+  assert.doesNotMatch(render('D05/inspections', { state }), /查看整改记录/u);
   assert.doesNotMatch(render('work/tasks', { state }), /data-record-id=|data-create-type=/);
   assert.doesNotMatch(render('D09/value', { state }), /测算研发价值/);
   for (const route of ['D01/allocations', 'work/allocations']) {

@@ -1101,6 +1101,9 @@ test('交付核对回查合同条款、选定签收原件和原流程的正式�
     await act(batchId, 'delivery.submit', { evidence: '提交八项功能及附带验证结果。' });
     const submitted = await get(batchId);
     assert.equal(submitted.frozen, true);
+    const inbox = async client => (await client('/api/state')).body.notifications.find(item => item.id === batchId);
+    assert.equal((await inbox(manager))?.actionId, 'delivery.accept');
+    assert.equal(await inbox(viewer), undefined);
     const locked = await manager('/api/files', 'POST', { recordId: batchId, name: '后补文件.txt', content: 'YWJj' });
     assert.equal(locked.status, 409);
 
@@ -1128,6 +1131,7 @@ test('交付核对回查合同条款、选定签收原件和原流程的正式�
 
     await act(batchId, 'delivery.accept', { quantity: 3, scopeKey: '首批独立验收-1', reason: '已经复核前三项交付功能。' });
     const partial = await get(batchId);
+    assert.equal((await inbox(manager))?.actionId, 'delivery.accept');
     const result = await manager('/api/assistant/chat', 'POST', { ...request, threadId, fields: { receiptFileId: receipt.id } });
     assert.equal(result.status, 200, JSON.stringify(result.body));
     const { deliveryCheck: final, references } = result.body.thread.messages.at(-1);
@@ -1147,6 +1151,12 @@ test('交付核对回查合同条款、选定签收原件和原流程的正式�
     const checks = history.messages.filter(message => message.deliveryCheck).map(message => message.deliveryCheck);
     assert.equal(checks[0].receipt, null);
     assert.equal(checks[1].receipt.id, receipt.id);
+    const complete = await manager(`/api/records/${batchId}/actions/delivery.accept`, 'POST', {
+      version: partial.version, requestId: 'delivery-check-accept-remaining',
+      input: { quantity: 5, scopeKey: '首批独立验收-2', reason: '核对剩余五项及补交资料。' },
+    });
+    assert.equal(complete.status, 200, JSON.stringify(complete.body));
+    assert.equal(await inbox(manager), undefined);
   } finally { await running.app.close(); }
 });
 

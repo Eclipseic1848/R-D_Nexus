@@ -483,7 +483,11 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       }
       if (route === '/api/assistant' && req.method === 'GET') {
         const records = store.records();
-        return send(200, { mode: 'workflow', capabilities: assistantCapabilities(user), dailyTaskIds: dailyTaskIds(user, records, canWrite), threads: store.threads(user.id).map(thread => visibleThread(thread, records, user, canRead)) });
+        const contextId = requestUrl.searchParams.get('contextId');
+        const capabilityId = requestUrl.searchParams.get('capabilityId');
+        if (contextId) recordOf(records, contextId, user);
+        const threads = store.threads(user.id, 'workflow', contextId, capabilityId).map(thread => visibleThread(thread, records, user, canRead));
+        return send(200, { mode: 'workflow', capabilities: assistantCapabilities(user), dailyTaskIds: dailyTaskIds(user, records, canWrite), threads });
       }
       const inquiryHistory = /^\/api\/indicator-inquiry\/([a-f0-9-]+)$/.exec(route);
       if (inquiryHistory && req.method === 'GET') {
@@ -1100,15 +1104,18 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       if (route === '/api/state' && req.method === 'GET') {
         const all = store.records(), records = visibleRecords(user, all), ids = new Set(records.map(r => r.id));
         const live = all.filter(record => !record.deleted);
-        const notifications = records.filter(record => record.canEdit || (record.frozen && record.type === 'ProcurementOrder'
+        const notifications = records.filter(record => record.canEdit || (record.frozen && ['ProcurementOrder', 'DeliveryBatch'].includes(record.type)
           && !record.deleted && !record.archived && canWrite(user, record, all)))
           .map(record => inboxItem(record, live, user)).filter(Boolean);
         const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type) && (user.role === 'admin' || (!governanceRecords.has(type) && !sensitiveRecords.has(type))));
         const planningRequirementIds = planning.eligibleRequirementIds(records);
+        const inspectionHistory = user.role === 'manager' ? new Set(store.workflowContextIds(user.id, inspectionRectificationCapability.id)) : new Set();
         return send(200, { records, user, workDatabase, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
           dailyTaskIds: dailyTaskIds(user, all, canWrite),
           testDesignRevisionIds: testDesignRevisionIds(user, all, canRead, canWrite),
           inspectionRectificationFindingIds: inspectionRectificationFindingIds(user, all, canRead, canWrite),
+          inspectionRectificationHistoryIds: records.filter(item => !item.deleted && !item.archived && item.type === 'InspectionFinding'
+            && inspectionHistory.has(item.id)).map(item => item.id),
           costCheckContextIds: user.role === 'manager' ? live.filter(record => canCheckCost(user, record, all)).map(record => record.id) : [],
           valueMeasurementIds: user.role === 'manager' ? live.filter(record => record.type === 'ValueCalculation' && !record.archived && canWrite(user, record, all)).map(record => record.id) : [],
           staffingTaskIds: staffingTasks({ records: all, user, canRead, canWrite }).map(item => item.id),

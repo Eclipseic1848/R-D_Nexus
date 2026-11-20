@@ -956,7 +956,9 @@ export function getActions(record, records, user) {
 export function inboxItem(record, records, user) {
   const currentStatus = status(record, records);
   const version = record.type === 'ProductVersion';
-  if (!version && !['Task', 'WorkLog', 'InspectionFinding'].includes(record.type) && !/待|阻塞|已提交|风险|退回/.test(currentStatus)) return null;
+  const outstandingDelivery = record.type === 'DeliveryBatch' && currentStatus === '部分通过';
+  if (!version && !outstandingDelivery && !['Task', 'WorkLog', 'InspectionFinding'].includes(record.type)
+      && !/待|阻塞|已提交|风险|退回/.test(currentStatus)) return null;
 
   const assignee = record.type === 'WorkLog' ? record.data.workAssignee : record.data.ownedBy;
   const action = getActions(record, records, user).find(action => action.applicable

@@ -21,6 +21,7 @@ const recordAssistantWorkspaces = [
   { path: 'product-version-planning/', label: '规划产品版本', readLabel: '查看版本范围', available: (r, s) => s.versionPlanningRequirementIds?.includes(r.id) },
   { path: 'project-planning/', label: '拟订项目计划', available: (r, s) => s.projectPlanningRequirementIds?.includes(r.id) },
   ...assistantWorkspaces,
+  { path: 'assistant/inspection-rectification/', label: '查看整改记录', available: (r, s) => !s.inspectionRectificationFindingIds?.includes(r.id) && s.inspectionRectificationHistoryIds?.includes(r.id) },
   { path: 'staffing-match/task/', label: '匹配人员与排期', available: (r, s) => s.staffingTaskIds?.includes(r.id) },
   { path: 'resource-scheduling/resource/', label: '核对可用时段', available: (r, s) => r.type !== 'ResourceAllocation' && s.resourceSchedulingIds?.includes(r.id) },
   { path: 'resource-scheduling/allocation/', label: '核对可用时段', available: (r, s) => r.type === 'ResourceAllocation' && s.resourceSchedulingIds?.includes(r.id) },
