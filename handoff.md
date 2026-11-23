@@ -60,11 +60,11 @@ UI/UX 整改（#55 及 #56–#64）已经全部完成、部署并关闭；总路
 
 ## 3. 当前运行状态（2026-11-23 核对）
 
-- 本机 `main`、`origin/main` 与正式站均为 `163d7657bd644afb911b6b069935a70fd76ea8f2`（#67、#74，PR #82）。上一批 `c2b4d23` 包含 #66、#71、#72（PR #81）。
+- 最近已核对的正式版本为 `ebe179e6b2ce9177f6e229c44fb2199ae62a4757`（PR #83），撤销了测试阶段的助手调用限额。运行进程和会话接口已回读。
 - 正式站：`http://192.168.131.111:8080/`。`rd-nexus` 为 active，`/srv/rd-nexus/current` 和 HTTP 响应已核对。首页 CSP 和重新验证缓存有效，哈希资源支持 gzip 与长缓存，`/api/session` 响应 200 且保持 no-store。
 - 服务器 dev 检出：`~/rd-nexus-dev`，HEAD `f558a23`，仅剩未跟踪的 `解压后先读.txt`；Vite 4187、Node watch 4188 运行中，用户经 WindTerm 转发在 `http://127.0.0.1:14187/` 访问。
 - 正式库：`/var/lib/rd-nexus/work`；配置 `/etc/rd-nexus/work.env`（含 DeepSeek 密钥，不提交）。
-- 两批服务器测试分别 223 项、225 项全部通过，均完成类型检查和构建。最近发布前备份在 `/srv/rd-nexus/backups/20261123-180627`。
+- 撤销助手限额的版本在服务器通过全部 225 项测试、类型检查和构建。该批发布前备份在 `/srv/rd-nexus/backups/20261123-182422`。
 
 ### 3.1 生产库中的试用样例数据（可删除）
 
@@ -109,9 +109,9 @@ UI/UX 整改（#55 及 #56–#64）已经全部完成、部署并关闭；总路
 ## 7. 发布与运维流程
 
 - 本机或隔离环境验证通过后，按下列流程直接发布到正式站，并从正式入口回读。
-- 服务器无法直连 GitHub。发布：本机 `git bundle create <file> main` → SFTP 上传到 `/home/opsuser/rd-main.bundle` → 执行 `/home/opsuser/deploy-8080.sh <完整40位commit>`。
+- 服务器无法直连 GitHub。本机用 `git bundle create <file> main` 生成完整包，上传到 `/home/opsuser/rd-main.bundle`。#73 的脚本首次发布后，使用 [scripts/deploy-8080.sh](scripts/deploy-8080.sh)。首次切换按部署手册，从核对过的候选提交提取脚本并运行。
 - SFTP 窗口不可用时，可在已认证并确认主机的专用 SSH 会话上传增量包。先核对增量包摘要和已发布前置提交，在临时裸仓还原出完整包，验证 `refs/heads/main` 指向待发布提交且归档包含完整历史，再原子替换发布包并运行原脚本。
-- `deploy-8080.sh`：克隆 bundle 到新发布目录、复用旧 `.venv` 与 `node_modules`、修正 `server/data/schema.json` 行尾、构建、全量测试；通过后才停服、备份、切符号链接、启动并回读 `/api/session`。失败不动线上或自动回滚。
+- `deploy-8080.sh`：克隆 bundle 到新发布目录，对照依赖清单复用或安装依赖，核对本体结构文件，构建并跑全量测试。通过后才停服、从旧发布备份、切换和回读。备份失败时重启旧版本，切换后未能通过健康检查时恢复旧链接。
 - **必须传完整 40 位提交号**；短 SHA 会在 `test "$(git rev-parse HEAD)" = "$COMMIT"` 处失败。
 - 脚本会把新发布目录的 `.venv/bin` 加入测试 PATH；缺失时 Python 依赖测试失败。
 - 备份：`/srv/rd-nexus/backups/<时间戳>`；发布脚本自动执行。回退时把 `current` 切回旧发布目录并启动服务。
