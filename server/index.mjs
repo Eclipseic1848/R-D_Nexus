@@ -4,7 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve, extname, sep } from 'node:path';
 import { catalog, isA } from './catalog.mjs';
-import { validateAll } from './validate.mjs';
+import { validateAll, validDateTime } from './validate.mjs';
 import { seedRecords } from './seed.mjs';
 import { workflowCatalog, getActions, runAction, openFollowUp, inboxItem, linkInspectionRectification } from './workflows.mjs';
 import { openStore } from './store.mjs';
@@ -50,6 +50,48 @@ const date = () => new Date().toISOString();
 const fail = (status, message, details) => { throw Object.assign(new Error(message), { status, details }); };
 const canonical = value => JSON.stringify(value, (key, val) => val && typeof val === 'object' && !Array.isArray(val) ? Object.fromEntries(Object.keys(val).sort().map(k => [k, val[k]])) : val);
 const digest = value => createHash('sha256').update(typeof value === 'string' ? value : canonical(value)).digest('hex');
+function excelCellValue(value, rule) {
+  const types = Array.isArray(rule?.type) ? rule.type : [rule?.type];
+  if (types.includes('integer') || types.includes('number')) {
+    const number = Number(value);
+    const integer = types.includes('integer');
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value)
+      || !Number.isFinite(number) || (integer && !Number.isSafeInteger(number))) {
+      throw new Error(integer ? '请填写有效的整数。' : '请填写有效的数字。');
+    }
+    return number;
+  }
+  if (types.includes('boolean')) {
+    if (/^(true|1|是)$/i.test(value)) return true;
+    if (/^(false|0|否)$/i.test(value)) return false;
+    throw new Error('请填写“是”或“否”。');
+  }
+  if (types.includes('array')) {
+    let entries;
+    if (value.startsWith('[')) {
+      try { entries = JSON.parse(value); } catch { /* 下方统一提示填写格式。 */ }
+    } else {
+      entries = value.split(/[、,，;；\r\n]+/u).map(item => item.trim()).filter(Boolean);
+      if (!entries.length) throw new Error('请填写至少一项。');
+    }
+    if (!Array.isArray(entries) || entries.some(item => typeof item !== 'string' || !item.trim())) {
+      throw new Error('请用顿号、逗号、分号或换行分隔各项。');
+    }
+    return entries.map(item => item.trim());
+  }
+  if (rule?.format === 'date') {
+    const date = value.replace(/ 00:00:00(?:\.0+)?$/, '');
+    if (!validCalendarDate(date)) throw new Error('请填写有效的日期，格式为 YYYY-MM-DD。');
+    return date;
+  }
+  if (rule?.format === 'date-time') {
+    const parts = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(:\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/i.exec(value);
+    const dateTime = parts && (`${parts[1]}T${parts[2]}${parts[3] || ':00'}${parts[4] || '+08:00'}`);
+    if (!dateTime || !validDateTime(dateTime)) throw new Error('请填写有效的日期和时间，例如 2026-11-21 09:30。');
+    return dateTime;
+  }
+  return value;
+}
 function valuePreview(args, actionId, input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail(400, '请填写测算或复核数据');
   const preview = previewValueMeasurement({ ...args, actionId, input });
@@ -1457,14 +1499,17 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (!id) { errors.push({ row: row.row, error: '缺少编号' }); continue; }
           if (!Object.hasOwn(catalog.classes, type)) { errors.push({ row: row.row, id, error: `无法识别的业务类型：${type}` }); continue; }
           const data = { entityId: id };
+          const fields = catalog.schema.$defs[type].properties;
           for (const column of columns) {
             if (['id', 'type'].includes(column.key)) continue;
             const value = row.cells[column.index];
-            if (value) data[column.key] = value;
+            if (value === '') continue;
+            try { data[column.key] = excelCellValue(value, fields[column.key]); }
+            catch (error) { errors.push({ row: row.row, id, field: column.key, error: error.message }); }
           }
           records.push({ id, type, data });
         }
-        if (errors.length) fail(422, `Excel 有 ${errors.length} 行无法转换，请核对编号和业务类型`, errors);
+        if (errors.length) fail(422, 'Excel 有内容无法转换，请按行号核对后重试。', errors);
         if (!records.length) fail(422, 'Excel 没有可导入的数据行');
         return send(200, { records, rows: parsed.rows.length, errors });
       }

@@ -256,7 +256,8 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
   const readExcel = async file => {
     if (!file || !allowed || busy) return;
     if (file.size > 8 * 1024 * 1024) { setError('文件超过8MB，请拆分后导入。'); return; }
-    setBusy(true); setError('');
+    resetInput(text);
+    setBusy(true);
     try {
       const content = await new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -267,7 +268,10 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
       const converted = await api('/import/excel', { name: file.name, content, type: templateType });
       await checkRows(converted.records, file.name);
       setFilename(file.name); setText('');
-    } catch (failure) { setError(failure.message); } finally { setBusy(false); }
+    } catch (failure) {
+      if (Array.isArray(failure.details) && failure.details.length) setImportErrors(failure.details);
+      else setError(failure.message);
+    } finally { setBusy(false); }
   };
   const importSelected = async () => {
     const chosen = preview.records.filter(record => selected.has(record.id));
@@ -304,7 +308,7 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
     {allowed && <section className="panel content-panel"><div className="panel-title"><h2>数据导入</h2><Upload size={23} /></div>
         <div className="button-row"><button type="button" onClick={() => navigate('data/roster')}>预览人员名册<ArrowUpRight size={15} aria-hidden="true" /></button></div>
         <label className="field"><span>Excel 业务导入（.xlsx）</span><input type="file" accept=".xlsx" disabled={busy || !allowed} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) readExcel(file); }} />
-          <small>表头须包含“编号、业务类型、名称”，其他列用业务字段中文名；业务类型留空时按上方所选类型导入。</small></label>
+          <small>使用“编号、业务类型、名称”和业务字段名作表头。业务类型留空时用上方所选类型。多项编号用顿号、逗号、分号或换行分隔。</small></label>
         <label className="file-drop" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); readFile(event.dataTransfer.files[0]); }}><Upload size={26} /><b>{filename || '选择或拖入JSON文件'}</b><span>支持档案导出文件和 records 记录数组 · 最大8MB</span><input aria-label="选择导入文件" type="file" accept=".json,application/json" disabled={busy} onChange={event => readFile(event.target.files[0])} /></label>
         <label className="field"><span>导入内容</span><textarea rows={9} spellCheck={false} value={text} disabled={busy} onChange={event => { setFilename(''); resetInput(event.target.value); }} placeholder="粘贴JSON内容，或在上方选择文件" /></label>
         <p className="muted">重复记录自动跳过。编号已存在且内容有变化时，请在对应记录上编辑。</p>
@@ -319,9 +323,9 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
         </button></div>}
         <p className="muted">勾选需要导入的记录。</p>
         {preview.records.length > 0 && <><label className="field"><span><input type="checkbox" aria-label="选择全部候选记录" disabled={busy} checked={preview.records.length > 0 && selected.size === preview.records.length} onChange={event => { setSelected(new Set(event.target.checked ? preview.records.map(record => record.id) : [])); setImportErrors(null); }} /> 全选候选记录 · 已选 {selected.size} 条</span></label><div className="table-wrap"><table><thead><tr><th>选择</th><th>编号 / 名称</th><th>对象类型</th><th>预检查结果</th></tr></thead><tbody>{preview.records.slice((page - 1) * 20, page * 20).map(record => <tr key={record.id}><td><input type="checkbox" aria-label={`选择${titleOf(record)}`} checked={selected.has(record.id)} disabled={busy} onChange={event => { const next = new Set(selected); if (event.target.checked) next.add(record.id); else next.delete(record.id); setSelected(next); setImportErrors(null); }} /></td><td><b>{titleOf(record)}</b><small>{record.id}</small></td><td>{catalog.classes[record.type]?.name || record.type}</td><td>{knownInvalid.has(record.id) ? '需修正' : preview.valid ? '预检查通过' : '所选记录需复核'}</td></tr>)}</tbody></table></div><Pager page={page} setPage={setPage} total={preview.records.length} /><div className="button-row"><button type="button" className="primary" disabled={busy || !selected.size} onClick={importSelected}>导入 {selected.size} 条</button></div></>}
-        {errors.length > 0 && <div className="error" role="alert"><b>{importErrors ? "导入未完成，请检查以下记录" : "需要处理的问题"}</b><ul>{errors.map((item, index) => <li key={`${item.id || item.row}-${index}`}>{item.row ? `第 ${item.row} 行` : item.id ? `对象 ${item.id}` : '关联校验'}{item.field ? ` · ${catalog.attributes[item.field]?.name || catalog.relations[item.field]?.name || item.field}` : ''}：{item.error || item.message}</li>)}</ul></div>}
         {!preview.records.length && !preview.errors.length && <p>没有新增记录，文件中的档案均已存在。</p>}
       </div>}
+      {errors.length > 0 && <div className="error" role="alert"><b>请核对以下导入问题</b><ul>{errors.map((item, index) => <li key={`${item.id || item.row}-${index}`}>{item.row ? `第 ${item.row} 行` : item.id ? `对象 ${item.id}` : '关联校验'}{item.field ? ` · ${catalog.attributes[item.field]?.name || catalog.relations[item.field]?.name || item.field}` : ''}：{item.error || item.message}</li>)}</ul></div>}
     </section>}
     {candidate && <div className="governance-import-review"><Suspense fallback={<p role="status">正在打开治理核对…</p>}>
       <GovernanceReview key={candidate.row} candidate={candidate} backLabel="返回导入预检" back={() => setCandidate(null)}
