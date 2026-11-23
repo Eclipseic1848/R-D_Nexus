@@ -252,7 +252,7 @@ export function App() {
     }
     const hash = '#' + encodeURIComponent(workspaceRoute(route, next));
     if (location.hash === hash) return;
-    history.replaceState(history.state, '', hash);
+    window.history.replaceState(window.history.state, '', hash);
     setLocation({ route, params: next });
   }
   const setFilter = (name, value) => updateParams({ [name]: value, page: null });
