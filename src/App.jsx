@@ -125,11 +125,13 @@ function PasswordForm({ account, username, busy, error, clearError, cancel, save
 
 export function App() {
   const [passwordNotice, setPasswordNotice] = useState('');
+  const [syncError, setSyncError] = useState('');
+  const [existingRecordId, setExistingRecordId] = useState('');
   const [state, setState] = useState(null), [catalog, setCatalog] = useState(null), [loading, setLoading] = useState(true), [fatal, setFatal] = useState('');
   const [route, setRoute] = useState(() => decodeURIComponent(location.hash.slice(1)) || 'D02');
   const [query, setQuery] = useState(''), [typeFilter, setTypeFilter] = useState(''), [statusFilter, setStatusFilter] = useState(''), [ownerFilter, setOwnerFilter] = useState(''), [page, setPage] = useState(1);
   const [modal, setModal] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(''), [toast, setToast] = useState(''), [tab, setTab] = useState('业务信息'), [actions, setActions] = useState([]), [files, setFiles] = useState([]), [navOpen, setNavOpen] = useState(false);
-  const refresh = useCallback(async () => { const session = await api('/session'); if (!session.user) { setState(null); return; } const [c, s] = await Promise.all([api('/catalog'), api('/state')]); setCatalog(c.catalog || c); setState(s); setFatal(''); }, []);
+  const refresh = useCallback(async () => { const session = await api('/session'); if (!session.user) { setState(null); return; } const [c, s] = await Promise.all([api('/catalog'), api('/state')]); setCatalog(c.catalog || c); setState(s); setFatal(''); setSyncError(''); }, []);
   useEffect(() => { refresh().catch(err => setFatal(err.message)).finally(() => setLoading(false)); }, [refresh]);
   useEffect(() => { const changed = () => { setRoute(decodeURIComponent(location.hash.slice(1)) || 'D02'); setQuery(''); setTypeFilter(''); setStatusFilter(''); setOwnerFilter(''); setPage(1); setTab('业务信息'); setNavOpen(false); setModal(null); setError(''); }; addEventListener('hashchange', changed); return () => removeEventListener('hashchange', changed); }, []);
   useEffect(() => { setPage(1); }, [query, typeFilter, statusFilter, ownerFilter]);
@@ -141,8 +143,58 @@ export function App() {
   const [, recordId, recordFocus] = route.split('/');
   const record = route.startsWith('record/') ? byId[recordId] : null;
   useEffect(() => { if (!record) return; let current = true; setActions([]); setFiles([]); Promise.all([api(`/records/${encodeURIComponent(record.id)}/actions`), api(`/records/${encodeURIComponent(record.id)}/files`)]).then(([a, f]) => { if (current) { setActions((a.actions || a).filter(action => action.applicable !== false)); setFiles(f.files || f); } }).catch(err => current && setToast(err.message)); return () => { current = false; }; }, [record?.id, record?.version]);
-  const perform = async task => { setBusy(true); setError(''); try { const result = await task(); await refresh(); setModal(null); setToast(result?.message || '已保存'); return result; } catch (err) { setError(err.message); if (err.status === 401 || err.status === 409) await refresh(); } finally { setBusy(false); } };
-  const openModal = value => { setError(''); setModal(value); };
+  const refreshAfterWrite = async recordId => {
+    try {
+      await refresh();
+    } catch {
+      setSyncError('工作区列表暂未更新。');
+      if (!recordId) return;
+      const receipt = await api('/records/' + encodeURIComponent(recordId)).catch(() => null);
+      if (receipt?.record) setState(current => current && {
+        ...current, records: [...current.records.filter(item => item.id !== recordId), receipt.record],
+      });
+    }
+  };
+  const perform = async (task, onSaved) => {
+    setBusy(true); setError(''); setExistingRecordId('');
+    try {
+      const result = await task();
+      setModal(null);
+      setToast(result?.message || '已保存');
+      await refreshAfterWrite(result?.record?.id);
+      onSaved?.(result);
+      return result;
+    } catch (err) {
+      setError(err.message);
+      if (err.details?.recordId) setExistingRecordId(err.details.recordId);
+      if (err.status === 401) await refreshAfterWrite();
+    } finally { setBusy(false); }
+  };
+  const saveRecord = (type, data, editing = modal.record) => {
+    const target = modal;
+    return perform(async () => {
+      if (!editing) return api('/records', { type, data, requestId: target.requestId });
+      const url = '/records/' + encodeURIComponent(editing.id);
+      try {
+        return await api(url, { data, version: editing.version }, 'PUT');
+      } catch (failure) {
+        if (failure.details?.code === 'record-version-conflict') {
+          const latest = await api(url).catch(() => null);
+          if (latest?.record) setModal(current => current === target ? { ...current, latest: latest.record } : current);
+        }
+        throw failure;
+      }
+    }, result => {
+      if (!editing && result.record?.id) {
+        if (target.onCreated) target.onCreated(result.record);
+        else open(result.record.id);
+      }
+    });
+  };
+  const openModal = value => {
+    setError(''); setExistingRecordId('');
+    setModal(value.kind === 'edit' && !value.record ? { ...value, requestId: newRequestId() } : value);
+  };
   const open = (id, focus) => navigate(focus ? `record/${id}/${focus}` : `record/${id}`);
   const visible = records.filter(r => !r.archived);
   const activeGroup = catalog?.groups.find(g => g.id === route.split('/')[0]);
@@ -325,7 +377,8 @@ export function App() {
     open={open} refresh={refresh} notify={setToast} />}
   <PlatformPages route={route.split('/')[0] === 'assistant' ? '' : route} catalog={catalog} state={state} records={visible} navigate={navigate} open={open} create={create} refresh={refresh} notify={setToast} status={status} resetPassword={account => openModal({ kind: 'password', account })} />
   {route.startsWith('record/') && !record && <Empty text="对象不存在或当前账号无访问权限" />}
-  <footer className="workspace-footer"><span><i className="online-dot" />已连接 · {records.length} 项可见记录</span><span>华苏科技 · 研发中心管理平台</span></footer></main></div>
+  {syncError && <div className="panel content-panel" role="status">{syncError} <button type="button" onClick={() => refreshAfterWrite(recordId)}>重新读取</button></div>}
+  <footer className="workspace-footer"><span><i className="online-dot" />{syncError ? '等待重新读取' : '已连接'} · {records.length} 项可见记录</span><span>华苏科技 · 研发中心管理平台</span></footer></main></div>
   {modal?.kind === 'password' && <Modal title={modal.account ? '重置密码' : '修改密码'} busy={busy} close={() => setModal(null)}>
     <PasswordForm account={modal.account} username={state.user.id} busy={busy} error={error} clearError={() => setError('')} cancel={() => setModal(null)} save={async data => {
       const result = await perform(() => api(modal.account ? '/accounts/password' : '/account/password', data));
@@ -336,7 +389,7 @@ export function App() {
       }
     }} />
   </Modal>}
-  {modal && modal.kind !== 'password' && <Modal title={modal.kind === 'edit' ? modal.record ? `编辑${businessName(modal.record.type)}` : `${modal.initialType === 'WorkLog' ? '填写' : '新建'}${businessName(modal.initialType)}` : modal.kind === 'action' ? modal.action.label : modal.kind === 'impact' ? '多层关联' : modal.kind === 'delete' ? '删除记录' : modal.kind === 'restore' ? '恢复记录' : '确认归档'} close={() => !busy && setModal(null)} wide={['edit', 'impact'].includes(modal.kind)}>{error && <div className="error" role="alert">{error}</div>}{modal.kind === 'edit' && <RecordForm catalog={catalog} records={records} record={modal.record} initialType={modal.initialType} initialData={modal.initialData} lockType workDatabase={state.workDatabase} save={(type, data) => perform(async () => { const result = modal.record ? await api(`/records/${encodeURIComponent(modal.record.id)}`, { data, version: modal.record.version }, 'PUT') : await api('/records', { type, data }); if (!modal.record && result.record?.id) { if (modal.onCreated) modal.onCreated(result.record); else open(result.record.id); } return result; })} busy={busy} />}{modal.kind === 'action' && <ActionForm action={modal.action} catalog={catalog} record={modal.record} records={records} initialInput={modal.initialInput} busy={busy} save={input => executeAction(modal.record, modal.action, input)} />}{modal.kind === 'impact' && <><p className="form-intro">{titleOf(record)}的三层以内关联</p><div className="table-wrap"><table><thead><tr><th>关联对象</th><th>关系路径</th><th>距离</th></tr></thead><tbody>{impactOf(record.id, edges).map(item => <tr key={item.id}><td>{recordLink(item.id)}</td><td>{item.path.join(' / ')}</td><td>{item.depth} 层</td></tr>)}</tbody></table></div></>}{['delete', 'restore'].includes(modal.kind) && <><p>{modal.kind === 'delete' ? '将以下记录移入回收站。' : '将以下记录恢复到原业务列表。'}</p><p className="delete-record-name"><b>{titleOf(modal.record)}</b> · {businessName(modal.record.type)}</p><div className="form-footer"><button onClick={() => setModal(null)} disabled={busy}>取消</button><button className={modal.kind === 'delete' ? 'danger-button' : 'primary'} disabled={busy} onClick={() => perform(async () => { const result = modal.kind === 'delete' ? await api(`/records/${encodeURIComponent(modal.record.id)}`, { version: modal.record.version }, 'DELETE') : await api(`/records/${encodeURIComponent(modal.record.id)}/restore`, { version: modal.record.version }); if (record?.id === modal.record.id) navigate(homeRouteFor(modal.record.type, catalog)); return result; })}>{busy ? '正在处理…' : modal.kind === 'delete' ? '确认删除' : '确认恢复'}</button></div></>}{modal.kind === 'archive' && <><p>将归档“<b>{titleOf(modal.record)}</b>”（{modal.record.id}）。</p><div className="form-footer"><button onClick={() => setModal(null)}>取消</button><button className="danger-button" disabled={busy} onClick={() => perform(() => api(`/records/${encodeURIComponent(modal.record.id)}/archive`, { version: modal.record.version }))}>确认归档</button></div></>}</Modal>}
+  {modal && modal.kind !== 'password' && <Modal title={modal.kind === 'edit' ? modal.record ? `编辑${businessName(modal.record.type)}` : `${modal.initialType === 'WorkLog' ? '填写' : '新建'}${businessName(modal.initialType)}` : modal.kind === 'action' ? modal.action.label : modal.kind === 'impact' ? '多层关联' : modal.kind === 'delete' ? '删除记录' : modal.kind === 'restore' ? '恢复记录' : '确认归档'} close={() => !busy && setModal(null)} wide={['edit', 'impact'].includes(modal.kind)}>{error && <div className="error" role="alert">{error}{existingRecordId && <button type="button" className="text-button" onClick={() => { setModal(null); open(existingRecordId); }}>打开已提交的记录</button>}</div>}{modal.kind === 'edit' && <RecordForm catalog={catalog} records={records} record={modal.record} initialType={modal.initialType} initialData={modal.initialData} lockType workDatabase={state.workDatabase} latest={modal.latest} onResolve={() => setError('')} save={saveRecord} busy={busy} />}{modal.kind === 'action' && <ActionForm action={modal.action} catalog={catalog} record={modal.record} records={records} initialInput={modal.initialInput} busy={busy} save={input => executeAction(modal.record, modal.action, input)} />}{modal.kind === 'impact' && <><p className="form-intro">{titleOf(record)}的三层以内关联</p><div className="table-wrap"><table><thead><tr><th>关联对象</th><th>关系路径</th><th>距离</th></tr></thead><tbody>{impactOf(record.id, edges).map(item => <tr key={item.id}><td>{recordLink(item.id)}</td><td>{item.path.join(' / ')}</td><td>{item.depth} 层</td></tr>)}</tbody></table></div></>}{['delete', 'restore'].includes(modal.kind) && <><p>{modal.kind === 'delete' ? '将以下记录移入回收站。' : '将以下记录恢复到原业务列表。'}</p><p className="delete-record-name"><b>{titleOf(modal.record)}</b> · {businessName(modal.record.type)}</p><div className="form-footer"><button onClick={() => setModal(null)} disabled={busy}>取消</button><button className={modal.kind === 'delete' ? 'danger-button' : 'primary'} disabled={busy} onClick={() => perform(async () => { const result = modal.kind === 'delete' ? await api(`/records/${encodeURIComponent(modal.record.id)}`, { version: modal.record.version }, 'DELETE') : await api(`/records/${encodeURIComponent(modal.record.id)}/restore`, { version: modal.record.version }); if (record?.id === modal.record.id) navigate(homeRouteFor(modal.record.type, catalog)); return result; })}>{busy ? '正在处理…' : modal.kind === 'delete' ? '确认删除' : '确认恢复'}</button></div></>}{modal.kind === 'archive' && <><p>将归档“<b>{titleOf(modal.record)}</b>”（{modal.record.id}）。</p><div className="form-footer"><button onClick={() => setModal(null)}>取消</button><button className="danger-button" disabled={busy} onClick={() => perform(() => api(`/records/${encodeURIComponent(modal.record.id)}/archive`, { version: modal.record.version }))}>确认归档</button></div></>}</Modal>}
   {toast && <div className="toast" role="status"><CheckCircle2 size={18} />{toast}<button aria-label="关闭提示" onClick={() => setToast('')}><X size={15} /></button></div>}</div>;
 }
 export function AuditList({ items, workflows = [] }) { return items.length ? <div className="audit-list">{items.slice().reverse().slice(0, 100).map((item, i) => <div key={item.id || i}><span className="audit-dot" /><div><b>{item.actionLabel || workflows.find(a => a.id === item.action)?.label || ({'record.create':'新建业务档案','record.update':'更新业务档案','record.archive':'归档业务对象','record.delete':'删除记录','record.restore':'恢复记录','assistant.confirm':'执行智能体提案','file.upload':'上传证据文件','file.download':'下载证据文件','account.create':'创建账户','account.update':'更新账户授权','account.password.change':'修改密码','account.password.reset':'重置密码',import:'导入档案'}[item.action]) || item.action || item.label || item.data?.nameZh || '业务操作'}</b><p>{item.message || item.detail || item.description || item.data?.description || item.recordId || item.targetId}</p><small>{item.actorName || item.actor?.name || item.userName || (typeof item.actor === 'string' ? roles[item.actor] || item.actor : '系统')} · {dateText(item.createdAt || item.at || item.timestamp)}</small></div><Badge>{item.result || item.status || '已记录'}</Badge></div>)}</div> : <Empty text="尚无办理记录" />; }
