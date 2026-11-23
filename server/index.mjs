@@ -338,6 +338,18 @@ function businessText(value, label, required = true) {
   if (typeof value !== 'string' || value.trim().length > 6000 || required && !value.trim()) fail(422, `请填写有效的${label}`);
   return value.trim();
 }
+function uploadedFile(input, recordId, user) {
+  if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 240 || /[\r\n\x00]/.test(input.name)) fail(400, '文件名称无效');
+  if (typeof input.content !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(input.content)) fail(400, '无法读取附件，请重新选择文件');
+  const content = Buffer.from(input.content, 'base64');
+  if (!content.length || content.length > 5 * 1024 * 1024) fail(413, '文件须为1字节至5MB');
+  const file = {
+    id: randomUUID(), recordId, name: input.name.replace(/[\\/]/g, '_'),
+    mediaType: typeof input.mediaType === 'string' ? input.mediaType.slice(0, 100) : 'application/octet-stream',
+    size: content.length, sha256: createHash('sha256').update(content).digest('hex'), createdAt: date(), createdBy: user.id,
+  };
+  return { file, content };
+}
 function addActionAudit(records, user, action, subjectIds, requestId, description) {
   const definitionId = actionDefinitionId(action);
   if (!records.some(r => r.id === definitionId)) records.push({ ...record('ActionDefinition', definitionId, { nameZh: description, versionLabel: '1.0' }), frozen: true });
@@ -380,6 +392,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
   const store = openStore(filename, seed, initialPassword, initialAdmin);
   const selectFiles = store.db.prepare('SELECT id,recordId,name,mediaType,size,sha256,createdAt,createdBy FROM files WHERE recordId=?');
   const filesForRecord = id => selectFiles.all(id);
+  const insertFile = store.db.prepare('INSERT INTO files VALUES(?,?,?,?,?,?,?,?,?)');
+  const saveFile = (file, content) => insertFile.run(file.id, file.recordId, file.name, file.mediaType, file.size, file.sha256, file.createdAt, file.createdBy, content);
   const attempts = new Map();
   function attemptWindow(key) {
     const now = Date.now();
@@ -632,10 +646,19 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const snapshot = store.analysisOrigin(record.id);
         if (!snapshot) return send(200, { origin: null });
         const { username, threadId, customerText, assessment, materials, confirmedAt } = snapshot;
-        const feedbackIds = new Set([...(snapshot.feedbackIds || []), ...materials.flatMap(material => values(material.feedbackId))]);
+        const feedbackIds = new Set([...(snapshot.feedbackIds || []), ...confirmedFeedbackIds(record.id, before),
+          ...materials.flatMap(material => values(material.feedbackId))]);
         if (!canReadFeedbackIds(user, [...feedbackIds], before)) fail(404, '记录不存在或无访问权限');
+        const storedSources = snapshot.feedbackSources || (feedbackIds.size
+          ? (store.thread(username, threadId)?.messages || []).filter(message => feedbackIds.has(message.feedbackId))
+            .map(message => ({ id: message.feedbackId, text: message.content }))
+          : []);
+        const feedbackSources = storedSources.filter(source => feedbackIds.has(source.id)).map(source => ({
+          ...source, title: before.find(item => item.id === source.id)?.data.nameZh || source.id,
+        }));
         return send(200, {
-          origin: { customerText, assessment, materials, confirmedAt, ...(username === user.id && { threadId }) },
+          origin: { customerText, assessment, materials, confirmedAt, ...(feedbackSources.length && { feedbackSources }),
+            ...(username === user.id && { threadId }) },
         });
       }
       if (route === '/api/weekly-review/department' && req.method === 'GET') {
@@ -1184,10 +1207,28 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const contextId = decodeURIComponent(projectExecutionRoute[1]);
         return send(200, projectExecutionCandidates({ records: store.records(), user, contextId, canRead, canWrite }));
       }
-      const deliveryCheckRoute = /^\/api\/assistant\/delivery-check\/([^/]+)$/.exec(route);
-      if (deliveryCheckRoute && req.method === 'GET') {
+      const deliveryCheckRoute = /^\/api\/assistant\/delivery-check\/([^/]+)(\/receipt)?$/.exec(route);
+      if (deliveryCheckRoute && (deliveryCheckRoute[2] ? req.method === 'POST' : req.method === 'GET')) {
         const contextId = decodeURIComponent(deliveryCheckRoute[1]);
-        return send(200, deliveryCheckCandidates({ records: store.records(), user, contextId, canRead, filesForRecord }));
+        const input = deliveryCheckRoute[2] ? await bodyOf(req) : null;
+        const records = store.records();
+        const receiptAccess = (u, record, all) => !!record && (canWrite(u, record, all) || canRunRecordAction(u, record, all, 'delivery.accept'));
+        const scope = { records, user, contextId, canRead, canWrite: receiptAccess, filesForRecord };
+        const candidates = deliveryCheckCandidates(scope);
+        if (!input) return send(200, candidates);
+        if (!candidates.canUploadReceipt) fail(403, '无权为此交付批次上传签收原件');
+        const { file, content } = uploadedFile(input, contextId, user);
+        const duplicate = candidates.receiptOptions.find(receipt => filesForRecord(receipt.recordId)
+          .some(item => item.id === receipt.id && item.sha256 === file.sha256));
+        if (duplicate) return send(200, { candidates, receiptId: duplicate.id });
+        const document = prepareCreate({ type: 'Document', data: { nameZh: file.name, aboutEntity: [contextId] } }, records, user);
+        file.recordId = document.id;
+        const next = [...records, document];
+        store.transaction(() => {
+          commit(records, next, user, 'file.upload', [document.id, contextId], randomUUID(), '上传交付签收原件');
+          saveFile(file, content);
+        });
+        return send(201, { candidates: deliveryCheckCandidates({ ...scope, records: next }), receiptId: file.id });
       }
       const costCheckRoute = /^\/api\/assistant\/cost-check\/([^/]+)$/.exec(route);
       if (costCheckRoute && req.method === 'GET') {
@@ -1582,15 +1623,10 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       if (route === '/api/files' && req.method === 'POST') {
         const input = await bodyOf(req), before = store.records(), target = recordOf(before, input.recordId, user);
         editable(target, user, before);
-        if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 240 || /[\r\n\x00]/.test(input.name)) fail(400, '文件名称无效');
-        if (typeof input.content !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(input.content)) fail(400, '无法读取附件，请重新选择文件');
-        const content = Buffer.from(input.content, 'base64');
-        if (!content.length || content.length > 5 * 1024 * 1024) fail(413, '文件须为1字节至5MB');
-        const sha256 = createHash('sha256').update(content).digest('hex');
-        const old = store.db.prepare('SELECT id,name,size,sha256 FROM files WHERE recordId=? AND sha256=?').get(target.id, sha256);
+        const { file, content } = uploadedFile(input, target.id, user);
+        const old = store.db.prepare('SELECT id,name,size,sha256 FROM files WHERE recordId=? AND sha256=?').get(target.id, file.sha256);
         if (old) return send(200, { file: old, message: '相同内容已存在' });
-        const file = { id: randomUUID(), recordId: target.id, name: input.name.replace(/[\\/]/g, '_'), mediaType: typeof input.mediaType === 'string' ? input.mediaType.slice(0, 100) : 'application/octet-stream', size: content.length, sha256, createdAt: date(), createdBy: user.id };
-        store.transaction(() => { store.db.prepare('INSERT INTO files VALUES(?,?,?,?,?,?,?,?,?)').run(file.id, file.recordId, file.name, file.mediaType, file.size, file.sha256, file.createdAt, file.createdBy, content); commit(before, [...before], user, 'file.upload', [target.id], randomUUID(), `上传附件：${file.name}`); });
+        store.transaction(() => { saveFile(file, content); commit(before, [...before], user, 'file.upload', [target.id], randomUUID(), `上传附件：${file.name}`); });
         return send(201, { file, message: '附件已保存' });
       }
       const fileRoute = /^\/api\/files\/([a-f0-9-]+)$/.exec(route);

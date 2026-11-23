@@ -74,3 +74,15 @@ test('同一任务跨多个需求的工时由经办人核对归属，项目仍�
   assert.equal(costCheck.canSave, false);
   assert.equal(reviewCost(check(records)).costCheck.actualAmount, 600);
 });
+
+test('缺已确认人工预算时列出待确认预算供经办人前往核对', () => {
+  const draftBudget = record('draft-budget', 'Budget', {
+    ...money, currentStatus: 'draft', amountFor: 'project', amount: 1000,
+    amountKind: '研发人工成本预算', accountingBasis: '管理核算', inPeriod: 'period',
+  });
+  const records = [...fixture().filter(item => item.id !== 'budget'), draftBudget,
+    record('draft', 'ControlledConcept', { nameZh: '草稿' })];
+  const result = costCheckCandidates(check(records));
+  assert.deepEqual(result.budgets, []);
+  assert.deepEqual(result.pendingBudgets.map(item => [item.id, item.status]), [['draft-budget', '草稿']]);
+});

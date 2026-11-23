@@ -352,6 +352,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   const [executionCandidates, setExecutionCandidates] = useState(null);
   const [deliveryCandidates, setDeliveryCandidates] = useState(null);
   const [costCandidates, setCostCandidates] = useState(null);
+  const [receiptUploading, setReceiptUploading] = useState(false);
   const [loadError, setLoadError] = useState(''), [inputError, setInputError] = useState(''), [proposalError, setProposalError] = useState({}), [adjustmentNote, setAdjustmentNote] = useState('');
   const inputRef = useRef(), formRef = useRef(), messagesRef = useRef(), restoredReview = useRef(false);
   const activeRecords = useMemo(() => records.filter(active), [records]);
@@ -477,6 +478,26 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     if (capabilities.some(capability => capability.id === item.capabilityId)) setCapabilityId(item.capabilityId);
     setSelectedContext(item.contextId || '');
   };
+  const uploadReceipt = async file => {
+    if (receiptUploading) return;
+    if (!file.size || file.size > 5 * 1024 * 1024) { notify?.('请选择 5 MB 以内且有内容的文件。'); return; }
+    setReceiptUploading(true);
+    try {
+      const content = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.onerror = () => reject(new Error('文件读取失败，请重新选择。'));
+        reader.readAsDataURL(file);
+      });
+      const result = await api(`/assistant/delivery-check/${encodeURIComponent(selectedContext)}/receipt`, {
+        name: file.name, mediaType: file.type || 'application/octet-stream', content,
+      });
+      setDeliveryCandidates({ contextId: selectedContext, source: result.candidates });
+      setFields(current => ({ ...current, receiptFileId: result.receiptId }));
+      notify?.('签收原件已上传，请核对后确认');
+    } catch (error) { notify?.(error.message); }
+    finally { setReceiptUploading(false); }
+  };
   const send = async event => {
     event.preventDefault(); if (busy) return;
     let payload;
@@ -546,10 +567,11 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
         </label> : projectCandidates?.error ? <p className="aw-inline-error" role="alert">{projectCandidates.error}</p>
           : <p className="aw-adjustment-note" role="status">{projectCandidates ? '当前没有延期或受阻任务。' : '正在读取风险任务…'}</p>)}
         {delivery && selectedContext && (deliverySource ? <DeliveryCheckInputs source={deliverySource} obligationId={obligationId} receipt={receipt} previewReceipt={previewReceipt}
-          busy={busy} open={open} addReceipt={addDeliveryReceipt} change={(key, value) => { setFields(current => ({ ...current, [key]: value })); setInputError(''); }} />
+          busy={busy} open={open} addReceipt={addDeliveryReceipt} uploadReceipt={uploadReceipt} uploading={receiptUploading}
+          change={(key, value) => { setFields(current => ({ ...current, [key]: value })); setInputError(''); }} />
           : deliveryError ? <p className="aw-inline-error" role="alert">{deliveryError}</p>
           : <p className="aw-adjustment-note" role="status">正在读取交付资料…</p>)}
-        {cost && selectedContext && (costSource ? <CostCheckInput choices={costSource} budgetId={budgetId} busy={busy} change={value => { setFields({ budgetId: value }); setInputError(''); }} />
+        {cost && selectedContext && (costSource ? <CostCheckInput choices={costSource} budgetId={budgetId} busy={busy} open={open} change={value => { setFields({ budgetId: value }); setInputError(''); }} />
           : costError ? <p className="aw-inline-error" role="alert">{costError}</p>
           : <p className="aw-adjustment-note" role="status">正在读取预算…</p>)}
         {(capability?.fields || []).length > 0 && <div className="aw-capability-fields">{capability.fields.map(field => <label key={field.key} className={`aw-field ${field.type === 'textarea' ? 'aw-field-wide' : ''}`} htmlFor={`assistant-field-${field.key}`}><span>{field.label}{field.required && <i aria-label="必填">*</i>}</span>{fieldControl(field)}</label>)}</div>}

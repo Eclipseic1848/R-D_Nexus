@@ -52,6 +52,8 @@ export function prepareAnalysisConfirmation(thread, input, username) {
 
   const description = [assessment.description];
   if (assessment.scope && assessment.scope !== assessment.description) description.push(`本次范围\n${assessment.scope}`);
+  const feedbackSources = thread.messages.filter(message => thread.feedbackIds?.includes(message.feedbackId))
+    .map(message => ({ id: message.feedbackId, text: message.content }));
   return {
     recordInput: {
       type: 'Requirement',
@@ -66,6 +68,7 @@ export function prepareAnalysisConfirmation(thread, input, username) {
       itemId: current.id,
       username,
       ...(thread.feedbackIds?.length && { feedbackIds: [...thread.feedbackIds] }),
+      ...(feedbackSources.length && { feedbackSources }),
       customerText: thread.feedbackIds?.length ? thread.messages.filter(message => message.feedbackId).map(message => message.content).join('\n\n') : thread.messages.find(message => message.role === 'user' && message.content)?.content || '',
       assessment,
       materials: thread.materials.map(material => ({

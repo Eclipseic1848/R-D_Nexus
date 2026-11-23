@@ -7,13 +7,22 @@ const decimal = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 8 });
 const money = (value: number | null, currency: string) => value == null ? '未登记' : `${currencyNumber.format(value)} ${currency}`;
 const unitLabel = (unit: string) => unit === 'person-hour' ? '人时' : unit;
 
-export function CostCheckInput({ choices, budgetId, busy, change }: {
+export function CostCheckInput({ choices, budgetId, busy, change, open }: {
   choices: CostCheckCandidates;
   budgetId: string;
   busy: boolean;
   change: (budgetId: string) => void;
+  open: OpenRecord;
 }) {
-  if (choices.budgets.length === 0) return <p className="aw-adjustment-note" role="status">暂无已确认的人工预算。</p>;
+  if (choices.budgets.length === 0) return <div className="aw-field-wide">
+    <p className="aw-adjustment-note" role="status">暂无已确认的人工预算。</p>
+    {choices.pendingBudgets.length > 0 && <div className="aw-release-references">
+      <small>以下预算待确认，可打开核对后再返回：</small>
+      {choices.pendingBudgets.map(budget => <span key={budget.id}>
+        <RecordLink item={budget} open={open} /><small>{budget.status}</small>
+      </span>)}
+    </div>}
+  </div>;
   return <label className="aw-field"><span>已确认预算</span><select aria-label="已确认预算" value={budgetId} disabled={busy} onChange={event => change(event.target.value)}>
     {!choices.defaultBudgetId && <option value="">请选择预算</option>}
     {choices.budgets.map(budget => <option key={budget.id} value={budget.id}>{[budget.title, budget.period?.title, money(budget.amount, budget.currency)].filter(Boolean).join(' · ')}</option>)}

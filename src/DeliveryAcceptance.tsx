@@ -1,4 +1,5 @@
-import { ArrowUpRight, Plus } from 'lucide-react';
+import { ArrowUpRight, Plus, Upload } from 'lucide-react';
+import { useRef } from 'react';
 import type { DeliveryCheckCandidates, DeliveryReview } from '../server/delivery-check.ts';
 
 type OpenRecord = (id: string) => void;
@@ -12,6 +13,8 @@ type DeliveryInputs = {
   change: (key: 'obligationId' | 'receiptFileId', value: string) => void;
   open: OpenRecord;
   addReceipt?: () => void;
+  uploadReceipt?: (file: File) => void;
+  uploading?: boolean;
 };
 
 function RecordLink({ item, open }: { item: { id: string; title: string }; open: OpenRecord }) {
@@ -22,7 +25,8 @@ function ReceiptLink({ receipt }: { receipt: Receipt }) {
   return <a className="aw-execution-link" href={receipt.downloadUrl} download>打开签收原件<ArrowUpRight size={12} /></a>;
 }
 
-export function DeliveryCheckInputs({ source, obligationId, receipt, previewReceipt, busy, change, open, addReceipt }: DeliveryInputs) {
+export function DeliveryCheckInputs({ source, obligationId, receipt, previewReceipt, busy, change, open, addReceipt, uploadReceipt, uploading }: DeliveryInputs) {
+  const picker = useRef<HTMLInputElement>(null);
   return <fieldset className="aw-capability-fields aw-delivery-inputs" disabled={busy}>
     {source.obligations.length > 0 && <label className="aw-field">
       <span>合同义务</span><select aria-label="合同义务" value={obligationId} onChange={event => change('obligationId', event.target.value)}>
@@ -36,8 +40,18 @@ export function DeliveryCheckInputs({ source, obligationId, receipt, previewRece
         {source.receiptOptions.map(item => <option key={item.id} value={item.id}>{item.name} · {item.recordTitle}</option>)}
       </select>
     </label>
-    {(previewReceipt || addReceipt) && <div className="aw-field-wide aw-release-references">
+    {(previewReceipt || addReceipt || uploadReceipt) && <div className="aw-field-wide aw-release-references">
       {previewReceipt && <><ReceiptLink receipt={previewReceipt} /><RecordLink item={{ id: previewReceipt.recordId, title: previewReceipt.recordTitle }} open={open} /></>}
+      {uploadReceipt && source.canUploadReceipt && <>
+        <button type="button" className="aw-execution-link" disabled={uploading} onClick={() => picker.current?.click()}>
+          <Upload size={13} />{uploading ? '正在上传签收原件…' : '上传本批签收原件'}
+        </button>
+        <input ref={picker} type="file" hidden accept=".pdf,.png,.jpg,.jpeg,.docx,.xlsx" onChange={event => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) uploadReceipt(file);
+        }} />
+      </>}
       {addReceipt && <button type="button" className="aw-execution-link" onClick={addReceipt}><Plus size={13} />添加签收资料</button>}
     </div>}
   </fieldset>;

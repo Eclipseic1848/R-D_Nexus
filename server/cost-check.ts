@@ -66,20 +66,23 @@ function costSource({ contextId, records, user, canRead }: CostSourceArgs) {
   const scope = get(contextId);
   if (!readable(scope) || !costCheckCapability.contextTypes.includes(scope.type)) fail(404, '请选择可查看的项目或需求');
   const confirmed = (record: CostRecord) => record.frozen && get(record.data.currentStatus)?.data.nameZh === '已确认';
-  const budgets = live.filter(record => record.type === 'Budget' && record.data.amountFor === scope.id
-    && laborBudget(record.data.amountKind?.trim() || '') && confirmed(record) && readable(record)).map(record => {
+  const laborBudgets = live.filter(record => record.type === 'Budget' && record.data.amountFor === scope.id
+    && laborBudget(record.data.amountKind?.trim() || '') && readable(record));
+  const pendingBudgets = laborBudgets.filter(record => ['草稿', '待核对', '待确认'].includes(get(record.data.currentStatus)?.data.nameZh || '草稿'))
+    .map(record => ({ ...brief(record), status: get(record.data.currentStatus)?.data.nameZh || '草稿' }));
+  const budgets = laborBudgets.filter(confirmed).map(record => {
     const { amount, amountKind, inPeriod, currency, taxBasis, accountingBasis } = record.data;
     const period = get(inPeriod);
     return { ...brief(record), amount: nonnegative(amount) ? amount : null, amountKind: amountKind || '', currency: currency || '',
       taxBasis: taxBasis?.trim() || '', accountingBasis: accountingBasis?.trim() || '',
       period: readable(period) && period.type === 'TimePeriod' ? { ...brief(period), start: period.data.periodStart || '', end: period.data.periodEnd || '' } : null };
   });
-  return { live, get, readable, confirmed, scope, budgets, defaultBudgetId: budgets.length === 1 ? budgets[0].id : null };
+  return { live, get, readable, confirmed, scope, budgets, pendingBudgets, defaultBudgetId: budgets.length === 1 ? budgets[0].id : null };
 }
 
 export function costCheckCandidates(args: CostSourceArgs) {
-  const { scope, budgets, defaultBudgetId } = costSource(args);
-  return { scope: brief(scope), budgets, defaultBudgetId };
+  const { scope, budgets, pendingBudgets, defaultBudgetId } = costSource(args);
+  return { scope: brief(scope), budgets, pendingBudgets, defaultBudgetId };
 }
 
 function currentRates(prices: CostRecord[], date: string) {

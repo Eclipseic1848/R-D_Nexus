@@ -1333,6 +1333,19 @@ test('交付核对回查合同条款、选定签收原件和原流程的正式�
     assert.equal((await manager('/api/assistant/chat', 'POST', { ...request, threadId, fields: { receiptFileId: otherFile.id } })).status, 400);
     assert.equal((await manager('/api/assistant/chat', 'POST', { ...request, threadId, fields: { obligationId: 'OBLIGATION-OTHER' } })).status, 400);
 
+    const receiptTextAfterSubmit = '客户确认收到第一批八项功能并完成签收。';
+    const receiptContent = Buffer.from(receiptTextAfterSubmit, 'utf8').toString('base64');
+    const uploaded = await manager(`${candidatesPath}/receipt`, 'POST', { name: '本批签收原件.txt', mediaType: 'text/plain', content: receiptContent });
+    assert.equal(uploaded.status, 201, JSON.stringify(uploaded.body));
+    assert.equal(uploaded.body.candidates.canUploadReceipt, true);
+    const uploadedOption = uploaded.body.candidates.receiptOptions.find(item => item.id === uploaded.body.receiptId);
+    assert.ok(uploadedOption);
+    assert.equal((await manager(uploadedOption.downloadUrl)).body.toString('utf8'), receiptTextAfterSubmit);
+    const repeated = await manager(`${candidatesPath}/receipt`, 'POST', { name: '本批签收原件.txt', mediaType: 'text/plain', content: receiptContent });
+    assert.equal(repeated.status, 200);
+    assert.equal(repeated.body.receiptId, uploaded.body.receiptId);
+    assert.equal((await viewer(`${candidatesPath}/receipt`, 'POST', { name: '越权签收.txt', content: 'YWJj' })).status, 403);
+
     await act(batchId, 'delivery.accept', { quantity: 3, scopeKey: '首批独立验收-1', reason: '已经复核前三项交付功能。' });
     const partial = await get(batchId);
     assert.equal((await inbox(manager))?.actionId, 'delivery.accept');

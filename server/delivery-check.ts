@@ -84,9 +84,10 @@ function deliverySource({ contextId, records, user, canRead, filesForRecord }: D
   return { live, batch, related, byId, readable, batchView, deliverableView, obligations, defaultObligation, receiptOptions };
 }
 
-export function deliveryCheckCandidates(args: DeliverySourceArgs) {
-  const { batchView, deliverableView, obligations, defaultObligation, receiptOptions } = deliverySource(args);
-  return { batch: batchView, deliverable: deliverableView, obligations, defaultObligationId: defaultObligation?.id ?? null, receiptOptions };
+export function deliveryCheckCandidates(args: DeliverySourceArgs & { canWrite?: DeliveryAccess }) {
+  const { batch, batchView, deliverableView, obligations, defaultObligation, receiptOptions } = deliverySource(args);
+  return { batch: batchView, deliverable: deliverableView, obligations, defaultObligationId: defaultObligation?.id ?? null, receiptOptions,
+    canUploadReceipt: !!args.canWrite?.(args.user, batch, args.records) };
 }
 
 export function reviewDelivery(args: DeliveryReviewArgs) {

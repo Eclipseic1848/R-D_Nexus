@@ -63,6 +63,9 @@ export function RequirementAnalysisOrigin({ recordId }) {
   if (result?.recordId !== recordId || (!result.origin && !result.error)) return null;
   const { origin } = result;
   const judgments = judgmentFields.filter(([field]) => origin?.assessment?.[field]);
+  const groupedSources = origin?.feedbackSources || [];
+  const groupedIds = new Set(groupedSources.map(source => source.id));
+  const remainingMaterials = (origin?.materials || []).filter(material => !groupedIds.has(material.feedbackId));
 
   return <section className="bd-section rao-panel" aria-label="需求来源与估算依据">
     <header className="bd-section-heading">
@@ -73,13 +76,24 @@ export function RequirementAnalysisOrigin({ recordId }) {
       <span role="alert">暂时无法读取分析来源</span>
       <button type="button" onClick={() => setAttempt(value => value + 1)}>重试</button>
     </div> : <div className="rao-content">
-      {origin.customerText && <div>
+      {groupedSources.length ? <div>
+        <h3>客户原话与原件</h3>
+        {groupedSources.map(source => {
+          const materials = origin.materials.filter(material => material.feedbackId === source.id);
+          return <section className="rao-feedback" key={source.id}>
+            <h4><a className="text-button" href={`#${encodeURIComponent('record/' + source.id)}`} target="_blank" rel="noreferrer"
+              aria-label={`查看原反馈 ${source.title}（新标签页）`}>{source.title}<ArrowRight size={12} aria-hidden="true" /></a></h4>
+            <blockquote className="rao-customer">{source.text}</blockquote>
+            {materials.length > 0 && <ul className="rao-attachments">{materials.map(material => <Attachment key={material.id} material={material} />)}</ul>}
+          </section>;
+        })}
+      </div> : origin.customerText && <div>
         <h3>客户原话</h3>
         <blockquote className="rao-customer">{origin.customerText}</blockquote>
       </div>}
-      {origin.materials?.length > 0 && <div>
+      {remainingMaterials.length > 0 && <div>
         <h3>附件</h3>
-        <ul className="rao-attachments">{origin.materials.map(material => <Attachment key={material.id} material={material} />)}</ul>
+        <ul className="rao-attachments">{remainingMaterials.map(material => <Attachment key={material.id} material={material} />)}</ul>
       </div>}
       {origin.assessment && <div>
         <h3>投入估算</h3>
