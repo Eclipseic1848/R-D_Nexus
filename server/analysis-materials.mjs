@@ -212,9 +212,9 @@ def read_import():
             if sheet.sheet_state != "visible":
                 continue
             sheet.reset_dimensions()
-            rows = sheet.iter_rows(max_row=8001, max_col=80, values_only=True)
+            rows = enumerate(sheet.iter_rows(max_row=8001, max_col=80, values_only=True), 1)
             headings = []
-            for row in rows:
+            for _, row in rows:
                 headings = [cell_text(value) for value in row]
                 if any(headings):
                     break
@@ -224,7 +224,7 @@ def read_import():
             if len(filled) != len(set(filled)):
                 raise MaterialError("Excel 表头有重复列名，请核对后重试。")
             data = []
-            for number, row in enumerate(rows, 2):
+            for number, row in rows:
                 if number > 8000:
                     raise MaterialError("Excel 超过 8000 行，请拆分文件后重新导入。")
                 cells = [cell_text(value) for value in row]

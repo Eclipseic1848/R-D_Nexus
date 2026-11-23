@@ -13,7 +13,7 @@ function fail(code, record, field, message) {
   throw error;
 }
 
-function validDateTime(value) {
+export function validDateTime(value) {
   return /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i.test(value)
     && validCalendarDate(value.slice(0, 10)) && Number.isFinite(Date.parse(value));
 }
