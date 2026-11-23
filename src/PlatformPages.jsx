@@ -1,7 +1,8 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Download, FileJson, Layers, Network, Plus, Search, ShieldCheck, Sparkles, Upload } from 'lucide-react';
 import { accountRoleNames, canChooseManagementOrganization, effectiveManagementOrganizationId, isManagementRole } from '../shared/account-roles.mjs';
 import { api, download, dateText, shanghaiDate, shanghaiDateTime, shanghaiInstant, titleOf } from './api';
+import { rosterPreviewKey } from './roster-preview-storage.js';
 import './platform.css';
 
 const GovernanceReview = lazy(() => import('./GovernanceReview'));
@@ -336,29 +337,34 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
 
 const rosterStates = { new: '新增', changed: '有变化', same: '相同', ambiguous: '有歧义' };
 const rosterFields = { name: '姓名', center: '中心', department: '部门', position: '现职' };
-const rosterDraftKey = 'rd-nexus:roster-preview';
-function readRosterDraft() {
+function readRosterDraft(key) {
   try {
-    const value = sessionStorage.getItem(rosterDraftKey);
+    const value = sessionStorage.getItem(key);
     return value ? JSON.parse(value) : null;
   } catch { return null; }
 }
-function RosterPreviewPage({ navigate, open }) {
-  const restored = readRosterDraft();
+function RosterPreviewPage({ state, navigate, open }) {
+  const draftKey = rosterPreviewKey(state.user.id);
+  const [restored] = useState(() => readRosterDraft(draftKey));
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState(restored?.preview || null);
   const [filter, setFilter] = useState(restored?.filter || '');
   const [page, setPage] = useState(restored?.page || 1);
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const rows = preview?.rows.filter(row => !filter || row.status === filter) || [];
   const selectFile = selected => {
     setFile(selected); setError(''); setPreview(null); setFilter(''); setPage(1);
-    try { sessionStorage.removeItem(rosterDraftKey); } catch { /* 浏览器禁止暂存时仍可正常预览 */ }
+    try { sessionStorage.removeItem(draftKey); } catch { /* 浏览器禁止暂存时仍可正常预览 */ }
   };
   const keepPreview = (next, nextFilter = filter, nextPage = page) => {
     try {
-      sessionStorage.setItem(rosterDraftKey, JSON.stringify({ preview: next, filter: nextFilter, page: nextPage }));
+      sessionStorage.setItem(draftKey, JSON.stringify({ preview: next, filter: nextFilter, page: nextPage }));
     } catch { /* 浏览器禁止暂存时仍可正常预览 */ }
   };
   const compare = async event => {
@@ -373,9 +379,14 @@ function RosterPreviewPage({ navigate, open }) {
         reader.onerror = () => reject(new Error('读取名册失败，请重新选择文件。'));
         reader.readAsDataURL(file);
       });
+      if (!active.current) return;
       const result = await api('/roster/preview', { name: file.name, content });
-      setPreview(result); keepPreview(result);
-    } catch (failure) { setError(failure.message); } finally { setBusy(false); }
+      if (active.current) { setPreview(result); keepPreview(result); }
+    } catch (failure) {
+      if (active.current) setError(failure.message);
+    } finally {
+      if (active.current) setBusy(false);
+    }
   };
   return <section className="panel content-panel">
     <div className="panel-title"><div><h2>人员名册差异预览</h2><p>按工号核对平台里的人员、部门和现职。</p></div><button type="button" onClick={() => navigate('data')}>返回数据管理</button></div>
@@ -454,7 +465,7 @@ export function PlatformPages(props) {
   if (props.route === 'ontology' || props.route.startsWith('ontology/')) return <OntologyPage key={props.route} {...props} />;
   if (props.route === 'accounts') return props.state.user.role === 'admin' ? <div className="accounts-workspace"><AccountsPanel {...props} /></div> : <Empty>当前角色无账户管理权限</Empty>;
   if (props.route === 'data') return <DataPage {...props} />;
-  if (props.route === 'data/roster') return props.state.user.role === 'admin' ? <RosterPreviewPage {...props} /> : <Empty>当前角色无人员名册预览权限</Empty>;
+  if (props.route === 'data/roster') return props.state.user.role === 'admin' ? <RosterPreviewPage key={props.state.user.id} {...props} /> : <Empty>当前角色无人员名册预览权限</Empty>;
   if (props.route === 'audit') return <AuditPage {...props} />;
   if (props.route === 'assistant') return <QueryPage {...props} />;
   return null;

@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BookOpen, Box, BriefcaseBusiness, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, Clock3, Database, FileText, Flag, FolderKanban, History, KeyRound, Layers, LogOut, Menu, Network, Plus, Search, Settings2, ShieldCheck, Users, Wallet, X, Trash2, Sparkles } from 'lucide-react';
 import { accountRoleNames as roles } from '../shared/account-roles.mjs';
 import { api, csv, dateText, download, edgesOf, formatMappingStatus, isA, newRequestId, showsWorkflowStatus, titleOf } from './api';
+import { clearRosterPreviews } from './roster-preview-storage.js';
 import { RecordForm, ActionForm } from './RecordForm';
 import { RecordAttachments } from './RecordAttachments';
 import { WorkspaceErrorBoundary } from './WorkspaceErrorBoundary';
@@ -219,6 +220,11 @@ export function App() {
   useEffect(() => { refresh().catch(err => setFatal(err.message)).finally(() => setLoading(false)); }, [refresh]);
   useEffect(() => { const changed = () => { setLocation(readWorkspaceHash(location.hash)); setNavOpen(false); setModal(null); setError(''); }; addEventListener('hashchange', changed); return () => removeEventListener('hashchange', changed); }, []);
   const username = state?.user?.id;
+  const previousUsername = useRef(null);
+  useEffect(() => {
+    if (username || previousUsername.current) clearRosterPreviews(username);
+    previousUsername.current = username;
+  }, [username]);
   useEffect(() => {
     if (!username) return;
     let pending;

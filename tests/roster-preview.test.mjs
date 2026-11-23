@@ -4,6 +4,28 @@ import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import { createApp } from '../server/index.mjs';
 import { previewRoster } from '../server/roster-preview.ts';
+import { clearRosterPreviews, rosterPreviewKey } from '../src/roster-preview-storage.js';
+
+test('名册暂存仅保留当前账号的预览，退出后清除名册数据', () => {
+  const active = rosterPreviewKey('qa.admin.a');
+  const other = rosterPreviewKey('qa.admin.b');
+  assert.notEqual(active, other);
+  const values = new Map([[active, '当前预览'], [other, '其他预览'], ['rd-nexus:roster-preview', '旧预览'], ['普通设置', '保留']]);
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: { get length() { return values.size; }, key: index => [...values.keys()][index], removeItem: key => values.delete(key) },
+  });
+  try {
+    clearRosterPreviews('qa.admin.a');
+    assert.deepEqual([...values.keys()], [active, '普通设置']);
+    clearRosterPreviews();
+    assert.deepEqual([...values.keys()], ['普通设置']);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'sessionStorage', previous);
+    else delete globalThis.sessionStorage;
+  }
+});
 
 const row = (type, id, data) => ({ id, type, data: { entityId: id, ...data }, version: 1, archived: false, frozen: false,
   createdAt: '2026-11-18T08:00:00Z', updatedAt: '2026-11-18T08:00:00Z' });

@@ -11,6 +11,8 @@ export const accounts = [
   ['member', '陈工', 'member', 'PERSON-CHEN'],
   ['viewer', '管理观察员', 'viewer', 'PERSON-VIEWER'],
 ];
+const sessionKey = token => `sha256:${createHash('sha256').update(token).digest('hex')}`;
+
 function passwordCredentials(password) {
   const salt = randomBytes(16).toString('hex');
   return { salt, hash: scryptSync(password, salt, 64).toString('hex') };
@@ -57,6 +59,11 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
   }
   try {
     transaction(() => {
+      const legacy = db.prepare("SELECT token FROM sessions WHERE token NOT GLOB 'sha256:*'").all();
+      if (legacy.length) {
+        const update = db.prepare('UPDATE sessions SET token=? WHERE token=?');
+        for (const { token } of legacy) update.run(sessionKey(token), token);
+      }
       if (!seed) {
         if (hasUsers.get()) return;
         const first = workDatabaseBootstrap(initialAdmin, initialPassword);
@@ -99,11 +106,11 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
     createSession(user) {
       db.prepare('DELETE FROM sessions WHERE expires<?').run(Date.now());
       const token = randomBytes(32).toString('hex');
-      db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(token, user.id, Date.now() + 8 * 3600_000);
+      db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(sessionKey(token), user.id, Date.now() + 8 * 3600_000);
       return token;
     },
-    session: token => publicUser(db.prepare('SELECT users.* FROM sessions JOIN users ON users.username=sessions.username WHERE token=? AND expires>? AND users.active=1 AND (users.expiresAt IS NULL OR users.expiresAt>?)').get(token, Date.now(), Date.now())),
-    logout: token => db.prepare('DELETE FROM sessions WHERE token=?').run(token),
+    session: token => publicUser(db.prepare('SELECT users.* FROM sessions JOIN users ON users.username=sessions.username WHERE token=? AND expires>? AND users.active=1 AND (users.expiresAt IS NULL OR users.expiresAt>?)').get(sessionKey(token), Date.now(), Date.now())),
+    logout: token => db.prepare('DELETE FROM sessions WHERE token=?').run(sessionKey(token)),
     changePassword(username, password) {
       const { salt, hash } = passwordCredentials(password);
       const account = db.prepare('UPDATE users SET salt=?,hash=? WHERE username=? RETURNING personId').get(salt, hash, username);
