@@ -1,0 +1,28 @@
+name: 合并请求检查
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: npm ci
+      - run: python -m pip install -r requirements.txt
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npm run test:sites
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser

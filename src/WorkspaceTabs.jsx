@@ -1,9 +1,18 @@
+// @ts-check
 import { useId, useState } from 'react';
 
+/**
+ * @param {{
+ *   className?: string, label: string, tabs: { id: string, label: string, count?: number }[],
+ *   active: string, select: (id: string) => void, children: import('react').ReactNode
+ * }} props
+ */
 export function WorkspaceTabs({ className, label, tabs, active, select, children }) {
   const prefix = useId();
   const [focused, setFocused] = useState('');
+  /** @param {string} part @param {string} id */
   const idFor = (part, id) => prefix + '-' + part + '-' + id;
+  /** @param {import('react').KeyboardEvent<HTMLButtonElement>} event @param {number} index */
   function moveFocus(event, index) {
     let next;
     if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;

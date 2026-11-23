@@ -11,5 +11,8 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true
   },
-  "include": ["server/**/*.ts", "src/**/*.ts", "src/**/*.tsx"]
+  "include": [
+    "server/**/*.ts", "src/**/*.ts", "src/**/*.tsx",
+    "server/time.mjs", "src/WorkspaceTabs.jsx", "src/workspace-route.js", "src/workspace-refresh.js"
+  ]
 }
