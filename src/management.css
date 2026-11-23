@@ -9,3 +9,13 @@
 .record-assistant-actions:empty{display:none}
 .management-table .record-assistant-actions .text-button{font-size:12px;padding:4px 0;white-space:normal;text-align:left}
 @media(max-width:600px){.management-buttons{justify-content:flex-start}}
+@media(max-width:700px){
+  .record-table.management-table{min-width:0;table-layout:fixed}
+  .management-table :is(th,td):first-child{width:auto;min-width:0;padding-left:14px}
+  .management-table td:first-child small{max-width:100%}
+  .management-table .wide-list-column,.management-table .duplicate-detail-link{display:none}
+  .management-table :is(th,td).operations-column{width:91px;min-width:0;padding-inline:8px}
+  .management-table th:nth-child(2):not(.wide-list-column):not(.operations-column){width:67px}
+  .management-table .row-operations{flex-wrap:wrap;gap:2px 6px}
+  .management-table .row-operations button,.management-table .object-name{min-height:32px}
+}
