@@ -32,7 +32,6 @@ import { indicatorInquiry } from './indicator-inquiry.ts';
 import { answerIndicatorInquiry, indicatorInquiryRefs } from './indicator-answer.ts';
 import { governanceEvidenceName, governanceEvidenceNames, governanceReview } from './governance-review.ts';
 import { runCoreMindJson } from './coremind-runtime.mjs';
-import { createAssistantModelBudget } from './assistant-model-budget.ts';
 import { createWorkReportWorkspace } from './work-report.mjs';
 import { departmentWeeklyView, projectWeeklyReportKind, projectWeeklyView } from './weekly-review.ts';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
@@ -466,7 +465,6 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
   }
   const workDatabase = !seed;
   const store = openStore(filename, seed, initialPassword, initialAdmin);
-  const modelBudget = createAssistantModelBudget(store);
   const selectFiles = store.db.prepare('SELECT id,recordId,name,mediaType,size,sha256,createdAt,createdBy FROM files WHERE recordId=?');
   const filesForRecord = id => selectFiles.all(id);
   const insertFile = store.db.prepare('INSERT INTO files VALUES(?,?,?,?,?,?,?,?,?)');
@@ -1319,29 +1317,25 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         let thread = input.threadId ? store.thread(user.id, input.threadId) : { id: randomUUID(), title: '', messages: [], createdAt: date() };
         if (!thread || (thread.kind && thread.kind !== 'workflow')) fail(404, '对话不存在或无访问权限');
         const args = { records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, canRead, canWrite };
-        const withBudget = ({ run = runCoreMindJson } = {}) => ({
+        const withModelAudit = ({ run = runCoreMindJson } = {}) => ({
           run: async request => {
-            const reservation = modelBudget.reserve(user.id, input.capabilityId);
-            if (reservation.limit) {
-              res.setHeader('Retry-After', reservation.retryAfter);
-              fail(429, reservation.limit === 'day' ? '这项助手的今日调用次数已用完，请明天再试。'
-                : `这项助手调用太频繁，请 ${reservation.retryAfter} 秒后重试。`);
-            }
+            const started = performance.now();
             let result = '失败';
             try {
               const reply = await run(request);
               result = '成功';
               return reply;
             } finally {
-              modelBudget.finish(reservation.rowId, reservation.now, result);
+              const elapsed = Math.round(performance.now() - started);
+              store.audit(user.id, 'assistant.model.run', input.capabilityId, result, '模型调用耗时 ' + elapsed + ' 毫秒');
             }
           },
         });
-        const daily = input.capabilityId === 'daily.compose' && input.compose === true ? await composeDailyReply(args, withBudget(dailyRuntimeOptions)) : null;
-        const execution = input.capabilityId === projectExecutionCapability.id ? await reviewProjectExecution(args, withBudget(projectExecutionRuntimeOptions)) : null;
-        const change = input.capabilityId === changeImpactCapability.id ? await reviewRequirementChange(args, withBudget(changeImpactRuntimeOptions)) : null;
-        const design = input.capabilityId === testDesignCapability.id ? await generateTestDesign(args, withBudget(testDesignRuntimeOptions)) : null;
-        const rectification = input.capabilityId === inspectionRectificationCapability.id ? await reviewInspectionRectification(args, withBudget(inspectionRectificationRuntimeOptions)) : null;
+        const daily = input.capabilityId === 'daily.compose' && input.compose === true ? await composeDailyReply(args, withModelAudit(dailyRuntimeOptions)) : null;
+        const execution = input.capabilityId === projectExecutionCapability.id ? await reviewProjectExecution(args, withModelAudit(projectExecutionRuntimeOptions)) : null;
+        const change = input.capabilityId === changeImpactCapability.id ? await reviewRequirementChange(args, withModelAudit(changeImpactRuntimeOptions)) : null;
+        const design = input.capabilityId === testDesignCapability.id ? await generateTestDesign(args, withModelAudit(testDesignRuntimeOptions)) : null;
+        const rectification = input.capabilityId === inspectionRectificationCapability.id ? await reviewInspectionRectification(args, withModelAudit(inspectionRectificationRuntimeOptions)) : null;
         const delivery = input.capabilityId === deliveryCheckCapability.id ? reviewDelivery({ ...args, filesForRecord }) : null;
         const cost = input.capabilityId === costCheckCapability.id ? reviewCost(costCheckAccess(args)) : null;
         if (cost?.costCheck.canSave) {
