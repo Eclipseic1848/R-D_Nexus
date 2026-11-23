@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { createApp, canWrite } from '../server/index.mjs';
@@ -222,6 +222,41 @@ test('研发从版本提交提测，测试部门受理后按原范围执行并�
     assert.equal((await resubmit('request-resubmit-after-completion')).status, 200);
   } finally {
     await running.app.close();
+  }
+});
+
+test('会话只存令牌摘要，旧会话迁移后仍可使用且退出立即失效', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'rd-session-test-'));
+  const filename = join(dir, 'work.sqlite');
+  const legacy = randomBytes(32).toString('hex');
+  const transform = token => `sha256:${createHash('sha256').update(token).digest('hex')}`;
+  let running;
+  try {
+    running = await start(filename);
+    running.app.store.db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(legacy, 'member', Date.now() + 60_000);
+    await running.app.close();
+    running = null;
+
+    running = await start(filename);
+    const client = running.client();
+    const headers = { Cookie: `rd_session=${legacy}` };
+    const keys = () => running.app.store.db.prepare('SELECT token FROM sessions').all().map(row => row.token);
+    assert.deepEqual(keys(), [transform(legacy)]);
+    assert.equal((await client('/api/session', 'GET', undefined, headers)).body.user?.id, 'member');
+
+    const loginResult = await client('/api/login', 'POST', { username: 'admin', password: fixturePassword });
+    assert.equal(loginResult.status, 200);
+    const current = loginResult.headers.get('set-cookie').match(/^rd_session=([a-f0-9]{64})/)[1];
+    assert.deepEqual(new Set(keys()), new Set([transform(legacy), transform(current)]));
+    assert.equal((await client('/api/session')).body.user?.id, 'admin');
+    running.app.store.db.prepare('UPDATE sessions SET expires=? WHERE token=?').run(Date.now() - 1, transform(current));
+    assert.equal((await client('/api/session')).body.user, null);
+    assert.equal((await client('/api/logout', 'POST', {}, headers)).status, 200);
+    assert.equal((await client('/api/session', 'GET', undefined, headers)).body.user, null);
+    assert.ok(!keys().includes(transform(legacy)));
+  } finally {
+    await running?.app.close();
+    await rm(dir, { recursive: true, force: true });
   }
 });
 
