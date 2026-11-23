@@ -1,0 +1,15 @@
+.weekly-proposal{margin-top:16px;padding:16px;border:1px solid var(--border);border-radius:7px;background:var(--surface-soft)}
+.weekly-proposal h3{margin-top:0}
+.weekly-proposal p{white-space:pre-wrap;overflow-wrap:anywhere}
+.weekly-intake-table tbody th{background:none;color:var(--ink-soft);font-weight:500}
+.weekly-intake-people{display:none}
+@media(max-width:700px){
+  .weekly-intake-table{display:none}
+  .weekly-intake-people{display:grid;gap:12px;margin:14px 0 0;padding:0;list-style:none}
+  .weekly-intake-people li{padding:14px;border:1px solid var(--border);border-radius:7px;min-width:0}
+  .weekly-intake-people h3{margin:0;font-size:14px}
+  .weekly-intake-people dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;margin:12px 0}
+  .weekly-intake-people dt{color:var(--muted);font-size:12px}
+  .weekly-intake-people dd{margin:3px 0 0;font-size:13px}
+  .weekly-intake-people details{overflow-wrap:anywhere}
+}

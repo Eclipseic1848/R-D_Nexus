@@ -257,13 +257,13 @@ export function App() {
 
   {valueRecordId && <ValueMeasurement key={valueRecordId} recordId={valueRecordId} open={open} refresh={refresh} />}
   {isWorkReport && (canFillWorkReport ? <Suspense fallback={<p role="status">正在打开工作填报…</p>}>
-    <WorkReport key={route} initialDate={workReportLog?.data.reportedDate}
+    <WorkReport key={route} accountId={state.user.id} initialDate={workReportLog?.data.reportedDate}
       preferredWorkId={workReportSource === 'task' ? workReportContextId : workReportLog && !['草稿', '已退回'].includes(status(workReportLog)) ? workReportLog.data.workFor : undefined}
       initialLogId={workReportLog?.id} backLabel={workReportContextId ? '返回原记录' : '返回日报列表'}
       back={() => workReportContextId ? open(workReportContextId) : navigate(workReportSource === 'organization' ? 'D01/worklogs' : 'work')}
       open={open} refresh={refresh} />
   </Suspense> : <Empty text="当前账号可查看授权范围内的日报" />)}
-  {weeklyProjectId && <ProjectWeeklyReview key={weeklyProjectId} projectId={weeklyProjectId} open={open} refresh={refresh} back={() => open(weeklyProjectId)} />}
+  {weeklyProjectId && <ProjectWeeklyReview key={weeklyProjectId} accountId={state.user.id} projectId={weeklyProjectId} open={open} refresh={refresh} back={() => open(weeklyProjectId)} />}
   {isDepartmentWeekly && <DepartmentWeeklyReview open={open} fromAllocations={weeklyOrigin === 'allocations'} back={() => navigate(weeklyOrigin === 'allocations' ? 'D01/allocations' : 'D01/worklogs')} />}
   {isStaffing && <StaffingMatch key={route} initialTaskId={staffingTaskId} open={open} refresh={refresh}
     back={() => staffingTaskId ? open(staffingTaskId) : navigate(staffingFromWork ? 'work/allocations' : 'D01/allocations')} />}
