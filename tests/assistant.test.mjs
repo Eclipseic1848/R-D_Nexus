@@ -621,7 +621,7 @@ test('助手拒绝只读角色写入、跨账号提案和跨范围项目，变�
     const manager = running.client(), viewer = running.client(), admin = running.client();
     await login(manager, 'manager'); await login(viewer, 'viewer'); await login(admin, 'admin');
     const capabilityList = (await viewer('/assistant')).body.capabilities;
-    assert.deepEqual(capabilityList.map(item => item.id), ['version.check', 'requirement.impact', 'delivery.check']);
+    assert.deepEqual(capabilityList.map(item => item.id), ['version.check', 'requirement.impact', 'knowledge.search', 'delivery.check']);
     assert.ok(capabilityList.every(item => item.readOnly));
     assert.equal((await viewer('/assistant/chat', draftInput)).status, 403);
     assert.equal((await manager('/assistant/chat', { capabilityId: 'project.tasks', contextId: 'PRJ-C', message: '未经授权创建任务', fields: { taskTitles: '越权任务' } })).status, 403);

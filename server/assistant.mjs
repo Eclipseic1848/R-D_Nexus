@@ -16,6 +16,7 @@ const definitions = [
   { id: 'daily.compose', label: '日报与工时助手', description: '记录任务进展、阻塞和实际工时，整理成日报。', contextTypes: ['Task'], fields: [{ key: 'effortValue', label: '实际投入工时', type: 'number', required: true }, { key: 'reportedDate', label: '工作日期', type: 'date', required: true }] },
   { id: 'version.check', label: '版本发布检查助手', description: '核对基线、测试证据、缺陷及发布审批。', contextTypes: ['ProductVersion'], fields: [], readOnly: true },
   { id: 'requirement.impact', label: '查看需求关联', description: '查看需求及修订的两层关联。', contextTypes: ['Requirement', 'RequirementRevision'], fields: [], readOnly: true },
+  { id: 'knowledge.search', label: '知识检索助手', description: '在本人可访问的知识条目中检索并列出依据。', contextTypes: [], optionalContext: true, fields: [], readOnly: true },
 ];
 const list = value => value == null ? [] : Array.isArray(value) ? value : [value];
 const name = item => item?.data.nameZh || item?.id;
@@ -118,6 +119,43 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     versionRelease = release.versionRelease;
     references.push(...release.references);
     content = `「${name(context)}」当前状态：${status(context)}。\n关联需求 ${requirements.length} 项、测试计划 ${plans.length} 项、测试执行 ${executions.length} 次、历次测试结果 ${results.length} 条、未关闭的相关缺陷 ${blockers.length} 项、实施任务 ${tasks.length} 项。${rows.length > 40 ? '\n下方列出前 40 条关联记录。' : ''}`;
+  } else if (capabilityId === 'knowledge.search') {
+    const normalized = value => String(value || '').normalize('NFKC').toLowerCase();
+    const termsOf = value => {
+      const source = normalized(value);
+      const latin = source.match(/[a-z0-9_]{2,}/g) || [];
+      const cjk = source.match(/[\u4e00-\u9fff]+/g) || [];
+      const grams = cjk.flatMap(sequence => sequence.length <= 2 ? [sequence]
+        : Array.from({ length: sequence.length - 1 }, (_, index) => sequence.slice(index, index + 2)));
+      const stop = new Set(['怎么', '如何', '什么', '为何', '哪里', '是否', '可以', '需要', '应该', '请问', '问题',
+        '处理', '一下', '这个', '那个', '我们', '以及', '或者', '还是']);
+      return [...new Set([...latin, ...grams])].filter(term => !stop.has(term));
+    };
+    const knowledgeTypes = new Set(['KnowledgeItem', 'LessonLearned', 'ResearchPaper']);
+    const searchable = item => [item.data.nameZh, item.data.questionText, item.data.answerText, item.data.description,
+      item.data.fileLocation, item.data.symptom, item.data.resolution].filter(value => typeof value === 'string').join('\n');
+    const question = normalized(messageText).replace(/\s+/g, '');
+    const terms = termsOf(messageText);
+    const hits = visible.filter(item => knowledgeTypes.has(item.type))
+      .map(item => {
+        const body = normalized(searchable(item)).replace(/\s+/g, '');
+        const matched = terms.filter(term => body.includes(term));
+        const exact = question.length >= 4 && body.includes(question);
+        return { item, score: matched.length + (exact ? 5 : 0) };
+      })
+      .filter(hit => hit.score > 0)
+      .sort((left, right) => right.score - left.score
+        || String(right.item.updatedAt || '').localeCompare(String(left.item.updatedAt || ''))
+        || String(left.item.id).localeCompare(String(right.item.id)))
+      .slice(0, 5);
+    if (!terms.length || !hits.length) {
+      content = '现有知识资料无法回答这个问题。可以补充知识条目或上传资料后重新检索。';
+    } else {
+      references.push(...hits.map(hit => reference(hit.item)));
+      const snippet = item => (item.data.answerText || item.data.resolution || item.data.description || item.data.questionText || '').toString().trim().slice(0, 240);
+      content = `在本人可访问的知识中找到 ${hits.length} 条相关资料：\n`
+        + hits.map((hit, index) => `${index + 1}. ${name(hit.item)}（${hit.item.id}）\n${snippet(hit.item) || '资料内容需打开记录查看'}`).join('\n\n');
+    }
   } else {
     const byId = new Map(visible.map(item => [item.id, item]));
     const edges = visible.flatMap(item => Object.entries(item.data).flatMap(([key, value]) => catalog.relations[key] ? list(value).filter(id => byId.has(id)).map(id => ({ from: item.id, to: id, label: catalog.relations[key].name })) : []));
