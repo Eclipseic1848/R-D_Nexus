@@ -16,7 +16,9 @@ async function running() {
   function client() {
     let cookie = '';
     return async (path, method = 'GET', body) => {
-      const response = await fetch(url + path, { method, headers: { ...(cookie ? { Cookie: cookie } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+      // 生成 Excel 样例会阻塞本进程，避免复用这期间可能关闭的连接。
+      const headers = { Connection: 'close', ...(cookie ? { Cookie: cookie } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) };
+      const response = await fetch(url + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
       if (response.headers.has('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0];
       return { status: response.status, body: await response.json() };
     };

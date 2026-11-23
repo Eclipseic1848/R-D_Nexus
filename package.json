@@ -16,7 +16,7 @@
     "typecheck": "node node_modules/typescript/bin/tsc",
     "build": "npm run typecheck && node node_modules/vite/bin/vite.js build && node scripts/prepare-sites-build.mjs",
     "preview": "node node_modules/vite/bin/vite.js preview",
-    "test:sites": "node --test tests/sites-worker.test.mjs tests/sites/packaging.test.mjs",
+    "test:sites": "node --test tests/sites-worker.test.mjs tests/sites/*.test.mjs",
     "test:browser": "node --test tests/browser/*.test.mjs"
   },
   "dependencies": {
