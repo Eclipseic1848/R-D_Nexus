@@ -190,15 +190,21 @@ export function canWrite(user, record, records) {
   if (user.managementOrgId !== undefined) return managerCanMaintain(user, record, records, projects);
   return projects.every(id => records.find(item => item.id === id)?.data.ownedBy === user.personId);
 }
-const testRequestActions = new Set(['test.request.submit', 'test.request.accept', 'test.request.execute']);
+const testRequestActions = new Set(['test.request.submit', 'test.request.accept', 'test.request.execute',
+  'test.request.complete', 'test.request.return', 'test.request.withdraw']);
 function canRunRecordAction(user, record, records, actionId, input) {
   if (actionId === 'test.request.submit' && record.type === 'ProductVersion') {
     return canWrite(user, record, records) || (user.role === 'member' && records.some(task => task.type === 'Task'
       && !task.archived && !task.deleted && isAssignedTo(user, task) && canRead(user, task, records)
       && values(task.data.targetsVersion).includes(record.id)));
   }
-  if (record.type !== 'TestRequest' || !['test.request.accept', 'test.request.execute'].includes(actionId))
+  if (record.type !== 'TestRequest' || !testRequestActions.has(actionId))
     return canWrite(user, record, records);
+  if (actionId === 'test.request.withdraw') {
+    return !!user.personId && records.some(item => item.type === 'ActionExecution' && item.frozen
+      && item.data.executesAction === actionDefinitionId('test.request.submit')
+      && values(item.data.aboutEntity)[1] === record.id && item.data.ownedBy === user.personId);
+  }
   // 提测交接按测试负责人的组织办理，开发项目的维护范围仍由原负责人管理。
   if (isManagementRole(user.role) && (isAssignedTo(user, record) || (user.managementOrgId === undefined
     ? canWrite(user, record, records) : managerCanMaintain(user, record, records, [])))) return true;
@@ -1444,7 +1450,10 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           const actions = target.deleted ? [] : getActions(target, before.filter(r => !r.deleted), user);
           return send(200, { actions: actions.map(action => {
             if (!canRunRecordAction(user, target, before, action.id))
-              return { ...action, applicable: false, enabled: false, reason: '无此对象的办理权限' };
+              return { ...action, blockers: undefined, applicable: false, enabled: false, reason: '无此对象的办理权限' };
+            if (action.blockers) return { ...action, blockers: action.blockers.map(item => ({
+              ...item, recordIds: item.recordIds.filter(recordId => canRead(user, before.find(record => record.id === recordId), before)),
+            })) };
             if (action.id !== 'test.request.execute') return action;
             const caseIds = before.filter(item => item.type === 'TestCase' && values(target.data.aboutEntity).includes(item.id)
               && canRead(user, item, before) && canRunRecordAction(user, target, before, action.id, { caseId: item.id })).map(item => item.id);

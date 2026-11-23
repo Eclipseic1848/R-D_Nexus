@@ -4,6 +4,7 @@ type MaterialRecord = {
   data: Record<string, unknown>;
   archived?: boolean;
   deleted?: boolean;
+  frozen?: boolean;
 };
 
 const ids = (value: unknown) => (Array.isArray(value) ? value : [value])
@@ -43,4 +44,29 @@ export function testRequestMaterials(records: MaterialRecord[], versionId: strin
   if (!environment) missing.push('请选择测试环境');
   else if (plan && !ids(plan.data.plannedEnvironment).includes(environment.id)) missing.push('测试环境不在测试计划范围内');
   return { version, plan, environment, revisions, cases, materialIds: [...revisionIds, ...caseIds], missing };
+}
+
+const resultCodes = ['Pass', 'Fail', 'Blocked'] as const;
+type ResultCode = typeof resultCodes[number];
+
+export function testRequestProgress(records: MaterialRecord[], request: MaterialRecord) {
+  const live = records.filter(item => !item.archived && !item.deleted);
+  const materials = new Set(ids(request.data.aboutEntity));
+  const cases = live.filter(item => item.type === 'TestCase' && materials.has(item.id));
+  const versionId = ids(request.data.targetsVersion)[0], environmentId = ids(request.data.plannedEnvironment)[0];
+  const executions = new Map(live.filter(item => item.type === 'TestExecution' && item.frozen
+    && item.data.executionRequest === request.id && item.data.executionPlan === request.data.requestPlan
+    && ids(item.data.targetsVersion).includes(versionId) && item.data.testedIn === environmentId
+    && item.data.actualEnd).map(item => [item.id, item]));
+  const results = new Map<string, { id: string; code: ResultCode }>();
+  for (const item of live) {
+    if (item.type !== 'TestResult' || !item.frozen) continue;
+    const caseId = ids(item.data.resultForCase)[0], execution = executions.get(ids(item.data.resultOfExecution)[0]);
+    const code = resultCodes.find(value => value === item.data.resultCode);
+    if (code && execution && materials.has(caseId) && ids(execution.data.executesCase).includes(caseId)
+        && ids(execution.data.produces).includes(item.id)) results.set(caseId, { id: item.id, code });
+  }
+  const counts = { Pass: 0, Fail: 0, Blocked: 0, pending: 0 };
+  for (const item of cases) counts[results.get(item.id)?.code || 'pending']++;
+  return { cases, results, counts };
 }

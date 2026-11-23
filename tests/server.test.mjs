@@ -148,6 +148,51 @@ test('研发从版本提交提测，测试部门受理后按原范围执行并�
     const { records } = (await developer('/api/state')).body;
     assert.equal(records.filter(item => item.type === 'TestExecution' && item.data.executionRequest === requestId).length, 1);
     assert.ok(records.some(item => item.type === 'Decision' && item.data.decisionAbout.includes(requestId) && item.data.ownedBy === 'PERSON-QA-LEAD'));
+
+    const actionOf = async (client, id, actionId) => (await actions(client, id)).find(item => item.id === actionId);
+    const currentStatus = async id => (await get(developer, (await get(developer, id)).data.currentStatus)).data.nameZh;
+    assert.match((await actionOf(testLead, requestId, 'test.request.complete')).reason, /1 条用例待执行/);
+    assert.equal((await submit(developer, requestId, 'test.request.withdraw', { evidence: '已受理后撤回' }, 'request-withdraw-accepted', currentVersion)).status, 403);
+    const blocked = await submit(tester, requestId, 'test.request.execute', {
+      caseId: 'CASE-017-2', resultCode: 'Blocked', evidence: '外部依赖受阻，未能完成本用例。',
+    }, 'request-case-blocked', currentVersion);
+    assert.equal(blocked.status, 200, JSON.stringify(blocked.body));
+    assert.match((await actionOf(testLead, requestId, 'test.request.complete')).reason, /1 条用例受阻/);
+    assert.equal((await submit(developmentLead, requestId, 'test.request.return', { reason: '尝试退回' }, 'request-return-denied', currentVersion)).status, 403);
+    const returned = await submit(testLead, requestId, 'test.request.return', { reason: '外部依赖未就绪，请研发重新安排。' }, 'request-return-valid', currentVersion);
+    assert.equal(returned.status, 200, JSON.stringify(returned.body));
+    assert.equal(await currentStatus(requestId), '已退回');
+    assert.equal((await get(developer, blocked.body.details.resultId)).data.resultCode, 'Blocked');
+    assert.equal((await get(developer, executionId)).data.executionRequest, requestId);
+
+    const resubmit = key => submit(developer, 'VER-012', 'test.request.submit', submitInput, key);
+    const withdrawnDraft = await resubmit('request-resubmit-after-return');
+    assert.equal(withdrawnDraft.status, 200, JSON.stringify(withdrawnDraft.body));
+    const withdrawalId = withdrawnDraft.body.details.requestId;
+    const withdrawal = { evidence: '研发调整提测时间。' };
+    assert.equal((await submit(developmentLead, withdrawalId, 'test.request.withdraw', withdrawal, 'request-withdraw-other')).status, 403);
+    const withdrawn = await submit(developer, withdrawalId, 'test.request.withdraw', withdrawal, 'request-withdraw-valid');
+    assert.equal(withdrawn.status, 200, JSON.stringify(withdrawn.body));
+    assert.equal(await currentStatus(withdrawalId), '已撤回');
+    assert.equal((await submit(developer, withdrawalId, 'test.request.withdraw', withdrawal, 'request-withdraw-valid')).body.replayed, true);
+    const nextRound = await resubmit('request-resubmit-after-withdrawal');
+    assert.equal(nextRound.status, 200, JSON.stringify(nextRound.body));
+    const nextId = nextRound.body.details.requestId;
+    const nextAccepted = await submit(testLead, nextId, 'test.request.accept', acceptInput, 'request-accept-next-round');
+    assert.equal(nextAccepted.status, 200, JSON.stringify(nextAccepted.body));
+    const nextVersion = nextAccepted.body.record.version;
+    assert.match((await actionOf(testLead, nextId, 'test.request.complete')).reason, /2 条用例待执行/);
+    assert.equal((await submit(tester, nextId, 'test.request.execute', executeInput, 'request-next-pass', nextVersion)).status, 200);
+    assert.equal((await submit(tester, nextId, 'test.request.execute', {
+      caseId: 'CASE-017-2', resultCode: 'Fail', evidence: '验证发现与预期不符，已登记缺陷。',
+    }, 'request-next-fail', nextVersion)).status, 200);
+    assert.equal((await actionOf(testLead, nextId, 'test.request.complete')).enabled, true);
+    assert.equal((await submit(tester, nextId, 'test.request.complete', {}, 'request-complete-denied', nextVersion)).status, 403);
+    const finished = await submit(testLead, nextId, 'test.request.complete', {}, 'request-complete-valid', nextVersion);
+    assert.equal(finished.status, 200, JSON.stringify(finished.body));
+    assert.equal(await currentStatus(nextId), '已完成');
+    assert.equal((await submit(testLead, nextId, 'test.request.complete', {}, 'request-complete-valid', nextVersion)).body.replayed, true);
+    assert.equal((await resubmit('request-resubmit-after-completion')).status, 200);
   } finally {
     await running.app.close();
   }

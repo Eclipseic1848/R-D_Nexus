@@ -7,7 +7,7 @@ import { RelationGraph, impactOf } from './RelationGraph';
 import { PlatformPages } from './PlatformPages';
 import { DomainInsights } from './DomainInsights';
 import { ManagementWorkspace } from './ManagementWorkspace';
-import { BusinessDetail } from './BusinessDetail';
+import { BusinessDetail, actionInitialInput } from './BusinessDetail';
 import { AssistantWorkspace } from './AssistantWorkspace';
 import { FeedbackAnalysis } from './FeedbackAnalysis';
 import { RequirementAnalysis } from './RequirementAnalysis';
@@ -164,7 +164,7 @@ export function App() {
     if (createdId) open(createdId);
     return result;
   };
-  const runAction = (action, initialInput) => {
+  const runAction = (action, initialInput = actionInitialInput(action, record, visible)) => {
     if (busy) return;
     if (state.valueMeasurementIds?.includes(record.id) && ['value.calculate', 'value.confirm'].includes(action.id)) {
       navigate('value-measurement/' + record.id);

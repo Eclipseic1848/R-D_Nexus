@@ -5,7 +5,7 @@ import { isRegisteredRecordSource } from './provenance.ts';
 import { resourceReservationCheck } from './resource-scheduling.ts';
 import { isApplicationFollowUp } from './application-preparation.ts';
 import { managementRoles } from '../shared/account-roles.mjs';
-import { testRequestMaterials } from '../shared/test-request.ts';
+import { testRequestMaterials, testRequestProgress } from '../shared/test-request.ts';
 
 const manage = managementRoles;
 const work = ['admin', ...managementRoles, 'member'];
@@ -350,11 +350,21 @@ define('change.reject', '驳回变更申请', 'ChangeRequest', '待审批', '已
 
 define('project.submit', '提交项目立项', 'Project,POCProject', '草稿', '待立项', [note], 'R17', context => { assert(context.record.data.ownedBy, '请先指定项目负责人'); saveEvidence(context); }, work);
 define('project.approve', '批准立项', 'Project,POCProject', '待立项', '执行中', [approval], 'R17', simpleApproval);
+function projectCloseIssues(project, records) {
+  const tasks = typed(records, 'Task').filter(item => item.data.taskInProject === project.id);
+  const deliverables = typed(records, 'Deliverable').filter(item => has(item, 'deliverableOf', project.id));
+  const pendingTasks = tasks.filter(item => !done(item, records));
+  const pendingDeliverables = deliverables.filter(item => status(item, records) !== '已验收');
+  const issues = [];
+  if (!tasks.length || pendingTasks.length) issues.push({
+    label: tasks.length ? '项目仍有未完成任务' : '项目尚无执行任务', recordIds: pendingTasks.map(item => item.id),
+  });
+  if (!deliverables.length || pendingDeliverables.length) issues.push({
+    label: deliverables.length ? '项目必交成果尚未全部验收' : '项目尚未登记必交成果', recordIds: pendingDeliverables.map(item => item.id),
+  });
+  return issues;
+}
 define('project.close', '确认项目结项', 'Project,POCProject', '执行中|暂停', '已结项', [approval], 'R17', context => {
-  const tasks = typed(context.records, 'Task').filter(item => item.data.taskInProject === context.record.id);
-  const deliverables = typed(context.records, 'Deliverable').filter(item => has(item, 'deliverableOf', context.record.id));
-  assert(tasks.length && tasks.every(item => done(item, context.records)), '项目仍有未完成任务，或尚无执行任务');
-  assert(deliverables.length && deliverables.every(item => status(item, context.records) === '已验收'), '项目必交成果尚未全部验收');
   simpleApproval(context); context.record.data.actualEnd = today();
 });
 define('task.start', '开始任务', 'Task', '草稿|待处理|已安排|待返工|已阻塞|受阻', '进行中', [], '', context => {
@@ -437,6 +447,7 @@ define('test.request.accept', '受理提测', 'TestRequest', '待受理', '已�
     assert(sameMaterials(record, materials.materialIds), '测试计划的修订或用例已变更，请从版本重新提交提测');
     decision(records, record, '提测受理', user, input.reason);
   });
+define('test.request.complete', '确认本轮提测完成', 'TestRequest', '已受理', '已完成', [], 'R02,R03,R04', () => {});
 define('test.request.execute', '登记测试执行', 'TestRequest', '已受理', '保持当前状态',
   [ref('caseId', '本次执行用例', 'TestCase'), testResultField, note], 'R02,R03,R04', context => {
     const { records, record, input } = context;
@@ -450,6 +461,12 @@ define('test.request.execute', '登记测试执行', 'TestRequest', '已受理',
     assert(testCase, '请选择本提测单范围内的用例');
     context.details = registerTestExecution(context, testCase, materials.plan, materials.version.id, materials.environment.id, record);
   }, work);
+define('test.request.return', '退回提测', 'TestRequest', '待受理|已受理', '已退回', [f('reason', '退回原因', 'textarea')],
+  'R02,R03,R04', context => {
+    decision(context.records, context.record, '退回提测', context.user, context.input.reason, [], 'Rejected');
+  });
+define('test.request.withdraw', '撤回提测', 'TestRequest', '待受理', '已撤回', [f('evidence', '撤回原因', 'textarea')],
+  'R02,R03,R04', context => { saveEvidence(context, '提测撤回说明'); }, work);
 
 function registerTestExecution(context, testCase, plan, versionId, environmentId, request) {
   assert(has(plan, 'planCase', testCase.id), '该用例不属于所选测试计划');
@@ -1002,6 +1019,13 @@ function inapplicableReason(action, record, records, user) {
 
 function blockingReason(action, record, records) {
   if (action.id === 'issue.close' && !rectificationCompleted(record, records)) return rectificationPending;
+  if (action.id === 'project.close') return projectCloseIssues(record, records).map(item => item.label).join('；');
+  if (action.id === 'test.request.complete') {
+    const { cases, counts } = testRequestProgress(records, record);
+    if (!cases.length) return '提测单尚无适用用例';
+    if (counts.pending || counts.Blocked)
+      return [counts.pending && `${counts.pending} 条用例待执行`, counts.Blocked && `${counts.Blocked} 条用例受阻`].filter(Boolean).join('，');
+  }
   if (['version.review', 'version.approve', 'version.release'].includes(action.id)) {
     const ready = releaseContext(records, record);
     if (ready.missing.length) return ready.missing.join('；');
@@ -1016,7 +1040,8 @@ export function getActions(record, records, user) {
     const unavailable = inapplicableReason(action, record, records, user);
     const reason = unavailable || blockingReason(action, record, records);
     const fields = action.id === 'source.verify' && record.type === 'SourceRecord' ? action.fields.filter(field => field !== mappingDecision) : action.fields;
-    return { ...action, fields, applicable: !unavailable, enabled: !reason, reason };
+    return { ...action, fields, applicable: !unavailable, enabled: !reason, reason,
+      ...(action.id === 'project.close' && !unavailable && { blockers: projectCloseIssues(record, records) }) };
   });
 }
 

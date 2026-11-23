@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { ArrowRight, ArrowUpRight, FileText, LockKeyhole, Pencil, Plus } from 'lucide-react';
 import { dateText, formatIndicatorValue, formatMappingStatus, isA, previousCalendarDate, showsWorkflowStatus, titleOf } from './api';
+import { testRequestProgress } from '../shared/test-request.ts';
 import { formatQuoteDuration } from './quote-duration.ts';
 import './business-detail.css';
 
@@ -14,6 +15,7 @@ const effortNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 12 
 const effortText = ({ effortValue, effortUnit }) => effortValue == null ? ''
   : [effortNumber.format(effortValue), effortUnits.get(effortUnit) || effortUnit].filter(Boolean).join(' ');
 const worklogColumns = { reportedDate: '工作日期', workAssignee: '填报人', effortValue: '实际投入', status: '状态' };
+const testOutcomes = { Pass: '通过', Fail: '未通过', Blocked: '受阻', pending: '待执行' };
 const acceptanceAnchor = id => `acceptance-${id}`;
 const caseDesign = description => {
   const parts = /^验收条件原文\n([\s\S]+?)\n\n操作步骤\n([\s\S]+?)\n\n预期结果\n([\s\S]+)$/u.exec(description || '');
@@ -68,6 +70,7 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
   const reservationColumns = ['effectiveFrom', 'effectiveTo', 'quantity', 'status'];
   const sections = [];
   let rectification = [];
+  const testProgress = record.type === 'TestRequest' ? testRequestProgress(records, record) : null;
   const add = (id, title, rows, columns, type, data, description) => sections.push({ id, title, rows: unique(rows), columns, createType: type, initialData: type ? businessInitialData(catalog, type, { ownedBy: actor, ...data }) : undefined, description });
   const versionRequirements = versions => {
     const ids = new Set(versions.map(item => item.id));
@@ -142,7 +145,7 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     const executionIds = new Set(executions.map(item => item.id));
     add('test-request-revisions', '提测需求修订', scope.filter(item => item.type === 'RequirementRevision'), ['versionLabel', 'acceptanceCriteria']);
     const cases = scope.filter(item => item.type === 'TestCase');
-    add('test-request-cases', '提测用例', cases, acceptanceColumns(cases, ['coversRequirement']));
+    add('test-request-cases', '提测用例', cases, acceptanceColumns(cases, ['coversRequirement', 'requestCaseOutcome']));
     add('test-request-executions', '测试执行', executions, ['executesCase', 'testedIn', 'actualEnd', 'participatedBy']);
     add('test-request-results', '测试结果', ofType('TestResult').filter(item => executionIds.has(item.data.resultOfExecution)), ['resultForCase', 'resultCode', 'supportedBy']);
   } else if (record.type === 'TestPlan') {
@@ -224,10 +227,10 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     if (source.id === record.id || ['StateRecord', 'AuditRecord', 'ActionExecution'].includes(source.type)) continue;
     for (const key of Object.keys(source.data)) if (catalog.relations[key] && !['currentStatus', 'ownedBy'].includes(key) && pointsTo(source, key, record.id)) direct.push({ key: `in:${key}:${source.id}`, relation: catalog.relations[key].name, direction: '被关联', record: source });
   }
-  return { kind, fields, sections, direct, byId, rectification, resource, canEdit: editable(record, user) };
+  return { kind, fields, sections, direct, byId, rectification, resource, testProgress, canEdit: editable(record, user) };
 }
 
-function actionInitialInput(action, record, records) {
+export function actionInitialInput(action, record, records) {
   const result = {};
   const active = records.filter(available);
   const targets = values(record.data.targetsVersion);
@@ -293,6 +296,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
   const stateOf = item => typeof status === 'function' ? status(item) : model.byId.get(item.data.currentStatus)?.data.nameZh || '草稿';
   const applicationFollowUp = record.type === 'Issue' && record.data.recordBasis === 'ApplicationMaterialFollowUp';
   const fieldName = (key, type = record.type) => (type === 'WorkAllocation' ? allocationLabels[key] : schedulingLabels[type]?.[key] || procurementLabels[type]?.[key] || quoteLabels[type]?.[key] || indicatorLabels[type]?.[key]
+    || (key === 'requestCaseOutcome' && '本轮结论')
     || (type === 'PriceRecord' && key === 'effectiveTo' && '有效截止日')
     || (type === 'EntityReference' && mappingLabels[key])
     || (type === 'TestRequest' && { ownedBy: '测试负责人', requestPlan: '测试计划', plannedEnvironment: '提测环境' }[key])
@@ -302,6 +306,10 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
   const badge = item => <span className={`bd-status ${/失败|阻塞|受阻|驳回|退回|失效/.test(stateOf(item)) ? 'bd-status-warn' : /完成|通过|确认|批准|发布|验收/.test(stateOf(item)) ? 'bd-status-done' : ''}`}>{stateOf(item)}</span>;
   const objectLink = item => <button type="button" className="bd-object-link" onClick={() => open(item.id)}>{titleOf(item)}<ArrowUpRight size={12} aria-hidden="true" /></button>;
   const value = (key, item) => {
+    if (key === 'requestCaseOutcome') {
+      const outcome = model.testProgress?.results.get(item.id);
+      return outcome ? <button type="button" className="bd-object-link" onClick={() => open(outcome.id)}>{testOutcomes[outcome.code]}<ArrowUpRight size={12} aria-hidden="true" /></button> : testOutcomes.pending;
+    }
     if (key === 'status' || key === 'currentStatus') return showsWorkflowStatus(item.type) ? badge(item) : null;
     const raw = item.data[key];
     if (raw == null || raw === '' || Array.isArray(raw) && !raw.length) return <span className="bd-unset">未填写</span>;
@@ -367,7 +375,17 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
           {record.data.acceptanceCriteria && <div className="bd-field bd-field-full"><dt>验收条件</dt><dd className="bd-description">{record.data.acceptanceCriteria}</dd></div>}
         </dl>
       </section>
-      {visibleActions.length > 0 && <aside className="bd-section bd-actions" aria-label="办理事项"><div className="bd-section-heading"><h2>办理事项</h2></div><div className="bd-action-list">{visibleActions.map(action => <div className="bd-action" key={action.id}><button type="button" className="bd-action-button" data-action={action.id} disabled={busy || action.enabled === false} onClick={() => runAction(action, actionInitialInput(action, record, records))}>{action.label}<ArrowRight size={14} aria-hidden="true" /></button>{action.enabled === false ? <p>{action.reason}</p> : action.description && action.description !== action.label && <p>{action.description}</p>}</div>)}</div></aside>}
+      {visibleActions.length > 0 && <aside className="bd-section bd-actions" aria-label="办理事项"><div className="bd-section-heading"><h2>办理事项</h2></div>
+        <div className="bd-action-list">{visibleActions.map(action => <div className="bd-action" key={action.id}>
+          <button type="button" className="bd-action-button" data-action={action.id} disabled={busy || action.enabled === false} onClick={() => runAction(action, actionInitialInput(action, record, records))}>{action.label}<ArrowRight size={14} aria-hidden="true" /></button>
+          {action.blockers?.length ? action.blockers.map(blocker => <div key={blocker.label}>
+            <p>{blocker.label}</p>
+            {blocker.recordIds.length > 0 && <div className="bd-reference-values">
+              {blocker.recordIds.map(id => model.byId.get(id)).filter(Boolean).map(item => <span key={item.id}>{objectLink(item)}</span>)}
+            </div>}
+          </div>) : action.enabled === false ? <p>{action.reason}</p> : action.description && action.description !== action.label && <p>{action.description}</p>}
+        </div>)}</div>
+      </aside>}
     </div>
     {children}
     {model.rectification.length > 0 && <section className="bd-section" aria-label="整改与复验">
@@ -387,6 +405,9 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
       }, 0) : 0;
       return <section className="bd-section" key={section.id} data-business-section={section.id} aria-label={section.title}>
         <div className="bd-section-heading"><div><h2>{section.title}<span className="bd-list-count">{section.rows.length}</span></h2>{section.description && <p>{section.description}</p>}</div>{allowCreate && <button type="button" className="bd-subtle-button" data-create-related={section.createType} onClick={() => create(section.createType, section.initialData)}><Plus size={15} />新增{catalog.classes[section.createType].name}</button>}</div>
+        {section.id === 'test-request-cases' && section.rows.length > 0 && <dl className="bd-fields" aria-label="用例执行进度">
+          {Object.entries(testOutcomes).map(([key, label]) => <div key={key} className="bd-field"><dt>{label}</dt><dd>{model.testProgress.counts[key]}</dd></div>)}
+        </dl>}
         {isWorklogs && <dl className="bd-fields bd-worklog-summary">
           <div className="bd-field"><dt>预计开始</dt><dd>{record.data.plannedStart || '未安排'}</dd></div>
           <div className="bd-field"><dt>预计投入</dt><dd>{effortText(record.data) || '未估算'}</dd></div>

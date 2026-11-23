@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { seedRecords } from '../server/seed.mjs';
 import { validateAll } from '../server/validate.mjs';
+import { isA } from '../server/catalog.mjs';
 import { workflowCatalog, getActions, runAction, versionReleaseCheck } from '../server/workflows.mjs';
 
 const manager = { id: 'manager', name: '周经理', role: 'manager', personId: 'PERSON-ZHOU' };
@@ -47,6 +48,22 @@ test('缺证与未关闭缺陷禁止发布，失败不改变原始对象', () =>
   assert.equal(review.enabled, false);
   assert.match(review.reason, /证据|缺陷/);
   assert.equal(actions.find(item => item.id === 'version.release').applicable, false);
+});
+
+test('项目结项从同一条件给出未完成任务和未验收成果，齐备后可办理', () => {
+  const records = seedRecords();
+  const project = record(records, 'PRJ-A');
+  const action = () => getActions(project, records, manager).find(item => item.id === 'project.close');
+  const tasks = records.filter(item => isA(item.type, 'Task') && item.data.taskInProject === project.id);
+  const deliverables = records.filter(item => isA(item.type, 'Deliverable') && (item.data.deliverableOf || []).includes(project.id));
+  assert.ok(action().blockers.some(item => item.recordIds.length && item.label.includes('未完成任务')));
+  assert.throws(() => runAction(records, project.id, 'project.close', { reason: '核对结项' }, manager), /未完成任务/);
+  for (const item of tasks) setStatus(records, item, '已完成');
+  assert.ok(action().blockers.some(item => item.recordIds.length && item.label.includes('尚未全部验收')));
+  for (const item of deliverables) setStatus(records, item, '已验收');
+  assert.equal(action().enabled, true);
+  assert.deepEqual(action().blockers, []);
+  assert.equal(state(act(records, project.id, 'project.close', { reason: '任务和成果均已核对' }).records, project.id), '已结项');
 });
 
 test('测试、缺陷复核、评审、批准、实际发布是独立状态和证据', () => {
