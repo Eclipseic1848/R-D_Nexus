@@ -7,7 +7,7 @@ import { catalog, isA } from './catalog.mjs';
 import { validateAll, validDateTime } from './validate.mjs';
 import { seedRecords } from './seed.mjs';
 import { workflowCatalog, getActions, runAction, openFollowUp, inboxItem, linkInspectionRectification } from './workflows.mjs';
-import { openStore } from './store.mjs';
+import { openStore, passwordCredentials } from './store.mjs';
 import { assistantCapabilities, assistantReply, composeDailyReply, dailyTaskIds, visibleThread } from './assistant.mjs';
 import { createAnalysisWorkspace } from './analysis-workspace.mjs';
 import { attachFeedback, feedbackSources, prepareFeedbackThread } from './feedback-analysis.mjs';
@@ -458,6 +458,14 @@ function localOriginAllowed(origin, host) {
     && ['4187', '4188', host.split(':').at(-1)].includes(url.port);
 }
 
+const attemptWindowMs = 60_000;
+
+export function pruneExpiredAttempts(attempts, now = Date.now()) {
+  for (const [key, limit] of attempts) {
+    if (limit.until < now) attempts.delete(key);
+  }
+}
+
 export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, dailyRuntimeOptions, workReportRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions } = {}) {
   const entry = publicOrigin ? URL.parse(publicOrigin) : null;
   if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
@@ -470,11 +478,23 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
   const insertFile = store.db.prepare('INSERT INTO files VALUES(?,?,?,?,?,?,?,?,?)');
   const saveFile = (file, content) => insertFile.run(file.id, file.recordId, file.name, file.mediaType, file.size, file.sha256, file.createdAt, file.createdBy, content);
   const attempts = new Map();
+  const authentication = new Map();
+  const checkDatabase = store.db.prepare('SELECT 1 FROM users LIMIT 1');
+  async function inAuthenticationOrder(key, action) {
+    const previous = authentication.get(key) ?? Promise.resolve();
+    const operation = previous.then(action, action);
+    authentication.set(key, operation);
+    try {
+      return await operation;
+    } finally {
+      if (authentication.get(key) === operation) authentication.delete(key);
+    }
+  }
   function attemptWindow(key) {
     const now = Date.now();
     let limit = attempts.get(key);
     if (!limit || limit.until < now) {
-      limit = { count: 0, until: now + 60_000 };
+      limit = { count: 0, until: now + attemptWindowMs };
       attempts.set(key, limit);
     }
     return limit;
@@ -548,8 +568,14 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     return { ...view, canSuggest: user.role === 'admin', canSave: user.role === 'admin' && !!subject?.canEdit, reviewToken: digest(view) };
   }
   const server = httpServer(async (req, res) => {
+    const started = performance.now();
+    const elapsed = () => Number((performance.now() - started).toFixed(1));
     setResponseSecurityHeaders(res);
-    const send = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' }); res.end(JSON.stringify(data)); };
+    const send = (status, data) => {
+      const response = JSON.stringify(data);
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Server-Timing': `app;dur=${elapsed()}` });
+      res.end(response);
+    };
     let user, route;
     try {
       const host = req.headers.host || '';
@@ -557,6 +583,10 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       if (!validHost) fail(403, '请从平台访问地址打开');
       const requestUrl = new URL(req.url, entry?.origin ?? `http://${host}`);
       route = requestUrl.pathname;
+      if (route === '/api/health' && ['GET', 'HEAD'].includes(req.method)) {
+        checkDatabase.get();
+        return send(200, { status: 'ok' });
+      }
       const token = tokenOf(req);
       user = store.session(token);
       if (!['GET', 'HEAD'].includes(req.method)) {
@@ -569,14 +599,15 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const data = await bodyOf(req);
         if (typeof data.username !== 'string' || typeof data.password !== 'string' || data.username.length > 100 || data.password.length > 200) fail(400, '请输入有效的账号与密码');
         const key = req.socket.remoteAddress;
-        const limit = attemptWindow(key);
-        if (limit.count >= 8) fail(429, '尝试次数过多，请一分钟后重试');
-        const authenticated = store.authenticate(data.username, data.password);
-        if (!authenticated) { limit.count++; store.audit(data.username, 'login', '', '失败', '登录未通过'); fail(401, '账号或密码错误'); }
-        attempts.delete(key); if (token) store.logout(token);
-        res.setHeader('Set-Cookie', `rd_session=${store.createSession(authenticated)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`);
-        store.audit(authenticated.id, 'login', '', '成功', '登录系统');
-        return send(200, { user: authenticated });
+        return await inAuthenticationOrder(key, async () => {
+          const limit = attemptWindow(key);
+          if (limit.count >= 8) fail(429, '尝试次数过多，请一分钟后重试');
+          const signedIn = await store.login(data.username, data.password, token);
+          if (!signedIn) { limit.count++; store.audit(data.username, 'login', '', '失败', '登录未通过'); fail(401, '账号或密码错误'); }
+          attempts.delete(key);
+          res.setHeader('Set-Cookie', `rd_session=${signedIn.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`);
+          return send(200, { user: signedIn.user });
+        });
       }
       if (route.startsWith('/api/') && !user) fail(401, '请先登录');
       if (route === '/api/logout' && req.method === 'POST') {
@@ -592,24 +623,32 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         if (typeof input.newPassword !== 'string' || input.newPassword.length < 10 || input.newPassword.length > 200) fail(400, '新密码须为10至200个字符');
         if (!reset && (typeof input.currentPassword !== 'string' || input.currentPassword.length > 200 || !input.currentPassword)) fail(400, '请输入有效的当前密码');
         const key = 'change-password:' + username;
-        store.transaction(() => {
+        return await inAuthenticationOrder(key, async () => {
           if (!store.session(token)) fail(401, '请先登录');
           if (!reset) {
             const limit = attemptWindow(key);
             if (limit.count >= 8) fail(429, '尝试次数过多，请一分钟后重试');
-            if (!store.authenticate(username, input.currentPassword)) {
+            const verified = await store.authenticate(username, input.currentPassword);
+            if (!store.session(token)) fail(401, '请先登录');
+            if (!verified) {
               limit.count++;
               fail(400, '当前密码不正确');
             }
             if (input.currentPassword === input.newPassword) fail(400, '新密码须与当前密码不同');
           }
-          const account = store.changePassword(username, input.newPassword);
-          if (!account) fail(404, '账号不存在');
-          store.audit(user.id, reset ? 'account.password.reset' : 'account.password.change', account.personId, '成功', (reset ? '重置' : '修改') + '账号 ' + username + ' 的密码');
+          const credentials = await passwordCredentials(input.newPassword);
+          store.transaction(() => {
+            const actor = store.session(token);
+            if (!actor) fail(401, '请先登录');
+            if (reset && actor.role !== 'admin') fail(403, '仅系统管理员可以重置账号密码');
+            const account = store.changePassword(username, credentials);
+            if (!account) fail(404, '账号不存在');
+            store.audit(actor.id, reset ? 'account.password.reset' : 'account.password.change', account.personId, '成功', (reset ? '重置' : '修改') + '账号 ' + username + ' 的密码');
+          });
+          attempts.delete(key);
+          if (!reset) res.setHeader('Set-Cookie', expiredSessionCookie);
+          return send(200, { message: reset ? '密码已重置' : '密码已修改，请重新登录' });
         });
-        attempts.delete(key);
-        if (!reset) res.setHeader('Set-Cookie', expiredSessionCookie);
-        return send(200, { message: reset ? '密码已重置' : '密码已修改，请重新登录' });
       }
       if (route === '/api/catalog' && req.method === 'GET') return send(200, catalog);
       if (route === '/api/feedback-analysis' && req.method === 'POST') {
@@ -1446,6 +1485,15 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         if (req.method === 'POST') {
           const input = await bodyOf(req);
           if (typeof input.username !== 'string' || !accountUsernamePattern.test(input.username)) fail(400, '账号须为3至40位字母、数字、点、横线或下划线');
+          let credentials;
+          if (input.password !== undefined) {
+            if (store.accounts().some(account => account.username === input.username)) fail(400, '此入口不修改已有账号密码');
+            if (typeof input.password !== 'string' || input.password.length < 10 || input.password.length > 200) fail(400, '新账号密码须为10至200个字符');
+            credentials = await passwordCredentials(input.password);
+          }
+          user = store.session(token);
+          if (!user) fail(401, '请先登录');
+          if (user.role !== 'admin') fail(403, '仅系统管理员可以管理账号');
           const accounts = store.accounts();
           const existing = accounts.find(account => account.username === input.username);
           if (existing && input.password !== undefined) fail(400, '此入口不修改已有账号密码');
@@ -1463,12 +1511,12 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           const managedOrganization = before.find(item => item.id === managementOrgId);
           if (workDatabase && existing && next.personId !== existing.personId) fail(409, '账号沿用原人员档案，请为另一位人员开通个人账号');
           if (workDatabase && accounts.some(account => account.personId === next.personId && account.username !== next.username)) fail(409, '该人员已有账号，请在账号列表维护');
-          if (!existing && (typeof next.password !== 'string' || next.password.length < 10 || next.password.length > 200)) fail(400, '新账号密码须为10至200个字符');
+          if (!existing && !credentials) fail(400, '新账号密码须为10至200个字符');
           if (next.expiresAt != null && next.expiresAt !== '' && (!/^\d{4}-\d{2}-\d{2}T.+(?:Z|[+-]\d{2}:\d{2})$/.test(next.expiresAt) || !Number.isFinite(Date.parse(next.expiresAt)))) fail(400, '请选择有效的授权到期时间');
           const expiresAt = next.expiresAt ? Date.parse(next.expiresAt) : null;
           if (input.username === user.id && (!next.active || next.role !== 'admin' || expiresAt)) fail(409, '不能停用当前管理员或使当前管理授权失效');
           const result = store.transaction(() => {
-            store.saveAccount({ ...next, expiresAt, managementOrgId });
+            store.saveAccount({ ...next, expiresAt, managementOrgId }, credentials);
             const scope = managedOrganization?.data.nameZh || '随人员所属部门';
             return commit(before, [...before], user, existing ? 'account.update' : 'account.create', [next.personId], randomUUID(), `${existing ? '调整' : '创建'}账号${next.username}，角色${next.role}${managesOrganization ? `，管理范围：${scope}` : ''}，${next.active ? '启用' : '停用'}${expiresAt ? `，授权截止${shanghaiDateTime(expiresAt)}` : ''}`);
           });
@@ -1825,11 +1873,22 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       const missingFile = error.code === 'ENOENT';
       const status = error.status || (missingFile ? 404 : error.name === 'ValidationError' ? 422 : 500);
       const message = missingFile ? '暂时无法打开该页面，请稍后重试' : status === 500 ? '操作未完成，请稍后重试' : error.message;
-      if (status === 500) console.error(error);
-      if (user && !['GET', 'HEAD'].includes(req.method)) store.audit(user.id, route || req.url, '', '失败', message);
-      send(status, { error: message, ...(error.details && { details: error.details }), ...(error.recordId && { recordId: error.recordId, field: error.field }) });
+      if (status >= 500) console.error(JSON.stringify({ event: 'http.request.error', status, durationMs: elapsed(),
+        scope: route?.startsWith('/api/') ? 'api' : 'page', category: error.code === 'ERR_SQLITE_ERROR' ? 'database' : 'internal' }));
+      if (user && !['GET', 'HEAD'].includes(req.method)) {
+        try {
+          store.audit(user.id, route, '', '失败', message);
+        } catch {
+          console.error(JSON.stringify({ event: 'http.request.audit.error', status, durationMs: elapsed() }));
+        }
+      }
+      send(status, { error: message, ...(status !== 500 && error.details && { details: error.details }),
+        ...(status !== 500 && error.recordId && { recordId: error.recordId, field: error.field }) });
     }
   });
+  const attemptExpiry = setInterval(() => pruneExpiredAttempts(attempts), attemptWindowMs);
+  attemptExpiry.unref();
+  server.once('close', () => clearInterval(attemptExpiry));
   return { server, store, close: () => new Promise(resolveClose => server.close(() => { store.close(); resolveClose(); })) };
 }
 

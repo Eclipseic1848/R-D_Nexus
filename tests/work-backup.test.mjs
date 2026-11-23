@@ -69,7 +69,7 @@ test('正式备份恢复已提交工作数据、二进制附件和智能体文�
     assert.equal(sessionDirectories.length, 1);
     assert.equal((await openCoreMind(destination)).resumedContextLength, 1);
     restored = openStore(resolve(destination, 'work.sqlite'));
-    assert.equal(restored.authenticate(initial.username, password).personId, record.id);
+    assert.equal((await restored.authenticate(initial.username, password)).personId, record.id);
     assert.equal(restored.records().find(row => row.id === record.id).data.nameZh, initial.name);
     assert.deepEqual(Buffer.from(restored.db.prepare('SELECT content FROM files WHERE id=?').get('shared-note').content), contents);
     assert.equal(restored.thread(initial.username, 'research').messages[0].text, '重开后核对材料');
