@@ -16,6 +16,10 @@ const definitions = [
   { id: 'daily.compose', label: '日报与工时助手', description: '记录任务进展、阻塞和实际工时，整理成日报。', contextTypes: ['Task'], fields: [{ key: 'effortValue', label: '实际投入工时', type: 'number', required: true }, { key: 'reportedDate', label: '工作日期', type: 'date', required: true }] },
   { id: 'version.check', label: '版本发布检查助手', description: '核对基线、测试证据、缺陷及发布审批。', contextTypes: ['ProductVersion'], fields: [], readOnly: true },
   { id: 'requirement.impact', label: '查看需求关联', description: '查看需求及修订的两层关联。', contextTypes: ['Requirement', 'RequirementRevision'], fields: [], readOnly: true },
+  { id: 'ops.brief', label: '经营简报助手', description: '汇总本月指标观测、目标和项目概况。', contextTypes: [], optionalContext: true, fields: [], readOnly: true },
+  { id: 'application.deadlines', label: '申报期限助手', description: '汇总临近和逾期未完成的成果申报。', contextTypes: ['ApplicationCase'], optionalContext: true, fields: [], readOnly: true },
+  { id: 'cost.period', label: '期间成本助手', description: '按期间汇总项目已确认成本并与预算比对。', contextTypes: ['Project', 'POCProject'],
+    fields: [{ key: 'periodStart', label: '期间开始', type: 'date', required: true }, { key: 'periodEnd', label: '期间结束', type: 'date', required: true }], readOnly: true },
   { id: 'contract.quote-diff', label: '合同与报价差异助手', description: '比对同一客户的报价行与合同义务。', contextTypes: ['Quote', 'Contract'], fields: [], readOnly: true },
   { id: 'knowledge.search', label: '知识检索助手', description: '在本人可访问的知识条目中检索并列出依据。', contextTypes: [], optionalContext: true, fields: [], readOnly: true },
 ];
@@ -120,6 +124,80 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     versionRelease = release.versionRelease;
     references.push(...release.references);
     content = `「${name(context)}」当前状态：${status(context)}。\n关联需求 ${requirements.length} 项、测试计划 ${plans.length} 项、测试执行 ${executions.length} 次、历次测试结果 ${results.length} 条、未关闭的相关缺陷 ${blockers.length} 项、实施任务 ${tasks.length} 项。${rows.length > 40 ? '\n下方列出前 40 条关联记录。' : ''}`;
+  } else if (capabilityId === 'ops.brief') {
+    const today = shanghaiDate();
+    const month = today.slice(0, 7);
+    const observations = visible.filter(item => item.type === 'MetricObservation'
+      && String(item.data.recordedAt || item.data.effectiveFrom || '').slice(0, 7) === month);
+    const objectives = visible.filter(item => item.type === 'Objective');
+    const projects = visible.filter(item => isA(item.type, 'Project'));
+    const statusOf = item => name(visible.find(candidate => candidate.id === item.data.currentStatus)) || '';
+    const activeProjects = projects.filter(item => !['已结项', '已关闭', '已归档'].includes(statusOf(item)));
+    references.push(...[...observations, ...objectives, ...activeProjects].slice(0, 30).map(reference));
+    const metric = item => {
+      const definition = visible.find(candidate => candidate.id === list(item.data.metricDefinition)[0]);
+      return name(definition || item);
+    };
+    content = `截至 ${today} 的经营概况：本月指标观测 ${observations.length} 条，目标 ${objectives.length} 项，在管项目 ${activeProjects.length} 项。\n`
+      + (observations.length
+        ? observations.slice(0, 10).map(item => `• ${metric(item)}：${item.data.numericValue ?? item.data.textValue ?? '未填写'}${item.data.unitCode ? ` ${item.data.unitCode}` : ''}`).join('\n')
+        : '本月暂无指标观测。')
+      + (objectives.length ? `\n目标：${objectives.slice(0, 10).map(name).join('、')}` : '');
+  } else if (capabilityId === 'application.deadlines') {
+    const today = shanghaiDate();
+    const day = date => {
+      const value = typeof date === 'string' ? date.slice(0, 10) : '';
+      return validCalendarDate(value) ? Math.round((Date.parse(value + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000) : null;
+    };
+    const statusOf = item => name(visible.find(candidate => candidate.id === item.data.currentStatus)) || '';
+    const finished = new Set(['已完成', '已办结', '已归档', '已关闭']);
+    const cases = visible.filter(item => item.type === 'ApplicationCase' && (!context || item.id === context.id)
+      && !finished.has(statusOf(item)) && day(item.data.internalDueOn) !== null && day(item.data.internalDueOn) <= 30);
+    const overdue = cases.filter(item => day(item.data.internalDueOn) < 0);
+    const upcoming = cases.filter(item => day(item.data.internalDueOn) >= 0)
+      .sort((left, right) => day(left.data.internalDueOn) - day(right.data.internalDueOn));
+    references.push(...[...overdue, ...upcoming].slice(0, 30).map(reference));
+    content = cases.length
+      ? `截至 ${today}，逾期 ${overdue.length} 项、30 天内到期 ${upcoming.length} 项。\n`
+        + [...overdue, ...upcoming].slice(0, 20).map(item => {
+          const remaining = day(item.data.internalDueOn);
+          return `• ${name(item)}（${item.id}）：内部截止 ${item.data.internalDueOn}${remaining < 0 ? `，逾期 ${-remaining} 天` : remaining === 0 ? '，今天到期' : `，剩余 ${remaining} 天`}`;
+        }).join('\n')
+      : '当前没有 30 天内到期或逾期的未完成成果申报。';
+  } else if (capabilityId === 'cost.period') {
+    const start = fields.periodStart, end = fields.periodEnd;
+    if (!validCalendarDate(start) || !validCalendarDate(end) || start > end) error(400, '请选择有效的期间开始和结束日期');
+    const status = item => name(visible.find(candidate => candidate.id === item.data.currentStatus)) || '';
+    const inRange = item => {
+      const date = item.data.confirmedDate || item.data.recordedAt || item.data.effectiveFrom;
+      return typeof date === 'string' && date.slice(0, 10) >= start && date.slice(0, 10) <= end;
+    };
+    const belongs = item => list(item.data.amountFor).includes(context.id);
+    const costs = visible.filter(item => item.type === 'CostRecord' && item.frozen && status(item) === '已确认' && belongs(item) && inRange(item));
+    const allocations = visible.filter(item => item.type === 'CostAllocation' && item.frozen && status(item) === '已确认' && belongs(item) && inRange(item));
+    const budgetPeriod = item => {
+      const period = visible.find(candidate => candidate.id === list(item.data.inPeriod)[0]);
+      const from = period?.data.periodStart, to = period?.data.periodEnd;
+      return !from || !to ? true : from <= end && to >= start;
+    };
+    const budgets = visible.filter(item => item.type === 'Budget' && item.frozen && status(item) === '已确认' && belongs(item) && budgetPeriod(item));
+    const currencyOf = item => item.data.currency || '未标币种';
+    const sum = items => items.reduce((result, item) => {
+      const currency = currencyOf(item);
+      result.set(currency, (result.get(currency) || 0) + (Number.isFinite(item.data.amount) ? item.data.amount : 0));
+      return result;
+    }, new Map());
+    const actual = sum([...costs, ...allocations]);
+    const planned = sum(budgets);
+    const currencies = new Set([...actual.keys(), ...planned.keys()]);
+    const lines = [...currencies].map(currency => {
+      const spent = actual.get(currency) || 0, budget = planned.get(currency) || 0;
+      return `${currency}：已确认成本 ${spent.toFixed(2)}，预算 ${budget.toFixed(2)}，差额 ${(spent - budget).toFixed(2)}`;
+    });
+    references.push(...[...budgets, ...costs, ...allocations].slice(0, 40).map(reference));
+    content = costs.length || allocations.length || budgets.length
+      ? `「${name(context)}」${start} 至 ${end} 的期间成本：\n${lines.join('\n')}\n成本记录 ${costs.length} 条、分摊 ${allocations.length} 条、已确认预算 ${budgets.length} 条。`
+      : `「${name(context)}」在 ${start} 至 ${end} 没有已确认的成本或预算记录。`;
   } else if (capabilityId === 'contract.quote-diff') {
     const customerIds = list(context.data.hasCustomer);
     const quotes = context.type === 'Quote' ? [context] : visible.filter(item => item.type === 'Quote'
