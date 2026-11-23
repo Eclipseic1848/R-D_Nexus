@@ -202,6 +202,42 @@ def read_roster():
         raise MaterialError("名册没有人员数据，请从第 4 行填写。")
     return {"rows": records}
 
+
+def read_import():
+    def cell_text(value):
+        return str(value).strip() if value is not None else ""
+    workbook = open_excel()
+    try:
+        for sheet in workbook.worksheets:
+            if sheet.sheet_state != "visible":
+                continue
+            sheet.reset_dimensions()
+            rows = sheet.iter_rows(max_row=8001, max_col=80, values_only=True)
+            headings = []
+            for row in rows:
+                headings = [cell_text(value) for value in row]
+                if any(headings):
+                    break
+            if not any(headings):
+                continue
+            filled = [heading for heading in headings if heading]
+            if len(filled) != len(set(filled)):
+                raise MaterialError("Excel 表头有重复列名，请核对后重试。")
+            data = []
+            for number, row in enumerate(rows, 2):
+                if number > 8000:
+                    raise MaterialError("Excel 超过 8000 行，请拆分文件后重新导入。")
+                cells = [cell_text(value) for value in row]
+                if not any(cells):
+                    continue
+                data.append({"row": number, "cells": cells})
+                if len(data) > 10000:
+                    raise MaterialError("单次最多导入 10000 行，请拆分文件。")
+            return {"headings": headings, "rows": data}
+        raise MaterialError("Excel 没有可见工作表和表头。")
+    finally:
+        workbook.close()
+
 def collect(source):
     excerpts = []
     used = 0
@@ -222,6 +258,8 @@ def collect(source):
 try:
     if file_type == "roster":
         result = read_roster()
+    elif file_type == "import":
+        result = read_import()
     else:
         source = {".pdf": read_pdf, ".docx": read_word, ".xlsx": read_excel, ".pptx": read_slides}[file_type]
         result = collect(source())
@@ -241,7 +279,7 @@ function readOffice(type, bytes) {
     const child = execFile('python', [
       '-E', '-P', '-X', 'utf8', '-c', OFFICE_READER,
       type, String(MAX_TEXT_LENGTH), String(MAX_EXCERPTS), String(MAX_PASSAGE_LENGTH),
-    ], { timeout: 12000, maxBuffer: 512 * 1024, env, windowsHide: true, encoding: 'utf8' }, (error, output) => {
+    ], { timeout: 12000, maxBuffer: 4 * 1024 * 1024, env, windowsHide: true, encoding: 'utf8' }, (error, output) => {
       if (error) {
         reject(new Error(error.code === 'ENOENT'
           ? '暂时无法读取办公文档，请导出为文本后重试。'
@@ -279,6 +317,12 @@ export async function parseRosterSpreadsheet({ name, content } = {}) {
   if (typeof name !== 'string' || name.length > 255 || extname(name).toLowerCase() !== '.xlsx')
     throw new Error('请选择 Excel（.xlsx）人员名册。');
   return readOffice('roster', materialBytes(content));
+}
+
+export async function parseBusinessSpreadsheet({ name, content } = {}) {
+  if (typeof name !== 'string' || name.length > 255 || extname(name).toLowerCase() !== '.xlsx')
+    throw new Error('请选择 Excel（.xlsx）业务导入文件。');
+  return readOffice('import', materialBytes(content));
 }
 
 export async function parseAnalysisMaterial({ name, content } = {}) {

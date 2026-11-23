@@ -230,20 +230,43 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
     if (file.size > 8 * 1024 * 1024) { setError('文件超过8MB，请拆分后导入。'); return; }
     try { const content = await file.text(); resetInput(content.replace(/^\uFEFF/, '')); setFilename(file.name); } catch { setError('文件读取失败，请重新选择UTF-8编码的JSON文件。'); }
   };
-  const prepare = async () => {
+  const checkRows = async (rows, sourceName) => {
     setBusy(true); setError(''); setSubmitted(null);
     try {
-      let parsed;
-      try { parsed = JSON.parse(text); } catch { throw new Error('JSON格式无法解析，请检查引号、逗号与括号。'); }
-      const rows = Array.isArray(parsed) ? parsed : parsed?.records;
-      if (!Array.isArray(rows)) throw new Error('文件须包含 records 数组，或直接提供记录数组。');
-      const result = await api('/import/preview', { records: rows, sourceName: filename || '粘贴导入' });
+      const result = await api('/import/preview', { records: rows, sourceName: sourceName || '粘贴导入' });
       setPreview(result); setImportErrors(null); setPage(1);
       setPreviewRows(rows.flatMap((record, index) => typeof record?.type === 'string' && record.data && typeof record.data === 'object' && !Array.isArray(record.data)
-        ? [{ id: record.id || record.data.entityId || '', type: record.type, data: record.data, row: index + 1 }] : []));
+        ? [{ id: record.id || record.data.entityId || '', type: record.type, data: record.data, row: record.row || index + 1 }] : []));
       setReviewRow(''); setCandidate(null);
       const invalidIds = new Set(result.errors.map(item => item.id).filter(Boolean));
       setSelected(new Set(result.records.filter(record => !invalidIds.has(record.id)).map(record => record.id)));
+    } catch (failure) { setError(failure.message); } finally { setBusy(false); }
+  };
+  const prepare = async () => {
+    setError(''); setSubmitted(null);
+    let rows;
+    try {
+      let parsed;
+      try { parsed = JSON.parse(text); } catch { throw new Error('JSON格式无法解析，请检查引号、逗号与括号。'); }
+      rows = Array.isArray(parsed) ? parsed : parsed?.records;
+      if (!Array.isArray(rows)) throw new Error('文件须包含 records 数组，或直接提供记录数组。');
+    } catch (failure) { setError(failure.message); return; }
+    await checkRows(rows, filename || '粘贴导入');
+  };
+  const readExcel = async file => {
+    if (!file || !allowed || busy) return;
+    if (file.size > 8 * 1024 * 1024) { setError('文件超过8MB，请拆分后导入。'); return; }
+    setBusy(true); setError('');
+    try {
+      const content = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.onerror = () => reject(new Error('文件读取失败，请重新选择。'));
+        reader.readAsDataURL(file);
+      });
+      const converted = await api('/import/excel', { name: file.name, content, type: templateType });
+      await checkRows(converted.records, file.name);
+      setFilename(file.name); setText('');
     } catch (failure) { setError(failure.message); } finally { setBusy(false); }
   };
   const importSelected = async () => {
@@ -280,6 +303,8 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
     <aside className="data-sidebar"><section className="panel content-panel"><h2>数据治理</h2><button type="button" onClick={() => navigate('governance-review/data')}><Sparkles size={15} aria-hidden="true" />核对治理影响</button></section><section className="panel content-panel"><div className="panel-title"><div><h2>档案导出</h2></div><Download size={23} /></div><button type="button" disabled={busy} onClick={exportRecords}><Download size={16} />下载JSON档案</button></section><section className="panel content-panel"><div className="panel-title"><div><h2>导入模板</h2></div><FileJson size={23} /></div><label className="field"><span>业务对象类型</span><select value={templateType} onChange={event => setTemplateType(event.target.value)}>{Object.values(catalog.classes).filter(item => !noDirectCreate.has(item.id)).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><button type="button" onClick={template}><Download size={16} />下载模板</button></section>{allowed && <section className="panel content-panel"><h2>账户与授权</h2><button type="button" onClick={() => navigate('accounts')}>管理账户<ArrowUpRight size={15} /></button></section>}</aside>
     {allowed && <section className="panel content-panel"><div className="panel-title"><h2>数据导入</h2><Upload size={23} /></div>
         <div className="button-row"><button type="button" onClick={() => navigate('data/roster')}>预览人员名册<ArrowUpRight size={15} aria-hidden="true" /></button></div>
+        <label className="field"><span>Excel 业务导入（.xlsx）</span><input type="file" accept=".xlsx" disabled={busy || !allowed} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) readExcel(file); }} />
+          <small>表头须包含“编号、业务类型、名称”，其他列用业务字段中文名；业务类型留空时按上方所选类型导入。</small></label>
         <label className="file-drop" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); readFile(event.dataTransfer.files[0]); }}><Upload size={26} /><b>{filename || '选择或拖入JSON文件'}</b><span>支持档案导出文件和 records 记录数组 · 最大8MB</span><input aria-label="选择导入文件" type="file" accept=".json,application/json" disabled={busy} onChange={event => readFile(event.target.files[0])} /></label>
         <label className="field"><span>导入内容</span><textarea rows={9} spellCheck={false} value={text} disabled={busy} onChange={event => { setFilename(''); resetInput(event.target.value); }} placeholder="粘贴JSON内容，或在上方选择文件" /></label>
         <p className="muted">重复记录自动跳过。编号已存在且内容有变化时，请在对应记录上编辑。</p>

@@ -11,7 +11,7 @@ import { openStore } from './store.mjs';
 import { assistantCapabilities, assistantReply, composeDailyReply, dailyTaskIds, visibleThread } from './assistant.mjs';
 import { createAnalysisWorkspace } from './analysis-workspace.mjs';
 import { attachFeedback, feedbackSources, prepareFeedbackThread } from './feedback-analysis.mjs';
-import { parseRosterSpreadsheet } from './analysis-materials.mjs';
+import { parseBusinessSpreadsheet, parseRosterSpreadsheet } from './analysis-materials.mjs';
 import { previewRoster } from './roster-preview.ts';
 import { prepareAnalysisConfirmation } from './analysis-confirmation.mjs';
 import { createAnalysisLearning } from './analysis-learning.mjs';
@@ -1428,6 +1428,45 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const input = await bodyOf(req);
         const source = await parseRosterSpreadsheet(input).catch(error => fail(422, error.message));
         return send(200, previewRoster(source.rows, store.records()));
+      }
+      if (route === '/api/import/excel' && req.method === 'POST') {
+        if (user.role !== 'admin') fail(403, '仅数据管理员可以导入');
+        const input = await bodyOf(req);
+        if (!Object.hasOwn(catalog.classes, input.type)) fail(400, '请选择有效的业务对象类型');
+        const parsed = await parseBusinessSpreadsheet(input).catch(error => fail(422, error.message));
+        const labelKeys = new Map([['编号', 'id'], ['业务类型', 'type'], ['名称', 'nameZh']]);
+        for (const [key, attribute] of Object.entries(catalog.attributes)) {
+          if (!labelKeys.has(key)) labelKeys.set(key, key);
+          if (attribute.name && !labelKeys.has(attribute.name)) labelKeys.set(attribute.name, key);
+        }
+        for (const [key, relation] of Object.entries(catalog.relations)) {
+          if (!labelKeys.has(key)) labelKeys.set(key, key);
+          if (relation.name && !labelKeys.has(relation.name)) labelKeys.set(relation.name, key);
+        }
+        const columns = parsed.headings.map((label, index) => ({ label, index, key: label ? labelKeys.get(label) : null }))
+          .filter(column => column.label);
+        const unknown = [...new Set(columns.filter(column => !column.key).map(column => column.label))];
+        if (unknown.length) fail(422, `无法识别的列：${unknown.join('、')}，请按模板表头填写`);
+        const idColumn = columns.find(column => column.key === 'id');
+        if (!idColumn) fail(422, 'Excel 缺少“编号”列');
+        const typeColumn = columns.find(column => column.key === 'type');
+        const records = [], errors = [];
+        for (const row of parsed.rows) {
+          const id = row.cells[idColumn.index];
+          const type = (typeColumn && row.cells[typeColumn.index]) || input.type;
+          if (!id) { errors.push({ row: row.row, error: '缺少编号' }); continue; }
+          if (!Object.hasOwn(catalog.classes, type)) { errors.push({ row: row.row, id, error: `无法识别的业务类型：${type}` }); continue; }
+          const data = { entityId: id };
+          for (const column of columns) {
+            if (['id', 'type'].includes(column.key)) continue;
+            const value = row.cells[column.index];
+            if (value) data[column.key] = value;
+          }
+          records.push({ id, type, data });
+        }
+        if (errors.length) fail(422, `Excel 有 ${errors.length} 行无法转换，请核对编号和业务类型`, errors);
+        if (!records.length) fail(422, 'Excel 没有可导入的数据行');
+        return send(200, { records, rows: parsed.rows.length, errors });
       }
       if (['/api/import/preview', '/api/import'].includes(route) && req.method === 'POST') {
         if (user.role !== 'admin') fail(403, '仅数据管理员可以导入');
