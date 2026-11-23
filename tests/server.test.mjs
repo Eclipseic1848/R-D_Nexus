@@ -1471,3 +1471,20 @@ test('软删除和回收站恢复保留附件审计，拒绝冻结、引用、�
     assert.ok(running.app.store.records().some(r => r.id === item.id));
   } finally { await running.app.close(); }
 });
+
+test('导入预检一次列出所有错行，并保留可导入记录', async () => {
+  const running = await start(':memory:');
+  try {
+    const admin = running.client(); await login(admin, 'admin');
+    const records = [
+      { id: 'BAD-TASK-1', type: 'Task', data: { entityId: 'BAD-TASK-1', nameZh: '缺少项目一' } },
+      { id: 'BAD-TASK-2', type: 'Task', data: { entityId: 'BAD-TASK-2', nameZh: '缺少项目二' } },
+      { id: 'GOOD-ENTITY-1', type: 'Entity', data: { entityId: 'GOOD-ENTITY-1', nameZh: '可用记录' } },
+    ];
+    const preview = await admin('/api/import/preview', 'POST', { records, sourceName: '预检用例' });
+    assert.equal(preview.status, 200, JSON.stringify(preview.body));
+    assert.equal(preview.body.valid, false);
+    assert.deepEqual(new Set(preview.body.errors.map(item => item.id)), new Set(['BAD-TASK-1', 'BAD-TASK-2']));
+    assert.deepEqual(preview.body.records.map(item => item.id), ['GOOD-ENTITY-1']);
+  } finally { await running.app.close(); }
+});

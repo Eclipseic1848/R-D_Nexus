@@ -103,6 +103,7 @@ const accountRoleMatrix = [
 function AccountsPanel({ state, records, catalog, create, refresh, notify, resetPassword }) {
   const initial = () => ({ username: '', name: '', role: 'member', personId: '', managementOrgId: '', password: '', active: true, expiresAt: '' });
   const [accounts, setAccounts] = useState([]);
+  const [query, setQuery] = useState('');
   const [form, setForm] = useState(initial);
   const [editing, setEditing] = useState(false);
   const [pendingDisable, setPendingDisable] = useState(null);
@@ -119,6 +120,11 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
   }));
   const personRecords = records.filter(record => isA(catalog, record.type, 'Person') && !record.deleted && !record.archived);
   const people = personRecords.filter(record => editing || !state.workDatabase || !accounts.some(account => account.personId === record.id));
+  const filteredAccounts = accounts.filter(account => {
+    const text = `${account.name} ${account.username || account.id} ${accountRoleNames[account.role] || ''} `
+      + `${account.active ? '已启用' : '已停用'} ${account.expiresAt ? dateText(account.expiresAt) : '长期有效'}`.toLowerCase();
+    return !query.trim() || query.trim().toLowerCase().split(/\s+/).every(term => text.includes(term));
+  });
   const organizations = records.filter(record => !record.deleted && !record.archived
     && (isA(catalog, record.type, 'Organization') || isA(catalog, record.type, 'OrganizationalUnit')));
   const orgById = new Map(organizations.map(record => [record.id, record]));
@@ -168,14 +174,20 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
         </tr>)}</tbody>
       </table></div>
     </details>
+    <label className="field account-search"><span>查找账户</span><input type="search" value={query} onChange={event => setQuery(event.target.value)}
+      placeholder="姓名、账号或角色" /></label>
     <div className="account-list">
       {!loaded && !error && <p className="muted">正在加载账户…</p>}
-      {accounts.map(account => {
+      {loaded && !accounts.length && <p className="muted">尚未开通账户。</p>}
+      {loaded && accounts.length > 0 && <p className="muted">共 {filteredAccounts.length} 个账户</p>}
+      {filteredAccounts.map(account => {
       const expired = account.expiresAt && Date.parse(account.expiresAt) <= Date.now();
       return <article key={account.username || account.id}><div><b>{account.name}</b><small>{account.username || account.id} · {accountRoleNames[account.role]}</small><small>{!account.active ? '已停用' : expired ? '授权已到期' : '已启用'} · {account.expiresAt ? `至 ${dateText(account.expiresAt)}` : '长期有效'}</small>
         {state.workDatabase && isManagementRole(account.role) && <small>管理范围 · {managementScope(account)}</small>}
       </div><div className="button-row"><button type="button" className="text-button" disabled={busy} onClick={() => edit(account)}>编辑</button>{(account.username || account.id) !== state.user.id && <button type="button" className="text-button" disabled={busy} onClick={() => resetPassword(account)}>重置密码</button>}<button type="button" className="text-button" disabled={busy || (account.username || account.id) === state.user.id} onClick={() => account.active ? setPendingDisable(account) : toggle(account)}>{account.active ? '停用' : '启用'}</button></div></article>;
-    })}</div>
+    })}
+      {loaded && accounts.length > 0 && !filteredAccounts.length && <p className="muted">没有匹配的账户。</p>}
+    </div>
     {pendingDisable && <div className="account-confirm" role="alert"><b>确认停用 {pendingDisable.name}？</b><p>该账号将退出系统，启用后可重新登录。</p><div className="button-row"><button type="button" disabled={busy} onClick={() => setPendingDisable(null)}>取消</button><button type="button" className="danger-button" disabled={busy} onClick={() => toggle(pendingDisable)}>确认停用</button></div></div>}
     <form className="account-form" onSubmit={save}><h3>{editing ? '编辑账户授权' : '新增账户'}</h3>
       <label className="field"><span>账号</span><input value={form.username} disabled={editing || busy} required minLength={3} maxLength={40} pattern={"[a-zA-Z0-9_.\\-]{3,40}"} autoComplete="username" onChange={event => change('username', event.target.value)} /><small>3至40位字母、数字、点、横线或下划线</small></label>
@@ -295,16 +307,30 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
 
 const rosterStates = { new: '新增', changed: '有变化', same: '相同', ambiguous: '有歧义' };
 const rosterFields = { name: '姓名', center: '中心', department: '部门', position: '现职' };
+const rosterDraftKey = 'rd-nexus:roster-preview';
+function readRosterDraft() {
+  try {
+    const value = sessionStorage.getItem(rosterDraftKey);
+    return value ? JSON.parse(value) : null;
+  } catch { return null; }
+}
 function RosterPreviewPage({ navigate, open }) {
+  const restored = readRosterDraft();
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [preview, setPreview] = useState(null);
-  const [filter, setFilter] = useState('');
-  const [page, setPage] = useState(1);
+  const [preview, setPreview] = useState(restored?.preview || null);
+  const [filter, setFilter] = useState(restored?.filter || '');
+  const [page, setPage] = useState(restored?.page || 1);
   const rows = preview?.rows.filter(row => !filter || row.status === filter) || [];
   const selectFile = selected => {
     setFile(selected); setError(''); setPreview(null); setFilter(''); setPage(1);
+    try { sessionStorage.removeItem(rosterDraftKey); } catch { /* 浏览器禁止暂存时仍可正常预览 */ }
+  };
+  const keepPreview = (next, nextFilter = filter, nextPage = page) => {
+    try {
+      sessionStorage.setItem(rosterDraftKey, JSON.stringify({ preview: next, filter: nextFilter, page: nextPage }));
+    } catch { /* 浏览器禁止暂存时仍可正常预览 */ }
   };
   const compare = async event => {
     event.preventDefault();
@@ -318,7 +344,8 @@ function RosterPreviewPage({ navigate, open }) {
         reader.onerror = () => reject(new Error('读取名册失败，请重新选择文件。'));
         reader.readAsDataURL(file);
       });
-      setPreview(await api('/roster/preview', { name: file.name, content }));
+      const result = await api('/roster/preview', { name: file.name, content });
+      setPreview(result); keepPreview(result);
     } catch (failure) { setError(failure.message); } finally { setBusy(false); }
   };
   return <section className="panel content-panel">
@@ -328,8 +355,9 @@ function RosterPreviewPage({ navigate, open }) {
       <div className="button-row"><button className="primary" type="submit" disabled={busy || !file}><ShieldCheck size={16} aria-hidden="true" />{busy ? '正在核对…' : '预览名册差异'}</button></div>
     </form>
     {error && <p className="error" role="alert">{error}</p>}
+    {preview && !file && <p className="muted" role="status">已恢复上次名册预览；可直接查看人员档案，重新选择文件可再次核对。</p>}
     {preview && <div className="import-result">
-      <div className="model-summary" aria-label="名册核对结果">{Object.entries(rosterStates).map(([key, label]) => <button type="button" key={key} className={key === filter ? 'selected' : ''} aria-pressed={key === filter} onClick={() => { setFilter(key === filter ? '' : key); setPage(1); }}><span>{label}</span><strong>{preview.counts[key]}</strong></button>)}</div>
+      <div className="model-summary" aria-label="名册核对结果">{Object.entries(rosterStates).map(([key, label]) => <button type="button" key={key} className={key === filter ? 'selected' : ''} aria-pressed={key === filter} onClick={() => { const next = key === filter ? '' : key; setFilter(next); setPage(1); keepPreview(preview, next, 1); }}><span>{label}</span><strong>{preview.counts[key]}</strong></button>)}</div>
       <div className="table-wrap"><table aria-label="人员名册差异"><thead><tr><th scope="col">工作表行</th><th scope="col">工号</th>{Object.values(rosterFields).map(label => <th key={label} scope="col">{label}</th>)}<th scope="col">核对结果</th></tr></thead><tbody>
         {rows.slice((page - 1) * 20, page * 20).map(row => <tr key={`${row.sheet}:${row.row}`}>
           <td>第 {row.row} 行<small>{row.sheet}</small></td><td>{row.employeeCode || '—'}</td>
@@ -341,7 +369,7 @@ function RosterPreviewPage({ navigate, open }) {
         </tr>)}
       </tbody></table></div>
       {!rows.length && <Empty>当前分类没有人员</Empty>}
-      <Pager page={page} setPage={setPage} total={rows.length} />
+      <Pager page={page} setPage={value => { setPage(value); keepPreview(preview, filter, value); }} total={rows.length} />
     </div>}
   </section>;
 }

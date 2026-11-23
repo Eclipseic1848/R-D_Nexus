@@ -1451,16 +1451,37 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (systemRecords.has(item.type) || item.frozen || item.archived || item.deleted || item.deletedAt || item.deletedBy || (item.data.currentStatus && importedState?.data.nameZh !== '草稿')) { errors.push({ row: index + 1, id: item.id, error: '请选择草稿记录导入，审批等已办记录请在对应业务中查询' }); continue; }
           added.push(record(item.type, item.id, workDatabase ? { ...item.data, isSynthetic: item.data.isSynthetic } : item.data));
         }
-        try {
-          const rows = [...before, ...added];
+        const validateAdded = pending => {
+          const rows = [...before, ...pending];
           const combined = workDatabase ? registerRecordSources(before, rows, { user, action: 'import', requestId, importFile: sourceName }) : rows;
           validateAll(combined);
-          for (const addedRecord of added) {
+          for (const addedRecord of pending) {
             checkLineDraft(addedRecord, combined);
             checkReferences(addedRecord.data, combined, user);
           }
-        } catch (error) { errors.push({ id: error.recordId, field: error.field, error: error.message }); }
-        const summary = { added: added.length, duplicates: duplicates.length, rejected: errors.length, errors, records: added, valid: errors.length === 0 };
+        };
+        if (route.endsWith('/preview')) {
+          // 预检逐条排除已定位的问题记录，一次列出所有错行；实际导入仍要求全部通过。
+          let pending = [...added], passed = false;
+          for (let attempt = 0; attempt < 200 && pending.length; attempt++) {
+            try { validateAdded(pending); passed = true; break; }
+            catch (error) {
+              errors.push({ id: error.recordId, field: error.field, error: error.message });
+              if (!error.recordId) break;
+              const remaining = pending.filter(item => item.id !== error.recordId);
+              if (remaining.length === pending.length) break;
+              pending = remaining;
+            }
+          }
+          if (!passed && pending.length) errors.push({ error: '部分记录未完成校验，请修正后重新检查' });
+        } else {
+          try { validateAdded(added); }
+          catch (error) { errors.push({ id: error.recordId, field: error.field, error: error.message }); }
+        }
+        const rejectedIds = new Set(errors.map(item => item.id).filter(Boolean));
+        const validRows = added.filter(item => !rejectedIds.has(item.id));
+        const summary = { added: validRows.length, duplicates: duplicates.length, rejected: errors.length, errors,
+          records: route.endsWith('/preview') ? validRows : added, valid: errors.length === 0 };
         if (route.endsWith('/preview')) return send(200, summary);
         if (errors.length) fail(422, `导入未完成：${errors[0].error}`, errors);
         if (!added.length) return send(200, { ...summary, message: '没有新增记录，重复记录已跳过' });
