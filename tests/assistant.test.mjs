@@ -17,7 +17,7 @@ async function start(filename = ':memory:', options = {}) {
     return async (path, body, method = 'POST') => {
       const response = await fetch(base + '/api' + path, { method: body === undefined ? 'GET' : method, headers: { ...(cookie ? { Cookie: cookie } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });
       if (response.headers.get('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0];
-      return { status: response.status, body: await response.json() };
+      return { status: response.status, headers: response.headers, body: await response.json() };
     };
   };
   return { app, client };
@@ -25,6 +25,74 @@ async function start(filename = ':memory:', options = {}) {
 async function login(client, username) { assert.equal((await client('/login', { username, password: fixturePassword })).status, 200); }
 const proposalOf = result => result.body.thread.messages.findLast(message => message.proposal)?.proposal;
 const draftInput = { capabilityId: 'requirement.draft', contextId: 'PRJ-A', message: '统一记录客户提出的验收条件\n保留评审原文及修订记录', fields: { acceptanceCriteria: '需求有负责人、可定位来源及确定验收条件' } };
+
+test('模型调用按账号和助手限流，上海次日恢复，普通草稿不占额度', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-22T15:58:00Z') });
+  const taskId = 'TASK-031';
+  const managerTaskId = 'TASK-QUOTA-MANAGER';
+  const seed = () => {
+    const records = seedRecords();
+    const task = records.find(item => item.id === taskId);
+    records.push({ ...task, id: managerTaskId, data: { ...task.data, entityId: managerTaskId, ownedBy: 'PERSON-MANAGER' } });
+    return records;
+  };
+  let calls = 0;
+  const run = async ({ input }) => {
+    calls++;
+    if (input.progress === '模拟失败') throw Object.assign(new Error('服务暂不可用'), { status: 502 });
+    return { value: { progress: '已核对联调进展', blockers: '' } };
+  };
+  const { app, client } = await start(':memory:', { seed, dailyRuntimeOptions: { run } });
+  try {
+    const member = client(), manager = client(), viewer = client();
+    await login(member, 'member');
+    await login(manager, 'manager');
+    await login(viewer, 'viewer');
+    const input = { capabilityId: 'daily.compose', compose: true, contextId: taskId, message: '核对了联调进展',
+      fields: { reportedDate: '2026-11-22', effortValue: 1 } };
+    const ask = (who, extra = {}) => who('/assistant/chat', { ...input, ...extra });
+    const usage = () => app.store.audits().filter(audit => audit.action === 'assistant.model.run');
+    assert.equal((await ask(viewer)).status, 403);
+    assert.equal((await ask(member, { fields: { effortValue: 0 } })).status, 400);
+    assert.equal(usage().length, 0);
+    const responses = await Promise.all(Array.from({ length: 7 }, () => ask(member)));
+    assert.equal(responses.filter(response => response.status === 200).length, 6, JSON.stringify(responses.map(item => item.status)));
+    const limited = responses.find(response => response.status === 429);
+    assert.equal(limited?.headers.get('retry-after'), '60');
+    assert.equal(calls, 6);
+    assert.equal((await ask(member, { compose: false })).status, 200);
+    assert.equal(calls, 6);
+    assert.equal((await ask(manager, { contextId: managerTaskId })).status, 200);
+    assert.equal(calls, 7);
+
+    t.mock.timers.tick(60_000);
+    assert.equal((await ask(member)).status, 200);
+    assert.equal(calls, 8);
+    const addUsage = app.store.db.prepare("INSERT INTO audit(at,actor,action,subject,result,detail) VALUES(?,?,'assistant.model.run',?,'成功','')");
+    app.store.transaction(() => {
+      for (let index = 0; index < 60; index++) addUsage.run('2026-11-22T04:00:00.000Z', 'member', 'project.execution');
+    });
+    assert.equal((await ask(member)).status, 200);
+    assert.equal(calls, 9);
+    app.store.transaction(() => {
+      for (let index = 0; index < 52; index++) addUsage.run('2026-11-22T04:00:00.000Z', 'member', 'daily.compose');
+    });
+    const exhausted = await ask(member);
+    assert.equal(exhausted.status, 429);
+    assert.equal(exhausted.headers.get('retry-after'), '60');
+    assert.match(exhausted.body.error, /今日调用次数已用完/);
+    assert.equal(calls, 9);
+
+    t.mock.timers.tick(60_000);
+    assert.equal((await ask(member, { message: '模拟失败' })).status, 502);
+    assert.equal((await ask(member)).status, 200);
+    assert.equal(calls, 11);
+    const latest = usage().filter(item => item.actor === 'member' && item.at === '2026-11-22T16:00:00.000Z');
+    assert.deepEqual(latest.map(item => item.result).sort(), ['失败', '成功']);
+    assert.ok(latest.every(item => /模型调用耗时 \d+ 毫秒/u.test(item.detail)));
+    assert.ok(!JSON.stringify(latest).includes('核对了联调进展'));
+  } finally { await app.close(); }
+});
 
 test('工作流助手确认后才写档案，同一提案并发重试不重复创建，取消不写业务记录', async () => {
   const running = await start();
