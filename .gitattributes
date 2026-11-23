@@ -1,0 +1,2 @@
+scripts/deploy-8080.sh text eol=lf
+server/data/schema.json text eol=crlf
