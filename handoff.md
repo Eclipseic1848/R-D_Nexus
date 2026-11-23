@@ -3,14 +3,14 @@
 **核对日期：2026-11-23（本机日期）**
 **工程根目录：** F:\new branch\R&D_Nexus
 **远端：** https://github.com/Eclipseic1848/R-D_Nexus
-**当前分支：** main（根工作树干净，已与 origin/main 同步）
+**本机开发目录：** 只使用上述根目录。开始前用 `git status --short --branch` 核对分支与本地改动。
 
 ## 0. 接手先做
 
 1. 读本文件和 [AGENTS.md](AGENTS.md)。AGENTS.md 是工程规范和用户确认的设计要求。
 2. 运行 `git status --short --branch`、`git log --oneline -5`、`git rev-parse main origin/main`。以实际提交、运行服务和 Issue 状态为准，不要依赖本文件中的短期状态。
 3. 打开 GitHub Issue #78（2026-11-23 代码审查整改跟踪），它是当前代码改进的总清单；#53 是当前唯一业务试点议题。
-4. 不要重置、清理或覆盖未提交内容。不要提交账号密码、模型密钥、生产数据库或真实附件。
+4. 保留当前未提交内容。后续在本目录切换分支，不创建 Git worktree。不要提交账号密码、模型密钥、生产数据库或真实附件。
 
 ## 1. 我们在做什么
 
@@ -46,7 +46,7 @@ UI/UX 整改（#55 及 #56–#64）已经全部完成、部署并关闭；总路
 - 期间成本助手：按期间汇总已确认成本与分摊，与同期间确认预算比对；存在分摊重复计算风险（#72）。
 - 申报期限助手：列出 30 天内到期和逾期的未完成成果申报，只用 `internalDueOn`。
 - 经营简报助手：本月指标观测、目标、在管项目；只按 `recordedAt` 月份统计。
-- Excel 业务导入：数据管理页支持 `.xlsx`，按“编号、业务类型、名称、业务字段中文名”表头转换为记录后走现有预检。**数字、数组、日期字段未做类型转换，大多数业务记录会被预检拒绝（#65，High）。**
+- Excel 业务导入：数据管理页支持 `.xlsx`。#65 已在主分支按字段类型转换并通过本机导入复验，待发布正式站。
 
 提交：0308c1b、aa016c7、edaef77、d4b636f、1ee0dce（完成输入修复）。
 
@@ -60,7 +60,7 @@ UI/UX 整改（#55 及 #56–#64）已经全部完成、部署并关闭；总路
 
 ## 3. 当前运行状态（2026-11-23 核对）
 
-- 本机 `main` 与 `origin/main`：本文件提交前核对为 `f558a23`；文档提交后 main 会多一个文档提交，8080 仍运行 `f558a23`。以 `git rev-parse` 和 `readlink -f /srv/rd-nexus/current` 为准。
+- 本机 `main` 与 `origin/main` 核对为 `a14ae90`（PR #79）。该提交尚未发布，以 `git rev-parse` 和 `readlink -f /srv/rd-nexus/current` 核对实际版本。
 - 正式站：`http://192.168.131.111:8080/`，systemd 服务 `rd-nexus`，`/srv/rd-nexus/current` 指向 `/srv/rd-nexus/releases/f558a23…`，服务 active。
 - 服务器 dev 检出：`~/rd-nexus-dev`，HEAD `f558a23`，仅剩未跟踪的 `解压后先读.txt`；Vite 4187、Node watch 4188 运行中，用户经 WindTerm 转发在 `http://127.0.0.1:14187/` 访问。
 - 正式库：`/var/lib/rd-nexus/work`；配置 `/etc/rd-nexus/work.env`（含 DeepSeek 密钥，不提交）。
@@ -84,14 +84,14 @@ UI/UX 整改（#55 及 #56–#64）已经全部完成、部署并关闭；总路
 ## 4. 当前卡点
 
 1. **#53 真实样例缺失**：需要业务负责人提供脱敏知识资料、合同/报价、期间成本数据或 Excel 模板，以及 5–8 个问题或期望结果。没有样例不预设更多功能。
-2. **#65 High 未修复**：Excel 导入类型转换。修复前不能把 Excel 导入描述为可用。
-3. **代码审查整改未开始**：13 个 Issue（#65–#77）均开放，#78 是跟踪清单。
+2. **#65 待发布**：代码已合入，待上传发布包、执行部署并核对 8080。
+3. **代码审查整改进行中**：#78 跟踪 #65–#77。#69、#70 已通过 218 项自动测试和两账号名册浏览器复验，尚未发布。
 4. **UI 交互没有自动化回归**：现有 UI 测试只做 SSR 字符串断言；页签 regression 靠人工发现（#68）。
 5. **部分已关闭议题仍有未由开发方浏览器复验的操作项**：见各 Issue 关闭说明，页面复验发现问题按对应 Issue 重开。
 
 ## 5. 下一步计划（建议顺序）
 
-1. **#65**：Excel 导入按 schema 做类型转换（number/integer、boolean、数组关系、date-time），补数字/数组/日期测试，部署 8080 并从页面复验。
+1. **#65**：发布已合入的 Excel 导入修复并从 8080 复验。
 2. **#66、#67**：聚焦刷新只拉 `/api/state` 并缓存 catalog；写入只保存变化记录，读取建立 `Map<id, record>`。
 3. **#69、#70、#71**：会话令牌哈希、名册预览按账号隔离、助手限流。安全相关优先于性能。
 4. **#72、#77**：期间成本去重；助手能力边界随 #53 真实样例确认。
@@ -105,13 +105,14 @@ UI/UX 整改（#55 及 #56–#64）已经全部完成、部署并关闭；总路
 | A. 业务与平台基线 | 需求到项目、产品、研发执行、测试发布、交付质量、成本价值、经营治理；账号、权限、工作库、部署 | 已完成；#2 已关闭 |
 | B. UI/UX 稳定性 | #55、#56–#64 | 已完成、部署、关闭 |
 | C. 业务助手试点 | #53：知识检索、合同报价差异、期间成本、申报期限、经营简报、Excel 导入 | 合成样例完成；等真实样例验收 |
-| D. 代码审查整改 | #65–#77，#78 跟踪 | 未开始；先修 High #65 |
+| D. 代码审查整改 | #65–#77，#78 跟踪 | 进行中。#65 待发布，#69 和 #70 已完成本机复验 |
 | E. 内网试点与正式版本 | 独立测试库、个人账号、岗位协作、审计、备份恢复；正式版本范围与发布说明 | 未定义。`package.json` 仍为占位 0.0.0，不是产品版本；不要猜版本号或发布日期 |
 
 版本采用提交号追踪开发内容。正式版本需在试点范围、岗位验收和运维方案确认后另行确定。
 
 ## 7. 发布与运维流程
 
+- 本机或隔离环境验证通过后，按下列流程直接发布到正式站，并从正式入口回读。
 - 服务器无法直连 GitHub。发布：本机 `git bundle create <file> main` → SFTP 上传到 `/home/opsuser/rd-main.bundle` → 执行 `/home/opsuser/deploy-8080.sh <完整40位commit>`。
 - `deploy-8080.sh`：克隆 bundle 到新发布目录、复用旧 `.venv` 与 `node_modules`、修正 `server/data/schema.json` 行尾、构建、全量测试；通过后才停服、备份、切符号链接、启动并回读 `/api/session`。失败不动线上或自动回滚。
 - **必须传完整 40 位提交号**；短 SHA 会在 `test "$(git rev-parse HEAD)" = "$COMMIT"` 处失败。
@@ -124,7 +125,7 @@ UI/UX 整改（#55 及 #56–#64）已经全部完成、部署并关闭；总路
 
 1. **变量遮蔽浏览器全局**：`src/App.jsx` 内已有审计变量 `history`，再用 `history.replaceState` 会报 `TypeError` 且页面无反应。浏览器 API 一律写 `window.history` / `window.location`，或重命名业务变量。启用 ESLint `no-shadow`（#68）。
 2. **schema 行尾**：`server/data/schema.json` 本体校验依赖 CRLF 字节。Linux 检出为 LF 时构建和测试失败；`deploy-8080.sh` 已自动转 CRLF。不要改成本体校验更宽松而不说明。
-3. **根工作树历史上不是 main**：曾长期停在 `codex/business-assistants`，在其中改代码会改到旧分支。现在已切到 main；开始工作前先 `git branch --show-current`。
+3. **切换任务前检查分支和改动**：使用 `git status --short --branch` 核对当前分支，保留未提交内容，再在工程根目录切换到所需分支。
 4. **不要整文件覆盖 `src/App.jsx`**：多个历史工作树改过同一文件；现在已整合，但修改前先读当前版本，避免丢掉 #58/#59/#60 的错误处理、页签和焦点逻辑。
 5. **测试依赖构建产物**：`tests/sites-worker.test.mjs` 读取 `dist/`；新检出直接 `npm test` 会失败，需先 `npm run build`，或按 #76 拆分测试。
 6. **类型检查覆盖不全**：tsconfig 只检查 TS/TSX，`App.jsx`、`AssistantWorkspace.jsx`、`server/index.mjs` 等未检查。不要把“tsc 通过”当成全量类型安全（#68）。
@@ -133,7 +134,7 @@ UI/UX 整改（#55 及 #56–#64）已经全部完成、部署并关闭；总路
 9. **助手不能代替审批**：提案必须由有权限人员确认；状态、证据、操作人和来源按真实业务关联。
 10. **不虚构成熟度**：Issue 未关闭、代码只在本地或只在测试通过，都不能写成已上线、已验收或已发布。
 11. **密钥与凭据**：模型密钥只在服务端环境；不要把账号密码、DeepSeek 密钥、生产库或真实附件提交到 Git 或交接文档。
-12. **CSV/Excel 导入类型**：Excel 单元格默认是字符串（#65）；不要用它导入数字或多值关系后声称成功。
+12. **Excel 导入类型**：读取后的单元格按本体字段转换，再交给现有业务预检。调整规则时保留有效数字、布尔值、关联和日期的回归检查。
 
 ## 9. 常用入口
 
@@ -141,4 +142,4 @@ UI/UX 整改（#55 及 #56–#64）已经全部完成、部署并关闭；总路
 - 助手：`server/assistant.mjs`（能力定义与 `assistantReply` 分支）、`server/analysis-workspace.mjs`、`server/coremind-runtime.mjs`。
 - API、权限与业务规则：`server/index.mjs`、`server/store.mjs`、`server/work-database.ts`、`server/provenance.ts`、`server/workflows.mjs`、`server/validate.mjs`。
 - 测试：`tests/`（216 项）；构建：`npm run build`；类型：`npm run typecheck`；发布前：`npm test`。
-- 历史工作树（只读参考，均已合并、工作区干净）：`F:\new branch\rd-nexus-ux\{integration,drafts,navigation,lifecycle}`；旧业务 Issue 工作树 `F:\new branch\rd-nexus-issues\issue-50…53`。不要从这些分支出新改动。
+- 旧业务 Issue 与 UI/UX 工作已核对并入 `main`，其 8 个历史工作区已移除。历史分支保留供 Git 查询。
