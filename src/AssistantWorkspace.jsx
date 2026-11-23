@@ -10,7 +10,7 @@ import './assistant-workspace.css';
 const active = record => record && !record.archived && !record.deleted && !record.deletedAt;
 const list = value => value == null ? [] : Array.isArray(value) ? value : [value];
 const fieldLabels = { nameZh: '名称', description: '业务内容', acceptanceCriteria: '验收条件', ownedBy: '负责人', taskInProject: '所属项目', workAssignee: '填报人员', workFor: '关联工作', effortValue: '实际投入', effortUnit: '投入单位', reportedDate: '工作日期', aboutEntity: '关联业务对象' };
-const needsDescription = capability => ['requirement.draft', 'daily.compose', 'knowledge.search'].includes(capability?.id);
+const needsDescription = capability => ['requirement.draft', 'daily.compose', 'knowledge.search', 'contract.quote-diff', 'cost.period', 'application.deadlines', 'ops.brief'].includes(capability?.id);
 const executionCapability = 'project.execution';
 const changeImpactCapability = 'requirement.change-impact';
 const testDesignCapability = 'test.design';
@@ -575,7 +575,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
           : costError ? <p className="aw-inline-error" role="alert">{costError}</p>
           : <p className="aw-adjustment-note" role="status">正在读取预算…</p>)}
         {(capability?.fields || []).length > 0 && <div className="aw-capability-fields">{capability.fields.map(field => <label key={field.key} className={`aw-field ${field.type === 'textarea' ? 'aw-field-wide' : ''}`} htmlFor={`assistant-field-${field.key}`}><span>{field.label}{field.required && <i aria-label="必填">*</i>}</span>{fieldControl(field)}</label>)}</div>}
-        {needsDescription(capability) && <label className="aw-message-input" htmlFor="assistant-message"><span>{daily ? '工作进展' : capability?.id === 'knowledge.search' ? '检索问题' : '需求描述'}</span><textarea id="assistant-message" ref={inputRef} value={message} onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} required={!daily} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); formRef.current?.requestSubmit(); } }} /></label>}
+        {needsDescription(capability) && <label className="aw-message-input" htmlFor="assistant-message"><span>{daily ? '工作进展' : capability?.id === 'knowledge.search' ? '检索问题' : capability?.readOnly ? '核对说明' : '需求描述'}</span><textarea id="assistant-message" ref={inputRef} value={message} onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} required={!daily} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); formRef.current?.requestSubmit(); } }} /></label>}
         {daily && <label className="aw-message-input" htmlFor="assistant-blockers"><span>遇到的阻塞</span><textarea id="assistant-blockers" value={fields.blockers ?? ''} onChange={event => setFields(current => ({ ...current, blockers: event.target.value }))} disabled={busy} rows={2} maxLength={3000} /></label>}
         {inputError && <p className="aw-inline-error" role="alert">{inputError}</p>}
         <div className="aw-composer-footer"><button type="submit" className="aw-send" disabled={busy || !capability || Boolean(loadError) || (execution && !taskId) || (delivery && !deliverySource) || (cost && !budgetId)}>{submitting ? <LoaderCircle size={15} className="aw-spin" /> : <SendHorizontal size={15} />}{submitting ? '正在处理' : previewReceipt ? '确认选用签收原件' : reviewAction || (capability?.readOnly ? '查询' : '整理草稿')}</button></div>
