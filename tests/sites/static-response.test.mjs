@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { request } from 'node:http';
 import { gunzipSync } from 'node:zlib';
 import test from 'node:test';
-import { createApp } from '../server/index.mjs';
+import { createApp } from '../../server/index.mjs';
 
 test('正式 HTTP 入口启用安全头，长缓存只用于存在的哈希资源并按客户端协商 gzip', async () => {
   const app = createApp({ filename: ':memory:', initialAdmin: { username: 'qa.admin', name: '管理员' }, initialPassword: randomBytes(18).toString('base64url') });

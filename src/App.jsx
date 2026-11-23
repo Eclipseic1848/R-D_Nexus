@@ -212,10 +212,10 @@ export function App() {
       if (generation !== refreshGeneration.current) return;
       cachedCatalog.current = result.catalog;
       setCatalog(result.catalog); setState(result.state); setFatal(''); setSyncError(''); setConnected(true);
-    } catch (error) {
+    } catch (failure) {
       if (generation !== refreshGeneration.current) return;
       setConnected(false);
-      throw error;
+      throw failure;
     }
   }, []);
   useEffect(() => { refresh(true).catch(err => setFatal(err.message)).finally(() => setLoading(false)); }, [refresh]);
@@ -282,15 +282,15 @@ export function App() {
     }).catch(() => { if (active) setActionLoad('failed'); });
     return () => { active = false; };
   }, [record?.id, record?.version, actionRetry]);
-  const refreshAfterWrite = async recordId => {
+  const refreshAfterWrite = async changedRecordId => {
     try {
       await refresh();
     } catch {
       setSyncError('工作区列表暂未更新。');
-      if (!recordId) return;
-      const receipt = await api('/records/' + encodeURIComponent(recordId)).catch(() => null);
+      if (!changedRecordId) return;
+      const receipt = await api('/records/' + encodeURIComponent(changedRecordId)).catch(() => null);
       if (receipt?.record) setState(current => current && {
-        ...current, records: [...current.records.filter(item => item.id !== recordId), receipt.record],
+        ...current, records: [...current.records.filter(item => item.id !== changedRecordId), receipt.record],
       });
     }
   };
@@ -346,9 +346,9 @@ export function App() {
   const visible = records.filter(r => !r.archived);
   const activeGroup = catalog?.groups.find(g => g.id === route.split('/')[0]);
   const pendingById = new Map((state?.notifications || []).map(item => [item.id, item]));
-  const pending = visible.filter(record => pendingById.has(record.id));
+  const pending = visible.filter(item => pendingById.has(item.id));
   const inInbox = route === 'inbox';
-  const inboxTypes = [...new Set(pending.map(record => record.type))];
+  const inboxTypes = [...new Set(pending.map(item => item.type))];
   const matched = visible.filter(r => (!activeGroup || activeGroup.members.includes(r.type)) && (route !== 'work' || isA(catalog, r.type, 'WorkLog') || isA(catalog, r.type, 'Task')) && (!inInbox || pendingById.has(r.id)) && (!typeFilter || r.type === typeFilter) && (!statusFilter || status(r) === statusFilter) && (!ownerFilter || r.data.ownedBy === ownerFilter) && matchesRecordSearch(r, query, byId, catalog?.classes[r.type]?.name));
   if (route === 'search') matched.sort((a, b) => globalSearchRank(a, query) - globalSearchRank(b, query)
     || String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
@@ -356,9 +356,9 @@ export function App() {
   const pageCount = Math.max(1, Math.ceil(matched.length / 20));
   const currentPage = Math.min(page, pageCount);
   const create = (type, initialData, onCreated) => openModal({ kind: 'edit', initialType: type || preferred[route.split('/')[0]] || 'Requirement', initialData, onCreated });
-  const edit = record => openModal({ kind: 'edit', record });
-  const remove = record => openModal({ kind: 'delete', record });
-  const restore = record => openModal({ kind: 'restore', record });
+  const edit = target => openModal({ kind: 'edit', record: target });
+  const remove = target => openModal({ kind: 'delete', record: target });
+  const restore = target => openModal({ kind: 'restore', record: target });
   const executeAction = async (target, action, input) => {
     const result = await perform(() => api(`/records/${encodeURIComponent(target.id)}/actions/${encodeURIComponent(action.id)}`, { input, version: target.version, requestId: newRequestId() }));
     const createdId = action.id === 'requirement.change' ? result?.details?.createdId
@@ -446,7 +446,7 @@ export function App() {
   const title = record ? titleOf(record) : focusedTitle || names[route.split('/')[0]] || { 'feedback-analysis': '从反馈整理需求', recycle: '回收站', home: '管理统计', inbox: '我的待办', work: '工作填报', 'work-report': '工作填报', ontology: '本体中心', data: '数据管理', accounts: '账户管理', audit: '操作审计', assistant: '研发工作助手', 'value-measurement': '研发价值测算', 'staffing-match': '匹配人员与排期', 'resource-scheduling': '核对可用时段', 'procurement-preparation': '准备采购申请', 'application-preparation': '核对申报材料', 'quote-preparation': '准备报价', 'indicator-inquiry': '经营问数', 'governance-review': '核对治理影响', analysis: '需求分析', 'project-planning': '项目计划助手', 'product-version-planning': '产品能力与版本规划助手', search: '全局搜索' }[route.split('/')[0]] || '工作空间';
   const returnRoute = record && (source || recordHome(record.type, catalog));
   const related = record ? edges.filter(e => e.source === record.id || e.target === record.id) : [];
-  const history = record ? (state.audit || []).filter(a => JSON.stringify(a).includes(record.id)) : state.audit || [];
+  const auditHistory = record ? (state.audit || []).filter(a => JSON.stringify(a).includes(record.id)) : state.audit || [];
   const recentlyUpdated = route === 'home' ? visible.filter(item => ['D02', 'D03', 'D04'].includes(homeRouteFor(item.type, catalog)))
     .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).slice(0, 4) : [];
   return <div className="app-shell"><a className="skip-link" href="#workspace-main" onClick={event => { event.preventDefault(); main.current?.focus(); }}>跳到正文</a><aside id="navigation-drawer" ref={drawer} onKeyDown={drawerKeys} className={`sidebar ${navOpen ? 'mobile-open' : ''}`}><a className="brand" href="#D02"><img src="/rd-center-mark.png" alt="" /><div><strong>研发管理</strong><small>HOWSO WORKSPACE</small></div></a><div className="workspace-label"><span className="workspace-avatar">研</span><div><b>研发中心</b><small>统一业务工作空间</small></div><ChevronDown size={15} /></div><nav aria-label="主导航"><button className={route === 'inbox' ? 'active' : ''} onClick={() => navigate('inbox')}><ClipboardCheck size={18} />我的待办<span className="nav-count">{pending.length}</span></button><p className="nav-section">业务管理</p>{order.map(id => { const Icon = icons[id]; return <button key={id} className={activeDomain === id ? 'active' : ''} onClick={() => navigate(id)}><Icon size={18} />{names[id]}</button>; })}<button className={activeDomain === 'work' ? 'active' : ''} onClick={() => navigate('work')}><Clock3 size={18} />工作填报</button><p className="nav-section">平台能力</p>{[['home', '管理统计', Activity], ['ontology', '本体中心', Network], ['data', '数据管理', Database], ['audit', '操作审计', History], ['recycle', '回收站', Trash2], ['accounts', '账户管理', Users]].filter(([id]) => id !== 'accounts' || state.user.role === 'admin').map(([id, name, Icon]) => <button key={id} className={activeDomain === id ? 'active' : ''} onClick={() => navigate(id)}><Icon size={18} />{name}</button>)}<button type="button" onClick={() => openModal({ kind: 'password' })}><KeyRound size={16} />修改密码</button></nav><div className="sidebar-user"><span className="avatar">{state.user.name?.slice(0, 1)}</span><div><b>{state.user.name}</b><small>{currentPositionTitle(state.user.personId, records, byId) || roles[state.user.role]}</small></div><button aria-label="退出登录" onClick={async () => { await api('/logout', {}); refreshGeneration.current++; setState(null); }}><LogOut size={17} /></button></div></aside>{navOpen && <button type="button" tabIndex={-1} className="nav-backdrop" onClick={closeDrawer} aria-label="关闭导航" />}
@@ -454,7 +454,7 @@ export function App() {
 
   {feedbackSource?.type === 'Feedback' && <FeedbackAnalysis key={route} record={feedbackSource} records={records} catalog={catalog} navigate={navigate} refresh={refresh} />}
   {isAnalysis && <RequirementAnalysis key={route} user={state.user} threadId={analysisThreadId}
-    onSaved={() => refresh().catch(error => setToast(error.message))} openRecord={async id => {
+    onSaved={() => refresh().catch(failure => setToast(failure.message))} openRecord={async id => {
     await refresh();
     open(id);
   }} />}
@@ -462,7 +462,7 @@ export function App() {
   {versionRequirementId && <ProductVersionPlanning key={versionRequirementId} requirementId={versionRequirementId} openRecord={async id => { await refresh(); open(id); }}
     openProjectPlanning={() => navigate('project-planning/' + versionRequirementId)} onSaved={async () => { await refresh(); setToast('已保存版本范围规划'); }} />}
   {planningRequirementId && <ProjectPlanning key={planningRequirementId} requirementId={planningRequirementId}
-    onSaved={() => refresh().catch(error => setToast(error.message))} openRecord={async id => {
+    onSaved={() => refresh().catch(failure => setToast(failure.message))} openRecord={async id => {
       await refresh();
       open(id);
     }} />}
@@ -523,12 +523,12 @@ export function App() {
     {isA(catalog, record.type, 'Requirement') && <RequirementAnalysisOrigin key={record.id} recordId={record.id} />}
   </BusinessDetail>}
   {tab === '关系追溯' && <section className="panel"><div className="panel-title"><div><h2>业务关系追溯</h2></div><button onClick={() => openModal({ kind: 'impact' })}><Network size={16} />查看多层关联</button></div><RelationGraph record={record} records={visible} edges={edges} catalog={catalog} open={open} /></section>}
-  {tab === '统计分析' && <><DomainInsights route={homeRouteFor(record.type, catalog)} record={record} records={visible} status={status} open={open} catalog={catalog} /><section className="panel content-panel"><h2>当前记录</h2><p>直接关联 {related.length} 项业务记录，保留 {history.length} 项操作历史。</p><button onClick={() => setTab('历史记录')}>查看办理历史</button></section></>}
+  {tab === '统计分析' && <><DomainInsights route={homeRouteFor(record.type, catalog)} record={record} records={visible} status={status} open={open} catalog={catalog} /><section className="panel content-panel"><h2>当前记录</h2><p>直接关联 {related.length} 项业务记录，保留 {auditHistory.length} 项操作历史。</p><button onClick={() => setTab('历史记录')}>查看办理历史</button></section></>}
   {tab === '全部字段' && <section className="panel content-panel"><h2>{catalog.classes[record.type]?.name}档案</h2><div className="property-grid">{catalog.effectiveSlots[record.type].filter(key => !['entityId', 'isSynthetic'].includes(key) && (key !== 'currentStatus' || showsWorkflowStatus(record.type))).map(key => <div key={key}><span>{catalog.attributes[key]?.name || catalog.relations[key]?.name || key}{catalog.schema.$defs[record.type].required?.includes(key) && ' *'}</span><div>{valueView(key, record.data[key])}</div></div>)}</div></section>}
   {tab === '关联对象' && <section className="panel"><div className="panel-title"><div><h2>直接关联</h2></div></div><div className="relationship-list">{related.map((e, i) => <div key={i}><span>{recordLink(e.source)}</span><span className="relation-label">{e.label}<ArrowRight size={16} /></span><span>{recordLink(e.target)}</span></div>)}</div>{!related.length && <Empty text="尚无关联对象" />}</section>}
   {tab === '证据附件' && <section className="panel content-panel"><RecordAttachments key={record.id} record={record} />
     <h3>关联证据</h3>{['sourcedFrom', 'supportedBy', 'produces'].filter(key => record.data[key]).map(key => <div className="evidence-group" key={key}><b>{catalog.relations[key]?.name}</b>{valueView(key, record.data[key])}</div>)}</section>}
-  {tab === '历史记录' && <section className="panel content-panel"><h2>历史与追溯</h2><AuditList key={record.id} items={history} workflows={state.workflowCatalog} />{records.filter(r => r.id !== record.id && (record.data.revisionOfRequirement && r.data.revisionOfRequirement === record.data.revisionOfRequirement || r.data.revisionOfRequirement === record.id)).map(r => <button className="focus-row" key={r.id} onClick={() => open(r.id)}><FileText size={20} /><div><b>{titleOf(r)}</b><p>{r.id}</p></div><Badge>{status(r)}</Badge></button>)}</section>}
+  {tab === '历史记录' && <section className="panel content-panel"><h2>历史与追溯</h2><AuditList key={record.id} items={auditHistory} workflows={state.workflowCatalog} />{records.filter(r => r.id !== record.id && (record.data.revisionOfRequirement && r.data.revisionOfRequirement === record.data.revisionOfRequirement || r.data.revisionOfRequirement === record.id)).map(r => <button className="focus-row" key={r.id} onClick={() => open(r.id)}><FileText size={20} /><div><b>{titleOf(r)}</b><p>{r.id}</p></div><Badge>{status(r)}</Badge></button>)}</section>}
   {tab === '办理操作' && <section className="panel content-panel"><h2>可办理操作</h2><div className="operation-grid">{actions.map(a => <div key={a.id}><ShieldCheck size={21} /><h3>{a.label}</h3>{a.enabled === false ? <small>{a.reason}</small> : a.description && a.description !== a.label && <p>{a.description}</p>}<button className="primary" disabled={busy || a.enabled === false} onClick={() => runAction(a)}>开始办理<ArrowRight size={15} /></button></div>)}</div>{actionLoad === 'loading' && <p role="status">正在读取办理事项…</p>}{actionLoad === 'loaded' && !actions.length && <Empty text="暂无可办理事项" />}{record.canEdit && !record.frozen && <div className="archive-area"><div><b>归档当前对象</b><p>归档后从业务列表移除。</p></div><button className="danger-button" onClick={() => openModal({ kind: 'archive', record })}>归档对象</button></div>}</section>}
   </WorkspaceTabs></>}
   {route.split('/')[0] === 'assistant' && <Suspense fallback={<p role="status" className="panel content-panel">正在打开研发工作助手…</p>}><AssistantWorkspace key={route} catalog={catalog} records={visible} user={state.user} contextId={assistantContextId} focusedCapability={focusedCapability}

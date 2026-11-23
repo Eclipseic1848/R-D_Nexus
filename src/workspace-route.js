@@ -1,3 +1,13 @@
+// @ts-check
+
+/**
+ * @typedef {{
+ *   id: string, type: string, archived?: boolean,
+ *   data: { nameZh?: unknown, businessCode?: unknown, description?: unknown, belongsToOrg?: string | string[] | null }
+ * }} SearchRecord
+ */
+
+/** @param {string} location */
 export function parseWorkspaceRoute(location) {
   const separator = location.indexOf('?');
   return {
@@ -6,10 +16,12 @@ export function parseWorkspaceRoute(location) {
   };
 }
 
+/** @param {string} hash */
 export function readWorkspaceHash(hash) {
   return parseWorkspaceRoute(decodeURIComponent(hash.slice(1)) || 'D02');
 }
 
+/** @param {string} route @param {URLSearchParams} params */
 export function workspaceRoute(route, params) {
   const query = new URLSearchParams(params).toString();
   return query ? route + '?' + query : route;
@@ -20,23 +32,32 @@ export function listState(params = new URLSearchParams()) {
     query: params.get('q') || '', type: params.get('type') || '',
     stage: params.get('status') || '', owner: params.get('owner') || '',
     sort: params.get('sort') || 'updated',
-    page: Math.max(1, Number.parseInt(params.get('page'), 10) || 1),
+    page: Math.max(1, Number.parseInt(params.get('page') ?? '', 10) || 1),
   };
 }
 
+/** @param {unknown} value */
 const normalized = value => String(value ?? '').normalize('NFKC').trim().toLowerCase();
 const internalTypes = new Set([
   'ActionDefinition', 'ActionExecution', 'AuditRecord', 'ControlledConcept', 'StateRecord',
   'SourceSystem', 'SourceRecord', 'DataSource', 'SourceNamespace',
 ]);
 
+/** @param {SearchRecord} record */
 function identifiers(record) {
   return [record.data.nameZh, record.id, record.data.businessCode].map(normalized);
 }
 
+/**
+ * @param {SearchRecord} record
+ * @param {string} query
+ * @param {Record<string, SearchRecord | undefined>} byId
+ * @param {string} [typeName]
+ */
 export function matchesRecordSearch(record, query, byId, typeName) {
   if (!query.trim()) return true;
-  const organizationIds = record.type === 'Person' ? [].concat(record.data.belongsToOrg || []) : [];
+  const affiliation = record.type === 'Person' ? record.data.belongsToOrg : null;
+  const organizationIds = Array.isArray(affiliation) ? affiliation : affiliation ? [affiliation] : [];
   const organizations = organizationIds.flatMap(id => {
     const organization = byId[id];
     return organization && !organization.archived ? [organization.data.nameZh, organization.data.businessCode] : [];
@@ -45,6 +66,7 @@ export function matchesRecordSearch(record, query, byId, typeName) {
   return normalized(query).split(/\s+/).every(word => text.includes(word));
 }
 
+/** @param {SearchRecord} record @param {string} query */
 export function globalSearchRank(record, query) {
   const search = normalized(query), keys = identifiers(record);
   if (search && keys.includes(search)) return 0;

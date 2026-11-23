@@ -1,7 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, scrypt, scryptSync, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
 import { migrateStoreSchema } from './store-schema.ts';
 import { shanghaiDateTime } from './time.mjs';
 import { workDatabaseBootstrap } from './work-database.ts';
@@ -13,10 +14,11 @@ export const accounts = [
   ['viewer', '管理观察员', 'viewer', 'PERSON-VIEWER'],
 ];
 const sessionKey = token => `sha256:${createHash('sha256').update(token).digest('hex')}`;
+const derivePassword = promisify(scrypt);
 
-function passwordCredentials(password) {
+export async function passwordCredentials(password) {
   const salt = randomBytes(16).toString('hex');
-  return { salt, hash: scryptSync(password, salt, 64).toString('hex') };
+  return { salt, hash: (await derivePassword(password, salt, 64)).toString('hex') };
 }
 
 function displayAudit(entry) {
@@ -44,9 +46,23 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
   const write = db.prepare('INSERT INTO records(id,json) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json');
   function transaction(fn) { db.exec('BEGIN IMMEDIATE'); try { const result = fn(); db.exec('COMMIT'); return result; } catch (e) { db.exec('ROLLBACK'); throw e; } }
   const hasUsers = db.prepare('SELECT 1 FROM users LIMIT 1');
+  const userByName = db.prepare('SELECT * FROM users WHERE username=?');
+  async function verifyPassword(username, password) {
+    const row = userByName.get(username);
+    const calculated = await derivePassword(password, row?.salt || 'missing-user-salt', 64);
+    return row && timingSafeEqual(calculated, Buffer.from(row.hash, 'hex')) ? row : null;
+  }
+  function verifiedUser(username, verified) {
+    if (!verified) return null;
+    const row = userByName.get(username);
+    return row && row.salt === verified.salt && row.hash === verified.hash && row.active
+      && (!row.expiresAt || row.expiresAt > Date.now()) ? publicUser(row) : null;
+  }
   const insert = db.prepare('INSERT INTO users(username,name,role,personId,salt,hash) VALUES(?,?,?,?,?,?)');
   function insertUser(username, name, role, personId, password) {
-    const { salt, hash } = passwordCredentials(password);
+    // 初始账户只在服务开始监听前创建。
+    const salt = randomBytes(16).toString('hex');
+    const hash = scryptSync(password, salt, 64).toString('hex');
     insert.run(username, name, role, personId, salt, hash);
   }
   try {
@@ -90,10 +106,20 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
     db, transaction,
     records: () => db.prepare('SELECT json FROM records ORDER BY rowid').all().map(r => JSON.parse(r.json)),
     save: records => records.forEach(record => write.run(record.id, JSON.stringify(record))),
-    authenticate(username, password) {
-      const row = db.prepare('SELECT * FROM users WHERE username=?').get(username);
-      const calculated = scryptSync(password, row?.salt || 'missing-user-salt', 64);
-      return row && timingSafeEqual(calculated, Buffer.from(row.hash, 'hex')) && row.active && (!row.expiresAt || row.expiresAt > Date.now()) ? publicUser(row) : null;
+    async authenticate(username, password) {
+      return verifiedUser(username, await verifyPassword(username, password));
+    },
+    async login(username, password, previousToken) {
+      const verified = await verifyPassword(username, password);
+      if (!verified) return null;
+      return transaction(() => {
+        const user = verifiedUser(username, verified);
+        if (!user) return null;
+        if (previousToken) this.logout(previousToken);
+        const token = this.createSession(user);
+        this.audit(user.id, 'login', '', '成功', '登录系统');
+        return { user, token };
+      });
     },
     createSession(user) {
       db.prepare('DELETE FROM sessions WHERE expires<?').run(Date.now());
@@ -103,8 +129,7 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
     },
     session: token => publicUser(db.prepare('SELECT users.* FROM sessions JOIN users ON users.username=sessions.username WHERE token=? AND expires>? AND users.active=1 AND (users.expiresAt IS NULL OR users.expiresAt>?)').get(sessionKey(token), Date.now(), Date.now())),
     logout: token => db.prepare('DELETE FROM sessions WHERE token=?').run(sessionKey(token)),
-    changePassword(username, password) {
-      const { salt, hash } = passwordCredentials(password);
+    changePassword(username, { salt, hash }) {
       const account = db.prepare('UPDATE users SET salt=?,hash=? WHERE username=? RETURNING personId').get(salt, hash, username);
       if (account) db.prepare('DELETE FROM sessions WHERE username=?').run(username);
       return account;
@@ -154,10 +179,10 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
       db.prepare('INSERT INTO analysis_origins(recordId,threadId,itemId,json) VALUES(?,?,?,?) ON CONFLICT(recordId) DO UPDATE SET json=excluded.json').run(recordId, snapshot.threadId, snapshot.itemId, JSON.stringify(snapshot));
     },
     accounts: () => db.prepare('SELECT username,name,role,personId,active,expiresAt,managementOrgId FROM users ORDER BY rowid').all().map(row => ({ ...publicUser(row), username: row.username, active: !!row.active })),
-    saveAccount(input) {
+    saveAccount(input, credentials) {
       if (db.prepare('SELECT username FROM users WHERE username=?').get(input.username)) db.prepare('UPDATE users SET name=?,role=?,personId=?,active=?,expiresAt=?,managementOrgId=? WHERE username=?').run(input.name, input.role, input.personId, input.active ? 1 : 0, input.expiresAt, input.managementOrgId, input.username);
       else {
-        const { salt, hash } = passwordCredentials(input.password);
+        const { salt, hash } = credentials;
         db.prepare('INSERT INTO users(username,name,role,personId,salt,hash,active,expiresAt,managementOrgId) VALUES(?,?,?,?,?,?,?,?,?)').run(input.username, input.name, input.role, input.personId, salt, hash, input.active ? 1 : 0, input.expiresAt, input.managementOrgId);
       }
       db.prepare('DELETE FROM sessions WHERE username=?').run(input.username);

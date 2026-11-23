@@ -23,11 +23,11 @@ async function legacyPath(t) {
   return join(directory, 'work.sqlite');
 }
 
-test('全新工作库记录迁移版本，真实附件查询和查重均可使用索引', () => {
+test('全新工作库记录迁移版本，真实附件查询和查重均可使用索引', async () => {
   const store = openStore(':memory:', undefined, password, { username: 'qa.admin', name: '验收管理员' });
   try {
     assert.equal(schemaVersion(store.db), 1);
-    assert.equal(store.authenticate('qa.admin', password).role, 'admin');
+    assert.equal((await store.authenticate('qa.admin', password)).role, 'admin');
     for (const [filter, bindings] of [
       ['recordId=?', ['FILE-RECORD']],
       ['recordId=? AND sha256=?', ['FILE-RECORD', 'FILE-HASH']],
@@ -80,8 +80,8 @@ test('旧库升级和再次打开保留账户授权、附件内容、审计及�
       assert.equal(schemaVersion(store.db), 1);
       assert.equal(store.db.prepare("SELECT COUNT(*) AS count FROM sqlite_schema WHERE name='files_record_id'").get().count, 1);
       assert.deepEqual(store.records(), [record]);
-      assert.deepEqual(store.authenticate('old.manager', password), { id: 'old.manager', name: '旧经理', role: 'manager', personId: 'PERSON-1', expiresAt, managementOrgId: 'ORG-1' });
-      assert.ok(!store.authenticate('old.disabled', password));
+      assert.deepEqual(await store.authenticate('old.manager', password), { id: 'old.manager', name: '旧经理', role: 'manager', personId: 'PERSON-1', expiresAt, managementOrgId: 'ORG-1' });
+      assert.equal(await store.authenticate('old.disabled', password), null);
       assert.deepEqual(Buffer.from(store.db.prepare('SELECT content FROM files WHERE id=?').get('FILE-1').content), file);
       assert.deepEqual({ ...store.db.prepare('SELECT fingerprint,response FROM requests WHERE id=?').get('request-1') }, { fingerprint: 'original-fingerprint', response });
       assert.equal(store.audits().length, 300);
