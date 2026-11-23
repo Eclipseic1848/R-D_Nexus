@@ -37,7 +37,8 @@ export function Field({ name, spec = {}, definition, relation, value, onChange, 
   </Container>;
 }
 
-export function RecordForm({ catalog, records, record, initialType, initialData, lockType = false, workDatabase, save, busy }) {
+export function RecordForm({ catalog, records, record, latest, onResolve, initialType, initialData, lockType = false, workDatabase, save, busy }) {
+  const [base, setBase] = useState(record);
   const [type, setType] = useState(record?.type || initialType || 'Requirement');
   const [data, setData] = useState(() => record ? { ...record.data } : { nameZh: '', ...formProfiles[initialType || 'Requirement']?.defaults, ...initialData });
   const [showAll, setShowAll] = useState(false);
@@ -58,17 +59,42 @@ export function RecordForm({ catalog, records, record, initialType, initialData,
   if (remaining.length) sections.push({ id: 'related', label: '关联与必填信息', fields: remaining });
   const advanced = slots.filter(key => !visible.includes(key));
   const populated = advanced.filter(key => hasValue(data[key])).length;
+  const changed = (left, right, key) => JSON.stringify(left[key]) !== JSON.stringify(right[key]);
+  const conflict = latest && latest.version !== base?.version ? latest : null;
+  const newerFields = conflict ? slots.filter(key => changed(base.data, conflict.data, key)) : [];
+  const displayValue = (key, value) => {
+    if (!hasValue(value)) return '未填写';
+    if (catalog.relations[key]) return [].concat(value).map(id => titleOf(records.find(item => item.id === id) || { id })).join('、');
+    return typeof value === 'boolean' ? value ? '是' : '否' : [].concat(value).join('、');
+  };
+  const useLatest = keepEdits => {
+    const next = { ...conflict.data };
+    if (keepEdits) {
+      for (const key of slots) if (changed(base.data, data, key)) next[key] = data[key];
+    }
+    setData(next); setBase(conflict); onResolve?.();
+  };
   const changeType = value => { setType(value); setShowAll(false); setData({ ...formProfiles[value]?.defaults, nameZh: data.nameZh || '', description: data.description || '' }); };
   const renderField = key => {
     const mappingStatus = type === 'EntityReference' && key === 'mappingStatus';
     return <Field key={key} name={key} spec={schema.properties[key]} definition={{ ...(catalog.relations[key] || catalog.attributes[key]), name: profile.labels?.[key] || (catalog.relations[key] || catalog.attributes[key])?.name }} relation={catalog.relations[key]} value={mappingStatus ? formatMappingStatus(data[key]) : data[key]} onChange={value => setData(d => ({ ...d, [key]: value }))} records={records} catalog={catalog} required={required.has(key)} disabled={mappingStatus} help={profile.help?.[key]} />;
   };
-  return <form onSubmit={e => { e.preventDefault(); save(type, Object.fromEntries(Object.entries(data).filter(([, v]) => v !== '' && v !== undefined))); }}>
+  return <form onSubmit={e => { e.preventDefault(); if (!busy && !conflict) save(type, Object.fromEntries(Object.entries(data).filter(([, v]) => v !== '' && v !== undefined)), base); }}>
+    {conflict && <section className="business-form-section" aria-labelledby="record-conflict-title">
+      <h3 id="record-conflict-title">核对同事的更新</h3>
+      {newerFields.length > 0 && <div className="table-wrap"><table><thead><tr><th scope="col">字段</th><th scope="col">最新内容</th><th scope="col">我的表单</th></tr></thead>
+        <tbody>{newerFields.map(key => <tr key={key}><th scope="row">{profile.labels?.[key] || catalog.attributes[key]?.name || catalog.relations[key]?.name || key}</th>
+          <td>{displayValue(key, conflict.data[key])}</td><td>{displayValue(key, data[key])}</td></tr>)}</tbody></table></div>}
+      {conflict.canEdit ? <div className="button-row">
+        <button type="button" onClick={() => useLatest(false)}>采用最新内容</button>
+        <button type="button" onClick={() => useLatest(true)}>合并并保留我的修改</button>
+      </div> : <p>最新记录当前无法编辑。可以从下方复制已填写的内容。</p>}
+    </section>}
     {!record && !(initialType && lockType) && <label className="field"><span>业务类型</span><select aria-label="业务类型" value={type} onChange={e => changeType(e.target.value)}>{Object.values(catalog.classes).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
     {profile.description && <div className="form-intro">{profile.description}</div>}
     {sections.filter(item => item.fields.length).map(item => <fieldset className="business-form-section" key={item.id}><legend>{item.label}</legend><div className="form-grid">{item.fields.map(renderField)}</div></fieldset>)}
     {advanced.length > 0 && <><button className="text-button show-fields" type="button" aria-expanded={showAll} aria-controls="advanced-fields" onClick={() => setShowAll(!showAll)}>{showAll ? '收起高级字段' : `高级字段（${advanced.length}项${populated ? `，已填写${populated}项` : ''}）`}</button>{showAll && <fieldset className="business-form-section" id="advanced-fields"><legend>高级字段</legend><div className="form-grid">{advanced.map(renderField)}</div></fieldset>}</>}
-    <footer className="form-footer"><span>* 为必填项</span><button className="primary" type="submit" disabled={busy}>{busy ? '正在保存…' : `保存${profile.label}`}</button></footer>
+    <footer className="form-footer"><span>* 为必填项</span><button className="primary" type="submit" disabled={busy || !!conflict}>{busy ? '正在保存…' : `保存${profile.label}`}</button></footer>
   </form>;
 }
 

@@ -1427,10 +1427,33 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         return send(200, { ...summary, ...result });
       }
       if (route === '/api/records' && req.method === 'POST') {
-        const input = await bodyOf(req), before = store.records();
-        const created = prepareCreate(input, before, user);
-        const result = store.transaction(() => commit(before, [...before, created], user, 'record.create', [created.id], randomUUID(), `新建${created.data.nameZh || catalog.classes[created.type].name}`));
-        return send(201, result);
+        const input = await bodyOf(req), requestId = input.requestId ?? randomUUID();
+        if (typeof requestId !== 'string' || !/^[a-zA-Z0-9_.:-]{8,160}$/.test(requestId)) fail(400, '请重新打开发起新建的页面');
+        const fingerprint = digest({ action: 'record.create', type: input.type, data: input.data });
+        const result = store.transaction(() => {
+          const before = store.records();
+          const existing = store.db.prepare('SELECT * FROM requests WHERE id=?').get(requestId);
+          if (existing) {
+            if (existing.username !== user.id) fail(409, '请重新打开发起新建的页面');
+            const previous = JSON.parse(existing.response);
+            if (existing.fingerprint !== fingerprint) {
+              const original = previous.record && before.find(item => item.id === previous.record.id);
+              const details = canRead(user, original, before) && !original.deleted
+                ? { recordId: original.id } : undefined;
+              fail(409, '这次提交已处理，请核对原记录', details);
+            }
+            recordOf(before, previous.record.id, user);
+            return { ...previous, replayed: true };
+          }
+          const created = prepareCreate(input, before, user);
+          const response = commit(before, [...before, created], user, 'record.create', [created.id], requestId,
+            `新建${created.data.nameZh || catalog.classes[created.type].name}`);
+          if (input.requestId != null) {
+            store.db.prepare('INSERT INTO requests VALUES(?,?,?,?)').run(requestId, user.id, fingerprint, JSON.stringify(response));
+          }
+          return response;
+        });
+        return send(result.replayed ? 200 : 201, result);
       }
       const measurementRoute = /^\/api\/records\/([^/]+)\/value-measurement(\/preview)?$/.exec(route);
       if (measurementRoute && ((!measurementRoute[2] && req.method === 'GET') || (measurementRoute[2] && req.method === 'POST'))) {
@@ -1485,7 +1508,10 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           return send(200, result);
         }
         if (!section && req.method === 'PUT') {
-          checkVersion(target, input.version); editable(target, user, before);
+          editable(target, user, before);
+          if (!Number.isInteger(input.version) || target.version !== input.version) {
+            fail(409, '同事已更新这条记录，请核对最新内容后保存', { code: 'record-version-conflict' });
+          }
           if (!input.data || Array.isArray(input.data)) fail(400, '缺少对象内容');
           if (input.data.entityId !== id) fail(400, '统一标识不可修改');
           if (input.data.currentStatus !== target.data.currentStatus) fail(403, '状态只能通过业务动作变更');

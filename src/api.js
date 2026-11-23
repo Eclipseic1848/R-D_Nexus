@@ -1,9 +1,20 @@
 export async function api(path, body, method = 'POST') {
-  const response = await fetch(`/api${path}`, body === undefined ? { credentials: 'same-origin' } : {
-    method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  });
-  const data = await response.json();
-  if (!response.ok) { const error = new Error(data.error?.message || data.error || data.message || '办理失败，请重试'); error.status = response.status; error.details = data.details; throw error; }
+  const writing = body !== undefined;
+  const unavailable = writing ? '暂未收到办理结果，请检查网络后重试。' : '暂时无法读取，请检查网络后重试。';
+  let response;
+  try {
+    response = await fetch(`/api${path}`, writing ? {
+      method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    } : { credentials: 'same-origin' });
+  } catch {
+    throw new Error(unavailable);
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok || data == null) {
+    const message = data?.error?.message || data?.error || data?.message
+      || (response.status === 401 ? '登录已失效，请重新登录。' : unavailable);
+    throw Object.assign(new Error(message), { status: response.status, details: data?.details });
+  }
   return data;
 }
 

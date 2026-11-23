@@ -1,11 +1,13 @@
 import { ArrowLeft, Sparkles } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api } from './api.js';
+import { readDraft, writeDraft } from './report-draft.ts';
+import './WeeklyReview.css';
 import type { DepartmentWeeklyView, ProjectWeeklyView } from '../server/weekly-review.ts';
 
 type SharedProps = { back: () => void; open: (id: string) => void };
-type LoadResponse<T> = { data: T | null; error: string };
+type LoadResponse<T> = { path: string; data: T | null; error: string };
 
 const categories = ['已验收产出', '里程碑偏差', '阻塞事项', '待协调事项'] as const;
 const types = { planned: '周内计划', crossWeek: '跨周安排', submitted: '待确认', confirmed: '已确认', returned: '已退回' };
@@ -14,18 +16,20 @@ const queryDate = (date: string) => date ? '?date=' + encodeURIComponent(date) :
 const periodText = (period: { start: string; end: string }) => period.start + ' 至 ' + period.end;
 
 function useReview<T>(path: string) {
-  const [result, setResult] = useState<LoadResponse<T>>({ data: null, error: '' });
+  const [result, setResult] = useState<LoadResponse<T>>({ path: '', data: null, error: '' });
   useEffect(() => {
     let current = true;
-    setResult({ data: null, error: '' });
-    api(path).then((data: T) => { if (current) setResult({ data, error: '' }); })
-      .catch((error: Error) => { if (current) setResult({ data: null, error: error.message }); });
+    setResult({ path, data: null, error: '' });
+    api(path).then((data: T) => { if (current) setResult({ path, data, error: '' }); })
+      .catch((error: Error) => { if (current) setResult({ path, data: null, error: error.message }); });
     return () => { current = false; };
   }, [path]);
-  return result;
+  return result.path === path ? result : { data: null, error: '' };
 }
 
-export function ProjectWeeklyReview({ projectId, back, open, refresh }: SharedProps & { projectId: string; refresh: () => Promise<void> }) {
+export function ProjectWeeklyReview({ accountId, projectId, back, open, refresh }: SharedProps & {
+  accountId: string; projectId: string; refresh: () => Promise<void>;
+}) {
   const root = '/weekly-review/project/' + encodeURIComponent(projectId);
   const [date, setDate] = useState('');
   const { data, error } = useReview<ProjectWeeklyView>(root + queryDate(date));
@@ -35,18 +39,33 @@ export function ProjectWeeklyReview({ projectId, back, open, refresh }: SharedPr
       <label className="field"><span>工作周</span><input type="date" value={date || data?.period.start || ''}
         onChange={event => setDate(event.target.value)} /></label>
       {error ? <p role="alert" className="error">{error}</p> : data
-        ? <ProjectReport key={date || data.period.start} path={root} initial={data} open={open} refresh={refresh} />
+        ? <ProjectReport key={data.period.start} path={root} initial={data} open={open} refresh={refresh}
+          draftKey={JSON.stringify(['project-weekly-report', accountId, projectId, data.period.start])} />
         : <p role="status">正在读取项目周报依据…</p>}
     </div>
   </section>;
 }
 
-function ProjectReport({ path, initial, open, refresh }: { path: string; initial: ProjectWeeklyView; open: SharedProps['open']; refresh: () => Promise<void> }) {
+function ProjectReport({ path, initial, open, refresh, draftKey }: {
+  path: string; initial: ProjectWeeklyView; open: SharedProps['open']; refresh: () => Promise<void>; draftKey: string;
+}) {
   const [view, setView] = useState(initial);
-  const [description, setDescription] = useState(initial.saved?.description ?? '');
+  const [description, setDescription] = useState(() => readDraft<string>(draftKey) ?? initial.saved?.description ?? '');
+  const [proposal, setProposal] = useState<string | null>(null);
+  const previewHeading = useRef<HTMLHeadingElement>(null);
   const [operation, setOperation] = useState<'organize' | 'save' | ''>('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    if (proposal !== null) previewHeading.current?.focus();
+  }, [proposal]);
+
+  function editDescription(next: string) {
+    writeDraft(draftKey, next === (view.saved?.description ?? '') ? undefined : next);
+    setDescription(next);
+    setNotice('');
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (operation) return;
@@ -56,9 +75,12 @@ function ProjectReport({ path, initial, open, refresh }: { path: string; initial
     try {
       const result = await api(path + '/' + action, { date: view.period.start, basisToken: view.basisToken,
         ...(action === 'save' && { description }) });
-      if (action === 'organize') setDescription(result.description);
+      if (action === 'organize') setProposal(result.description);
       else {
+        if (readDraft<string>(draftKey) === description) writeDraft(draftKey);
         setView(result);
+        setDescription(result.saved?.description ?? description);
+        setProposal(null);
         setNotice('项目周报已保存');
         await refresh();
       }
@@ -81,7 +103,7 @@ function ProjectReport({ path, initial, open, refresh }: { path: string; initial
     })}
     <form onSubmit={submit}>
       <label className="field"><span>周报正文</span><textarea value={description} rows={9} maxLength={6000}
-        disabled={!!operation} onChange={event => setDescription(event.target.value)} /></label>
+        disabled={!!operation} onChange={event => editDescription(event.target.value)} /></label>
       <div className="button-row">
         <button type="submit" value="organize" disabled={!!operation || !view.facts.length}><Sparkles size={15} />
           {operation === 'organize' ? '正在整理…' : '整理项目周报'}</button>
@@ -90,11 +112,45 @@ function ProjectReport({ path, initial, open, refresh }: { path: string; initial
         {view.saved && <button type="button" onClick={() => open(view.saved!.id)}>查看已保存周报</button>}
       </div>
     </form>
+    {proposal !== null && <section className="weekly-proposal" aria-labelledby="weekly-proposal-title">
+      <h3 id="weekly-proposal-title" ref={previewHeading} tabIndex={-1}>整理稿预览</h3>
+      <p>{proposal}</p>
+      <div className="button-row">
+        <button type="button" disabled={!!operation} onClick={() => { editDescription(proposal); setProposal(null); }}>用整理稿替换正文</button>
+        <button type="button" disabled={!!operation} onClick={() => setProposal(null)}>保留当前正文</button>
+      </div>
+    </section>}
     {view.saved?.references.length ? <details><summary>已保存周报的依据</summary><div className="button-row">
       {view.saved.references.map(link => <button type="button" key={link.id} onClick={() => open(link.id)}>{link.title}</button>)}
     </div></details> : null}
     {notice && <p role="status">{notice}</p>}{error && <p role="alert" className="error">{error}</p>}
   </>;
+}
+
+type IntakePerson = DepartmentWeeklyView['people'][number];
+
+const intakeColumns = [
+  ['planned', '周内计划'],
+  ['submitted', '已提交待确认'],
+  ['confirmed', '已确认'],
+  ['returned', '已退回'],
+] as const;
+
+function IntakeDetails({ person, open }: { person: IntakePerson; open: SharedProps['open'] }) {
+  return <details>
+    <summary>查看投入明细</summary>
+    {person.crossWeek && <p>跨周安排保留整段计划，单列在明细中。</p>}
+    {!!person.incomplete && <p>{person.incomplete} 条人时待核对。</p>}
+    {person.missing.map(item => <p key={item.id}>可查范围内暂无对应的已提交或已确认日报：<button type="button" className="text-button"
+      onClick={() => open(item.id)}>{item.title}</button></p>)}
+    {person.entries.map(entry => <p key={entry.id}>
+      <button type="button" className="text-button" onClick={() => open(entry.id)}>{entry.title}</button>
+      {' · ' + (entry.project?.title || '无唯一项目归属') + ' · ' + entry.work.title + ' · '
+        + (entry.from === entry.to ? entry.from : entry.from + ' 至 ' + entry.to) + ' · '
+        + types[entry.kind] + ' ' + hours(entry.hours)}
+    </p>)}
+    {!person.entries.length && <p>此周暂无可查的工作安排或日报。</p>}
+  </details>;
 }
 
 export function DepartmentWeeklyReview({ back, open, fromAllocations }: SharedProps & { fromAllocations: boolean }) {
@@ -117,27 +173,21 @@ export function DepartmentWeeklyReview({ back, open, fromAllocations }: SharedPr
           </select></label>
         </div>
         <h2>{data.organization.title} · {periodText(data.period)}</h2>
-        <div className="table-wrap"><table className="record-table">
-          <thead><tr><th>人员</th><th>周内计划</th><th>已提交待确认</th><th>已确认</th><th>已退回</th><th>待核对</th></tr></thead>
+        <div className="table-wrap weekly-intake-table"><table className="record-table">
+          <thead><tr><th>人员</th>{intakeColumns.map(([key, label]) => <th key={key}>{label}</th>)}<th>待核对</th></tr></thead>
           <tbody>{data.people.map(person => <tr key={person.id}>
-            <td>{person.title}</td><td>{hours(person.planned)}</td><td>{hours(person.submitted)}</td>
-            <td>{hours(person.confirmed)}</td><td>{hours(person.returned)}</td><td>
-              <details><summary>查看投入明细</summary>
-                {person.crossWeek && <p>跨周安排保留整段计划，单列在明细中。</p>}
-                {!!person.incomplete && <p>{person.incomplete} 条人时待核对。</p>}
-                {person.missing.map(item => <p key={item.id}>可查范围内暂无对应的已提交或已确认日报：<button type="button" className="text-button"
-                  onClick={() => open(item.id)}>{item.title}</button></p>)}
-                {person.entries.map(entry => <p key={entry.id}>
-                  <button type="button" className="text-button" onClick={() => open(entry.id)}>{entry.title}</button>
-                  {' · ' + (entry.project?.title || '无唯一项目归属') + ' · ' + entry.work.title + ' · '
-                    + (entry.from === entry.to ? entry.from : entry.from + ' 至 ' + entry.to) + ' · '
-                    + types[entry.kind] + ' ' + hours(entry.hours)}
-                </p>)}
-                {!person.entries.length && <p>此周暂无可查的工作安排或日报。</p>}
-              </details>
-            </td>
+            <th scope="row">{person.title}</th>
+            {intakeColumns.map(([key]) => <td key={key}>{hours(person[key])}</td>)}
+            <td><IntakeDetails person={person} open={open} /></td>
           </tr>)}</tbody>
         </table></div>
+        <ul className="weekly-intake-people" aria-label="人员投入">
+          {data.people.map(person => <li key={person.id}>
+            <h3>{person.title}</h3>
+            <dl>{intakeColumns.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{hours(person[key])}</dd></div>)}</dl>
+            <IntakeDetails person={person} open={open} />
+          </li>)}
+        </ul>
       </>}
     </div>
   </section>;
