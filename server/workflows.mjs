@@ -71,7 +71,10 @@ function transition(records, record, label, user, evidence = []) {
   record.data.currentStatus = value.id;
   record.updatedAt = recordedAt;
   const history = typed(records, 'StateRecord').filter(item => item.data.stateOf === record.id && item.data.stateDimension === '业务办理' && !item.data.effectiveTo);
-  history.forEach(item => { item.data.effectiveTo = businessDay; });
+  // 助手办理使用浅拷贝，结束旧状态时替换记录以保留办理前的值。
+  for (const item of history) {
+    records[records.indexOf(item)] = { ...item, data: { ...item.data, effectiveTo: businessDay } };
+  }
   add(records, 'StateRecord', `${name(record)}：${previous} → ${label}`, {
     stateOf: record.id, stateValue: value.id, stateDimension: '业务办理', originalStateText: previous,
     effectiveFrom: businessDay, recordedAt, supportedBy: evidence.filter(id => { const item = get(records, id); return item && (isA(item.type, 'InformationObject') || isA(item.type, 'Resource')); }), aboutEntity: evidence, ownedBy: get(records, user.personId)?.id,

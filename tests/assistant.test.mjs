@@ -607,6 +607,9 @@ test('巡检发现分派整改和复验，验收任务后沿原流程复核关�
     assert.equal(findingResult.status, 200, JSON.stringify(findingResult.body));
     const findingId = findingResult.body.details.findingId;
     const firstFinding = await get(manager, findingId);
+    const previousState = running.app.store.records().find(record => record.type === 'StateRecord'
+      && record.data.stateOf === findingId && record.data.stateDimension === '业务办理' && !record.data.effectiveTo);
+    assert.ok(previousState);
     const [sourceId] = firstFinding.data.supportedBy;
     assert.ok((await manager('/state')).body.inspectionRectificationFindingIds.includes(findingId));
     assert.ok(!(await manager('/state')).body.inspectionRectificationFindingIds.includes(manualId));
@@ -636,6 +639,12 @@ test('巡检发现分派整改和复验，验收任务后沿原流程复核关�
     assert.equal(processing.version, firstFinding.version + 1);
     assert.deepEqual(processing.data.resolvedBy, [taskId]);
     assert.equal((await get(manager, processing.data.currentStatus)).data.nameZh, '处理中');
+    const states = running.app.store.records().filter(record => record.type === 'StateRecord' && record.data.stateOf === findingId);
+    const currentState = states.find(record => record.data.stateValue === processing.data.currentStatus && !record.data.effectiveTo);
+    assert.ok(currentState?.data.effectiveFrom);
+    const closedState = states.find(record => record.id === previousState.id);
+    assert.equal(closedState.data.effectiveTo, currentState.data.effectiveFrom);
+    assert.equal(closedState.version, previousState.version + 1);
     const managerState = (await manager('/state')).body;
     assert.ok(!managerState.inspectionRectificationFindingIds.includes(findingId));
     assert.ok(managerState.inspectionRectificationHistoryIds.includes(findingId));
