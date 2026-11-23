@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Plus, Sparkles } from 'lucide-react';
 import type { WorkReportRow, WorkReportView } from '../server/work-report.ts';
 import { api, newRequestId, shanghaiDate } from './api.js';
+import { readDraft, resolveWorkReportDate, writeDraft } from './report-draft.ts';
 import './WorkReport.css';
 
 type Props = {
+  accountId: string;
   initialDate?: string;
   preferredWorkId?: string;
   initialLogId?: string;
@@ -13,6 +15,8 @@ type Props = {
   open: (recordId: string) => void;
   refresh: () => Promise<void>;
 };
+type LocalDraft = Pick<WorkReportView['draft'], 'version' | 'sourceText' | 'rows'>;
+
 const emptyRow = (workId: string | null = null): WorkReportRow => (
   { id: newRequestId(), workId, description: '', hours: null }
 );
@@ -21,18 +25,19 @@ const workType = (type: string) => ['Task', 'DeploymentActivity'].includes(type)
     : '活动';
 
 export default function WorkReportPage(props: Props) {
-  const [date, setDate] = useState(props.initialDate || shanghaiDate());
+  const [date, setDate] = useState(() => resolveWorkReportDate(props.initialDate, history.state, props.accountId, shanghaiDate()));
+
+  function changeDate(next: string) {
+    history.replaceState({ ...history.state, workReport: { accountId: props.accountId, date: next } }, '');
+    setDate(next);
+  }
 
   return <div className="work-report">
-    <header className="page-heading"><div>
-      <button className="back-link" type="button" onClick={props.back}><ArrowLeft size={14} />{props.backLabel}</button>
-      <h1>帮我填日报</h1>
-    </div></header>
-    <WorkReportDay key={date} {...props} date={date} changeDate={setDate} />
+    <WorkReportDay key={date} {...props} date={date} changeDate={changeDate} />
   </div>;
 }
 
-function WorkReportDay({ date, changeDate, preferredWorkId, initialLogId, open, refresh }: Props & {
+function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLogId, backLabel, back, open, refresh }: Props & {
   date: string;
   changeDate: (date: string) => void;
 }) {
@@ -43,18 +48,22 @@ function WorkReportDay({ date, changeDate, preferredWorkId, initialLogId, open, 
   const [error, setError] = useState('');
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [dirty, setDirty] = useState(false);
+  const draftKey = JSON.stringify(['work-report', accountId, date]);
 
   useEffect(() => {
     let active = true;
     api(`/work-reports?date=${encodeURIComponent(date)}`).then((loaded: WorkReportView) => {
       if (!active) return;
-      const { draft, candidates } = loaded;
+      const local = readDraft<LocalDraft>(draftKey);
+      const { candidates } = loaded;
+      const draft = local ? { ...loaded.draft, ...local } : loaded.draft;
       const eligible = preferredWorkId && candidates.some(item => item.id === preferredWorkId);
       const prefill = eligible && !draft.rows.some(row => row.workId === preferredWorkId);
-      setView(prefill ? { ...loaded, draft: { ...draft, rows: [...draft.rows, emptyRow(preferredWorkId)] } } : loaded);
+      setView({ ...loaded, draft: prefill ? { ...draft, rows: [...draft.rows, emptyRow(preferredWorkId)] } : draft });
+      setDirty(!!local && JSON.stringify(draft) !== JSON.stringify(loaded.draft));
     }).catch((failure: Error) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [date, preferredWorkId]);
+  }, [date, draftKey, preferredWorkId]);
 
   const draft = view?.draft;
   const candidates = view?.candidates ?? [];
@@ -67,7 +76,11 @@ function WorkReportDay({ date, changeDate, preferredWorkId, initialLogId, open, 
   const logs = firstLog ? [firstLog, ...completed.filter(item => item.id !== initialLogId)] : completed;
 
   function changeDraft(next: { sourceText?: string; rows?: WorkReportRow[] }) {
-    setView(current => current && ({ ...current, draft: { ...current.draft, ...next } }));
+    if (!draft) return;
+    const updated = { ...draft, ...next };
+    const { version, sourceText, rows } = updated;
+    writeDraft<LocalDraft>(draftKey, { version, sourceText, rows });
+    setView(current => current && { ...current, draft: updated });
     setDirty(true);
     setMessage('');
   }
@@ -79,9 +92,11 @@ function WorkReportDay({ date, changeDate, preferredWorkId, initialLogId, open, 
 
   async function storeDraft() {
     if (!draft) return null;
+    const local = readDraft<LocalDraft>(draftKey);
     const saved: WorkReportView = await api('/work-reports/draft', {
       date, version: draft.version, sourceText: draft.sourceText, rows: draft.rows,
     }, 'PUT');
+    if (JSON.stringify(readDraft<LocalDraft>(draftKey)) === JSON.stringify(local)) writeDraft(draftKey);
     setView(saved);
     setDirty(false);
     return saved;
@@ -96,13 +111,14 @@ function WorkReportDay({ date, changeDate, preferredWorkId, initialLogId, open, 
     finally { setBusy(''); }
   }
 
-  async function selectDate(next: string) {
-    if (!next || next === date) return;
-    if (!dirty) { changeDate(next); return; }
-    setBusy('date'); setError('');
+  async function leaveDay(next: () => void) {
+    if (busy) return;
+    if (!dirty) { next(); return; }
+    const address = location.href;
+    setBusy('leaving'); setError('');
     try {
       await storeDraft();
-      changeDate(next);
+      if (location.href === address) next();
     } catch (failure) { setError((failure as Error).message); }
     finally { setBusy(''); }
   }
@@ -148,10 +164,17 @@ function WorkReportDay({ date, changeDate, preferredWorkId, initialLogId, open, 
   }
 
   return <>
+    <header className="page-heading"><div>
+      <button className="back-link" type="button" disabled={!!busy} onClick={() => { void leaveDay(back); }}><ArrowLeft size={14} />{backLabel}</button>
+      <h1>帮我填日报</h1>
+    </div></header>
     <section className="panel content-panel work-report-date">
       <div className="field">
         <label htmlFor="work-report-date">工作日期</label>
-        <input id="work-report-date" type="date" value={date} disabled={!!busy} onChange={event => { void selectDate(event.target.value); }} />
+        <input id="work-report-date" type="date" value={date} disabled={!!busy} onChange={event => {
+          const next = event.target.value;
+          if (next && next !== date) void leaveDay(() => changeDate(next));
+        }} />
       </div>
       {view && <p>填报人 <strong>{view.person.name}</strong></p>}
     </section>
@@ -185,12 +208,19 @@ function WorkReportDay({ date, changeDate, preferredWorkId, initialLogId, open, 
           <h2>填报条目</h2>
           <button type="button" disabled={!!busy} onClick={() => changeDraft({ rows: [...rows, emptyRow()] })}><Plus size={15} />添加填报条目</button>
         </div>
+        {(!candidates.length || rows.some(row => !row.workId || !workNames.has(row.workId))) && (
+          <p id="work-report-work-help" className="muted">{candidates.length
+            ? '请为待提交条目选择关联工作。暂未确定归属的条目可以保存为草稿。'
+            : '当天没有可关联的工作。可以先保存草稿，请主管在「组织与人才 → 工作安排」中安排这项工作后再提交。'}</p>
+        )}
         {rows.map((row, index) => <fieldset className="work-report-row" key={row.id} disabled={!!busy}>
           <legend>第 {index + 1} 项</legend>
           <div className="work-report-row-fields">
             <div className="field">
               <label htmlFor={`work-report-work-${row.id}`}>关联工作</label>
-              <select id={`work-report-work-${row.id}`} value={row.workId || ''} onChange={event => changeRow(row.id, { workId: event.target.value || null })}>
+              <select id={`work-report-work-${row.id}`} value={row.workId || ''}
+                aria-describedby={!row.workId || !workNames.has(row.workId) ? 'work-report-work-help' : undefined}
+                onChange={event => changeRow(row.id, { workId: event.target.value || null })}>
                 <option value="">暂未确定</option>
                 {row.workId && !workNames.has(row.workId) && <option value={row.workId} disabled>请重新选择关联工作</option>}
                 {candidates.map(item => <option key={item.id} value={item.id}>{item.name} · {workType(item.type)}</option>)}

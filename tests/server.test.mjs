@@ -46,6 +46,33 @@ async function login(client, username, password = fixturePassword) {
   assert.equal(response.status, 200); assert.match(response.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/); return response.body.user;
 }
 
+test('新建回执丢失后，本人用同一提交标识可回查且只产生一次写入', async () => {
+  const running = await start(':memory:');
+  try {
+    const author = running.client(), other = running.client();
+    await login(author, 'member'); await login(other, 'manager');
+    const input = { type: 'Requirement', data: { nameZh: '待核对的需求' }, requestId: 'create-review-test-0001' };
+    const first = await author('/api/records', 'POST', input);
+    assert.equal(first.status, 201);
+    const second = await author('/api/records', 'POST', input);
+    assert.equal(second.status, 200);
+    assert.equal(second.body.record.id, first.body.record.id);
+    assert.equal(second.body.replayed, true);
+    assert.equal(running.app.store.records().filter(item => item.data.nameZh === input.data.nameZh && item.type === input.type).length, 1);
+    const changed = await author('/api/records', 'POST', { ...input, data: { nameZh: '不同的需求' } });
+    assert.equal(changed.status, 409);
+    assert.equal(changed.body.details.recordId, first.body.record.id);
+    const foreign = await other('/api/records', 'POST', input);
+    assert.equal(foreign.status, 409);
+    assert.equal(foreign.body.details, undefined);
+    const current = await author('/api/records/' + first.body.record.id, 'PUT', { data: first.body.record.data, version: 0 });
+    assert.equal(current.status, 409);
+    assert.equal(current.body.details.code, 'record-version-conflict');
+  } finally {
+    await running.app.close();
+  }
+});
+
 test('研发从版本提交提测，测试部门受理后按原范围执行并回查结果', async () => {
   const initialAdmin = { username: 'rd.admin', name: '系统管理员' };
   const running = await listen(createApp({ filename: ':memory:', initialAdmin, initialPassword: fixturePassword }));

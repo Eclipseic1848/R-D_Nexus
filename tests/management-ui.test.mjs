@@ -28,12 +28,16 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
     { id: 'person-created', type: 'Person', data: { nameZh: '新建的人员', currentStatus: 'STATUS-DRAFT' } },
   ] });
   assert.match(people, /导入的人员[\s\S]*新建的人员/u);
-  assert.match(people, /<th>负责人<\/th>/);
+  assert.match(people, /<th[^>]*>负责人<\/th>/);
   assert.doesNotMatch(people, /<th>状态<\/th>|状态筛选|草稿/);
   assert.match(render('D04/projects'), /<th>状态<\/th>[\s\S]*草稿/u);
+  const tabs = render('D04/tasks');
+  const selected = /<button[^>]*id="([^"]+)"[^>]*aria-selected="true"[^>]*aria-controls="([^"]+)"/.exec(tabs);
+  assert.ok(selected);
+  assert.ok(tabs.includes('id="' + selected[2] + '" aria-labelledby="' + selected[1] + '"'));
 
   const work = render('work');
-  assert.match(work, /<th>工作日期<\/th>/);
+  assert.match(work, /<th[^>]*>工作日期<\/th>/);
   assert.match(work, /帮我填日报/);
   assert.match(render('D01/worklogs'), /帮我填日报/);
   assert.doesNotMatch(render('work', { state: { user: { role: 'viewer' }, createTypes: [] } }), /帮我填日报|填写日报/);
