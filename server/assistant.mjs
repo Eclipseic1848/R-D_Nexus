@@ -16,6 +16,7 @@ const definitions = [
   { id: 'daily.compose', label: '日报与工时助手', description: '记录任务进展、阻塞和实际工时，整理成日报。', contextTypes: ['Task'], fields: [{ key: 'effortValue', label: '实际投入工时', type: 'number', required: true }, { key: 'reportedDate', label: '工作日期', type: 'date', required: true }] },
   { id: 'version.check', label: '版本发布检查助手', description: '核对基线、测试证据、缺陷及发布审批。', contextTypes: ['ProductVersion'], fields: [], readOnly: true },
   { id: 'requirement.impact', label: '查看需求关联', description: '查看需求及修订的两层关联。', contextTypes: ['Requirement', 'RequirementRevision'], fields: [], readOnly: true },
+  { id: 'contract.quote-diff', label: '合同与报价差异助手', description: '比对同一客户的报价行与合同义务。', contextTypes: ['Quote', 'Contract'], fields: [], readOnly: true },
   { id: 'knowledge.search', label: '知识检索助手', description: '在本人可访问的知识条目中检索并列出依据。', contextTypes: [], optionalContext: true, fields: [], readOnly: true },
 ];
 const list = value => value == null ? [] : Array.isArray(value) ? value : [value];
@@ -119,6 +120,37 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     versionRelease = release.versionRelease;
     references.push(...release.references);
     content = `「${name(context)}」当前状态：${status(context)}。\n关联需求 ${requirements.length} 项、测试计划 ${plans.length} 项、测试执行 ${executions.length} 次、历次测试结果 ${results.length} 条、未关闭的相关缺陷 ${blockers.length} 项、实施任务 ${tasks.length} 项。${rows.length > 40 ? '\n下方列出前 40 条关联记录。' : ''}`;
+  } else if (capabilityId === 'contract.quote-diff') {
+    const customerIds = list(context.data.hasCustomer);
+    const quotes = context.type === 'Quote' ? [context] : visible.filter(item => item.type === 'Quote'
+      && list(item.data.hasCustomer).some(id => customerIds.includes(id)));
+    const contracts = context.type === 'Contract' ? [context] : visible.filter(item => item.type === 'Contract'
+      && list(item.data.hasCustomer).some(id => customerIds.includes(id)));
+    const lines = visible.filter(item => item.type === 'QuoteLine' && quotes.some(quote => list(item.data.quoteLineOf).includes(quote.id)));
+    const obligations = visible.filter(item => item.type === 'ContractObligation' && contracts.some(contract => list(item.data.obligationOf).includes(contract.id)));
+    const key = item => String(item.data.nameZh || item.id).normalize('NFKC').trim().toLowerCase();
+    const field = (item, name) => item.data[name] == null ? '' : String(item.data[name]).trim();
+    const differences = [];
+    for (const line of lines) {
+      const obligation = obligations.find(item => key(item) === key(line));
+      if (!obligation) { differences.push({ label: '合同未列', line }); continue; }
+      for (const [name, title] of [['quantity', '数量'], ['unitCode', '单位'], ['serviceTerm', '服务期限']]) {
+        if (field(line, name) && field(obligation, name) && field(line, name) !== field(obligation, name)) {
+          differences.push({ label: `${title}不一致`, line, obligation, detail: `报价 ${field(line, name)}，合同 ${field(obligation, name)}` });
+        }
+      }
+      if (field(line, 'clauseText') && field(obligation, 'clauseText') && field(line, 'clauseText') !== field(obligation, 'clauseText')) {
+        differences.push({ label: '条款不一致', line, obligation, detail: '报价条款与合同条款文字不同，请核对原件' });
+      }
+    }
+    for (const obligation of obligations) if (!lines.some(item => key(item) === key(obligation))) differences.push({ label: '报价未列', obligation });
+    references.push(...[...quotes, ...contracts, ...lines, ...obligations].slice(0, 40).map(reference));
+    content = quotes.length && contracts.length
+      ? `「${name(context)}」关联 ${quotes.length} 份报价、${contracts.length} 份合同，报价行 ${lines.length} 条、合同义务 ${obligations.length} 条，发现 ${differences.length} 项差异。\n`
+        + (differences.length
+          ? differences.slice(0, 20).map((item, index) => `${index + 1}. ${item.label}：${name(item.line || item.obligation)}${item.detail ? `（${item.detail}）` : ''}`).join('\n')
+          : '数量、单位、服务期限和同一条款未发现文字差异。')
+      : '未找到与当前对象同一客户的报价和合同，无法比对。';
   } else if (capabilityId === 'knowledge.search') {
     const normalized = value => String(value || '').normalize('NFKC').toLowerCase();
     const termsOf = value => {
