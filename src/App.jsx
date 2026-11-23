@@ -6,12 +6,10 @@ import { RecordForm, ActionForm } from './RecordForm';
 import { RecordAttachments } from './RecordAttachments';
 import { WorkspaceErrorBoundary } from './WorkspaceErrorBoundary';
 import { RelationGraph, impactOf } from './RelationGraph';
-import { PlatformPages } from './PlatformPages';
 import { DomainInsights } from './DomainInsights';
 import { ManagementWorkspace } from './ManagementWorkspace';
 import { WorkspaceTabs } from './WorkspaceTabs';
 import { BusinessDetail, actionInitialInput } from './BusinessDetail';
-import { AssistantWorkspace } from './AssistantWorkspace';
 import { FeedbackAnalysis } from './FeedbackAnalysis';
 import { RequirementAnalysis } from './RequirementAnalysis';
 import { RequirementAnalysisOrigin } from './RequirementAnalysisOrigin';
@@ -30,6 +28,8 @@ const QuotePreparation = lazy(() => import('./QuotePreparation'));
 const IndicatorInquiry = lazy(() => import('./IndicatorInquiry'));
 const GovernanceReview = lazy(() => import('./GovernanceReview'));
 const WorkReport = lazy(() => import('./WorkReport'));
+const PlatformPages = lazy(() => import('./PlatformPages').then(module => ({ default: module.PlatformPages })));
+const AssistantWorkspace = lazy(() => import('./AssistantWorkspace').then(module => ({ default: module.AssistantWorkspace })));
 const workspaceSections = new Set([
   'home', 'inbox', 'search', 'work', 'work-report', 'recycle', 'ontology', 'data', 'accounts', 'audit', 'assistant',
   'analysis', 'feedback-analysis', 'project-planning', 'product-version-planning', 'value-measurement',
@@ -60,7 +60,7 @@ function recordHome(type, catalog) {
 }
 const order = ['D02', 'D04', 'D03', 'D05', 'D01', 'D06', 'D07', 'D08', 'D09', 'D10', 'D11'];
 const preferred = { D01: 'WorkLog', D02: 'Requirement', D03: 'ProductVersion', D04: 'Project', D05: 'TestPlan', D06: 'ResourceAllocation', D07: 'ApplicationCase', D08: 'Opportunity', D09: 'CostRecord', D10: 'Objective', D11: 'SourceRecord' };
-export function Badge({ children }) { return <span className={`badge ${/完成|通过|确认|有效|成功|批准|发布/.test(children) ? 'green' : /失败|阻塞|驳回|退回|失效/.test(children) ? 'red' : /待|草稿|准备|处理/.test(children) ? 'amber' : ''}`}>{children}</span>; }
+export function Badge({ children }) { const text = String(children); return <span className={`badge ${/失败|阻塞|受阻|驳回|退回|失效|逾期|超期/.test(text) ? 'red' : /待|草稿|准备|处理|进行中|暂停|部分/.test(text) ? 'amber' : /完成|通过|确认|有效|成功|批准|发布|验收/.test(text) ? 'green' : ''}`}>{children}</span>; }
 export function Empty({ text = '没有符合条件的记录' }) { return <div className="empty"><Layers size={32} /><b>{text}</b></div>; }
 function Modal({ title, children, close, wide, busy }) {
   const ref = useRef();
@@ -93,6 +93,7 @@ function Login({ onLogin, notice }) {
           <h1 id="login-title">研枢</h1>
           <p className="login-platform-name">研发中心管理平台</p>
           <p className="login-purpose">协同办理研发需求、项目、测试与交付。</p>
+          <p className="login-guidance">账号由管理员开通；登录后可在左侧导航修改密码，忘记密码请联系中心管理员重置。</p>
         </header>
         {notice && <p className="form-intro" role="status">{notice}</p>}
         <form onSubmit={submit}>
@@ -157,6 +158,7 @@ export function App() {
   const [syncError, setSyncError] = useState('');
   const [existingRecordId, setExistingRecordId] = useState('');
   const [state, setState] = useState(null), [catalog, setCatalog] = useState(null), [loading, setLoading] = useState(true), [fatal, setFatal] = useState('');
+  const [connected, setConnected] = useState(null);
   const [{ route, params }, setLocation] = useState(() => readWorkspaceHash(location.hash));
   const { query, type: typeFilter, stage: statusFilter, owner: ownerFilter, page } = listState(params);
   const view = params.get('view');
@@ -202,12 +204,17 @@ export function App() {
   const refreshGeneration = useRef(0);
   const refresh = useCallback(async () => {
     const generation = ++refreshGeneration.current;
-    const session = await api('/session');
-    if (generation !== refreshGeneration.current) return;
-    if (!session.user) { setState(null); return; }
-    const [c, s] = await Promise.all([api('/catalog'), api('/state')]);
-    if (generation !== refreshGeneration.current) return;
-    setCatalog(c.catalog || c); setState(s); setFatal(''); setSyncError('');
+    try {
+      const session = await api('/session');
+      if (generation !== refreshGeneration.current) return;
+      if (!session.user) { setState(null); setConnected(true); return; }
+      const [c, s] = await Promise.all([api('/catalog'), api('/state')]);
+      if (generation !== refreshGeneration.current) return;
+      setCatalog(c.catalog || c); setState(s); setFatal(''); setSyncError(''); setConnected(true);
+    } catch (error) {
+      setConnected(false);
+      throw error;
+    }
   }, []);
   useEffect(() => { refresh().catch(err => setFatal(err.message)).finally(() => setLoading(false)); }, [refresh]);
   useEffect(() => { const changed = () => { setLocation(readWorkspaceHash(location.hash)); setNavOpen(false); setModal(null); setError(''); }; addEventListener('hashchange', changed); return () => removeEventListener('hashchange', changed); }, []);
@@ -517,12 +524,12 @@ export function App() {
   {tab === '历史记录' && <section className="panel content-panel"><h2>历史与追溯</h2><AuditList key={record.id} items={history} workflows={state.workflowCatalog} />{records.filter(r => r.id !== record.id && (record.data.revisionOfRequirement && r.data.revisionOfRequirement === record.data.revisionOfRequirement || r.data.revisionOfRequirement === record.id)).map(r => <button className="focus-row" key={r.id} onClick={() => open(r.id)}><FileText size={20} /><div><b>{titleOf(r)}</b><p>{r.id}</p></div><Badge>{status(r)}</Badge></button>)}</section>}
   {tab === '办理操作' && <section className="panel content-panel"><h2>可办理操作</h2><div className="operation-grid">{actions.map(a => <div key={a.id}><ShieldCheck size={21} /><h3>{a.label}</h3>{a.enabled === false ? <small>{a.reason}</small> : a.description && a.description !== a.label && <p>{a.description}</p>}<button className="primary" disabled={busy || a.enabled === false} onClick={() => runAction(a)}>开始办理<ArrowRight size={15} /></button></div>)}</div>{actionLoad === 'loading' && <p role="status">正在读取办理事项…</p>}{actionLoad === 'loaded' && !actions.length && <Empty text="暂无可办理事项" />}{record.canEdit && !record.frozen && <div className="archive-area"><div><b>归档当前对象</b><p>归档后从业务列表移除。</p></div><button className="danger-button" onClick={() => openModal({ kind: 'archive', record })}>归档对象</button></div>}</section>}
   </WorkspaceTabs></>}
-  {route.split('/')[0] === 'assistant' && <AssistantWorkspace key={route} catalog={catalog} records={visible} user={state.user} contextId={assistantContextId} focusedCapability={focusedCapability}
+  {route.split('/')[0] === 'assistant' && <Suspense fallback={<p role="status" className="panel content-panel">正在打开研发工作助手…</p>}><AssistantWorkspace key={route} catalog={catalog} records={visible} user={state.user} contextId={assistantContextId} focusedCapability={focusedCapability}
     testDesignRevisionIds={state.testDesignRevisionIds} inspectionRectificationFindingIds={state.inspectionRectificationFindingIds} costCheckContextIds={state.costCheckContextIds}
     addDeliveryReceipt={focusedCapability === 'delivery.check' && state.createTypes.includes('Document')
       ? () => openModal({ kind: 'edit', initialType: 'Document', initialData: { aboutEntity: [assistantContextId] }, lockType: true }) : undefined}
-    open={open} refresh={refresh} notify={setToast} />}
-  <PlatformPages route={route.split('/')[0] === 'assistant' ? '' : route} catalog={catalog} state={state} records={visible} navigate={navigate} open={open} create={create} refresh={refresh} notify={setToast} status={status} resetPassword={account => openModal({ kind: 'password', account })} />
+    open={open} refresh={refresh} notify={setToast} /></Suspense>}
+  <Suspense fallback={<p role="status" className="panel content-panel">正在打开页面…</p>}><PlatformPages route={route.split('/')[0] === 'assistant' ? '' : route} catalog={catalog} state={state} records={visible} navigate={navigate} open={open} create={create} refresh={refresh} notify={setToast} status={status} resetPassword={account => openModal({ kind: 'password', account })} /></Suspense>
   {!record && (route.startsWith('record/') || !activeGroup && !workspaceSections.has(route.split('/')[0])) && <section className="panel content-panel">
     <h2>{route.startsWith('record/') ? '暂时无法打开此记录' : '找不到这个页面'}</h2>
     <p>{route.startsWith('record/') ? '记录可能已移除，或不在当前账号的访问范围内。' : '请从业务列表重新打开，或核对链接地址。'}</p>
@@ -530,7 +537,7 @@ export function App() {
   </section>}
   </WorkspaceErrorBoundary>
   {syncError && <div className="panel content-panel" role="status">{syncError} <button type="button" onClick={() => refreshAfterWrite(recordId)}>重新读取</button></div>}
-  <footer className="workspace-footer"><span><i className="online-dot" />{syncError ? '等待重新读取' : '已连接'} · {records.length} 项可见记录</span><span>华苏科技 · 研发中心管理平台</span></footer></main></div>
+  <footer className="workspace-footer"><span><i className={`online-dot${connected === false ? ' offline' : ''}`} />{connected === false ? '等待重新连接' : syncError ? '等待重新读取' : '已连接'} · {records.length} 项可见记录</span><span>华苏科技 · 研发中心管理平台</span></footer></main></div>
   {modal?.kind === 'password' && <Modal title={modal.account ? '重置密码' : '修改密码'} busy={busy} close={() => setModal(null)}>
     <PasswordForm account={modal.account} username={state.user.id} busy={busy} error={error} clearError={() => setError('')} cancel={() => setModal(null)} save={async data => {
       const result = await perform(() => api(modal.account ? '/accounts/password' : '/account/password', data));

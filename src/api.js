@@ -48,7 +48,12 @@ export function isA(catalog, type, expected) {
   return false;
 }
 
-export const showsWorkflowStatus = type => type !== 'Person';
+// 基础档案与内部系统记录没有流转状态，不显示默认“草稿”。
+const baseTypes = new Set(['Person', 'Organization', 'OrganizationalUnit', 'Team', 'Position', 'RoleDefinition',
+  'TimePeriod', 'ControlledConcept', 'Environment', 'Entity', 'SourceSystem', 'DataSource', 'SourceNamespace',
+  'SourceRecord', 'EntityReference', 'PermissionPolicy', 'AccessGrant', 'ActionDefinition', 'ActionExecution',
+  'StateRecord', 'AuditRecord']);
+export const showsWorkflowStatus = type => !baseTypes.has(type);
 export const titleOf = record => record?.data?.nameZh || record?.id || '未填写';
 const shanghaiClock = new Intl.DateTimeFormat('en', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
