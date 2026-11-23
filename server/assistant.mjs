@@ -169,12 +169,18 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     if (!validCalendarDate(start) || !validCalendarDate(end) || start > end) error(400, '请选择有效的期间开始和结束日期');
     const status = item => name(visible.find(candidate => candidate.id === item.data.currentStatus)) || '';
     const inRange = item => {
-      const date = item.data.confirmedDate || item.data.recordedAt || item.data.effectiveFrom;
-      return typeof date === 'string' && date.slice(0, 10) >= start && date.slice(0, 10) <= end;
+      // 公共成本分摊建档即确认，未另填确认日期时按登记时间归期。
+      const date = item.data.confirmedDate || item.data.recordedAt || item.data.effectiveFrom
+        || (item.type === 'CostAllocation' ? item.createdAt : undefined);
+      if (typeof date !== 'string' || !Number.isFinite(Date.parse(date))) return false;
+      const day = validCalendarDate(date) ? date : shanghaiDate(date);
+      return day >= start && day <= end;
     };
     const belongs = item => list(item.data.amountFor).includes(context.id);
     const costs = visible.filter(item => item.type === 'CostRecord' && item.frozen && status(item) === '已确认' && belongs(item) && inRange(item));
-    const allocations = visible.filter(item => item.type === 'CostAllocation' && item.frozen && status(item) === '已确认' && belongs(item) && inRange(item));
+    const countedCosts = new Set(costs.map(item => item.id));
+    const allocations = visible.filter(item => item.type === 'CostAllocation' && item.frozen && status(item) === '已确认' && belongs(item) && inRange(item)
+      && !list(item.data.allocatedFromCost).some(id => countedCosts.has(id)));
     const budgetPeriod = item => {
       const period = visible.find(candidate => candidate.id === list(item.data.inPeriod)[0]);
       const from = period?.data.periodStart, to = period?.data.periodEnd;

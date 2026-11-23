@@ -3,6 +3,7 @@ import { Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, B
 import { accountRoleNames as roles } from '../shared/account-roles.mjs';
 import { api, csv, dateText, download, edgesOf, formatMappingStatus, isA, newRequestId, showsWorkflowStatus, titleOf } from './api';
 import { clearRosterPreviews } from './roster-preview-storage.js';
+import { readWorkspace } from './workspace-refresh.js';
 import { RecordForm, ActionForm } from './RecordForm';
 import { RecordAttachments } from './RecordAttachments';
 import { WorkspaceErrorBoundary } from './WorkspaceErrorBoundary';
@@ -202,22 +203,22 @@ export function App() {
       (event.shiftKey ? controls[controls.length - 1] : controls[0]).focus();
     }
   }
+  const cachedCatalog = useRef(null);
   const refreshGeneration = useRef(0);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (checkSession = false) => {
     const generation = ++refreshGeneration.current;
     try {
-      const session = await api('/session');
+      const result = await readWorkspace(cachedCatalog.current, checkSession);
       if (generation !== refreshGeneration.current) return;
-      if (!session.user) { setState(null); setConnected(true); return; }
-      const [c, s] = await Promise.all([api('/catalog'), api('/state')]);
-      if (generation !== refreshGeneration.current) return;
-      setCatalog(c.catalog || c); setState(s); setFatal(''); setSyncError(''); setConnected(true);
+      cachedCatalog.current = result.catalog;
+      setCatalog(result.catalog); setState(result.state); setFatal(''); setSyncError(''); setConnected(true);
     } catch (error) {
+      if (generation !== refreshGeneration.current) return;
       setConnected(false);
       throw error;
     }
   }, []);
-  useEffect(() => { refresh().catch(err => setFatal(err.message)).finally(() => setLoading(false)); }, [refresh]);
+  useEffect(() => { refresh(true).catch(err => setFatal(err.message)).finally(() => setLoading(false)); }, [refresh]);
   useEffect(() => { const changed = () => { setLocation(readWorkspaceHash(location.hash)); setNavOpen(false); setModal(null); setError(''); }; addEventListener('hashchange', changed); return () => removeEventListener('hashchange', changed); }, []);
   const username = state?.user?.id;
   const previousUsername = useRef(null);
@@ -405,7 +406,7 @@ export function App() {
     })}</tbody>
   </table>{!list.length && <Empty text={emptyText} />}</div>;
   if (loading) return <div className="loading-screen" role="status"><Network size={36} aria-hidden="true" /><p>正在加载工作空间…</p></div>;
-  if (fatal) return <div className="loading-screen"><h2>工作空间暂时无法连接</h2><p>{fatal}</p><button className="primary" onClick={() => { setLoading(true); refresh().catch(e => setFatal(e.message)).finally(() => setLoading(false)); }}>重新连接</button></div>;
+  if (fatal) return <div className="loading-screen"><h2>工作空间暂时无法连接</h2><p>{fatal}</p><button className="primary" onClick={() => { setLoading(true); refresh(true).catch(e => setFatal(e.message)).finally(() => setLoading(false)); }}>重新连接</button></div>;
   if (!state?.user || !catalog) return <Login notice={passwordNotice} onLogin={async () => { await refresh(); setPasswordNotice(''); }} />;
   const analysisThreadId = route.startsWith('analysis/') ? route.slice('analysis/'.length) : undefined;
   const feedbackSource = route.startsWith('feedback-analysis/') ? byId[route.slice('feedback-analysis/'.length)] : null;
