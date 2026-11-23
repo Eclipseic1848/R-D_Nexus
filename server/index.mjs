@@ -1,8 +1,8 @@
 import { createServer as httpServer } from 'node:http';
 import { randomUUID, createHash } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { dirname, resolve, extname, sep } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { setResponseSecurityHeaders, serveStatic } from './static-response.ts';
 import { catalog, isA } from './catalog.mjs';
 import { validateAll, validDateTime } from './validate.mjs';
 import { seedRecords } from './seed.mjs';
@@ -137,13 +137,40 @@ function confirmedFeedbackLinks(records) {
     return feedbackIds.length ? [{ requirementId, feedbackIds }] : [];
   });
 }
+const workspaceRecordIndexes = new WeakMap();
+function indexWorkspaceRecords(records) {
+  const byId = new Map();
+  const projectsByRequirement = new Map();
+  const feedbackByRequirement = new Map();
+  for (const record of records) {
+    byId.set(record.id, record);
+    const requirements = values(record.data.addressesRequirement);
+    if (!requirements.length) continue;
+    const projectId = record.type === 'Task' ? record.data.taskInProject : isA(record.type, 'Project') ? record.id : null;
+    if (!projectId) continue;
+    for (const id of requirements) {
+      if (!projectsByRequirement.has(id)) projectsByRequirement.set(id, new Set());
+      projectsByRequirement.get(id).add(projectId);
+    }
+  }
+  for (const { requirementId, feedbackIds } of confirmedFeedbackLinks(records)) {
+    feedbackByRequirement.set(requirementId, [...(feedbackByRequirement.get(requirementId) || []), ...feedbackIds]);
+  }
+  workspaceRecordIndexes.set(records, { byId, projectsByRequirement, feedbackByRequirement });
+}
+function recordById(records, id) {
+  const index = workspaceRecordIndexes.get(records);
+  return index ? index.byId.get(id) : records.find(record => record.id === id);
+}
 function confirmedFeedbackIds(requirementId, records) {
+  const index = workspaceRecordIndexes.get(records);
+  if (index) return index.feedbackByRequirement.get(requirementId) || [];
   return confirmedFeedbackLinks(records).filter(link => link.requirementId === requirementId).flatMap(link => link.feedbackIds);
 }
 function canReadFeedbackIds(user, ids, records, visited = new Set()) {
   return ids.every(id => {
-    const feedback = records.find(item => item.type === 'Feedback' && item.id === id);
-    return feedback && canRead(user, feedback, records, new Set(visited));
+    const feedback = recordById(records, id);
+    return feedback?.type === 'Feedback' && canRead(user, feedback, records, new Set(visited));
   });
 }
 
@@ -163,13 +190,13 @@ export function canRead(user, record, records = [], visited = new Set()) {
   if (isA(record.type, 'Requirement') && !visited.has(record.id)) {
     const relatedIds = values(record.data.aboutEntity);
     const feedbackIds = new Set(confirmedFeedbackIds(record.id, records));
-    if (relatedIds.length) for (const item of records) if (item.type === 'Feedback' && relatedIds.includes(item.id)) feedbackIds.add(item.id);
+    for (const id of relatedIds) if (recordById(records, id)?.type === 'Feedback') feedbackIds.add(id);
     if (!canReadFeedbackIds(user, [...feedbackIds], records, new Set([...visited, record.id]))) return false;
   }
   if (isRegisteredRecordSource(record)) {
     if (visited.has(record.id)) return false;
     visited.add(record.id);
-    return canRead(user, records.find(target => target.id === record.data.sourceKey), records, visited);
+    return canRead(user, recordById(records, record.data.sourceKey), records, visited);
   }
   const generatedEvidenceName = record.type === 'DocumentVersion' && record.frozen && record.data.nameZh?.replace(/ · 1\.0$/u, '');
   const scopedDocument = user.managementOrgId !== undefined && ['Document', 'DocumentVersion'].includes(record.type);
@@ -186,12 +213,12 @@ export function canRead(user, record, records = [], visited = new Set()) {
       const observation = records.find(item => item.type === 'MetricObservation' && values(item.data.supportedBy).includes(record.id));
       sources.push(...observationScope.flatMap(key => values(observation?.data[key])));
     }
-    if (sources.some(id => !canRead(user, records.find(item => item.id === id), records, visited))) return false;
+    if (sources.some(id => !canRead(user, recordById(records, id), records, visited))) return false;
   }
   if (systemRecords.has(record.type) && !visited.has(record.id)) {
     visited.add(record.id);
     const targets = ['auditFor', 'aboutEntity', 'stateOf', 'reviews', 'decisionAbout'].flatMap(key => values(record.data[key]));
-    if (targets.some(id => { const target = records.find(r => r.id === id); return target && !canRead(user, target, records, visited); })) return false;
+    if (targets.some(id => { const target = recordById(records, id); return target && !canRead(user, target, records, visited); })) return false;
   }
   return true;
 }
@@ -204,17 +231,22 @@ function projectScope(record, records, visited = new Set()) {
   for (const [field, value] of Object.entries(record.data)) {
     if (!catalog.relations[field]) continue;
     for (const id of values(value)) {
-      const target = records.find(r => r.id === id);
+      const target = recordById(records, id);
       if (target && isA(target.type, 'Project')) ids.add(id);
       if (target?.type === 'Task' && target.data.taskInProject) ids.add(target.data.taskInProject);
       if (target && scopeRelations.has(field)) for (const project of projectScope(target, records, visited)) ids.add(project);
     }
   }
   const identities = [record.id, record.data.revisionOfRequirement].filter(Boolean);
-  for (const related of records) {
-    if (!(isA(related.type, 'Project') || related.type === 'Task')) continue;
-    if (values(related.data.addressesRequirement).some(id => identities.includes(id))) ids.add(related.type === 'Task' ? related.data.taskInProject : related.id);
-    // 项目使用同一产品不代表共享项目归属，不能据此传播其他项目的写入限制。
+  // 只有直接承接需求的项目和任务参与归属计算。
+  const index = workspaceRecordIndexes.get(records);
+  if (index) {
+    for (const id of identities) for (const projectId of index.projectsByRequirement.get(id) || []) ids.add(projectId);
+  } else {
+    for (const related of records) {
+      if (!(isA(related.type, 'Project') || related.type === 'Task')) continue;
+      if (values(related.data.addressesRequirement).some(id => identities.includes(id))) ids.add(related.type === 'Task' ? related.data.taskInProject : related.id);
+    }
   }
   return [...ids].filter(Boolean);
 }
@@ -225,13 +257,13 @@ export function canWrite(user, record, records) {
   if (user.role === 'admin') return true;
   if (governanceRecords.has(record.type) || (user.managementOrgId !== undefined && isOrganizationAuthority(record.type))) return false;
   if (record.type === 'QuoteLine') {
-    const quote = records.find(item => item.type === 'Quote' && item.id === record.data.quoteLineOf);
-    if (quote && !canWrite(user, quote, records)) return false;
+    const quote = recordById(records, record.data.quoteLineOf);
+    if (quote?.type === 'Quote' && !canWrite(user, quote, records)) return false;
   }
   if (!isManagementRole(user.role)) return isAssignedTo(user, record);
   const projects = projectScope(record, records);
   if (user.managementOrgId !== undefined) return managerCanMaintain(user, record, records, projects);
-  return projects.every(id => records.find(item => item.id === id)?.data.ownedBy === user.personId);
+  return projects.every(id => recordById(records, id)?.data.ownedBy === user.personId);
 }
 const testRequestActions = new Set(['test.request.submit', 'test.request.accept', 'test.request.execute',
   'test.request.complete', 'test.request.return', 'test.request.withdraw']);
@@ -307,13 +339,13 @@ function recordOf(records, id, user) {
 }
 function checkVersion(record, version) { if (!Number.isInteger(version) || record.version !== version) fail(409, '记录已被更新，请刷新后重新操作'); }
 function openDraft(record, records) {
-  const status = records.find(item => item.id === record.data.currentStatus);
+  const status = recordById(records, record.data.currentStatus);
   return !record.frozen && !record.archived && !record.deleted && (!status || status.data.nameZh === '草稿');
 }
 const lineParentField = { ProcurementLine: 'procurementLineOf', QuoteLine: 'quoteLineOf' };
 function lineDraftOpen(record, records) {
   const field = lineParentField[record.type];
-  const parent = field && records.find(item => item.id === record.data[field]);
+  const parent = field && recordById(records, record.data[field]);
   return !parent || openDraft(parent, records);
 }
 function checkLineDraft(record, records) {
@@ -409,6 +441,7 @@ function withVersions(before, after) {
   return after.map(r => {
     const previous = old.get(r.id);
     if (!previous) return { ...r, version: 1, createdAt: r.createdAt || now, updatedAt: now };
+    if (r === previous) return previous;
     if (canonical([previous.data, previous.frozen, previous.archived, !!previous.deleted, previous.deletedAt, previous.deletedBy]) === canonical([r.data, r.frozen, r.archived, !!r.deleted, r.deletedAt, r.deletedBy])) return previous;
     return { ...r, version: previous.version + 1, createdAt: previous.createdAt, updatedAt: now };
   });
@@ -471,7 +504,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     const sourced = workDatabase ? registerRecordSources(before, after, { user, action, requestId, importFile }) : after;
     const updated = withVersions(before, sourced);
     validateAll(updated);
-    store.save(updated);
+    const previousRecords = new Set(before);
+    store.save(updated.filter(item => !previousRecords.has(item)));
     store.audit(user.id, action, ids[0] || '', '成功', message);
     return { message, executionId, record: updated.find(r => r.id === ids[0]) };
   }
@@ -516,6 +550,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     return { ...view, canSuggest: user.role === 'admin', canSave: user.role === 'admin' && !!subject?.canEdit, reviewToken: digest(view) };
   }
   const server = httpServer(async (req, res) => {
+    setResponseSecurityHeaders(res);
     const send = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' }); res.end(JSON.stringify(data)); };
     let user, route;
     try {
@@ -1447,7 +1482,9 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         }
       }
       if (route === '/api/state' && req.method === 'GET') {
-        const all = store.records(), records = visibleRecords(user, all), ids = new Set(records.map(r => r.id));
+        const all = store.records();
+        indexWorkspaceRecords(all);
+        const records = visibleRecords(user, all), ids = new Set(records.map(r => r.id));
         const live = all.filter(record => !record.deleted);
         const notifications = records.filter(record => record.canEdit || (record.type === 'TestRequest'
           && canRunRecordAction(user, record, all, 'test.request.accept')) || (record.frozen && ['ProcurementOrder', 'DeliveryBatch'].includes(record.type)
@@ -1789,13 +1826,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       }
       if (route.startsWith('/api/')) fail(404, '接口不存在');
       if (!['GET', 'HEAD'].includes(req.method)) fail(405, '不支持此请求方法');
-      const clientRoot = resolve(root, 'dist/client');
-      let path = resolve(clientRoot, `.${decodeURIComponent(route)}`);
-      if (path !== clientRoot && !path.startsWith(clientRoot + sep)) fail(403, '路径不可访问');
-      try { if (!(await stat(path)).isFile()) path = resolve(clientRoot, 'index.html'); } catch { path = resolve(clientRoot, 'index.html'); }
-      const content = await readFile(path);
-      const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2' };
-      res.writeHead(200, { 'Content-Type': types[extname(path)] || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache' }); res.end(req.method === 'HEAD' ? undefined : content);
+      return await serveStatic(req, res, resolve(root, 'dist/client'), route);
     } catch (error) {
       const missingFile = error.code === 'ENOENT';
       const status = error.status || (missingFile ? 404 : error.name === 'ValidationError' ? 422 : 500);
