@@ -339,6 +339,9 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
       {!isUser && message.inspectionRectification && <InspectionEvidence rectification={message.inspectionRectification} open={open} />}
       {!isUser && message.deliveryCheck && <DeliveryAcceptance check={message.deliveryCheck} references={message.references || []} open={open} />}
       {!isUser && message.costCheck && <CostCheck check={message.costCheck} references={message.references || []} open={open} />}
+      {!isUser && message.knowledgeSources?.map(file => <a key={file.fileId} className="aw-execution-link" href={'/api/files/' + encodeURIComponent(file.fileId)} download>
+        <FileText size={14} />下载 {file.fileName}<ArrowUpRight size={12} />
+      </a>)}
       {!isUser && !(releaseOnly && message.versionRelease) && !message.execution && !message.changeImpact && !message.testDesign && !message.inspectionRectification && !message.deliveryCheck && !message.costCheck && message.references?.length > 0 && <details className="aw-references" aria-label="业务资料引用" open={message.references.length <= 4}><summary><FolderOpen size={13} />引用资料 · {message.references.length}项<ChevronRight size={12} /></summary><div>{message.references.map(reference => <button key={reference.id} type="button" onClick={() => open(reference.id)}><FileText size={12} /><span>{reference.name || reference.id}</span><small>{catalog.classes[reference.type]?.name || '业务对象'}</small><ArrowUpRight size={11} /></button>)}</div></details>}
       {!isUser && message.proposal && <AssistantProposal proposal={message.proposal} execution={message.execution} changeImpact={message.changeImpact} testDesign={message.testDesign} inspectionRectification={message.inspectionRectification} catalog={catalog} records={records} open={open} {...proposalHandlers} busy={proposalBusy} error={proposalError?.[message.proposal.id]} readOnly={readOnly} canConfirm={!readOnly && user?.role !== 'viewer' && (message.proposal.kind !== inspectionCapability || canStartRectification) && (!message.costCheck || message.costCheck.canSave)} />}
     </div>
@@ -371,12 +374,13 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   const costOnly = focusedCapability === costCheckCapability;
   const draftOnly = focusedCapability === 'requirement.draft';
   const linksOnly = focusedCapability === 'requirement.impact';
+  const knowledgeOnly = focusedCapability === 'knowledge.search';
   const projectTasksOnly = focusedCapability === 'project.tasks';
   const canStartRectification = !inspectionOnly || inspectionRectificationFindingIds?.includes(contextId);
   const dailyHistoryOnly = focusedCapability === 'daily.compose';
   const reviewOnly = riskOnly || changeOnly || testOnly || releaseOnly || inspectionOnly || deliveryOnly || costOnly || dailyHistoryOnly;
   const reviewAction = reviewLabels[capabilityId];
-  const viewTitle = costOnly ? costCheckTitle : deliveryOnly ? deliveryCheckTitle : inspectionOnly ? '质量巡检整改助手' : releaseOnly ? '版本发布检查助手' : testOnly ? '测试设计助手' : changeOnly ? '需求变更影响助手' : riskOnly ? '项目执行与风险助手' : projectTasksOnly ? '项目任务编排' : draftOnly ? '需求草稿' : linksOnly ? '需求关联查询' : dailyHistoryOnly ? '日报整理记录' : '研发工作助手';
+  const viewTitle = knowledgeOnly ? '知识检索助手' : costOnly ? costCheckTitle : deliveryOnly ? deliveryCheckTitle : inspectionOnly ? '质量巡检整改助手' : releaseOnly ? '版本发布检查助手' : testOnly ? '测试设计助手' : changeOnly ? '需求变更影响助手' : riskOnly ? '项目执行与风险助手' : projectTasksOnly ? '项目任务编排' : draftOnly ? '需求草稿' : linksOnly ? '需求关联查询' : dailyHistoryOnly ? '日报整理记录' : '研发工作助手';
   const thread = threads.find(item => item.id === activeThreadId);
   const reviewedTask = thread?.contextId === selectedContext ? executionTaskOf(thread) : undefined;
   const projectCandidates = executionCandidates?.contextId === selectedContext ? executionCandidates : null;
@@ -401,6 +405,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   const scrollOnProposal = reviewOnly ? null : proposalBusy;
   const allowedContexts = useMemo(() => assistantContexts(capability, activeRecords, catalog), [capability, activeRecords, catalog]);
   const chooseCapability = (next, preferredContext = selectedContext) => {
+    if (next?.id !== capabilityId && [next?.id, capabilityId].includes('knowledge.search')) setActiveThreadId(null);
     setCapabilityId(next?.id || ''); setMessage(''); setFields({}); setInputError(''); setAdjustmentNote('');
     setSelectedContext(assistantContexts(next, activeRecords, catalog).some(record => record.id === preferredContext) ? preferredContext : '');
   };
@@ -411,7 +416,12 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   const load = useCallback(async () => {
     setLoading(true); setLoadError('');
     try {
-      const data = await api((inspectionOnly || dailyHistoryOnly) && contextId ? `/assistant?capabilityId=${focusedCapability}&contextId=${encodeURIComponent(contextId)}` : '/assistant');
+      const historyParams = new URLSearchParams();
+      if (knowledgeOnly || ((inspectionOnly || dailyHistoryOnly) && contextId)) {
+        historyParams.set('capabilityId', focusedCapability);
+        if (contextId) historyParams.set('contextId', contextId);
+      }
+      const data = await api('/assistant' + (historyParams.size ? '?' + historyParams : ''));
       const available = data.capabilities.filter(item => !focusedCapability || item.id === focusedCapability).map(item => {
         if (item.id === 'daily.compose') return { ...item, contextIds: focusedCapability ? data.dailyTaskIds.filter(id => id === contextId) : data.dailyTaskIds };
         if (item.id === testDesignCapability) return { ...item, contextIds: testDesignRevisionIds };
@@ -419,16 +429,23 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
         if (item.id === costCheckCapability) return { ...item, contextIds: costCheckContextIds };
         return item;
       });
-      const scopedThreads = (data.threads || []).filter(item => !focusedCapability || (item.capabilityId === focusedCapability && ((!contextId && draftOnly) || item.contextId === contextId)));
+      const scopedThreads = (data.threads || []).filter(item => !focusedCapability || (item.capabilityId === focusedCapability && ((!contextId && (draftOnly || knowledgeOnly)) || item.contextId === contextId)));
       setCapabilities(available);
       setThreads(scopedThreads);
-      if (reviewOnly && !restoredReview.current) {
+      if (knowledgeOnly && contextId) setSelectedContext(contextId);
+      if ((reviewOnly || (knowledgeOnly && contextId)) && !restoredReview.current) {
         restoredReview.current = true;
         setActiveThreadId(scopedThreads[0]?.id || null);
       }
       setCapabilityId(current => available.some(item => item.id === current) ? current : initialAssistantCapability(available, records.find(record => record.id === contextId), catalog)?.id || '');
-    } catch (error) { setLoadError(error.message); } finally { setLoading(false); }
-  }, [catalog, contextId, draftOnly, focusedCapability, inspectionOnly, dailyHistoryOnly, reviewOnly, testDesignRevisionIds, inspectionRectificationFindingIds, costCheckContextIds, user?.id]);
+    } catch (error) {
+      setLoadError(error.message);
+      if (knowledgeOnly && [401, 403, 404].includes(error.status)) {
+        setThreads([]); setActiveThreadId(null); setSelectedContext('');
+        restoredReview.current = false;
+      }
+    } finally { setLoading(false); }
+  }, [catalog, contextId, draftOnly, focusedCapability, inspectionOnly, dailyHistoryOnly, knowledgeOnly, reviewOnly, testDesignRevisionIds, inspectionRectificationFindingIds, costCheckContextIds, user?.id]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     if (contextId) { setSelectedContext(contextId); setCapabilityId(''); setActiveThreadId(null); setMessage(''); setFields({}); setInputError(''); }
@@ -470,6 +487,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     node.scrollTop = result ? node.scrollTop + result.getBoundingClientRect().top - node.getBoundingClientRect().top - 10 : node.scrollHeight;
   }, [activeThreadId, thread?.messages?.length, scrollOnProposal, reviewOnly]);
   const startNew = () => {
+    if (knowledgeOnly) setSelectedContext(contextId || '');
     setActiveThreadId(null); setMessage(''); setFields({}); setInputError(''); setProposalError({}); setAdjustmentNote('');
     inputRef.current?.focus();
   };
@@ -546,12 +564,12 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     return <input {...props} type={['number', 'date'].includes(field.type) ? field.type : 'text'} step={field.type === 'number' ? 'any' : undefined} />;
   };
   return <section className={`aw-workspace${reviewOnly ? ' aw-workspace-review' : ''}`} aria-label={viewTitle}>
-    <aside className="aw-history"><div className="aw-history-heading"><span><MessageSquare size={16} />历史对话</span><button type="button" className="aw-history-refresh" aria-label="刷新历史对话" disabled={busy} onClick={load}><RefreshCw size={13} /></button></div>{!releaseOnly && !deliveryOnly && !costOnly && !dailyHistoryOnly && canStartRectification && <button type="button" className="aw-new-thread" disabled={busy} onClick={startNew}><Plus size={15} />{inspectionOnly ? '新整改草稿' : testOnly ? '新用例设计' : changeOnly ? '新变更核对' : riskOnly ? '新风险核对' : projectTasksOnly ? '新任务编排' : draftOnly ? '新需求草稿' : linksOnly ? '新查询' : focusedCapability ? '新日报' : '新任务'}</button>}<div className="aw-thread-list">{threads.map(item => <button type="button" key={item.id} className={item.id === activeThreadId ? 'active' : ''} disabled={busy} onClick={() => selectThread(item)}><MessageSquare size={13} /><div><b>{threadTitle(item)}</b><span>{dateText(item.updatedAt || item.createdAt)}</span></div>{item.messages?.some(entry => entry.proposal?.status === 'pending') && <i title={item.capabilityId === costCheckCapability ? '核对结果待保存' : '有待确认草稿'} />}</button>)}{!threads.length && !loading && <p className="aw-history-empty">暂无历史对话</p>}</div></aside>
+    <aside className="aw-history"><div className="aw-history-heading"><span><MessageSquare size={16} />历史对话</span><button type="button" className="aw-history-refresh" aria-label="刷新历史对话" disabled={busy} onClick={load}><RefreshCw size={13} /></button></div>{!releaseOnly && !deliveryOnly && !costOnly && !dailyHistoryOnly && canStartRectification && <button type="button" className="aw-new-thread" disabled={busy} onClick={startNew}><Plus size={15} />{inspectionOnly ? '新整改草稿' : testOnly ? '新用例设计' : changeOnly ? '新变更核对' : riskOnly ? '新风险核对' : projectTasksOnly ? '新任务编排' : draftOnly ? '新需求草稿' : linksOnly || knowledgeOnly ? '新查询' : focusedCapability ? '新日报' : '新任务'}</button>}<div className="aw-thread-list">{threads.map(item => <button type="button" key={item.id} className={item.id === activeThreadId ? 'active' : ''} disabled={busy} onClick={() => selectThread(item)}><MessageSquare size={13} /><div><b>{threadTitle(item)}</b><span>{dateText(item.updatedAt || item.createdAt)}</span></div>{item.messages?.some(entry => entry.proposal?.status === 'pending') && <i title={item.capabilityId === costCheckCapability ? '核对结果待保存' : '有待确认草稿'} />}</button>)}{!threads.length && !loading && <p className="aw-history-empty">暂无历史对话</p>}</div></aside>
     <div className="aw-main"><header className="aw-modebar"><div><span className="aw-mode-mark"><SlidersHorizontal size={15} /></span><b>{thread?.title || viewTitle}</b></div></header>
       <div className="aw-messages" ref={messagesRef} aria-busy={submitting || Boolean(proposalBusy)}>
         {loadError && <div className="aw-load-error" role="alert"><p>{loadError}</p><button type="button" onClick={load} disabled={loading}><RefreshCw size={14} />重试加载</button></div>}
         {loading && <div className="aw-loading" role="status"><LoaderCircle size={19} className="aw-spin" /><span>正在读取对话…</span></div>}
-        {!loading && !loadError && !thread?.messages?.length && <div className="aw-welcome"><span className="aw-welcome-icon"><SlidersHorizontal size={27} /></span><h2>{draftOnly ? '整理需求草稿' : focusedCapability ? titleOf(context) : '要办理哪项工作？'}</h2>{!focusedCapability && <div className="aw-starters">{capabilities.map(item => <button type="button" key={item.id} className={item.id === capabilityId ? 'active' : ''} onClick={() => chooseCapability(item)}><span>{item.readOnly ? <FolderOpen size={16} /> : <ClipboardList size={16} />}</span><div><b>{item.label}</b></div><ArrowRight size={14} /></button>)}</div>}</div>}
+        {!loading && !loadError && !thread?.messages?.length && <div className="aw-welcome"><span className="aw-welcome-icon"><SlidersHorizontal size={27} /></span><h2>{draftOnly ? '整理需求草稿' : knowledgeOnly ? '想查什么研发知识？' : focusedCapability ? titleOf(context) : '要办理哪项工作？'}</h2>{!focusedCapability && <div className="aw-starters">{capabilities.map(item => <button type="button" key={item.id} className={item.id === capabilityId ? 'active' : ''} onClick={() => chooseCapability(item)}><span>{item.readOnly ? <FolderOpen size={16} /> : <ClipboardList size={16} />}</span><div><b>{item.label}</b></div><ArrowRight size={14} /></button>)}</div>}</div>}
         {thread?.messages?.map(entry => <AssistantMessage key={entry.id} message={entry} catalog={catalog} records={records} open={open} user={user} releaseOnly={releaseOnly} canStartRectification={canStartRectification} readOnly={dailyHistoryOnly} proposalBusy={busy} proposalError={proposalError} proposalHandlers={{ confirm: (proposal, input) => proposalAction(proposal, 'confirm', input), cancel: proposal => proposalAction(proposal, 'cancel'), adjust }} />)}
         {submitting && <div className="aw-request-status" role="status"><LoaderCircle size={14} className="aw-spin" />{reviewAction ? `正在${reviewAction}…` : capability?.readOnly ? '正在查询…' : '正在整理草稿…'}</div>}
         {proposalBusy && <div className="aw-request-status" role="status"><LoaderCircle size={14} className="aw-spin" />{cost ? '正在保存核对结果…' : '正在更新草稿…'}</div>}
@@ -581,7 +599,8 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
         <div className="aw-composer-footer"><button type="submit" className="aw-send" disabled={busy || !capability || Boolean(loadError) || (execution && !taskId) || (delivery && !deliverySource) || (cost && !budgetId)}>{submitting ? <LoaderCircle size={15} className="aw-spin" /> : <SendHorizontal size={15} />}{submitting ? '正在处理' : previewReceipt ? '确认选用签收原件' : reviewAction || (capability?.readOnly ? '查询' : '整理草稿')}</button></div>
       </form>}
     </div>
-    <aside className="aw-settings"><div className="aw-settings-heading"><SlidersHorizontal size={15} /><h3>{costOnly ? '核算范围' : deliveryOnly ? '当前批次' : inspectionOnly ? '巡检发现' : releaseOnly ? '当前版本' : testOnly ? '验收来源' : changeOnly ? '当前变更' : riskOnly || projectTasksOnly ? '当前项目' : draftOnly ? '需求来源' : linksOnly ? '当前需求档案' : focusedCapability ? '关联任务' : '办理事项'}</h3></div>{(!focusedCapability || draftOnly) && <>{!draftOnly && <label className="aw-setting-field"><span>事项</span><select value={capabilityId} disabled={busy || !capabilities.length} onChange={event => chooseCapability(capabilities.find(item => item.id === event.target.value))}>{!capabilities.length && <option value="">请选择</option>}{capabilities.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}<label className="aw-setting-field"><span>{draftOnly ? '关联项目' : '业务对象'}{(draftOnly || capability?.optionalContext) && <small>可选</small>}</span><select value={selectedContext} disabled={busy || !capability} onChange={event => { setSelectedContext(event.target.value); setInputError(''); if (draftOnly) setActiveThreadId(null); }}><option value="">{capability?.optionalContext && !capability.contextTypes?.length ? '无需选择' : draftOnly || capability?.optionalContext ? '不关联项目' : '请选择业务对象'}</option>{allowedContexts.map(record => <option key={record.id} value={record.id}>{titleOf(record)}</option>)}</select>{!allowedContexts.length && capability && !capability.optionalContext && <small className="aw-setting-warning">暂无可办理的{capability.contextTypes?.map(type => catalog.classes[type]?.name || '业务对象').join('、')}。</small>}</label></>}
+    <aside className={knowledgeOnly ? "aw-settings aw-knowledge-settings" : "aw-settings"}><div className="aw-settings-heading"><SlidersHorizontal size={15} /><h3>{knowledgeOnly ? context ? '查询来源' : '检索范围' : costOnly ? '核算范围' : deliveryOnly ? '当前批次' : inspectionOnly ? '巡检发现' : releaseOnly ? '当前版本' : testOnly ? '验收来源' : changeOnly ? '当前变更' : riskOnly || projectTasksOnly ? '当前项目' : draftOnly ? '需求来源' : linksOnly ? '当前需求档案' : focusedCapability ? '关联任务' : '办理事项'}</h3></div>{(!focusedCapability || draftOnly) && <>{!draftOnly && <label className="aw-setting-field"><span>事项</span><select value={capabilityId} disabled={busy || !capabilities.length} onChange={event => chooseCapability(capabilities.find(item => item.id === event.target.value))}>{!capabilities.length && <option value="">请选择</option>}{capabilities.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}<label className="aw-setting-field"><span>{draftOnly ? '关联项目' : '业务对象'}{(draftOnly || capability?.optionalContext) && <small>可选</small>}</span><select value={selectedContext} disabled={busy || !capability} onChange={event => { setSelectedContext(event.target.value); setInputError(''); if (draftOnly || capability?.id === 'knowledge.search') setActiveThreadId(null); }}><option value="">{capability?.optionalContext && !capability.contextTypes?.length ? '无需选择' : capability?.id === 'knowledge.search' ? '不关联记录' : draftOnly || capability?.optionalContext ? '不关联项目' : '请选择业务对象'}</option>{allowedContexts.map(record => <option key={record.id} value={record.id}>{titleOf(record)}</option>)}</select>{!allowedContexts.length && capability && !capability.optionalContext && <small className="aw-setting-warning">暂无可办理的{capability.contextTypes?.map(type => catalog.classes[type]?.name || '业务对象').join('、')}。</small>}</label></>}
+      {knowledgeOnly && !context && <div className="aw-context-card">本人可查看的知识条目、经验教训、论文及其文字附件</div>}
       {context && <div className="aw-context-card"><span>{catalog.classes[context.type]?.name || '业务对象'}</span><button type="button" onClick={() => open(context.id)}>{titleOf(context)}<ArrowUpRight size={13} /></button><small>{context.id}</small>{context.data.ownedBy && byId.has(context.data.ownedBy) && <p>负责人 · {titleOf(byId.get(context.data.ownedBy))}</p>}</div>}
     </aside>
   </section>;

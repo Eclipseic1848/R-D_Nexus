@@ -144,6 +144,7 @@
 .aw-setting-field{margin-bottom:12px}
 .aw-setting-field>small{font-size:11px;margin-top:6px}
 .aw-context-card{display:none}
+.aw-knowledge-settings .aw-context-card{display:block;grid-column:1/-1;margin-bottom:12px}
 .aw-modebar{min-height:59px;padding:12px 20px}
 .aw-messages{padding:22px 20px 17px}
 .aw-welcome{margin-top:8px}
