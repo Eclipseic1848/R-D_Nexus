@@ -35,11 +35,22 @@ const deliveryCheckOf = thread => thread?.capabilityId === deliveryCheckCapabili
 const costCheckOf = thread => thread?.capabilityId === costCheckCapability
   ? thread.messages.findLast(item => item.costCheck)?.costCheck : undefined;
 
+export function restoredCostPeriod(answer, projectId) {
+  const project = answer?.references?.find(item => item.id === projectId);
+  if (!project) return;
+  if (answer.costPeriod) return answer.costPeriod;
+  const heading = '「' + project.name + '」';
+  if (!answer.content?.startsWith(heading)) return;
+  const dates = /^(?:在 )?(\d{4}-\d{2}-\d{2}) 至 (\d{4}-\d{2}-\d{2}) (?:的期间成本：|没有已确认的成本或预算记录。)/u.exec(answer.content.slice(heading.length));
+  if (dates) return { periodStart: dates[1], periodEnd: dates[2] };
+}
+
 function threadTitle(thread) {
   if (thread.capabilityId === 'cost.period') {
     const answer = thread.messages.findLast(item => item.role === 'assistant');
     const project = answer?.references?.find(item => item.id === thread.contextId);
-    if (project && answer.costPeriod) return project.name + ' · ' + answer.costPeriod.periodStart + ' 至 ' + answer.costPeriod.periodEnd;
+    const dates = restoredCostPeriod(answer, thread.contextId);
+    if (dates) return project.name + ' · ' + dates.periodStart + ' 至 ' + dates.periodEnd;
   }
   if (thread.capabilityId === 'ops.brief' && thread.createdAt) return shanghaiDate(thread.createdAt).slice(0, 7) + ' 经营简报';
   if (thread.capabilityId === 'contract.quote-diff' || thread.capabilityId === 'application.deadlines') {
@@ -421,7 +432,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   const period = capabilityId === 'cost.period';
   const month = shanghaiDate().slice(0, 7);
   const [yearNumber, monthNumber] = month.split('-').map(Number);
-  const priorPeriod = period && thread?.contextId === selectedContext ? thread?.messages.findLast(item => item.role === 'assistant')?.costPeriod : undefined;
+  const priorPeriod = period && thread?.contextId === selectedContext ? restoredCostPeriod(thread?.messages.findLast(item => item.role === 'assistant'), selectedContext) : undefined;
   const costDates = period ? { periodStart: month + '-01', periodEnd: new Date(Date.UTC(yearNumber, monthNumber, 0)).toISOString().slice(0, 10), ...priorPeriod, ...fields } : null;
   const reviewedTask = thread?.contextId === selectedContext ? executionTaskOf(thread) : undefined;
   const projectCandidates = executionCandidates?.contextId === selectedContext ? executionCandidates : null;
