@@ -124,6 +124,17 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
     assert.equal(row.includes('查研发知识'), recordType !== 'Document');
   }
   assert.doesNotMatch(render('D07/applications'), /查研发知识/u);
+  for (const [domain, listTabs, action] of [
+    ['D09', ['budgets', 'costs', 'allocations'], '查询期间成本'],
+    ['D10', ['objectives', 'key-results', 'metrics', 'observations'], '查看本月经营简报'],
+  ]) {
+    for (const tab of listTabs) assert.ok(render(domain + '/' + tab).split('<div class="management-filters">')[0].includes(action));
+  }
+  const budget = records.find(row => row.type === 'Budget');
+  const budgetQuery = visible => render('D09/budgets', { records: [budget], state: { ...state, records: visible } })
+    .split('data-record-id="' + budget.id + '"')[1].split('</tr>')[0].includes('查询期间成本');
+  assert.ok(budgetQuery(records));
+  assert.equal(budgetQuery([budget]), false);
   for (const [route, type, action] of [['D08/quotes', 'Quote', '核对合同与报价'], ['D08/contracts', 'Contract', '核对合同与报价'], ['D07/applications', 'ApplicationCase', '查看申报期限']]) {
     const target = records.find(item => item.type === type);
     const html = render(route, { records: [target], state: { user: { role: 'viewer' }, createTypes: [] } });

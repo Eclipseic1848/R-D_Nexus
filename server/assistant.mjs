@@ -35,7 +35,7 @@ const text = (value, label, required = true, maximum = 6000) => {
   return value.trim();
 };
 const reference = record => ({ id: record.id, name: name(record), type: record.type });
-export const usesRecordHistory = id => ['knowledge.search', 'contract.quote-diff', 'application.deadlines'].includes(id);
+export const usesRecordHistory = id => ['knowledge.search', 'contract.quote-diff', 'application.deadlines', 'cost.period', 'ops.brief'].includes(id);
 export function assistantCapabilities(user) {
   if (user.role === 'viewer') return [...definitions.filter(item => item.readOnly), deliveryCheckCapability];
   return [...definitions, testDesignCapability, deliveryCheckCapability,
@@ -135,12 +135,14 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     const nextMonth = new Date(monthStart);
     nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
     const monthEnd = nextMonth.toISOString().slice(0, 10);
-    const periods = new Map(visible.filter(item => item.type === 'TimePeriod').map(item => [item.id, item.data]));
+    const byId = new Map(visible.map(item => [item.id, item]));
     const observations = visible.filter(item => {
       if (item.type !== 'MetricObservation') return false;
       const periodId = list(item.data.inPeriod)[0];
       if (periodId) {
-        const { periodStart = '', periodEnd = '' } = periods.get(periodId) || {};
+        const period = byId.get(periodId);
+        if (period?.type !== 'TimePeriod') return false;
+        const { periodStart = '', periodEnd = '' } = period.data;
         return validCalendarDate(periodStart) && validCalendarDate(periodEnd)
           && periodStart >= monthStart && periodStart < periodEnd && periodEnd <= monthEnd;
       }
@@ -149,11 +151,16 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     });
     const objectives = visible.filter(item => item.type === 'Objective');
     const projects = visible.filter(item => isA(item.type, 'Project'));
-    const statusOf = item => name(visible.find(candidate => candidate.id === item.data.currentStatus)) || '';
+    const statusOf = item => name(byId.get(item.data.currentStatus)) || '';
     const activeProjects = projects.filter(item => !['已结项', '已关闭', '已归档'].includes(statusOf(item)));
-    references.push(...[...observations, ...objectives, ...activeProjects].slice(0, 30).map(reference));
+    const sources = new Set([...observations, ...objectives, ...activeProjects]);
+    for (const observation of observations) {
+      const period = byId.get(list(observation.data.inPeriod)[0]);
+      if (period) sources.add(period);
+    }
     const metric = item => {
-      const definition = visible.find(candidate => candidate.id === list(item.data.metricDefinition)[0]);
+      const definition = byId.get(list(item.data.metricDefinition)[0]);
+      if (definition) sources.add(definition);
       return name(definition || item);
     };
     content = `截至 ${today} 的经营概况：本月指标观测 ${observations.length} 条，目标 ${objectives.length} 项，在管项目 ${activeProjects.length} 项。\n`
@@ -161,6 +168,7 @@ export function assistantReply({ records, user, capabilityId, contextId, message
         ? observations.slice(0, 10).map(item => `• ${metric(item)}：${item.data.numericValue ?? item.data.textValue ?? '未填写'}${item.data.unitCode ? ` ${item.data.unitCode}` : ''}`).join('\n')
         : '本月暂无指标观测。')
       + (objectives.length ? `\n目标：${objectives.slice(0, 10).map(name).join('、')}` : '');
+    for (const source of sources) references.push(reference(source));
   } else if (capabilityId === 'application.deadlines') {
     const today = shanghaiDate();
     const day = date => {
@@ -236,12 +244,23 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     const countedCosts = new Set(costs.map(item => item.id));
     const allocations = visible.filter(item => item.type === 'CostAllocation' && item.frozen && status(item) === '已确认' && belongs(item) && inRange(item)
       && !list(item.data.allocatedFromCost).some(id => countedCosts.has(id)));
-    const budgetPeriod = item => {
-      const period = visible.find(candidate => candidate.id === list(item.data.inPeriod)[0]);
-      const from = period?.data.periodStart, to = period?.data.periodEnd;
-      return !from || !to ? true : from <= end && to >= start;
-    };
-    const budgets = visible.filter(item => item.type === 'Budget' && item.frozen && status(item) === '已确认' && belongs(item) && budgetPeriod(item));
+    const periods = new Map(visible.filter(item => item.type === 'TimePeriod').map(item => [item.id, item]));
+    const budgets = [], pending = [];
+    let partialBudgetPeriod = false;
+    for (const budget of visible.filter(item => item.type === 'Budget' && item.frozen && status(item) === '已确认' && belongs(item))) {
+      const linked = [...new Set(list(budget.data.inPeriod))];
+      const period = linked.length === 1 ? periods.get(linked[0]) : null;
+      const from = period?.data.periodStart, until = period?.data.periodEnd;
+      if (!validCalendarDate(from) || !validCalendarDate(until) || from >= until) {
+        pending.push(budget);
+        references.push(reference(budget));
+        for (const id of linked) if (periods.has(id)) references.push(reference(periods.get(id)));
+      } else if (from <= end && until > start) {
+        budgets.push(budget);
+        references.push(reference(period));
+        if (start > from || Date.parse(end) + 86_400_000 < Date.parse(until)) partialBudgetPeriod = true;
+      }
+    }
     const currencyOf = item => item.data.currency || '未标币种';
     const sum = items => items.reduce((result, item) => {
       const currency = currencyOf(item);
@@ -250,15 +269,19 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     }, new Map());
     const actual = sum([...costs, ...allocations]);
     const planned = sum(budgets);
+    const pendingCurrencies = new Set(pending.map(currencyOf));
     const currencies = new Set([...actual.keys(), ...planned.keys()]);
     const lines = [...currencies].map(currency => {
       const spent = actual.get(currency) || 0, budget = planned.get(currency) || 0;
+      if (pendingCurrencies.has(currency)) return `${currency}：已确认成本 ${spent.toFixed(2)}，已归期预算 ${budget.toFixed(2)}，预算差额待核对`;
       return `${currency}：已确认成本 ${spent.toFixed(2)}，预算 ${budget.toFixed(2)}，差额 ${(spent - budget).toFixed(2)}`;
     });
-    references.push(...[...budgets, ...costs, ...allocations].slice(0, 40).map(reference));
+    references.push(...[...budgets, ...costs, ...allocations].map(reference));
     content = costs.length || allocations.length || budgets.length
       ? `「${name(context)}」${start} 至 ${end} 的期间成本：\n${lines.join('\n')}\n成本记录 ${costs.length} 条、分摊 ${allocations.length} 条、已确认预算 ${budgets.length} 条。`
-      : `「${name(context)}」在 ${start} 至 ${end} 没有已确认的成本或预算记录。`;
+      : `「${name(context)}」在 ${start} 至 ${end} ${pending.length ? '暂无可计入本期的成本和预算' : '没有已确认的成本或预算记录'}。`;
+    if (partialBudgetPeriod) content += '\n预算按相交统计期间的全额列示。';
+    if (pending.length) content += '\n预算归属期间待核对：' + pending.map(name).join('、') + '。请核对每项预算关联的统计期间及起止日期。';
   } else if (capabilityId === 'contract.quote-diff') {
     const comparison = compareContractQuote(context, visible, fields.counterpartId);
     content = comparison.content;
@@ -288,6 +311,7 @@ export function assistantReply({ records, user, capabilityId, contextId, message
       : `「${name(context)}」暂无关联记录。`;
   }
   const result = { id: randomUUID(), role: 'assistant', content, steps, references: [...new Map(references.map(item => [item.id, item])).values()] };
+  if (capabilityId === 'cost.period') result.costPeriod = { periodStart: fields.periodStart, periodEnd: fields.periodEnd };
   if (versionRelease) result.versionRelease = versionRelease;
   if (knowledgeSources?.length) result.knowledgeSources = knowledgeSources;
   if (operations.length) {

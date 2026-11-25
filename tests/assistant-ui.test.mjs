@@ -17,7 +17,7 @@ import { runAction } from '../server/workflows.mjs';
 const built = await build({ entryPoints: ['src/AssistantWorkspace.jsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react'], loader: { '.css': 'empty' } });
 const module = { exports: {} };
 new Function('require', 'module', 'exports', built.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports);
-const { AssistantWorkspace, AssistantProposal, AssistantMessage, assistantContexts, initialAssistantCapability, prepareAssistantRequest, proposalAdjustment } = module.exports;
+const { AssistantWorkspace, AssistantProposal, AssistantMessage, assistantContexts, initialAssistantCapability, prepareAssistantRequest, proposalAdjustment, restoredCostPeriod } = module.exports;
 const user = { id: 'manager', name: '研发经理', role: 'manager', personId: 'PERSON-MANAGER' };
 const records = seedRecords().map(record => ({ ...record, canEdit: true }));
 const capabilities = assistantCapabilities(user);
@@ -70,6 +70,27 @@ test('合同与报价选择同客户对照单据，申报期限使用当前申�
   const app = records.find(item => item.type === 'ApplicationCase');
   assert.deepEqual(prepareAssistantRequest(deadline, '', '', {}, records, catalog), { capabilityId: deadline.id, message: '查询期限', fields: {} });
   assert.equal(prepareAssistantRequest(deadline, app.id, '', {}, records, catalog).contextId, app.id);
+});
+
+test('期间成本校验项目和起止日，经营简报直接使用本人可见范围', () => {
+  const query = (id, project, fields) => prepareAssistantRequest(capability(id), project, '', fields, records, catalog);
+  const days = { periodStart: '2026-11-01', periodEnd: '2026-11-30' };
+  assert.deepEqual(query('cost.period', 'PRJ-A', days), { capabilityId: 'cost.period', contextId: 'PRJ-A', message: '查询期间成本', fields: days });
+  assert.throws(() => query('cost.period', 'PRJ-A', { ...days, periodEnd: '2026-10-31' }), /开始日期不能晚于/u);
+  assert.throws(() => query('cost.period', '', days), /选择业务对象/u);
+  assert.deepEqual(query('ops.brief', '', {}), { capabilityId: 'ops.brief', message: '查看本月经营简报', fields: {} });
+});
+
+test('旧成本结果从可见项目的历史正文恢复原日期，撤权后清除期间', () => {
+  const fields = { periodStart: '2025-03-01', periodEnd: '2025-03-31' };
+  const source = { id: 'PRJ-A', name: '历史项目' };
+  for (const content of ['「历史项目」2025-03-01 至 2025-03-31 的期间成本：\nCNY：已确认成本 80.00',
+    '「历史项目」在 2025-03-01 至 2025-03-31 没有已确认的成本或预算记录。']) {
+    const message = { content, references: [source] };
+    assert.deepEqual(restoredCostPeriod(message, source.id), fields);
+    assert.deepEqual(restoredCostPeriod({ ...message, costPeriod: { ...fields, periodStart: '2025-03-02' } }, source.id).periodStart, '2025-03-02');
+    assert.equal(restoredCostPeriod({ ...message, references: [] }, source.id), undefined);
+  }
 });
 
 test('上下文按继承类型、当前权限与存续状态过滤，默认能力对应业务对象', () => {
