@@ -19,6 +19,17 @@ test('只读员工从知识列表和详情检索，刷新后返回原列表或�
   const search = page.getByRole('textbox', { name: '检索问题' });
   const listAction = page.locator('.management-toolbar').getByRole('button', { name: '查研发知识' });
 
+  // 模拟用户在浏览器派发页签的 hashchange 事件前开始筛选。
+  await page.addInitScript(() => {
+    window.addEventListener('hashchange', function delay(event) {
+      if (decodeURIComponent(new URL(event.newURL).hash) !== '#D07/knowledge') return;
+      window.removeEventListener('hashchange', delay, true);
+      event.stopImmediatePropagation();
+      window.addEventListener('input', () => setTimeout(() => {
+        window.dispatchEvent(new HashChangeEvent('hashchange', event));
+      }, 0), { once: true });
+    }, true);
+  });
   await page.goto(`http://127.0.0.1:${app.server.address().port}`);
   await page.getByLabel('账号', { exact: true }).fill('viewer');
   await page.getByLabel('密码', { exact: true }).fill(password);

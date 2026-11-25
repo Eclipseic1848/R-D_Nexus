@@ -254,6 +254,7 @@ export function App() {
       const target = id.startsWith(knowledgeSearchPath) && !id.includes('?') && (listLabel(route) || route.startsWith('record/'))
         ? workspaceRoute(id, { from: current }) : id;
       location.hash = encodeURIComponent(target);
+      setLocation(readWorkspaceHash(location.hash));
     }
   };
   function updateParams(patch) {
