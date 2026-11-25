@@ -8,6 +8,7 @@ import { versionReleaseCheck } from './workflows.mjs';
 import { inspectionRectificationCapability } from './inspection-rectification.mjs';
 import { deliveryCheckCapability } from './delivery-check.ts';
 import { costCheckCapability } from './cost-check.ts';
+import { completedApplicationStatuses } from './application-preparation.ts';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
 
 const definitions = [
@@ -127,8 +128,22 @@ export function assistantReply({ records, user, capabilityId, contextId, message
   } else if (capabilityId === 'ops.brief') {
     const today = shanghaiDate();
     const month = today.slice(0, 7);
-    const observations = visible.filter(item => item.type === 'MetricObservation'
-      && String(item.data.recordedAt || item.data.effectiveFrom || '').slice(0, 7) === month);
+    const monthStart = month + '-01';
+    const nextMonth = new Date(monthStart);
+    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+    const monthEnd = nextMonth.toISOString().slice(0, 10);
+    const periods = new Map(visible.filter(item => item.type === 'TimePeriod').map(item => [item.id, item.data]));
+    const observations = visible.filter(item => {
+      if (item.type !== 'MetricObservation') return false;
+      const periodId = list(item.data.inPeriod)[0];
+      if (periodId) {
+        const { periodStart = '', periodEnd = '' } = periods.get(periodId) || {};
+        return validCalendarDate(periodStart) && validCalendarDate(periodEnd)
+          && periodStart >= monthStart && periodStart < periodEnd && periodEnd <= monthEnd;
+      }
+      const recorded = item.data.recordedAt || item.data.effectiveFrom;
+      return typeof recorded === 'string' && Number.isFinite(Date.parse(recorded)) && shanghaiDate(recorded).startsWith(month);
+    });
     const objectives = visible.filter(item => item.type === 'Objective');
     const projects = visible.filter(item => isA(item.type, 'Project'));
     const statusOf = item => name(visible.find(candidate => candidate.id === item.data.currentStatus)) || '';
@@ -150,20 +165,35 @@ export function assistantReply({ records, user, capabilityId, contextId, message
       return validCalendarDate(value) ? Math.round((Date.parse(value + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000) : null;
     };
     const statusOf = item => name(visible.find(candidate => candidate.id === item.data.currentStatus)) || '';
-    const finished = new Set(['已完成', '已办结', '已归档', '已关闭']);
-    const cases = visible.filter(item => item.type === 'ApplicationCase' && (!context || item.id === context.id)
-      && !finished.has(statusOf(item)) && day(item.data.internalDueOn) !== null && day(item.data.internalDueOn) <= 30);
+    const finished = new Set([...completedApplicationStatuses, '已办结']);
+    const openCases = new Map(visible.filter(item => item.type === 'ApplicationCase' && (!context || item.id === context.id)
+      && !finished.has(statusOf(item))).map(item => [item.id, item]));
+    const cases = [...openCases.values()].filter(item => day(item.data.internalDueOn) !== null && day(item.data.internalDueOn) <= 30);
     const overdue = cases.filter(item => day(item.data.internalDueOn) < 0);
     const upcoming = cases.filter(item => day(item.data.internalDueOn) >= 0)
       .sort((left, right) => day(left.data.internalDueOn) - day(right.data.internalDueOn));
+    const remainingText = remaining => remaining < 0 ? `逾期 ${-remaining} 天` : remaining === 0 ? '今天到期' : `剩余 ${remaining} 天`;
     references.push(...[...overdue, ...upcoming].slice(0, 30).map(reference));
     content = cases.length
       ? `截至 ${today}，逾期 ${overdue.length} 项、30 天内到期 ${upcoming.length} 项。\n`
-        + [...overdue, ...upcoming].slice(0, 20).map(item => {
-          const remaining = day(item.data.internalDueOn);
-          return `• ${name(item)}（${item.id}）：内部截止 ${item.data.internalDueOn}${remaining < 0 ? `，逾期 ${-remaining} 天` : remaining === 0 ? '，今天到期' : `，剩余 ${remaining} 天`}`;
-        }).join('\n')
-      : '当前没有 30 天内到期或逾期的未完成成果申报。';
+        + [...overdue, ...upcoming].slice(0, 20).map(item =>
+          `• ${name(item)}（${item.id}）：内部截止 ${item.data.internalDueOn}，${remainingText(day(item.data.internalDueOn))}`).join('\n')
+      : '当前没有内部期限在 30 天内到期或逾期的未完成成果申报。';
+    const replies = visible.filter(item => item.type === 'ExaminationRound'
+      && openCases.has(item.data.examinationCase) && statusOf(item) === '待答复')
+      .map(round => ({ round, remaining: day(round.data.replyDueOn) }))
+      .filter(({ remaining }) => remaining !== null && remaining <= 30)
+      .sort((left, right) => left.remaining - right.remaining);
+    if (replies.length) {
+      const late = replies.filter(({ remaining }) => remaining < 0).length;
+      references.push(...replies.flatMap(({ round }) => [reference(openCases.get(round.data.examinationCase)), reference(round)]));
+      content += `\n\n正式答复截止日：逾期 ${late} 轮、30 天内到期 ${replies.length - late} 轮。\n`
+        + replies.map(({ round, remaining }) => {
+          const application = openCases.get(round.data.examinationCase);
+          const label = round.data.roundNumber ? `第 ${round.data.roundNumber} 轮` : name(round);
+          return `• ${name(application)} · ${label}：${round.data.replyDueOn}，${remainingText(remaining)}`;
+        }).join('\n');
+    }
   } else if (capabilityId === 'cost.period') {
     const start = fields.periodStart, end = fields.periodEnd;
     if (!validCalendarDate(start) || !validCalendarDate(end) || start > end) error(400, '请选择有效的期间开始和结束日期');
