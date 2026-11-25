@@ -1606,7 +1606,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             try { data[column.key] = excelCellValue(value, fields[column.key]); }
             catch (error) { errors.push({ row: row.row, id, field: column.key, error: error.message }); }
           }
-          records.push({ id, type, data });
+          records.push({ id, type, data, row: row.row });
         }
         if (errors.length) fail(422, 'Excel 有内容无法转换，请按行号核对后重试。', errors);
         if (!records.length) fail(422, 'Excel 没有可导入的数据行');
@@ -1621,35 +1621,45 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const requestId = randomUUID();
         const before = store.records(), existing = new Map(before.map(r => [r.id, r]));
         const added = [], duplicates = [], errors = [], seen = new Set();
+        const inputRows = new Map();
         const importContent = data => canonical(workDatabase ? recordDataForImportComparison(data, existing) : data);
         for (const [index, item] of input.records.entries()) {
-          if (!item || typeof item.id !== 'string' || typeof item.type !== 'string' || !Object.hasOwn(catalog.classes, item.type) || !item.data || typeof item.data !== 'object' || Array.isArray(item.data)) { errors.push({ row: index + 1, error: '缺少记录编号、业务类型或内容' }); continue; }
-          if (seen.has(item.id)) { errors.push({ row: index + 1, id: item.id, error: '导入文件内编号重复' }); continue; } seen.add(item.id);
+          const excelRow = Number.isSafeInteger(item?.row) && item.row > 0 ? item.row : undefined;
+          const row = excelRow ?? index + 1;
+          if (!item || typeof item.id !== 'string' || typeof item.type !== 'string' || !Object.hasOwn(catalog.classes, item.type) || !item.data || typeof item.data !== 'object' || Array.isArray(item.data)) { errors.push({ row, error: '缺少记录编号、业务类型或内容' }); continue; }
+          if (seen.has(item.id)) { errors.push({ row, id: item.id, error: '导入文件内编号重复' }); continue; } seen.add(item.id);
           const old = existing.get(item.id);
-          if (old?.deleted) { errors.push({ row: index + 1, id: item.id, error: '记录已删除，请在回收站恢复原记录' }); continue; }
-          if (workDatabase && item.data.isSynthetic != null && item.data.isSynthetic !== false) { errors.push({ row: index + 1, id: item.id, error: '请选择真实业务记录导入' }); continue; }
-          if (old) { if (old.type === item.type && importContent(old.data) === importContent(item.data)) duplicates.push(item.id); else errors.push({ row: index + 1, id: item.id, error: '编号已存在且内容冲突，请在对象档案办理更正' }); continue; }
-          if (item.type === 'EntityReference' && item.data.mappingStatus !== 'Proposed') { errors.push({ row: index + 1, id: item.id, field: 'mappingStatus', error: '请导入待核对映射，再办理来源核对' }); continue; }
+          if (old?.deleted) { errors.push({ row, id: item.id, error: '记录已删除，请在回收站恢复原记录' }); continue; }
+          if (workDatabase && item.data.isSynthetic != null && item.data.isSynthetic !== false) { errors.push({ row, id: item.id, error: '请选择真实业务记录导入' }); continue; }
+          if (old) { if (old.type === item.type && importContent(old.data) === importContent(item.data)) duplicates.push(item.id); else errors.push({ row, id: item.id, error: '编号已存在且内容冲突，请在对象档案办理更正' }); continue; }
+          if (item.type === 'EntityReference' && item.data.mappingStatus !== 'Proposed') { errors.push({ row, id: item.id, field: 'mappingStatus', error: '请导入待核对映射，再办理来源核对' }); continue; }
           const importedState = before.find(r => r.id === item.data.currentStatus);
-          if (systemRecords.has(item.type) || item.frozen || item.archived || item.deleted || item.deletedAt || item.deletedBy || (item.data.currentStatus && importedState?.data.nameZh !== '草稿')) { errors.push({ row: index + 1, id: item.id, error: '请选择草稿记录导入，审批等已办记录请在对应业务中查询' }); continue; }
+          if (systemRecords.has(item.type) || item.frozen || item.archived || item.deleted || item.deletedAt || item.deletedBy || (item.data.currentStatus && importedState?.data.nameZh !== '草稿')) { errors.push({ row, id: item.id, error: '请选择草稿记录导入，审批等已办记录请在对应业务中查询' }); continue; }
           added.push(record(item.type, item.id, workDatabase ? { ...item.data, isSynthetic: item.data.isSynthetic } : item.data));
+          inputRows.set(item.id, { row, excelRow });
         }
         const validateAdded = pending => {
           const rows = [...before, ...pending];
           const combined = workDatabase ? registerRecordSources(before, rows, { user, action: 'import', requestId, importFile: sourceName }) : rows;
           validateAll(combined);
           for (const addedRecord of pending) {
-            checkLineDraft(addedRecord, combined);
-            checkReferences(addedRecord.data, combined, user);
+            try {
+              checkLineDraft(addedRecord, combined);
+              checkReferences(addedRecord.data, combined, user);
+            } catch (error) {
+              error.recordId ??= addedRecord.id;
+              throw error;
+            }
           }
         };
+        const importError = error => ({ row: inputRows.get(error.recordId)?.row, id: error.recordId, field: error.field, error: error.message });
         if (route.endsWith('/preview')) {
           // 预检逐条排除已定位的问题记录，一次列出所有错行；实际导入仍要求全部通过。
           let pending = [...added], passed = false;
           for (let attempt = 0; attempt < 200 && pending.length; attempt++) {
             try { validateAdded(pending); passed = true; break; }
             catch (error) {
-              errors.push({ id: error.recordId, field: error.field, error: error.message });
+              errors.push(importError(error));
               if (!error.recordId) break;
               const remaining = pending.filter(item => item.id !== error.recordId);
               if (remaining.length === pending.length) break;
@@ -1659,12 +1669,16 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (!passed && pending.length) errors.push({ error: '部分记录未完成校验，请修正后重新检查' });
         } else {
           try { validateAdded(added); }
-          catch (error) { errors.push({ id: error.recordId, field: error.field, error: error.message }); }
+          catch (error) { errors.push(importError(error)); }
         }
         const rejectedIds = new Set(errors.map(item => item.id).filter(Boolean));
         const validRows = added.filter(item => !rejectedIds.has(item.id));
+        const responseRecords = (route.endsWith('/preview') ? validRows : added).map(item => {
+          const row = inputRows.get(item.id)?.excelRow;
+          return row === undefined ? item : { ...item, row };
+        });
         const summary = { added: validRows.length, duplicates: duplicates.length, rejected: errors.length, errors,
-          records: route.endsWith('/preview') ? validRows : added, valid: errors.length === 0 };
+          records: responseRecords, valid: errors.length === 0 };
         if (route.endsWith('/preview')) return send(200, summary);
         if (errors.length) fail(422, `导入未完成：${errors[0].error}`, errors);
         if (!added.length) return send(200, { ...summary, message: '没有新增记录，重复记录已跳过' });

@@ -38,7 +38,7 @@ const ids = (value: unknown): string[] => Array.isArray(value) ? value.filter((i
 const live = (record?: ApplicationRecord): record is ApplicationRecord => !!record && !record.archived && !record.deleted;
 const reference = ({ id, version, type, data }: ApplicationRecord) => ({ id, title: string(data.nameZh) || id, version, type });
 const calendar = (value: unknown) => validCalendarDate(value) ? string(value) : '';
-const completed = new Set(['已完成', '已关闭', '已取消', '已归档', '已终止', '已撤回', '已授权', '已登记', '已核定', '已到账']);
+export const completedApplicationStatuses = new Set(['已完成', '已关闭', '已取消', '已归档', '已终止', '已撤回', '已授权', '已登记', '已核定', '已到账']);
 const recordStatus = (record: ApplicationRecord, status?: ApplicationRecord) => status ? reference(status).title : (record.frozen ? '已冻结' : '草稿');
 
 function fail(status: number, message: string): never { throw Object.assign(new Error(message), { status }); }
@@ -46,7 +46,7 @@ function fail(status: number, message: string): never { throw Object.assign(new 
 export function canPrepareApplication(record: ApplicationRecord, records: ApplicationRecord[], user: ApplicationUser, canWrite: ApplicationAccess) {
   if (!live(record) || record.type !== 'ApplicationCase' || record.frozen || user.role === 'viewer') return false;
   const status = records.find(item => item.id === record.data.currentStatus && live(item));
-  return !completed.has(recordStatus(record, status)) && canWrite(user, record, records);
+  return !completedApplicationStatuses.has(recordStatus(record, status)) && canWrite(user, record, records);
 }
 
 export function applicationPreparation({ caseId, records, user, canRead, canWrite }: ApplicationSource) {

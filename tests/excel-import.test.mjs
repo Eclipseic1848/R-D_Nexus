@@ -53,7 +53,7 @@ test('Excel 按表头转换为业务记录并可继续预检导入', async () =>
     const converted = await admin('/api/import/excel', 'POST', { name: '业务导入.xlsx', content, type: 'Entity' });
     assert.equal(converted.status, 200, JSON.stringify(converted.body));
     assert.deepEqual(converted.body.records, [{
-      id: 'ENTITY-X1', type: 'Entity', data: { entityId: 'ENTITY-X1', nameZh: 'Excel 导入记录', description: '来自 Excel 的说明' },
+      id: 'ENTITY-X1', type: 'Entity', row: 2, data: { entityId: 'ENTITY-X1', nameZh: 'Excel 导入记录', description: '来自 Excel 的说明' },
     }]);
     const preview = await admin('/api/import/preview', 'POST', { records: converted.body.records, sourceName: '业务导入.xlsx' });
     assert.equal(preview.status, 200);
@@ -88,6 +88,7 @@ test('Excel 按每行业务类型转换字段并通过预检', async () => {
       ['编号', '业务类型', '名称', 'workAssignee', 'workFor', 'effortValue', 'effortUnit', '涉及对象', 'reportedDate', 'recordedAt', 'isComplete', 'gpuCount'],
       ['PERSON-X1', 'Person', '记录人'],
       ['ACTIVITY-X1', 'Activity', '内部支持'],
+      [],
       ['000123', 'ComputeNode', '节点', null, null, null, null, null, null, null, null, 0],
       ['WORKLOG-X1', 'WorkLog', '实际工时', 'PERSON-X1', 'ACTIVITY-X1', '1.25', 'person-hour', 'PERSON-X1、ACTIVITY-X1\n000123', { excelDate: '2026-11-21' }, { excelDate: '2026-11-21T09:08:07' }, false],
       ['WORKLOG-X2', 'WorkLog', '零工时', 'PERSON-X1', 'ACTIVITY-X1', 0, 'person-hour', 'ACTIVITY-X1', '2026-11-21', '2026-11-21T01:08:07Z', '是'],
@@ -110,6 +111,45 @@ test('Excel 按每行业务类型转换字段并通过预检', async () => {
     assert.equal(preview.status, 200, JSON.stringify(preview.body));
     assert.equal(preview.body.valid, true, JSON.stringify(preview.body.errors));
     assert.equal(preview.body.added, 5);
+    assert.deepEqual(preview.body.records.map(record => record.row), [2, 3, 5, 6, 7]);
+    const imported = await admin('/api/import', 'POST', { records: preview.body.records, sourceName: name });
+    assert.equal(imported.status, 200, JSON.stringify(imported.body));
+    assert.deepEqual(imported.body.records.map(record => record.row), [2, 3, 5, 6, 7]);
+    const saved = app.store.records();
+    const importedIds = new Set(preview.body.records.map(record => record.id));
+    const sources = saved.filter(record => record.type === 'SourceRecord' && importedIds.has(record.data.sourceKey));
+    assert.deepEqual(new Set(sources.map(record => record.data.sourceKey)), importedIds);
+    assert.ok(saved.every(record => !Object.hasOwn(record, 'row') && !Object.hasOwn(record.data, 'row')));
+  } finally { await app.close(); }
+});
+
+test('Excel 通过类型转换后，业务规则报错仍指向原工作表行号', async () => {
+  const { app, client } = await running();
+  try {
+    const admin = client();
+    await admin('/api/login', 'POST', { username: 'rd.admin', password });
+    const name = '任务.xlsx';
+    const content = workbook([
+      ['编号', '业务类型', '名称'],
+      ['ENTITY-X1', 'Entity', '可导入记录'],
+      [],
+      ['TASK-X1', 'Task', '缺少所属项目'],
+    ]);
+    const converted = await admin('/api/import/excel', 'POST', { name, content, type: 'Entity' });
+    assert.equal(converted.status, 200, JSON.stringify(converted.body));
+    const preview = await admin('/api/import/preview', 'POST', { records: converted.body.records, sourceName: name });
+    assert.equal(preview.status, 200, JSON.stringify(preview.body));
+    assert.equal(preview.body.valid, false);
+    assert.deepEqual(preview.body.errors.map(({ id, row }) => [id, row]), [['TASK-X1', 4]]);
+    assert.deepEqual(preview.body.records.map(({ id, row }) => [id, row]), [['ENTITY-X1', 2]]);
+    const rejected = await admin('/api/import', 'POST', { records: converted.body.records, sourceName: name });
+    assert.equal(rejected.status, 422, JSON.stringify(rejected.body));
+    assert.deepEqual(rejected.body.details.map(({ id, row }) => [id, row]), [['TASK-X1', 4]]);
+    const jsonRecords = converted.body.records.map(({ id, type, data }) => ({ id, type, data }));
+    const jsonPreview = await admin('/api/import/preview', 'POST', { records: jsonRecords });
+    assert.equal(jsonPreview.status, 200);
+    assert.deepEqual(jsonPreview.body.errors.map(({ id, row }) => [id, row]), [['TASK-X1', 2]]);
+    assert.equal(jsonPreview.body.records[0].row, undefined);
   } finally { await app.close(); }
 });
 

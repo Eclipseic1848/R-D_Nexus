@@ -17,9 +17,27 @@ const records = [
 ];
 records.find(item => item.id === 'PRJ-DONE').data.currentStatus = 'STATUS-DONE';
 records.push(record('STATUS-DONE', 'ControlledConcept', { nameZh: '已结项' }));
-const ask = () => assistantReply({
-  records, user, capabilityId: 'ops.brief', message: '生成本月经营简报',
-  canRead: () => true, canWrite: () => true,
+const ask = (source = records, canRead = () => true) => assistantReply({
+  records: source, user, capabilityId: 'ops.brief', message: '生成本月经营简报',
+  canRead, canWrite: () => true,
+});
+
+test('本月简报按统计期间归属，历史无期间记录按上海时间归属', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-02T01:00:00Z') });
+  const source = [
+    record('P-OCT', 'TimePeriod', { periodStart: '2026-10-01', periodEnd: '2026-11-01' }),
+    record('P-NOV', 'TimePeriod', { periodStart: '2026-11-01', periodEnd: '2026-12-01' }),
+    record('P-HIDDEN', 'TimePeriod', { periodStart: '2026-11-01', periodEnd: '2026-12-01' }),
+    record('P-CROSS', 'TimePeriod', { periodStart: '2026-10-30', periodEnd: '2026-11-06' }),
+    record('OBS-LATE', 'MetricObservation', { inPeriod: 'P-OCT', recordedAt: '2026-11-01T01:00:00Z' }),
+    record('OBS-NOV', 'MetricObservation', { inPeriod: 'P-NOV', recordedAt: '2026-10-31T03:00:00Z' }),
+    record('OBS-LEGACY', 'MetricObservation', { recordedAt: '2026-10-31T17:00:00Z' }),
+    record('OBS-HIDDEN', 'MetricObservation', { inPeriod: 'P-HIDDEN', recordedAt: '2026-11-01T01:00:00Z' }),
+    record('OBS-CROSS', 'MetricObservation', { inPeriod: 'P-CROSS', recordedAt: '2026-11-01T01:00:00Z' }),
+  ];
+  const reply = ask(source, (_, item) => item.id !== 'P-HIDDEN');
+  assert.match(reply.content, /本月指标观测 2 条/u);
+  assert.deepEqual(reply.references.map(item => item.id), ['OBS-NOV', 'OBS-LEGACY']);
 });
 
 test('汇总本月指标、目标和在管项目，排除上月观测和已结项项目', () => {
