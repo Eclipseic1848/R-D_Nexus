@@ -1,3 +1,5 @@
+export { formatIndicatorValue } from '../shared/indicator-format.mjs';
+
 export async function api(path, body, method = 'POST') {
   const writing = body !== undefined;
   const unavailable = writing ? '暂未收到办理结果，请检查网络后重试。' : '暂时无法读取，请检查网络后重试。';
@@ -86,17 +88,8 @@ export function dateText(value) {
   return shanghaiDateTime(value).slice(0, 19).replace('T', ' ') || '未填写';
 }
 
-const indicatorNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 });
-const indicatorPercentage = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 4 });
-
 export function formatMappingStatus(value) {
   return ({ Proposed: '待核对', Confirmed: '已确认', Rejected: '未采用' })[value] || value;
-}
-
-export function formatIndicatorValue(value, unit, delta = false) {
-  const sign = delta && value > 0 ? '+' : '';
-  if (unit === 'ratio') return delta ? `${sign}${indicatorNumber.format(value * 100)} 个百分点` : indicatorPercentage.format(value);
-  return `${sign}${indicatorNumber.format(value)}${unit ? ` ${unit}` : ''}`;
 }
 
 export function edgesOf(records, catalog) {

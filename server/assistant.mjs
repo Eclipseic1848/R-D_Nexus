@@ -1,4 +1,5 @@
 import { isManagementRole } from '../shared/account-roles.mjs';
+import { formatIndicatorValue } from '../shared/indicator-format.mjs';
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
 import { projectExecutionCapability } from './project-execution.mjs';
@@ -12,6 +13,7 @@ import { applicationReminders } from './application-reminders.ts';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
 import { searchKnowledge } from './knowledge-search.mjs';
 import { compareContractQuote } from './contract-quote-diff.ts';
+import { monthlyIndicatorObservations } from './indicator-inquiry.ts';
 
 const definitions = [
   { id: 'requirement.draft', label: '整理需求草稿', description: '整理客户需求与验收条件。', contextTypes: ['Project'], optionalContext: true, fields: [{ key: 'nameZh', label: '需求名称（留空使用描述首行）', type: 'text', required: false }, { key: 'acceptanceCriteria', label: '验收条件', type: 'textarea', required: true }] },
@@ -130,45 +132,25 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     content = `「${name(context)}」当前状态：${status(context)}。\n关联需求 ${requirements.length} 项、测试计划 ${plans.length} 项、测试执行 ${executions.length} 次、历次测试结果 ${results.length} 条、未关闭的相关缺陷 ${blockers.length} 项、实施任务 ${tasks.length} 项。${rows.length > 40 ? '\n下方列出前 40 条关联记录。' : ''}`;
   } else if (capabilityId === 'ops.brief') {
     const today = shanghaiDate();
-    const month = today.slice(0, 7);
-    const monthStart = month + '-01';
-    const nextMonth = new Date(monthStart);
-    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
-    const monthEnd = nextMonth.toISOString().slice(0, 10);
     const byId = new Map(visible.map(item => [item.id, item]));
-    const observations = visible.filter(item => {
-      if (item.type !== 'MetricObservation') return false;
-      const periodId = list(item.data.inPeriod)[0];
-      if (periodId) {
-        const period = byId.get(periodId);
-        if (period?.type !== 'TimePeriod') return false;
-        const { periodStart = '', periodEnd = '' } = period.data;
-        return validCalendarDate(periodStart) && validCalendarDate(periodEnd)
-          && periodStart >= monthStart && periodStart < periodEnd && periodEnd <= monthEnd;
-      }
-      const recorded = item.data.recordedAt || item.data.effectiveFrom;
-      return typeof recorded === 'string' && Number.isFinite(Date.parse(recorded)) && shanghaiDate(recorded).startsWith(month);
-    });
+    const observations = monthlyIndicatorObservations(visible, today.slice(0, 7));
+    const published = observations.filter(item => item.status === '已发布');
+    const pending = observations.filter(item => item.status !== '已发布');
     const objectives = visible.filter(item => item.type === 'Objective');
     const projects = visible.filter(item => isA(item.type, 'Project'));
     const statusOf = item => name(byId.get(item.data.currentStatus)) || '';
     const activeProjects = projects.filter(item => !['已结项', '已关闭', '已归档'].includes(statusOf(item)));
-    const sources = new Set([...observations, ...objectives, ...activeProjects]);
-    for (const observation of observations) {
-      const period = byId.get(list(observation.data.inPeriod)[0]);
-      if (period) sources.add(period);
-    }
-    const metric = item => {
-      const definition = byId.get(list(item.data.metricDefinition)[0]);
-      if (definition) sources.add(definition);
-      return name(definition || item);
-    };
-    content = `截至 ${today} 的经营概况：本月指标观测 ${observations.length} 条，目标 ${objectives.length} 项，在管项目 ${activeProjects.length} 项。\n`
+    const pendingCount = pending.length ? `，另有 ${pending.length} 项无正式数值` : '';
+    content = `截至 ${today} 的经营概况：本月已发布指标 ${published.length} 项${pendingCount}，目标 ${objectives.length} 项，在管项目 ${activeProjects.length} 项。\n`
       + (observations.length
-        ? observations.slice(0, 10).map(item => `• ${metric(item)}：${item.data.numericValue ?? item.data.textValue ?? '未填写'}${item.data.unitCode ? ` ${item.data.unitCode}` : ''}`).join('\n')
+        ? [...published, ...pending].slice(0, 10).map(({ title, scope, period, status, value, unit, numerator, denominator, cutoff }) => {
+          const details = [scope, period, cutoff && `数据截至 ${cutoff}`,
+            numerator !== null && denominator !== null && `${numerator}/${denominator}`].filter(Boolean);
+          return `• ${title}：${value === null ? status : formatIndicatorValue(value, unit)}${details.length ? `（${details.join(' · ')}）` : ''}`;
+        }).join('\n')
         : '本月暂无指标观测。')
       + (objectives.length ? `\n目标：${objectives.slice(0, 10).map(name).join('、')}` : '');
-    for (const source of sources) references.push(reference(source));
+    for (const source of new Set([...observations.flatMap(item => item.references), ...objectives, ...activeProjects])) references.push(reference(source));
   } else if (capabilityId === 'application.deadlines') {
     const today = shanghaiDate();
     const day = date => {

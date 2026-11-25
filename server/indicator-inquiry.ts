@@ -1,4 +1,4 @@
-import { validCalendarDate } from './time.mjs';
+import { shanghaiDate, validCalendarDate } from './time.mjs';
 
 type IndicatorRecord = {
   id: string;
@@ -22,7 +22,8 @@ export type IndicatorFacts = {
   unit: string;
   numerator: number | null;
   denominator: number | null;
-  status: '已发布' | '待发布' | '不适用' | '暂无观测';
+  cutoff?: string;
+  status: '已发布' | '待发布' | '本期尚未发布' | '待补数据' | '不适用' | '暂无观测';
   target: { goal: IndicatorReference; keyResult: IndicatorReference; value: number; delta: number | null } | null;
   previous: { observation: IndicatorReference; period: IndicatorPeriod; value: number; delta: number } | null;
   snapshot: IndicatorReference | null;
@@ -39,7 +40,7 @@ type Inquiry = {
 };
 
 const contextTypes = ['Objective', 'BusinessGoal', 'KeyResult', 'MetricDefinition', 'MetricObservation'];
-const ratioFormulas = new Set(['已验收完成任务数/项目任务总数', '通过用例数/计划用例数']);
+const ratioFormulas = new Set(['已验收完成任务数/项目任务总数', '通过用例数/计划用例数', '按时关单数/到期工单数']);
 const testStatuses = new Map([['pass', '通过'], ['fail', '失败'], ['blocked', '阻塞'], ['notrun', '未执行']]);
 const active = (record: IndicatorRecord) => !record.deleted && !record.archived;
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
@@ -75,6 +76,87 @@ function observationOrder(left: IndicatorRecord, right: IndicatorRecord) {
   return time(right) - time(left) || right.id.localeCompare(left.id);
 }
 
+type StateOf = (data: IndicatorRecord['data']) => string;
+type FindRecord = (id: unknown) => IndicatorRecord | undefined;
+
+function isPublished(record: IndicatorRecord, stateOf: StateOf) {
+  return !!record.frozen && stateOf(record.data) === '已发布' && number(record.data.numericValue) != null;
+}
+
+function selectObservation(candidates: IndicatorRecord[], stateOf: StateOf, explicit?: IndicatorRecord) {
+  const ordered = [...candidates].sort(observationOrder);
+  const published = explicit && candidates.includes(explicit) && isPublished(explicit, stateOf)
+    ? explicit : ordered.find(record => isPublished(record, stateOf));
+  const selected = published
+    || ordered.find(record => ['待复核', '待补数据'].includes(stateOf(record.data)))
+    || ordered.find(record => !record.data.currentStatus || stateOf(record.data) === '草稿');
+  const state = selected ? stateOf(selected.data) : '';
+  const metadata = readJson(selected?.data.description);
+  const zeroDenominator = selected && (selected.data.missingReason === 'NotApplicable'
+    || selected.data.unitCode === 'ratio' && metadata.denominator === 0 && state === '待补数据');
+  const status: IndicatorFacts['status'] = published ? '已发布'
+    : zeroDenominator ? '不适用' : state === '待复核' ? '待发布' : state === '待补数据' ? '待补数据'
+    : selected ? '本期尚未发布' : '暂无观测';
+  return { published, selected, status, zeroDenominator };
+}
+
+function observationBasis(record: IndicatorRecord, get: FindRecord) {
+  const metadata = readJson(record.data.description);
+  const snapshots = ids(record.data.supportedBy).flatMap(id => {
+    const source = get(id);
+    if (source?.type !== 'DocumentVersion' || !source.frozen) return [];
+    const payload = readJson(source.data.description);
+    return Array.isArray(payload.sources) && text(payload.formulaVersion) && text(payload.formula) ? [{ source, payload }] : [];
+  });
+  const { source, payload } = snapshots.find(item => !metadata.formulaVersion || item.payload.formulaVersion === metadata.formulaVersion) || {};
+  const inputs = Array.isArray(payload?.sources) ? payload.sources.map(object) : [];
+  const cutoff = text(payload?.cutoff) || text(metadata.cutoff);
+  return { metadata, source, payload, inputs, cutoff: Number.isFinite(Date.parse(cutoff)) ? shanghaiDate(cutoff) : '' };
+}
+
+export function monthlyIndicatorObservations(records: IndicatorRecord[], month: string) {
+  const live = records.filter(active);
+  const byId = new Map(live.map(record => [record.id, record]));
+  const get = (id: unknown) => byId.get(text(id));
+  const stateOf = (data: IndicatorRecord['data']) => text(get(ids(data.currentStatus)[0])?.data.nameZh);
+  const monthStart = month + '-01';
+  const nextMonth = new Date(monthStart);
+  nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+  const monthEnd = nextMonth.toISOString().slice(0, 10);
+  const groups = new Map<string, IndicatorRecord[]>();
+  for (const record of live) {
+    if (record.type !== 'MetricObservation') continue;
+    const metricId = ids(record.data.metricDefinition)[0], scopeId = ids(record.data.observes)[0], periodId = ids(record.data.inPeriod)[0];
+    if ([metricId, scopeId, periodId].some(id => id && !get(id))) continue;
+    const key = metricId && scopeId && periodId ? JSON.stringify([metricId, scopeId, periodId]) : record.id;
+    const group = groups.get(key);
+    if (group) group.push(record);
+    else groups.set(key, [record]);
+  }
+  return [...groups.values()].flatMap(group => {
+    const { selected, published, status } = selectObservation(group, stateOf);
+    if (!selected) return [];
+    const { data } = selected;
+    const period = get(ids(data.inPeriod)[0]);
+    const { metadata, source, payload, inputs, cutoff } = observationBasis(selected, get);
+    if (period) {
+      if (period.type !== 'TimePeriod') return [];
+      const window = (payload && periodOf(period, object(payload.period))) || periodOf(period);
+      if (!window || window.start < monthStart || window.end >= monthEnd) return [];
+    } else {
+      const recorded = text(data.recordedAt) || text(data.effectiveFrom);
+      if (!Number.isFinite(Date.parse(recorded)) || !shanghaiDate(recorded).startsWith(month)) return [];
+    }
+    const metric = get(ids(data.metricDefinition)[0]), scope = get(ids(data.observes)[0]);
+    const references = [selected, period, metric, scope, source,
+      ...[...ids(data.aboutEntity), ...inputs.map(input => input.id)].map(get)].filter((item): item is IndicatorRecord => !!item);
+    return [{ title: reference(metric || selected).title, scope: scope && reference(scope).title, period: period && reference(period).title,
+      status, cutoff: published ? cutoff : '',
+      value: number(published?.data.numericValue), unit: text(data.unitCode), numerator: published ? number(metadata.numerator) : null,
+      denominator: published && metadata.method !== '实际成本合计' ? number(metadata.denominator) : null, references }];
+  });
+}
+
 function periodOrder(left: IndicatorPeriod, right: IndicatorPeriod) {
   return right.end.localeCompare(left.end) || right.start.localeCompare(left.start) || left.id.localeCompare(right.id);
 }
@@ -83,7 +165,7 @@ export function indicatorInquiry({ records, contextId, metricId, scopeId, period
   const live = records.filter(active);
   const byId = new Map(live.map(record => [record.id, record]));
   const get = (id: unknown) => byId.get(text(id));
-  const stateOf = (data: Record<string, unknown>) => text(get(data.currentStatus)?.data.nameZh);
+  const stateOf = (data: Record<string, unknown>) => text(get(ids(data.currentStatus)[0])?.data.nameZh);
   const context = get(contextId);
   if (contextId && (!context || !contextTypes.includes(context.type))) fail(404, '请选择可查看的目标或指标');
   const observed = context?.type === 'MetricObservation' ? context : undefined;
@@ -98,39 +180,30 @@ export function indicatorInquiry({ records, contextId, metricId, scopeId, period
   };
   const contexts = focusedResult ? new Set(goal ? targetScopes(focusedResult, goal) : [focusedResult.id, ...ids(focusedResult.data.aboutEntity)])
     : goal ? new Set([goal.id, ...ids(goal.data.aboutEntity), ...relatedResults.flatMap(result => targetScopes(result, goal))]) : null;
-  const focusedMetric = context?.type === 'MetricDefinition' ? context.id : text((observed || focusedResult)?.data.metricDefinition);
+  const focusedMetric = context?.type === 'MetricDefinition' ? context.id : ids((observed || focusedResult)?.data.metricDefinition)[0];
   const metricChoices = live.filter(record => record.type === 'MetricDefinition'
     && (focusedMetric ? record.id === focusedMetric : !contexts || relatedResults.some(result => result.data.metricDefinition === record.id)
-      || live.some(item => item.type === 'MetricObservation' && item.data.metricDefinition === record.id && contexts.has(text(item.data.observes)))));
+      || live.some(item => item.type === 'MetricObservation' && ids(item.data.metricDefinition)[0] === record.id && contexts.has(ids(item.data.observes)[0]))));
   const metric = choose(metricChoices, metricId, focusedMetric, '指标');
-  const candidates = metric ? live.filter(record => record.type === 'MetricObservation' && record.data.metricDefinition === metric.id
-    && (!contexts || contexts.has(text(record.data.observes))) && (!observed || record.data.observes === observed.data.observes)).sort(observationOrder) : [];
-  const scopedIds = new Set(candidates.map(record => text(record.data.observes)));
+  const candidates = metric ? live.filter(record => record.type === 'MetricObservation' && ids(record.data.metricDefinition)[0] === metric.id
+    && (!contexts || contexts.has(ids(record.data.observes)[0])) && (!observed || ids(record.data.observes)[0] === ids(observed.data.observes)[0])).sort(observationOrder) : [];
+  const scopedIds = new Set(candidates.map(record => ids(record.data.observes)[0]));
   if (metric && contexts) {
     for (const id of contexts) if (id !== goal?.id && !relatedResults.some(result => result.id === id)) scopedIds.add(id);
   }
   const scopeChoices = [...scopedIds].flatMap(id => { const record = get(id); return record ? [record] : []; });
-  const scope = choose(scopeChoices, scopeId, text(observed?.data.observes), '统计对象');
+  const scope = choose(scopeChoices, scopeId, ids(observed?.data.observes)[0], '统计对象');
   const periods = scope ? live.flatMap(record => {
     const period = record.type === 'TimePeriod' ? periodOf(record) : null;
     return period ? [period] : [];
   }).sort(periodOrder) : [];
-  const published = (record: IndicatorRecord) => !!record.frozen && stateOf(record.data) === '已发布' && number(record.data.numericValue) != null;
-  const scopeObservations = candidates.filter(record => record.data.observes === scope?.id);
-  const latestPeriod = periods.find(period => scopeObservations.some(record => record.data.inPeriod === period.id && published(record)))
-    || periods.find(period => scopeObservations.some(record => record.data.inPeriod === period.id)) || periods[0];
-  const period = choose(periods, periodId, text(observed?.data.inPeriod) || latestPeriod?.id, '统计期间');
+  const published = (record: IndicatorRecord) => isPublished(record, stateOf);
+  const scopeObservations = candidates.filter(record => ids(record.data.observes)[0] === scope?.id);
+  const latestPeriod = periods.find(period => scopeObservations.some(record => ids(record.data.inPeriod)[0] === period.id)) || periods[0];
+  const period = choose(periods, periodId, ids(observed?.data.inPeriod)[0] || latestPeriod?.id, '统计期间');
 
   function basis(record: IndicatorRecord) {
-    const metadata = readJson(record.data.description);
-    const snapshots = ids(record.data.supportedBy).flatMap(id => {
-      const source = get(id);
-      if (source?.type !== 'DocumentVersion' || !source.frozen) return [];
-      const payload = readJson(source.data.description);
-      return Array.isArray(payload.sources) && text(payload.formulaVersion) && text(payload.formula) ? [{ source, payload }] : [];
-    });
-    const { source, payload } = snapshots.find(item => !metadata.formulaVersion || item.payload.formulaVersion === metadata.formulaVersion) || {};
-    const inputs = Array.isArray(payload?.sources) ? payload.sources.map(object) : [];
+    const { metadata, source, payload, inputs, cutoff } = observationBasis(record, get);
     const costInputs = new Set(inputs.map(input => {
       const data = object(input.data), tax = text(data.taxBasis), accounting = text(data.accountingBasis);
       return ['含税', '不含税'].includes(tax) && accounting ? JSON.stringify([tax, accounting]) : '';
@@ -139,24 +212,20 @@ export function indicatorInquiry({ records, contextId, metricId, scopeId, period
     const stillSameDefinition = (!formulaVersion || formulaVersion === text(metric?.data.versionLabel))
       && (!payload?.formula || text(payload.formula).replace(/\s/g, '') === text(metric?.data.formulaText).replace(/\s/g, ''))
       && (!payload?.population || text(payload.population) === text(metric?.data.populationDefinition));
-    return { metadata, source, payload, inputs, formulaVersion, stillSameDefinition,
+    return { metadata, source, payload, inputs, cutoff, formulaVersion, stillSameDefinition,
       costBasis: costInputs.size === 1 ? [...costInputs][0] : '',
       formula: text(payload?.formula) || (stillSameDefinition ? text(metric?.data.formulaText) : ''),
       population: text(payload?.population) || (stillSameDefinition ? text(metric?.data.populationDefinition) : '') };
   }
 
-  const inPeriod = scopeObservations.filter(record => record.data.inPeriod === period?.id);
-  const actual = observed && inPeriod.includes(observed) && published(observed) ? observed : inPeriod.find(published);
-  const latest = actual || inPeriod.find(record => ['待复核', '待补数据'].includes(stateOf(record.data)));
+  const inPeriod = scopeObservations.filter(record => ids(record.data.inPeriod)[0] === period?.id);
+  const { published: actual, selected: latest, status, zeroDenominator } = selectObservation(inPeriod, stateOf, observed);
   const currentBasis = latest ? basis(latest) : null;
   const frozenPeriod = period && currentBasis?.payload ? periodOf(byId.get(period.id)!, object(currentBasis.payload.period)) || period : period;
   const numerator = number(currentBasis?.metadata.numerator), denominator = number(currentBasis?.metadata.denominator);
-  const zeroDenominator = latest && (text(latest.data.missingReason) === 'NotApplicable'
-    || latest.data.unitCode === 'ratio' && denominator === 0 && stateOf(latest.data) === '待补数据');
   const currentFormula = currentBasis?.formula ?? text(metric?.data.formulaText);
   const value = number(actual?.data.numericValue);
   const unit = text(latest?.data.unitCode) || (ratioFormulas.has(currentFormula.replace(/\s/g, '')) ? 'ratio' : '');
-  const status = actual ? '已发布' : zeroDenominator ? '不适用' : latest && stateOf(latest.data) === '待复核' ? '待发布' : '暂无观测';
 
   const matchingResults = metric && scope && frozenPeriod ? relatedResults.flatMap(result => {
     const objective = get(result.data.keyResultOf), value = number(result.data.targetValue);
@@ -174,7 +243,7 @@ export function indicatorInquiry({ records, contextId, metricId, scopeId, period
     const cost = currentBasis?.metadata.method === '实际成本合计';
     const previous = actual && value != null && sourceVersion && unit ? scopeObservations.filter(record => published(record) && record.data.unitCode === unit)
       .flatMap(record => {
-        const earlier = basis(record), earlierPeriod = get(record.data.inPeriod);
+        const earlier = basis(record), earlierPeriod = get(ids(record.data.inPeriod)[0]);
         const earlierValue = number(record.data.numericValue);
         if (!earlierPeriod || earlierPeriod.type !== 'TimePeriod' || earlierValue == null || earlier.formulaVersion !== sourceVersion
             || earlier.formula !== currentBasis?.formula || earlier.population !== currentBasis?.population
@@ -196,6 +265,7 @@ export function indicatorInquiry({ records, contextId, metricId, scopeId, period
         formulaVersion: sourceVersion || text(metric.data.versionLabel), population: currentBasis?.population ?? text(metric.data.populationDefinition) },
       scope: reference(scope), period: frozenPeriod, observation: latest ? reference(latest) : null,
       value, unit, numerator: actual && !cost ? numerator : null, denominator: actual && !cost || zeroDenominator ? denominator : null, status,
+      ...(actual && currentBasis?.cutoff ? { cutoff: currentBasis.cutoff } : {}),
       target: selectedResult ? { goal: reference(selectedResult.objective), keyResult: reference(selectedResult.result), value: selectedResult.value,
         delta: value != null && currentBasis?.stillSameDefinition ? value - selectedResult.value : null } : null,
       previous: previous || null, snapshot: currentBasis?.source ? reference(currentBasis.source) : null, sources,

@@ -26,7 +26,8 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
     update('REC-COST-RECORD-001', { nameZh: '算力采购费用', amount: 780, confirmedDate: last, currentStatus: 'STATUS-CONFIRMED' }).frozen = true;
     update('REC-COST-ALLOCATION-001', { amount: 140, confirmedDate: last, currentStatus: 'STATUS-CONFIRMED' }).frozen = true;
     update('REC-METRIC-DEFINITION-001', { nameZh: '本月交付及时率' });
-    update('REC-METRIC-OBSERVATION-001', { nameZh: '交付及时率月报', numericValue: 93, unitCode: '%', inPeriod: 'REC-TIME-PERIOD-001' });
+    update('REC-METRIC-OBSERVATION-001', { nameZh: '交付及时率月报', numericValue: 93, unitCode: '%', inPeriod: 'REC-TIME-PERIOD-001',
+      currentStatus: 'STATUS-RELEASED' }).frozen = true;
     return records;
   };
   const app = createApp({ filename: ':memory:', seed, initialPassword: password });
@@ -85,11 +86,16 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
   await page.getByRole('tab', { name: /指标观测/u }).click();
   await toolbar.getByRole('button', { name: '查看本月经营简报' }).click();
   await button('查看本月经营简报').click();
-  await answer.getByText(/本月交付及时率：93 %/u).first().waitFor();
+  await answer.getByText(/本月交付及时率：93%/u).first().waitFor();
   assert.equal(await page.locator('.aw-composer textarea,.aw-composer select').count(), 0);
   const sources = answer.getByLabel('业务资料引用');
   if (!await sources.evaluate(element => element.open)) await sources.locator('summary').click();
   await sources.getByRole('button', { name: /交付及时率月报/u }).click();
+  await page.getByRole('heading', { name: '交付及时率月报', exact: true }).waitFor();
+  await button('经营问数').click();
+  const actual = page.getByRole('region', { name: '本期指标' }).getByText('93%', { exact: true });
+  await actual.waitFor();
+  await page.goBack();
   await page.getByRole('heading', { name: '交付及时率月报', exact: true }).waitFor();
   await page.goBack();
   await button('返回指标观测').click();

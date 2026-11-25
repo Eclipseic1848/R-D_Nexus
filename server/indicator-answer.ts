@@ -1,12 +1,11 @@
 import { runCoreMindJson } from './coremind-runtime.mjs';
+import { formatIndicatorValue as valueText } from '../shared/indicator-format.mjs';
 import type { IndicatorFacts } from './indicator-inquiry.ts';
 
 const focuses = ['progress', 'comparison', 'basis', 'records', 'outside'];
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 });
-const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 4 });
-const valueText = (value: number, unit: string) => unit === 'ratio' ? percent.format(value) : [number.format(value), unit].filter(Boolean).join(' ');
-const difference = (delta: number, unit: string) => unit === 'ratio'
-  ? `${number.format(Math.abs(delta) * 100)} 个百分点` : valueText(Math.abs(delta), unit);
+const difference = (delta: number, unit: string) => ['ratio', '%'].includes(unit)
+  ? `${number.format(Math.abs(delta) * (unit === 'ratio' ? 100 : 1))} 个百分点` : valueText(Math.abs(delta), unit);
 
 export function indicatorInquiryRefs(facts: IndicatorFacts) {
   return [facts.metric, facts.scope, facts.period, facts.observation, facts.snapshot, facts.target?.goal,
@@ -19,7 +18,7 @@ export async function answerIndicatorInquiry(question: string, facts: IndicatorF
   const { value: plan } = await run({ assistantId: 'indicator-inquiry', sessionId: undefined,
     systemPrompt: `你是经营问数助手。阅读问题和已经核定的指标事实，选择回答重点。progress 表示当前值或整体进度，comparison 表示目标差异或上期对比，basis 表示统计定义或计算口径，records 表示构成指标的业务记录或异常原因，outside 表示必须查阅其他指标、对象或期间才能回答。只有问题所求数据完全不在提供范围内才选 outside。可选至多四个相关 sourceIds，问题询问差异原因时选当前事实中相关的业务记录。只输出 JSON 对象 {"focus":"上述选项之一","sourceIds":[]}。`,
     input: { 问题: question, 指标: { 名称: metric.title, 公式: metric.formula, 版本: metric.formulaVersion, 样本范围: metric.population },
-      统计对象: scope.title, 统计期间: { 名称: period.title, 起始: period.start, 截至: period.end },
+      统计对象: scope.title, 统计期间: { 名称: period.title, 起始: period.start, 截至: period.end, 数据截至: facts.cutoff },
       当前结果: { 发布状态: status, 数值: value, 单位: unit, 分子: numerator, 分母: denominator },
       目标: target && { 名称: target.keyResult.title, 数值: target.value, 差额: target.delta },
       上期: previous && { 名称: previous.period.title, 起始: previous.period.start, 截至: previous.period.end, 数值: previous.value, 差额: previous.delta },
@@ -33,6 +32,8 @@ export async function answerIndicatorInquiry(question: string, facts: IndicatorF
   const subject = `「${scope.title}」在「${period.title}」的${metric.title}`;
   if (status === '不适用') return `${subject}不适用。${denominator === 0 ? '本期统计样本数为 0。' : ''}`;
   if (status === '待发布') return `${subject}待复核发布，发布后可查看正式结果及差异。`;
+  if (status === '本期尚未发布') return `${subject}尚未发布，可从本期观测查看草稿。`;
+  if (status === '待补数据') return `${subject}待补数据，可从本期观测查看缺项。`;
   if (value == null) return `${subject}暂无观测。`;
 
   const amount = `${subject}为 ${valueText(value, unit)}。`;
