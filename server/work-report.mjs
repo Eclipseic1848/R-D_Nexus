@@ -107,7 +107,7 @@ export function createWorkReportWorkspace({ store, canRead, canWrite, submitWork
     const { receipts, ...draft } = load(user, date);
     return { date, person: { id: person.id, name: person.data.nameZh || user.name },
       candidates: candidates.map(item => ({ id: item.id, type: item.type, name: item.data.nameZh || catalog.classes[item.type].name })),
-      draft,
+      draft, submittedRowIds: receipts.map(receipt => receipt.rowId),
       submitted: records.filter(item => item.type === 'WorkLog' && live(item) && item.data.workAssignee === person.id
         && item.data.reportedDate === date && canRead(user, item, records)).map(item => ({ id: item.id,
         name: item.data.nameZh || item.id, workId: item.data.workFor, status: statusOf(item) || '草稿',

@@ -3,8 +3,73 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { createApp } from '../server/index.mjs';
 import { generateProjectPlan, prepareProjectPlan } from '../server/project-planning.mjs';
+import { createProjectPlanningWorkspace } from '../server/project-planning-workspace.mjs';
+import { createProductVersionPlanningWorkspace } from '../server/product-version-planning.mjs';
 import { seedRecords } from '../server/seed.mjs';
+import { openStore } from '../server/store.mjs';
 import { validateAll } from '../server/validate.mjs';
+
+test('可用的已批准修订可独立开启项目计划和版本核对', async t => {
+  const store = openStore(':memory:', seedRecords);
+  t.after(() => store.close());
+  const requirementId = 'REQ-017';
+  const user = { id: 'manager', role: 'manager' };
+  const records = store.records();
+  const requirement = records.find(item => item.id === requirementId);
+  const revision = records.find(item => item.id === 'REV-017-2');
+  const version = records.find(item => item.id === 'VER-012');
+  const targetId = version.id;
+  const productId = version.data.versionOf;
+  const privateText = '仅旧分析可用的历史材料';
+  const approvedScope = '批准修订独立明确的交付范围';
+  requirement.data.description = privateText;
+  revision.data.description = approvedScope;
+  const oldPlan = { ...requirement, id: 'VersionPlan-old-origin', type: 'ProductPlan',
+    data: { entityId: 'VersionPlan-old-origin', nameZh: '旧规划', plansFor: [targetId] } };
+  store.save([requirement, revision, oldPlan]);
+  store.analysisOrigin = () => ({ customerText: privateText, assessment: { scope: privateText },
+    materials: [{ id: 'old-material', name: privateText }] });
+  const oldMessage = { id: 'old-message', role: 'assistant', content: privateText, createdAt: '2026-01-01T00:00:00.000Z' };
+  const oldThread = { id: 'old-project-planning', kind: 'project-planning', requirementId, messages: [oldMessage],
+    plan: { tasks: [{ title: privateText }] }, receipt: { taskTitles: [privateText] }, updatedAt: oldMessage.createdAt };
+  const oldVersionThread = { id: 'old-version-planning', kind: 'product-version-planning', requirementId, messages: [oldMessage],
+    selection: { productId, targetVersionId: targetId, referenceVersionId: targetId }, receipt: { recordId: oldPlan.id },
+    items: [{ title: privateText, disposition: 'include', scope: privateText }], updatedAt: oldMessage.createdAt };
+  store.saveThread(user.id, oldThread);
+  store.saveThread(user.id, oldVersionThread);
+  let allowRevision = true;
+  const common = { store, canRead: (_, record) => record.id !== revision.id || allowRevision, canWrite: () => true,
+    digest: value => createHash('sha256').update(JSON.stringify(value)).digest('hex') };
+  const projects = createProjectPlanningWorkspace({ ...common, canReadOrigin: () => false,
+    getVersionPlan: () => assert.fail('使用批准修订时不读取旧版本规划'), generate: async ({ source, thread }) => {
+      assert.doesNotMatch(JSON.stringify({ source, thread }), new RegExp(privateText, 'u'));
+      assert.equal(source.revision.description, approvedScope);
+      return { reply: '基于批准范围推进', plan: { tasks: [], milestones: [] }, runtime: {} };
+    } });
+  const versions = createProductVersionPlanningWorkspace({ ...common, requirementContext: projects.get,
+    run: async ({ input }) => {
+      assert.equal(input.source.scope, approvedScope);
+      assert.doesNotMatch(JSON.stringify(input), new RegExp(privateText, 'u'));
+      return { value: { reply: '已按本次批准范围核对', items: [{ title: '交付范围', status: 'unknown' }] } };
+    } });
+  assert.equal(projects.get(user, requirementId).thread, null);
+  assert.equal(versions.get(user, requirementId).thread, null);
+  assert.equal(versions.get(user, requirementId).latestPlan, null);
+  assert.throws(() => projects.confirm(user, requirementId, { threadId: oldThread.id }), { status: 404 });
+  assert.throws(() => versions.confirm(user, requirementId, { threadId: oldVersionThread.id }), { status: 404 });
+  const draft = await projects.chat(user, requirementId, { message: '按独立修订拟订任务' });
+  assert.notEqual(draft.id, oldThread.id);
+  assert.deepEqual(projects.get(user, requirementId).thread, draft);
+  const versionDraft = await versions.chat(user, requirementId, { message: '按独立修订核对版本',
+    productId, targetVersionId: targetId, referenceVersionId: targetId });
+  assert.notEqual(versionDraft.id, oldVersionThread.id);
+  assert.equal(versions.get(user, requirementId).thread.id, versionDraft.id);
+  assert.deepEqual(store.thread(user.id, oldThread.id), oldThread);
+  assert.deepEqual(store.thread(user.id, oldVersionThread.id), oldVersionThread);
+  allowRevision = false;
+  assert.throws(() => projects.get(user, requirementId), { status: 403 });
+  assert.throws(() => versions.get(user, requirementId), { status: 403 });
+});
 
 const seeded = seedRecords();
 const revision = seeded.find(record => record.type === 'RequirementRevision' && record.data.revisionOfRequirement === 'REQ-017');
@@ -145,6 +210,12 @@ test('HTTP 确认写入修改后的计划，与需求修订关联并保存可重
   assert.ok(task.data.description.includes(handoff.source.revision.acceptanceCriteria));
   assert.equal(milestone.data.milestoneOf, 'PRJ-A');
   assert.deepEqual((await manager(endpoint + '/confirm', confirm)).data.receipt, receipt);
+  const followup = await manager(endpoint + '/chat', { threadId: draft.id, message: '交付日期请调整到下月。' });
+  assert.equal(followup.status, 409);
+  assert.match(followup.data.error, /打开承接项目/);
+  const reread = (await manager(endpoint)).data.thread;
+  assert.deepEqual(reread.plan, saved.data.thread.plan);
+  assert.deepEqual(reread.receipt, receipt);
   assert.equal(app.store.records().filter(record => record.data.nameZh === '人工确认的实现任务').length, 1);
 });
 

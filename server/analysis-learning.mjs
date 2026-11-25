@@ -81,7 +81,7 @@ function evidenceOf(references, sources) {
   });
 }
 
-export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRecord, canPublishRecord }) {
+export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRecord, canPublishRecord, canReadSources = () => true }) {
   const db = store.db;
   function findOrigin(user, threadId, recordId) {
     if (typeof threadId !== 'string' || typeof recordId !== 'string') fail(400, '请先选择一条已保存的需求');
@@ -92,6 +92,7 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
       fail(404, '这条需求不属于当前会话的确认结果');
     }
     if (!canPublishRecord(user, recordId)) fail(403, '请由需求经办人整理并发布');
+    if (!canReadSources(user, origin) || !canReadSources(user, thread)) fail(403, '当前账号无权读取原分析使用的来源');
     return { origin, thread };
   }
 
@@ -102,7 +103,8 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
     const latest = new Map();
     for (const row of rows) {
       const entry = JSON.parse(row.json);
-      if (latest.has(entry.recordId) || !canReadRecord(user, entry.recordId)) continue;
+      if (latest.has(entry.recordId) || !canReadRecord(user, entry.recordId)
+          || !canReadSources(user, entry) || !canReadSources(user, store.analysisOrigin(entry.recordId))) continue;
       latest.set(entry.recordId, entry);
     }
     return [...latest.values()];
@@ -115,7 +117,8 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
       const row = db.prepare("SELECT json FROM analysis_learning WHERE owner=? AND threadId=? AND status='draft' ORDER BY updatedAt DESC LIMIT 1").get(user.id, threadId);
       if (!row) return null;
       const entry = JSON.parse(row.json);
-      return canPublishRecord(user, entry.recordId) ? entry : null;
+      return canPublishRecord(user, entry.recordId) && canReadSources(user, entry)
+        && canReadSources(user, store.analysisOrigin(entry.recordId)) ? entry : null;
     },
     async draft(user, { threadId, recordId }) {
       const { origin, thread } = findOrigin(user, threadId, recordId);
@@ -135,6 +138,7 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
       const entry = {
         id, threadId, recordId, owner: user.id, createdAt: new Date().toISOString(),
         originStamp: origin.fingerprint || origin.confirmedAt,
+        ...(origin.knowledgeDependencies?.length && { knowledgeDependencies: origin.knowledgeDependencies }),
         requirementTitle: origin.assessment.title,
         ...content,
         knowledge: { ...content.knowledge, evidence },
@@ -163,6 +167,7 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
         const entry = {
           id: draft.id, threadId: draft.threadId, recordId: draft.recordId, requirementTitle: draft.requirementTitle,
           version, publishedAt, keywords: content.keywords, runId: draft.runId,
+          ...(draft.knowledgeDependencies?.length && { knowledgeDependencies: draft.knowledgeDependencies }),
           knowledge: { ...content.knowledge, evidence: draft.knowledge.evidence },
           skill: { ...content.skill, id: skillId, version },
         };

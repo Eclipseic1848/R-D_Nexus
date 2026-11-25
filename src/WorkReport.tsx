@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Plus, Sparkles } from 'lucide-react';
 import type { WorkReportRow, WorkReportView } from '../server/work-report.ts';
 import { api, newRequestId, shanghaiDate } from './api.js';
@@ -15,7 +15,31 @@ type Props = {
   open: (recordId: string) => void;
   refresh: () => Promise<void>;
 };
-type LocalDraft = Pick<WorkReportView['draft'], 'version' | 'sourceText' | 'rows'>;
+type DraftContent = Pick<WorkReportView['draft'], 'version' | 'sourceText' | 'rows'>;
+type LocalDraft = DraftContent & { base?: DraftContent | null };
+
+const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+const draftContent = ({ version, sourceText, rows }: DraftContent): DraftContent => ({ version, sourceText, rows });
+function mergeDraft(working: DraftContent, base: DraftContent | null, latest: WorkReportView): DraftContent {
+  const originals = new Map(base?.rows.map(row => [row.id, row]));
+  const local = new Map(working.rows.map(row => [row.id, row]));
+  const submitted = new Set(latest.submittedRowIds);
+  const rows = latest.draft.rows.flatMap(row => {
+    const before = originals.get(row.id), mine = local.get(row.id);
+    local.delete(row.id);
+    if (!mine) return before ? [] : [row];
+    if (!before) return [mine];
+    return [{
+      id: row.id,
+      workId: mine.workId === before.workId ? row.workId : mine.workId,
+      description: mine.description === before.description ? row.description : mine.description,
+      hours: mine.hours === before.hours ? row.hours : mine.hours,
+    }];
+  });
+  rows.push(...[...local.values()].filter(row => !submitted.has(row.id) && !same(originals.get(row.id), row)));
+  return { version: latest.draft.version,
+    sourceText: working.sourceText === base?.sourceText ? latest.draft.sourceText : working.sourceText, rows };
+}
 
 const emptyRow = (workId: string | null = null): WorkReportRow => (
   { id: newRequestId(), workId, description: '', hours: null }
@@ -50,22 +74,28 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [dirty, setDirty] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [conflict, setConflict] = useState<WorkReportView | null>(null);
+  const base = useRef<DraftContent | null>(null);
   const draftKey = JSON.stringify(['work-report', accountId, date]);
+  const url = `/work-reports?date=${encodeURIComponent(date)}`;
 
   useEffect(() => {
     let active = true;
-    api(`/work-reports?date=${encodeURIComponent(date)}`).then((loaded: WorkReportView) => {
+    api(url).then((loaded: WorkReportView) => {
       if (!active) return;
       const local = readDraft<LocalDraft>(draftKey);
       const { candidates } = loaded;
-      const draft = local ? { ...loaded.draft, ...local } : loaded.draft;
+      const changedVersion = !!local && local.version !== loaded.draft.version;
+      const draft = local ? { ...loaded.draft, ...draftContent(local) } : loaded.draft;
+      base.current = changedVersion ? local?.base ?? null : draftContent(loaded.draft);
+      setConflict(changedVersion ? loaded : null);
       const eligible = preferredWorkId && candidates.some(item => item.id === preferredWorkId);
       const prefill = eligible && !draft.rows.some(row => row.workId === preferredWorkId);
       setView({ ...loaded, draft: prefill ? { ...draft, rows: [...draft.rows, emptyRow(preferredWorkId)] } : draft });
-      setDirty(!!local && JSON.stringify(draft) !== JSON.stringify(loaded.draft));
+      setDirty(!!local && !same(draft, loaded.draft));
     }).catch((failure: Error) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [date, draftKey, preferredWorkId, loadAttempt]);
+  }, [url, draftKey, preferredWorkId, loadAttempt]);
 
   const draft = view?.draft;
   const candidates = view?.candidates ?? [];
@@ -80,8 +110,7 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
   function changeDraft(next: { sourceText?: string; rows?: WorkReportRow[] }) {
     if (!draft) return;
     const updated = { ...draft, ...next };
-    const { version, sourceText, rows } = updated;
-    writeDraft<LocalDraft>(draftKey, { version, sourceText, rows });
+    writeDraft<LocalDraft>(draftKey, { ...draftContent(updated), base: base.current });
     setView(current => current && { ...current, draft: updated });
     setDirty(true);
     setMessage('');
@@ -99,9 +128,37 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
       date, version: draft.version, sourceText: draft.sourceText, rows: draft.rows,
     }, 'PUT');
     if (JSON.stringify(readDraft<LocalDraft>(draftKey)) === JSON.stringify(local)) writeDraft(draftKey);
+    base.current = draftContent(saved.draft);
     setView(saved);
     setDirty(false);
     return saved;
+  }
+
+  async function showFailure(failure: unknown) {
+    const requestError = failure as Error & { status?: number };
+    if (requestError.status === 409) {
+      const latest: WorkReportView | null = await api(url).catch(() => null);
+      if (latest) {
+        setConflict(latest);
+        setProposal(null);
+        return;
+      }
+    }
+    setError(requestError.message);
+  }
+
+  function resolveConflict(keepLocal: boolean) {
+    if (!draft || !conflict) return;
+    const latest = conflict.draft;
+    const next = keepLocal ? mergeDraft(draft, base.current, conflict) : latest;
+    const changed = !same(draftContent(next), draftContent(latest));
+    base.current = draftContent(latest);
+    writeDraft<LocalDraft>(draftKey, changed ? { ...draftContent(next), base: base.current } : undefined);
+    setView({ ...conflict, draft: { ...latest, ...next } });
+    setDirty(changed);
+    setConflict(null);
+    setError('');
+    setRowErrors({});
   }
 
   async function save() {
@@ -109,19 +166,19 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
     try {
       await storeDraft();
       setMessage('已保存当天草稿');
-    } catch (failure) { setError((failure as Error).message); }
+    } catch (failure) { await showFailure(failure); }
     finally { setBusy(''); }
   }
 
   async function leaveDay(next: () => void) {
-    if (busy) return;
+    if (busy || conflict) return;
     if (!dirty) { next(); return; }
     const address = location.href;
     setBusy('leaving'); setError('');
     try {
       await storeDraft();
       if (location.href === address) next();
-    } catch (failure) { setError((failure as Error).message); }
+    } catch (failure) { await showFailure(failure); }
     finally { setBusy(''); }
   }
 
@@ -135,7 +192,7 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
       });
       if (!organized.rows.length) setMessage('工作原文暂未整理出可填写的事项');
       setProposal(organized.rows.length ? organized.rows : null);
-    } catch (failure) { setError((failure as Error).message); }
+    } catch (failure) { await showFailure(failure); }
     finally { setBusy(''); }
   }
 
@@ -154,6 +211,7 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
       const saved = await storeDraft();
       if (!saved) return;
       const result: WorkReportView = await api('/work-reports/submit', { date, version: saved.draft.version, rowIds });
+      base.current = draftContent(result.draft);
       setView(result);
       const results = result.results || [];
       const failed = results.filter(item => item.error);
@@ -161,19 +219,19 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
       const count = results.filter(item => item.recordId).length;
       if (count) setMessage(`已提交 ${count} 项日报，剩余 ${result.draft.rows.length} 项待补`);
       await refresh();
-    } catch (failure) { setError((failure as Error).message); }
+    } catch (failure) { await showFailure(failure); }
     finally { setBusy(''); }
   }
 
   return <>
     <header className="page-heading"><div>
-      <button className="back-link" type="button" disabled={!!busy} onClick={() => { void leaveDay(back); }}><ArrowLeft size={14} />{backLabel}</button>
+      <button className="back-link" type="button" disabled={!!busy || !!conflict} onClick={() => { void leaveDay(back); }}><ArrowLeft size={14} />{backLabel}</button>
       <h1>帮我填日报</h1>
     </div></header>
     <section className="panel content-panel work-report-date">
       <div className="field">
         <label htmlFor="work-report-date">工作日期</label>
-        <input id="work-report-date" type="date" value={date} disabled={!!busy} onChange={event => {
+        <input id="work-report-date" type="date" value={date} disabled={!!busy || !!conflict} onChange={event => {
           const next = event.target.value;
           if (next && next !== date) void leaveDay(() => changeDate(next));
         }} />
@@ -185,7 +243,22 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
     </div>}
     {message && <p className="work-report-message" role="status">{message}</p>}
     {!view && !error && <p role="status">正在读取当天日报…</p>}
-    {view && draft && <div className="work-report-layout">
+    {conflict && draft && <section className="panel content-panel" aria-labelledby="work-report-conflict">
+      <h2 id="work-report-conflict">核对当天草稿更新</h2>
+      <p>合并时，未改动的内容沿用已保存版本，双方都改过的内容采用我这页的填写。已提交的条目可在当天已填查看。</p>
+      <div className="work-report-layout">
+      {([{ title: '最新保存的草稿', content: conflict.draft }, { title: '我这页的草稿', content: draft }]).map(({ title, content }) => <div key={title}>
+        <h3>{title}</h3>
+        <p style={{ whiteSpace: 'pre-wrap' }}>{content.sourceText || '未填写工作原文'}</p>
+        <ul>{content.rows.map(row => <li key={row.id}>{workNames.get(row.workId || '') || '待关联'} · {row.description || '待填写工作内容'} · {row.hours == null ? '待填写人时' : `${row.hours} 人时`}</li>)}</ul>
+      </div>)}
+      </div>
+      <div className="button-row">
+        <button type="button" onClick={() => resolveConflict(false)}>采用最新保存的草稿</button>
+        <button type="button" className="primary" onClick={() => resolveConflict(true)}>合并并保留我的修改</button>
+      </div>
+    </section>}
+    {!conflict && view && draft && <div className="work-report-layout">
       <section className="panel content-panel work-report-editor">
         <div className="field">
           <label htmlFor="work-report-original">工作原文</label>

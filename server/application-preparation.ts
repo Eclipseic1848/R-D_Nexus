@@ -75,7 +75,7 @@ export function applicationPreparation({ caseId, records, user, canRead, canWrit
   const evidenceIds = new Set(scopeRecords.flatMap(record => ids(record.data.supportedBy)));
   const processEvidenceIds = new Set(records.flatMap(record => {
     if (record.type === 'ExaminationRound') return ids(record.data.noticeVersion);
-    if (record.type === 'FilingSubmission' || record.type === 'Decision' && record.data.decisionAbout === application.id)
+    if (record.type === 'FilingSubmission' || record.type === 'Decision' && ids(record.data.decisionAbout).includes(application.id))
       return ids(record.data.supportedBy);
     return [];
   }));

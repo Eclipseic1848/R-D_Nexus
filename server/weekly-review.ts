@@ -63,8 +63,9 @@ export function projectWeeklyView(args: Source & { projectId: string }) {
   if (!args.canWrite(args.user, project, args.records)) fail(403, '请从本人可管理的项目打开周报');
   const tasks = records.filter(item => isA(item.type, 'Task') && item.data.taskInProject === project.id);
   const milestones = records.filter(item => item.type === 'Milestone' && item.data.milestoneOf === project.id);
-  const deliveries = records.filter(item => item.type === 'Deliverable' && item.data.deliverableOf === project.id);
-  const batches = records.filter(item => item.type === 'DeliveryBatch' && deliveries.some(parent => parent.id === item.data.batchOf));
+  const deliveries = records.filter(item => item.type === 'Deliverable' && list(item.data.deliverableOf).includes(project.id));
+  const deliveryIds = new Set(deliveries.map(item => item.id));
+  const batches = records.filter(item => item.type === 'DeliveryBatch' && deliveryIds.has(text(item.data.batchOf)));
   const work = new Map([...tasks, ...deliveries, ...batches].map(item => [item.id, item]));
   const timeline = records.filter(item => item.type === 'StateRecord' && item.data.stateDimension === '业务办理'
     && dateOf(item.data.effectiveFrom) && text(item.data.effectiveFrom) <= asOf)
@@ -79,8 +80,10 @@ export function projectWeeklyView(args: Source & { projectId: string }) {
     const label = text(get(event.data.stateValue)?.data.nameZh);
     if (!item || !within(event.data.effectiveFrom) || !accepted.has(label)) continue;
     loggedAcceptance.add(item.id);
+    const acceptanceEvidence = refs(event.data.supportedBy).filter(link => link.type === 'AcceptanceRecord')
+      .flatMap(link => list(get(link.id)?.data.supportedBy));
     facts.push({ category: '已验收产出', text: ref(item).title + '于 ' + event.data.effectiveFrom + ' ' + label,
-      references: refs(item.id, event.id, event.data.supportedBy, item.data.produces) });
+      references: refs(item.id, event.id, event.data.supportedBy, acceptanceEvidence, item.data.produces) });
   }
   for (const item of tasks) {
     if (!loggedAcceptance.has(item.id) && within(item.data.actualEnd) && accepted.has(stateAtEnd(item))) {

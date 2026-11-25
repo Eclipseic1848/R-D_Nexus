@@ -53,7 +53,8 @@ function evidenceOf(value, sources) {
     const fields = Array.isArray(reference?.fields) ? [...new Set(reference.fields.filter(field =>
       evidenceFields.has(field) && (!Object.hasOwn(estimateBasis, field) || supportsEstimate(field, quote))))] : [];
     if (fields.length && source && quote.length >= 3 && whitespace(source.text).includes(whitespace(quote))) {
-      evidence.push({ sourceId: source.id, quote, sourceName: source.sourceName, locator: source.locator, fields });
+      evidence.push({ sourceId: source.id, quote, sourceName: source.sourceName, locator: source.locator, fields,
+        ...(source.sourceType === 'knowledge' && { sourceType: source.sourceType, sourceRecordId: source.recordId }) });
     }
   }
   return evidence;

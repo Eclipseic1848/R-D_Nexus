@@ -71,6 +71,7 @@ export function prepareAnalysisConfirmation(thread, input, username) {
       ...(feedbackSources.length && { feedbackSources }),
       customerText: thread.feedbackIds?.length ? thread.messages.filter(message => message.feedbackId).map(message => message.content).join('\n\n') : thread.messages.find(message => message.role === 'user' && message.content)?.content || '',
       assessment,
+      ...(thread.knowledgeDependencies?.length && { knowledgeDependencies: thread.knowledgeDependencies }),
       materials: thread.materials.map(material => ({
         id: material.id,
         name: material.name,

@@ -59,7 +59,26 @@ test('从客户工单关单日期计算并发布业务指标', { timeout: 60_000
   await modal.getByLabel(/统计期间/u).selectOption('UI-TICKET-PERIOD');
   await modal.getByLabel(/统计截至日/u).fill('2024-11-24');
   await modal.getByLabel(/办理说明与证据/u).fill('资料归档已核对；一张按时，另一张尚未关闭。');
+  const path = '**/api/records/UI-TICKET-METRIC/actions/metric.calculate';
+  const attempts = [];
+  await page.route(path, async route => {
+    const request = route.request().postDataJSON();
+    const response = await route.fetch();
+    attempts.push({ request, status: response.status(), result: await response.json() });
+    if (attempts.length === 1) await route.abort('failed');
+    else await route.fulfill({ response });
+  });
   await submit('计算并生成指标观测');
+  await modal.getByRole('alert').filter({ hasText: '暂未收到办理结果' }).waitFor();
+  await submit('计算并生成指标观测');
+  await modal.waitFor({ state: 'hidden' });
+  assert.equal(attempts.length, 2);
+  assert.ok(attempts.every(item => item.status === 200));
+  assert.equal(attempts[0].request.requestId, attempts[1].request.requestId);
+  assert.equal(attempts[0].result.details.observationId, attempts[1].result.details.observationId);
+  assert.equal(attempts[1].result.replayed, true);
+  assert.equal(app.store.records().filter(item => item.type === 'MetricObservation' && item.data.metricDefinition === 'UI-TICKET-METRIC').length, 1);
+  await page.unroute(path);
   await button('目标与指标').click();
   await page.getByRole('tab', { name: /指标观测/u }).click();
   await button('巡检按时关单率 · 核对月').click();

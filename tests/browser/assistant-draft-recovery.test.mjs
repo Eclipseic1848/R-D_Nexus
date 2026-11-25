@@ -205,3 +205,33 @@ test('项目周报读取失败可在原项目重试', { timeout: 45_000 }, async
   await page.getByRole('button', { name: '返回项目详情', exact: true }).waitFor();
   await page.getByRole('heading', { name: /项目周报/u }).waitFor();
 });
+
+test('两个窗口草稿不同步时，可以刷新并合并日报正文和条目', { timeout: 45_000 }, async t => {
+  const { login } = await start(t);
+  const [first, second] = [await login('member'), await login('member')];
+  const original = page => page.getByLabel('工作原文');
+  for (const page of [first, second]) {
+    await button(page, '工作填报').click();
+    await button(page, '帮我填日报').click();
+    await original(page).waitFor();
+  }
+  await original(first).fill('当天已完成核查');
+  await button(second, '添加填报条目').click();
+  await second.getByLabel('工作内容').fill('核对新到材料');
+  await button(first, '保存草稿').click();
+  await first.getByRole('status').filter({ hasText: '已保存当天草稿' }).waitFor();
+  await button(second, '保存草稿').click();
+  await second.getByRole('heading', { name: '核对当天草稿更新' }).waitFor();
+  await second.reload();
+  await second.getByRole('heading', { name: '核对当天草稿更新' }).waitFor();
+  await second.getByText('当天已完成核查', { exact: true }).waitFor();
+  await second.getByText(/核对新到材料/u).waitFor();
+  await button(second, '合并并保留我的修改').click();
+  assert.equal(await original(second).inputValue(), '当天已完成核查');
+  assert.equal(await second.getByLabel('工作内容').inputValue(), '核对新到材料');
+  await button(second, '保存草稿').click();
+  await second.getByRole('status').filter({ hasText: '已保存当天草稿' }).waitFor();
+  await first.reload();
+  assert.equal(await first.getByLabel('工作原文').inputValue(), '当天已完成核查');
+  assert.equal(await first.getByLabel('工作内容').inputValue(), '核对新到材料');
+});

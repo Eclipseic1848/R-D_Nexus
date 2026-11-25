@@ -95,6 +95,7 @@ export function RequirementAnalysisOrigin({ recordId }) {
         <h3>附件</h3>
         <ul className="rao-attachments">{remainingMaterials.map(material => <Attachment key={material.id} material={material} />)}</ul>
       </div>}
+      {origin.assessmentRestricted && <p className="muted">本次估算含当前账号无权查看的依据。</p>}
       {origin.assessment && <div>
         <h3>投入估算</h3>
         <dl className="rao-estimates">{estimateFields.map(([field, label]) => <Estimate key={field} field={field} label={label} assessment={origin.assessment} />)}</dl>

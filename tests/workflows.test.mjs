@@ -229,12 +229,8 @@ test('跨申报审查答复被拒绝，证书含当日到期转为次日排他�
 
 test('费用分笔付款不会重复计量，应缴与付款独立', () => {
   let records = seedRecords(); const fee = records.find(item => item.type === 'FeeObligation');
-  fee.data.amount = 100; setStatus(records, fee, '待缴费');
-  records = act(records, fee.id, 'fee.pay', { amount: 60, paymentReference: 'PAY-TEST-1', paymentOn: '2026-11-11', evidence: '银行付款明细60元。' }).records;
-  assert.equal(state(records, fee.id), '部分缴付'); assert.equal(record(records, fee.id).data.amount, 100);
-  assert.throws(() => runAction(records, fee.id, 'fee.pay', { amount: 40, paymentReference: 'PAY-TEST-1', paymentOn: '2026-11-11', evidence: '重复流水。' }, manager), /重复计入/);
-  records = act(records, fee.id, 'fee.pay', { amount: 40, paymentReference: 'PAY-TEST-2', paymentOn: '2026-11-11', evidence: '第二笔银行付款明细40元。' }).records;
-  assert.equal(state(records, fee.id), '已缴清');
+  fee.data.amount = 83.8; setStatus(records, fee, '待缴费');
+  checkSplitSettlement(records, fee, 'fee.pay', '部分缴付', '已缴清', '实际付款');
 });
 
 test('任务提交成果后必须由经理独立验收，退回后可以返工重提', () => {
@@ -327,11 +323,28 @@ test('材料审核、外部回执、审查与答复保留独立批次及冻结�
 test('资金核定不会产生到账，到账按独立流水计量', () => {
   let records = seedRecords(); const program = records.find(item => item.type === 'FundingProgram');
   const application = add(records, 'ApplicationCase', 'FUND-CASE', { applicationSubject: program.id, applicationKind: '资金荣誉', procedureKind: '申报' }); setStatus(records, application, '已提交');
-  records = act(records, application.id, 'funding.approve', { programId: program.id, amount: 10000, currency: 'CNY', reason: '核对入选通知和核定金额。' }).records;
+  records = act(records, application.id, 'funding.approve', { programId: program.id, amount: 83.8, currency: 'CNY', reason: '核对入选通知和核定金额。' }).records;
   assert.equal(records.filter(item => item.data.amountFor === application.id && item.data.amountKind === '实际到账').length, 0);
-  records = act(records, application.id, 'funding.receive', { amount: 10000, paymentReference: 'FUND-BANK-001', paymentOn: '2026-11-11', evidence: '银行收款凭证与核定事项对应。' }).records;
-  assert.equal(state(records, application.id), '已到账');
+  checkSplitSettlement(records, application, 'funding.receive', '部分到账', '已到账', '实际到账');
 });
+
+function checkSplitSettlement(records, target, actionId, partial, settled, kind) {
+  const input = (amount, paymentReference) => ({ amount, paymentReference, paymentOn: '2026-11-11', evidence: '核对该笔银行凭证。' });
+  assert.throws(() => runAction(records, target.id, actionId, input(0.001, 'BANK-BELOW-CENT'), manager), /两位小数/);
+  records = act(records, target.id, actionId, input(19.1, 'BANK-TEST-1')).records;
+  assert.equal(state(records, target.id), partial);
+  assert.throws(() => runAction(records, target.id, actionId, input(64.7, 'BANK-TEST-1'), manager), /已登记/);
+  assert.throws(() => runAction(records, target.id, actionId, input(64.71, 'BANK-TEST-2'), manager), /超过/);
+  const almost = act(records, target.id, actionId, input(64.69, 'BANK-TEST-2')).records;
+  assert.equal(state(almost, target.id), partial);
+  assert.equal(state(act(almost, target.id, actionId, input(0.01, 'BANK-TEST-3')).records, target.id), settled);
+  const exact = act(records, target.id, actionId, input(64.7, 'BANK-TEST-2')).records;
+  assert.equal(state(exact, target.id), settled);
+  const receipts = exact.filter(item => item.type === 'FinancialRecord' && item.data.amountKind === kind && /^BANK-TEST-[12]$/.test(item.data.paymentReference));
+  assert.deepEqual(receipts.map(item => item.data.amount), [19.1, 64.7]);
+  assert.equal(8380 - receipts.reduce((sum, item) => sum + Math.round(item.data.amount * 100), 0), 0);
+  assert.ok(receipts.every(item => item.frozen && item.data.supportedBy.some(id => record(exact, id)?.type === 'DocumentVersion')));
+}
 
 test('采购审批、分批验收入库和订单完成可连续办理', () => {
   let records = seedRecords();

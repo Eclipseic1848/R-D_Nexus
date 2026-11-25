@@ -4,6 +4,8 @@ set -euo pipefail
 deployment=/srv/rd-nexus
 bundle=/home/opsuser/rd-main.bundle
 node_home=/opt/rd-nexus/node/bin
+work_data=/var/lib/rd-nexus/work
+release_hold=/var/lib/rd-nexus/.release-hold
 
 prepare_dependencies() (
   local old=$1 release=$2
@@ -46,39 +48,49 @@ PY
 )
 
 switch_release() (
-  local old=$1 release=$2 stamp switched=0 code=0
-  stamp=$(date +%Y%m%d-%H%M%S)
+  local old=$1 release=$2 snapshot switched=0 headers=''
+  snapshot="$deployment/backups/$(date +%Y%m%d-%H%M%S)"
   rollback() {
-    local failure=$?
-    if (( failure == 0 )); then return; fi
-    if (( switched )) && ! sudo ln -sfnT "$old" "$deployment/current"; then
-      echo '恢复旧发布链接失败，请检查正式服务。' >&2
+    local exit_status=$?
+    if (( exit_status == 0 )); then return; fi
+    if (( switched )); then
+      if ! sudo systemctl stop rd-nexus ||
+          ! sudo "$node_home/node" "$release/scripts/deploy-workspace.mjs" "$work_data" "$snapshot" ||
+          ! sudo ln -sfnT "$old" "$deployment/current"; then
+        echo '回退未完成，保留维护状态。请核对工作库、快照及发布链接。' >&2
+        return
+      fi
+    fi
+    if ! sudo systemctl restart rd-nexus; then
+      echo '旧版服务未能启动，保留维护状态。' >&2
       return
     fi
-    sudo systemctl restart rd-nexus
+    sudo rmdir "$release_hold"
   }
-  sudo systemctl stop rd-nexus
+  sudo mkdir "$release_hold"
   trap rollback EXIT
+  sudo systemctl stop rd-nexus
   cd "$old"
-  sudo env RD_NEXUS_DATA_DIR=/var/lib/rd-nexus/work "$node_home/node" \
-    scripts/backup.mjs --work "$deployment/backups/$stamp"
-  switched=1
+  sudo env RD_NEXUS_DATA_DIR="$work_data" "$node_home/node" scripts/backup.mjs --work "$snapshot"
   sudo ln -sfnT "$release" "$deployment/current"
+  switched=1
   sudo systemctl start rd-nexus
   for _ in {1..20}; do
     sleep 1
-    code=$(curl -sS -m 3 -o /dev/null -w '%{http_code}' \
-      http://192.168.131.111:8080/api/session 2>/dev/null || true)
-    if [[ "$code" == 200 ]]; then break; fi
+    if headers=$(curl -fsS -m 3 -D - -o /dev/null \
+        http://192.168.131.111:8080/api/health 2>/dev/null) &&
+        grep -iq '^x-rd-nexus-release-hold: 1[[:space:]]*$' <<< "$headers"; then break; fi
+    headers=''
   done
-  if [[ "$code" != 200 ]]; then
-    echo '新版本会话接口未就绪，恢复旧版本。' >&2
+  if [[ -z "$headers" ]]; then
+    echo '新版本未通过维护状态下的健康检查，恢复旧版本。' >&2
     exit 1
   fi
   systemctl is-active rd-nexus
   [[ $(readlink -f "$deployment/current") == "$release" ]]
   trap - EXIT
-  printf '发布完成：%s\n备份：%s\n' "$release" "$deployment/backups/$stamp"
+  sudo rmdir "$release_hold"
+  printf '发布完成：%s\n备份：%s\n' "$release" "$snapshot"
 )
 
 main() {
@@ -88,6 +100,7 @@ main() {
     return 2
   fi
   commit=${commit,,}
+  umask 022
   export PATH="$node_home:$PATH"
   old=$(readlink -e "$deployment/current")
   release="$deployment/releases/$commit"
@@ -104,6 +117,7 @@ main() {
   git clone --no-checkout "$bundle" "$release"
   git -C "$release" checkout --detach "$commit"
   [[ $(git -C "$release" rev-parse HEAD) == "$commit" ]]
+  [[ -f "$release/scripts/deploy-workspace.mjs" ]]
   prepare_release "$old" "$release"
   switch_release "$old" "$release"
 }

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { formatMappingStatus, isA, shanghaiDateTime, shanghaiInstant, titleOf } from './api';
+import { useEffect, useRef, useState } from 'react';
+import { formatMappingStatus, isA, newRequestId, shanghaiDateTime, shanghaiInstant, titleOf } from './api';
 import { formProfiles } from './management';
 import { testRequestMaterials } from '../shared/test-request.ts';
 
@@ -29,7 +29,7 @@ export function Field({ name, spec = {}, definition, relation, value, onChange, 
       <option value="">请选择{label}</option>
       {options.map(r => <option key={r.id} value={r.id}>{titleOf(r)} · {r.id}</option>)}
     </select> : kind === 'boolean' ? <select {...inputProps} value={value == null ? '' : String(value)} onChange={e => onChange(e.target.value === '' ? undefined : e.target.value === 'true')}><option value="">未填写</option><option value="true">是</option><option value="false">否</option></select>
-      : kind === 'array' ? <textarea {...inputProps} rows={3} value={(value || []).join('\n')} placeholder="每行填写一项" onChange={e => onChange(e.target.value.split('\n').filter(Boolean))} />
+      : kind === 'array' ? <textarea {...inputProps} rows={3} value={(value || []).join('\n')} placeholder="每行填写一项" onChange={e => onChange(e.target.value.split('\n'))} />
       : longFields.has(name) ? <textarea {...inputProps} rows={3} value={value ?? ''} onChange={e => onChange(e.target.value)} />
       : spec.format === 'date-time' ? <input {...inputProps} type="datetime-local" step="any" value={value ? shanghaiDateTime(value) : ''} onChange={e => onChange(e.target.value ? shanghaiInstant(e.target.value) : '')} />
       : <input {...inputProps} type={['number', 'integer'].includes(kind) ? 'number' : spec.format === 'date' ? 'date' : 'text'} step={kind === 'integer' ? '1' : 'any'} min={spec.minimum} max={spec.maximum} value={value ?? ''} onChange={e => onChange(['number', 'integer'].includes(kind) ? e.target.value === '' ? undefined : Number(e.target.value) : e.target.value)} />}
@@ -83,7 +83,16 @@ export function RecordForm({ catalog, records, record, latest, onResolve, initia
     const mappingStatus = type === 'EntityReference' && key === 'mappingStatus';
     return <Field key={key} name={key} spec={schema.properties[key]} definition={{ ...(catalog.relations[key] || catalog.attributes[key]), name: profile.labels?.[key] || (catalog.relations[key] || catalog.attributes[key])?.name }} relation={catalog.relations[key]} value={mappingStatus ? formatMappingStatus(data[key]) : data[key]} onChange={value => setData(d => ({ ...d, [key]: value }))} records={records} catalog={catalog} required={required.has(key)} disabled={mappingStatus} help={profile.help?.[key]} />;
   };
-  return <form onSubmit={e => { e.preventDefault(); if (!busy && !conflict) save(type, Object.fromEntries(Object.entries(data).filter(([, v]) => v !== '' && v !== undefined)), base); }}>
+  function submit(event) {
+    event.preventDefault();
+    if (busy || conflict) return;
+    const entries = Object.entries(data).filter(([, value]) => value !== '' && value !== undefined);
+    save(type, Object.fromEntries(entries.map(([key, value]) => [
+      key,
+      !catalog.relations[key] && Array.isArray(value) ? value.filter(item => typeof item !== 'string' || item.trim()) : value,
+    ])), base);
+  }
+  return <form onSubmit={submit}>
     {conflict && <section className="business-form-section" aria-labelledby="record-conflict-title">
       <h3 id="record-conflict-title">核对同事的更新</h3>
       {newerFields.length > 0 && <div className="table-wrap"><table><thead><tr><th scope="col">字段</th><th scope="col">最新内容</th><th scope="col">我的表单</th></tr></thead>
@@ -111,7 +120,18 @@ export function ActionForm({ action, catalog, record, records, initialInput, sav
       setInput({ ...input, planId: value, environmentId: environments.length === 1 ? environments[0] : '' });
     } else setInput({ ...input, [key]: value });
   };
-  return <form onSubmit={e => { e.preventDefault(); save(input); }}>
+  const attempt = useRef(null);
+  function submit(event) {
+    event.preventDefault();
+    if (busy) return;
+    const payload = Object.fromEntries(Object.entries(input).map(([key, value]) => [
+      key, Array.isArray(value) ? value.filter(item => typeof item !== 'string' || item.trim()) : value,
+    ]));
+    const signature = JSON.stringify(Object.keys(payload).sort().map(key => [key, payload[key]]));
+    if (attempt.current?.signature !== signature) attempt.current = { signature, requestId: newRequestId() };
+    save(payload, attempt.current.requestId);
+  }
+  return <form onSubmit={submit}>
     {action.description && action.description !== action.label && <div className="form-intro">{action.description}</div>}
     <div className="form-grid">{(action.fields || []).map(field => {
       const key = field.key || field.name, val = input[key] ?? field.default ?? '';

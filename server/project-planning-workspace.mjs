@@ -14,19 +14,33 @@ function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
 
-export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepareCreate, commit, digest, getVersionPlan }) {
+function confirmedView(thread) {
+  const savedAt = thread?.receipt?.savedAt;
+  if (!savedAt || thread.updatedAt === savedAt) return thread;
+  // 旧会话可能在确认后被覆盖，原办理回执与业务记录仍可回查。
+  return { ...thread, plan: null, messages: thread.messages.filter(message => message.createdAt <= savedAt) };
+}
+
+export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepareCreate, commit, digest, getVersionPlan, canReadOrigin = () => true, generate = generateProjectPlan }) {
   const busy = new Set();
   const canConfirm = user => (user.role === 'admin' || isManagementRole(user.role));
+  function usableThread(user, requirementId, { source, revisionOnly }) {
+    const thread = store.projectPlanningThread(user.id, requirementId);
+    return !revisionOnly || (thread?.revisionOnly === true && thread.basisRevisionId === source.revision.id) ? thread : null;
+  }
 
   function context(user, requirementId, records) {
     const readable = records.filter(record => active(record) && canRead(user, record, records));
     const requirement = readable.find(record => record.id === requirementId && isA(record.type, 'Requirement'));
     if (!requirement) fail(404, '没有找到可以访问的需求');
-    const origin = store.analysisOrigin(requirement.id);
+    const originSnapshot = store.analysisOrigin(requirement.id);
+    const revisionOnly = !!originSnapshot && !canReadOrigin(user, originSnapshot, records);
+    const origin = revisionOnly ? null : originSnapshot;
     const revision = readable.filter(record => record.data.revisionOfRequirement === requirement.id && approvedRevision(record, records))
       .sort((a, b) => (b.data.versionLabel || '').localeCompare(a.data.versionLabel || '', 'zh-CN', { numeric: true }) || (b.createdAt || '').localeCompare(a.createdAt || ''))[0];
+    if (revisionOnly && !revision) fail(403, '请先确认一版可读取的需求修订和验收条件');
     if (!origin && !revision) fail(409, '请先从需求分析确认结果入池，或在需求详情确认一版需求范围和验收条件');
-    const versionPlan = getVersionPlan?.(user, requirementId, records);
+    const versionPlan = revisionOnly ? null : getVersionPlan?.(user, requirementId, records);
     const requirementStatus = records.find(record => record.id === requirement.data.currentStatus)?.data.nameZh;
     const target = versionPlan?.targetVersionId;
     const containsVersion = record => [record?.data.targetsVersion].flat().includes(target);
@@ -42,12 +56,13 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       id: record.id, title: titleOf(record), version: record.version,
       description: record.data.description || '', acceptanceCriteria: record.data.acceptanceCriteria || '',
     });
-    const versionIds = new Set([revision?.data.targetsVersion?.length ? revision.data.targetsVersion : requirement.data.targetsVersion].flat().filter(Boolean));
-    const files = store.db.prepare('SELECT id,name FROM files WHERE recordId=? ORDER BY createdAt').all(requirement.id);
+    const versionTargets = revisionOnly || revision?.data.targetsVersion?.length ? revision?.data.targetsVersion : requirement.data.targetsVersion;
+    const versionIds = new Set([versionTargets].flat().filter(Boolean));
+    const files = revisionOnly ? [] : store.db.prepare('SELECT id,name FROM files WHERE recordId=? ORDER BY createdAt').all(requirement.id);
     const materials = origin?.materials || [];
     const attachedIds = new Set(materials.map(material => material.downloadUrl?.split('/').at(-1)).filter(Boolean));
     const source = {
-      requirement: describe(requirement),
+      requirement: revisionOnly ? { ...describe(requirement), description: '', acceptanceCriteria: '' } : describe(requirement),
       ...(revision && { revision: { ...describe(revision), versionLabel: revision.data.versionLabel || '' } }),
       versions: readable.filter(record => (versionPlan ? record.id === target : versionIds.has(record.id)) && record.type === 'ProductVersion').map(record => ({ id: record.id, title: titleOf(record) })),
       ...(versionPlan && { versionPlan }),
@@ -61,6 +76,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
     const choices = records => records.map(record => ({ id: record.id, title: titleOf(record) }));
     return {
       source,
+      revisionOnly,
       fingerprint: digest(versionPlan || source),
       ...(planningHold && { planningHold }),
       projects: choices(readable.filter(record => isA(record.type, 'Project') && canWrite(user, record, records))),
@@ -72,33 +88,39 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
     eligibleRequirementIds(records) {
       const revisions = new Set(records.filter(record => active(record) && approvedRevision(record, records))
         .map(record => record.data.revisionOfRequirement));
+      const origins = new Set(store.analysisOriginIds());
       return records.filter(record => active(record) && isA(record.type, 'Requirement')
-        && (revisions.has(record.id) || store.analysisOrigin(record.id))).map(record => record.id);
+        && (revisions.has(record.id) || origins.has(record.id))).map(record => record.id);
     },
     get(user, requirementId) {
       const { fingerprint, ...data } = context(user, requirementId, store.records());
-      return { ...data, thread: store.projectPlanningThread(user.id, requirementId), canConfirm: canConfirm(user),
+      return { ...data, thread: confirmedView(usableThread(user, requirementId, data)), canConfirm: canConfirm(user),
         canEditDraft: Boolean(data.source.versionPlan) && user.role !== 'viewer' };
     },
     async chat(user, requirementId, input) {
       const message = typeof input.message === 'string' ? input.message.trim() : '';
       if (!message || message.length > 16_000) fail(400, '请输入计划问题或补充的交付条件');
-      const { source, fingerprint } = context(user, requirementId, store.records());
-      const thread = store.projectPlanningThread(user.id, requirementId) || {
+      const { source, fingerprint, revisionOnly } = context(user, requirementId, store.records());
+      const thread = usableThread(user, requirementId, { source, revisionOnly }) || {
         id: randomUUID(), kind: 'project-planning', requirementId, messages: [], createdAt: time(),
       };
       if (input.threadId && input.threadId !== thread.id) fail(404, '找不到这次项目计划会话');
+      if (thread.receipt) fail(409, '计划已保存，请打开承接项目继续办理');
       const key = `${user.id}:${requirementId}`;
       if (busy.has(key)) fail(409, '正在拟订计划，请等本轮结果更新');
       busy.add(key);
       try {
         const messages = [...thread.messages, { id: randomUUID(), role: 'user', content: message, createdAt: time() }];
-        const { reply, plan, runtime } = await generateProjectPlan({
+        const { reply, plan, runtime } = await generate({
           source, thread: { ...thread, messages }, sessionId: `project:${user.id}:${thread.id}`,
         });
+        const latest = context(user, requirementId, store.records());
+        if (latest.revisionOnly && (!revisionOnly || latest.source.revision.id !== source.revision.id)) {
+          fail(409, '需求依据已更新，请从当前修订重新拟订');
+        }
         const updatedAt = time();
         const updated = {
-          ...thread, sourceFingerprint: fingerprint, plan, runtime, updatedAt,
+          ...thread, sourceFingerprint: fingerprint, revisionOnly, basisRevisionId: source.revision?.id, plan, runtime, updatedAt,
           messages: [...messages, { id: randomUUID(), role: 'assistant', content: reply, createdAt: updatedAt }],
         };
         store.saveThread(user.id, updated);
@@ -111,13 +133,13 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       if (!canConfirm(user)) fail(403, '项目计划由项目经理确认保存');
       if (busy.has(`${user.id}:${requirementId}`)) fail(409, '请等本轮拟订结束再确认');
       const before = store.records();
-      const { source, fingerprint, projects, people, planningHold } = context(user, requirementId, before);
-      const thread = store.projectPlanningThread(user.id, requirementId);
+      const { source, fingerprint, projects, people, planningHold, revisionOnly } = context(user, requirementId, before);
+      const thread = usableThread(user, requirementId, { source, revisionOnly });
       if (!thread || thread.id !== input.threadId) fail(404, '找不到这次项目计划会话');
       const confirmation = digest({ plan: input.plan, projectId: input.projectId, newProjectTitle: input.newProjectTitle, updatedAt: input.updatedAt });
       if (thread.receipt) {
         if (confirmation !== thread.confirmation) fail(409, '计划已保存，请打开承接项目继续办理');
-        return { thread, receipt: thread.receipt };
+        return { thread: confirmedView(thread), receipt: thread.receipt };
       }
       if (planningHold) fail(409, planningHold);
       if (!thread.plan) fail(400, '请先拟订项目计划');

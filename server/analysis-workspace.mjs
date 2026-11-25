@@ -26,7 +26,7 @@ function view(thread) {
   };
 }
 
-export function createAnalysisWorkspace(store, learning, canReadSources = () => true) {
+export function createAnalysisWorkspace(store, learning, canReadSources = () => true, dependencies = () => []) {
   const busyUsers = new Set();
   function findThread(username, id) {
     const thread = store.thread(username, id);
@@ -40,9 +40,11 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
       if (!canReadSources(user, thread)) fail(404, '找不到这次需求分析');
       return view(thread);
     },
-    forConfirmation(username, id) {
+    forConfirmation(username, id, user) {
       if (busyUsers.has(username)) fail(409, '等本轮分析完成后再确认结果');
-      return findThread(username, id);
+      const thread = findThread(username, id);
+      if (!canReadSources(user, thread)) fail(403, '当前账号已无权读取本次分析使用的来源，请重新分析');
+      return thread;
     },
     async chat(user, input) {
       const username = user.id;
@@ -63,7 +65,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
         id: randomUUID(), kind, title: '', messages: [], materials: [], createdAt: new Date().toISOString(),
       };
 
-      if (!canReadSources(user, thread)) fail(403, '无权读取原反馈');
+      if (!canReadSources(user, thread)) fail(403, '当前账号已无权读取本次分析使用的来源，请重新分析');
       busyUsers.add(username);
       try {
         const materials = [...thread.materials];
@@ -91,7 +93,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
         })));
         for (const { recordId } of Object.values(thread.savedItems || {})) {
           const origin = store.analysisOrigin(recordId);
-          if (origin?.threadId !== thread.id) continue;
+          if (origin?.threadId !== thread.id || !canReadSources(user, origin)) continue;
           const text = confirmedFields.filter(([field]) => origin.assessment[field])
             .map(([field, label]) => `${label}：${origin.assessment[field]}`).join('\n');
           sources.push({
@@ -104,6 +106,8 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           ...addedMaterials.flatMap(material => material.excerpts.map(excerpt => excerpt.text)),
         ].join('\n');
         const { skills, knowledge } = learning.retrieve(user, topics);
+        const knowledgeDependencies = [...new Set([...dependencies(thread), ...knowledge.map(entry => entry.recordId),
+          ...skills.map(entry => entry.recordId), ...sources.filter(entry => entry.sourceType === 'confirmed-assessment').map(entry => entry.id.slice('confirmed-'.length))])];
         const { reply, analysis, model, runtime } = await analyzeRequirement({
           messages, materials: sources, previousAnalysis: thread.analysis,
           sessionId: `requirement:${username}:${thread.id}`, skills, knowledge,
@@ -120,8 +124,9 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           ...thread,
           title: thread.title || (message ? message.split(/\r?\n/)[0].slice(0, 46) : addedMaterials[0].name),
           messages: [...messages, { id: randomUUID(), role: 'assistant', content: reply, createdAt: updatedAt }],
-          materials, analysis, model, runtime, reuse, updatedAt,
+          materials, analysis, model, runtime, reuse, knowledgeDependencies, updatedAt,
         };
+        if (!canReadSources(user, updated)) fail(403, '来源权限已更新，请重新分析');
         store.transaction(() => {
           store.saveThread(username, updated);
           addedMaterials.forEach((material, index) => store.saveAnalysisMaterial(

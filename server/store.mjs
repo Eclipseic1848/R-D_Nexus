@@ -210,6 +210,8 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
       );
       return id;
     },
+    analysisKnowledgeRecordId: id => id && db.prepare("SELECT recordId FROM analysis_learning WHERE id=? AND status='published'").get(id)?.recordId,
+    analysisOriginIds: () => db.prepare('SELECT recordId FROM analysis_origins').all().map(row => row.recordId),
     analysisOrigin(recordId) {
       const row = db.prepare('SELECT json FROM analysis_origins WHERE recordId=?').get(recordId);
       return row ? JSON.parse(row.json) : null;
