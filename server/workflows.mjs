@@ -7,7 +7,7 @@ import { resourceReservationCheck } from './resource-scheduling.ts';
 import { isApplicationFollowUp } from './application-preparation.ts';
 import { managementRoles } from '../shared/account-roles.mjs';
 import { isSignedPrice, signedPriceScope } from './signed-price.ts';
-import { quoteLineAmount, quoteNumber } from './money.ts';
+import { amountInCents, quoteLineAmount, quoteNumber } from './money.ts';
 import { testRequestMaterials, testRequestProgress } from '../shared/test-request.ts';
 import { directorCanReviewPersonnel, isSensitivePersonnelRecord } from './organization-access.ts';
 
@@ -42,6 +42,11 @@ const number = (value, label, minimum = 0) => {
   assert(value !== '' && value != null && Number.isFinite(Number(value)) && Number(value) >= minimum, `${label}必须为有效数字，且不小于${minimum}`);
   return Number(value);
 };
+function settlementCents(amount, label) {
+  const cents = amountInCents(amount);
+  assert(cents > 0n && Number(cents) / 100 === amount, `${label}须为正数，最多保留两位小数`);
+  return cents;
+}
 function add(records, type, label, fields = {}) {
   if (!catalog.classes[type]) throw new Error(`本体中不存在类型：${type}`);
   let index = records.length + 1;
@@ -930,14 +935,16 @@ define('fee.assess', '核验应缴金额与收费依据', 'FeeObligation', '草�
   assert(data.feeBaseAmount != null && Math.abs(data.amount - data.feeBaseAmount * (1 - reduction)) < 0.01, '应缴金额与基准金额、减缴比例不一致'); simpleApproval(context);
 });
 define('fee.pay', '登记付款凭证并核对', 'FeeObligation', '待缴费|部分缴付', '保持当前状态', [f('amount', '本笔实际付款金额', 'number'), f('paymentReference', '唯一付款凭证明细号'), f('paymentOn', '实际付款日期', 'date'), note], 'R23', context => {
-  const data = context.record.data; const amount = number(context.input.amount, '付款金额'); assert(amount > 0, '付款金额须为正数');
+  const data = context.record.data, amount = number(context.input.amount, '付款金额');
+  const amountCents = settlementCents(amount, '付款金额'), dueCents = amountInCents(data.amount);
   assert(!typed(context.records, 'FinancialRecord').some(item => item.data.paymentReference === context.input.paymentReference), '该付款凭证明细号已登记，不能重复计入');
-  const paid = typed(context.records, 'FinancialRecord').filter(item => item.frozen && item.data.paymentFor === context.record.id && item.data.amountKind === '实际付款' && approved(context.records, item, '付款核对')).reduce((sum, item) => sum + item.data.amount, 0);
-  assert(paid + amount <= data.amount, '累计付款不能超过当前应缴金额，请先核对费用或退款');
+  const paidCents = typed(context.records, 'FinancialRecord').filter(item => item.frozen && item.data.paymentFor === context.record.id && item.data.amountKind === '实际付款' && approved(context.records, item, '付款核对')).reduce((sum, item) => sum + amountInCents(item.data.amount), 0n);
+  const totalCents = paidCents + amountCents;
+  assert(totalCents <= dueCents, '累计付款不能超过当前应缴金额，请先核对费用或退款');
   const evidence = saveEvidence(context, '实际付款凭证');
   const payment = add(context.records, 'FinancialRecord', `${name(context.record)} · 付款明细`, { amountFor: data.feeCase, amount, currency: data.currency, amountKind: '实际付款', paymentFor: context.record.id, paymentOn: context.input.paymentOn, paymentReference: context.input.paymentReference, supportedBy: evidence.id, recordBasis: 'Actual', inPeriod: data.inPeriod });
   decision(context.records, payment, '付款核对', context.user, context.input.evidence, [evidence.id]);
-  payment.frozen = true; transition(context.records, context.record, paid + amount === data.amount ? '已缴清' : '部分缴付', context.user, [payment.id]);
+  payment.frozen = true; transition(context.records, context.record, totalCents === dueCents ? '已缴清' : '部分缴付', context.user, [payment.id]);
 });
 define('publication.confirm', '核对正式发表或发布', 'PublicationRecord', '草稿|待核对', '已发布', [note], 'R24', context => {
   const data = context.record.data;
@@ -970,13 +977,15 @@ define('funding.receive', '登记实际资金到账', 'ApplicationCase', '已核
   const approvedAmount = typed(context.records, 'FinancialRecord').find(item => item.frozen && item.data.amountFor === context.record.id && item.data.amountKind === '资金核定' && approved(context.records, context.record, '资金入选核定')?.id === item.data.fundingDecision);
   assert(approvedAmount, '尚无核定资金记录');
   assert(!typed(context.records, 'FinancialRecord').some(item => item.data.paymentReference === context.input.paymentReference), '该银行流水已登记');
-  const amount = number(context.input.amount, '到账金额'); assert(amount > 0, '到账金额须为正数');
-  const received = typed(context.records, 'FinancialRecord').filter(item => item.frozen && item.data.amountFor === context.record.id && item.data.amountKind === '实际到账' && approved(context.records, item, '到账核对')).reduce((sum, item) => sum + item.data.amount, 0);
-  assert(received + amount <= approvedAmount.data.amount, '累计到账超过核定金额，请先核对核定调整依据');
+  const amount = number(context.input.amount, '到账金额');
+  const amountCents = settlementCents(amount, '到账金额'), approvedCents = amountInCents(approvedAmount.data.amount);
+  const receivedCents = typed(context.records, 'FinancialRecord').filter(item => item.frozen && item.data.amountFor === context.record.id && item.data.amountKind === '实际到账' && approved(context.records, item, '到账核对')).reduce((sum, item) => sum + amountInCents(item.data.amount), 0n);
+  const totalCents = receivedCents + amountCents;
+  assert(totalCents <= approvedCents, '累计到账超过核定金额，请先核对核定调整依据');
   const evidence = saveEvidence(context, '实际到账凭证');
   const receipt = add(context.records, 'FinancialRecord', `${name(context.record)} · 实际到账`, { amountFor: context.record.id, amount, currency: approvedAmount.data.currency, amountKind: '实际到账', fundingDecision: approvedAmount.data.fundingDecision, paymentOn: context.input.paymentOn, paymentReference: context.input.paymentReference, supportedBy: evidence.id, recordBasis: 'Actual' });
   decision(context.records, receipt, '到账核对', context.user, context.input.evidence, [evidence.id]);
-  receipt.frozen = true; transition(context.records, context.record, received + amount === approvedAmount.data.amount ? '已到账' : '部分到账', context.user, [receipt.id]);
+  receipt.frozen = true; transition(context.records, context.record, totalCents === approvedCents ? '已到账' : '部分到账', context.user, [receipt.id]);
 });
 
 define('bom.freeze', '核对并冻结BOM', 'BOM', '草稿|待审核', '已冻结', [approval], 'R01', context => {

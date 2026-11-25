@@ -14,7 +14,14 @@ function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
 
-export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepareCreate, commit, digest, getVersionPlan }) {
+function confirmedView(thread) {
+  const savedAt = thread?.receipt?.savedAt;
+  if (!savedAt || thread.updatedAt === savedAt) return thread;
+  // 旧会话可能在确认后被覆盖，原办理回执与业务记录仍可回查。
+  return { ...thread, plan: null, messages: thread.messages.filter(message => message.createdAt <= savedAt) };
+}
+
+export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepareCreate, commit, digest, getVersionPlan, canReadOrigin = () => true }) {
   const busy = new Set();
   const canConfirm = user => (user.role === 'admin' || isManagementRole(user.role));
 
@@ -23,6 +30,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
     const requirement = readable.find(record => record.id === requirementId && isA(record.type, 'Requirement'));
     if (!requirement) fail(404, '没有找到可以访问的需求');
     const origin = store.analysisOrigin(requirement.id);
+    if (origin && !canReadOrigin(user, origin, records)) fail(403, '当前账号无权读取这次需求分析的依据');
     const revision = readable.filter(record => record.data.revisionOfRequirement === requirement.id && approvedRevision(record, records))
       .sort((a, b) => (b.data.versionLabel || '').localeCompare(a.data.versionLabel || '', 'zh-CN', { numeric: true }) || (b.createdAt || '').localeCompare(a.createdAt || ''))[0];
     if (!origin && !revision) fail(409, '请先从需求分析确认结果入池，或在需求详情确认一版需求范围和验收条件');
@@ -72,12 +80,13 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
     eligibleRequirementIds(records) {
       const revisions = new Set(records.filter(record => active(record) && approvedRevision(record, records))
         .map(record => record.data.revisionOfRequirement));
+      const origins = new Set(store.analysisOriginIds());
       return records.filter(record => active(record) && isA(record.type, 'Requirement')
-        && (revisions.has(record.id) || store.analysisOrigin(record.id))).map(record => record.id);
+        && (revisions.has(record.id) || origins.has(record.id))).map(record => record.id);
     },
     get(user, requirementId) {
       const { fingerprint, ...data } = context(user, requirementId, store.records());
-      return { ...data, thread: store.projectPlanningThread(user.id, requirementId), canConfirm: canConfirm(user),
+      return { ...data, thread: confirmedView(store.projectPlanningThread(user.id, requirementId)), canConfirm: canConfirm(user),
         canEditDraft: Boolean(data.source.versionPlan) && user.role !== 'viewer' };
     },
     async chat(user, requirementId, input) {
@@ -88,6 +97,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
         id: randomUUID(), kind: 'project-planning', requirementId, messages: [], createdAt: time(),
       };
       if (input.threadId && input.threadId !== thread.id) fail(404, '找不到这次项目计划会话');
+      if (thread.receipt) fail(409, '计划已保存，请打开承接项目继续办理');
       const key = `${user.id}:${requirementId}`;
       if (busy.has(key)) fail(409, '正在拟订计划，请等本轮结果更新');
       busy.add(key);
@@ -117,7 +127,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       const confirmation = digest({ plan: input.plan, projectId: input.projectId, newProjectTitle: input.newProjectTitle, updatedAt: input.updatedAt });
       if (thread.receipt) {
         if (confirmation !== thread.confirmation) fail(409, '计划已保存，请打开承接项目继续办理');
-        return { thread, receipt: thread.receipt };
+        return { thread: confirmedView(thread), receipt: thread.receipt };
       }
       if (planningHold) fail(409, planningHold);
       if (!thread.plan) fail(400, '请先拟订项目计划');

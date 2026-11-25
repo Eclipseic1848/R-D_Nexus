@@ -24,5 +24,6 @@ export type WorkReportView = {
   candidates: { id: string; name: string; type: string }[];
   draft: WorkReportDraft;
   submitted: { id: string; workId: string; description: string; hours: number | null; status: string; name: string }[];
+  submittedRowIds: string[];
   results?: WorkReportSubmissionResult[];
 };

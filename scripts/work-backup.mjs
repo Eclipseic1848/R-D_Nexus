@@ -51,7 +51,7 @@ function checkDatabase(path, snapshot = false) {
   } finally { db.close(); }
 }
 
-async function relocateSessions(target, hashes) {
+async function relocateSessions(target, hashes, runtimeDirectory) {
   // CoreMind 1.4 按 v4 会话头的 cwd 命名内部目录，并以硬链接发布公开会话路径。
   const directoryName = cwd => `--${cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`;
   for (const entry of await readdir(resolve(target, 'coremind'), { withFileTypes: true })) {
@@ -71,7 +71,7 @@ async function relocateSessions(target, hashes) {
     const filename = `${new Date(header.createdAt).toISOString().replace(/[:.]/g, '-')}_${id}.jsonl`;
     const old = `coremind/${id}/sessions/${directoryName(header.cwd)}/${filename}`;
     if (hashes[old] !== hashes[alias]) throw new Error(`CoreMind 会话内部记录与公开记录不一致：${id}`);
-    const cwd = resolve(target, 'coremind', id);
+    const cwd = resolve(runtimeDirectory, 'coremind', id);
     const storage = resolve(dirname(aliasPath), directoryName(cwd), filename);
     const oldStorage = resolve(target, old);
     const moved = relative(oldStorage, storage) !== '';
@@ -113,7 +113,7 @@ export async function backupWork(sourceDirectory, destination) {
   return target;
 }
 
-export async function restoreWork(snapshotDirectory, destination) {
+export async function restoreWork(snapshotDirectory, destination, runtimeDirectory) {
   const source = await realpath(snapshotDirectory);
   const manifest = JSON.parse(await readFile(resolve(source, 'manifest.json'), 'utf8'));
   if (manifest?.version !== 1 || !isDeepStrictEqual(manifest.files, await checksums(source))) throw new Error('备份校验失败，请核对备份文件与清单');
@@ -123,7 +123,7 @@ export async function restoreWork(snapshotDirectory, destination) {
   await cp(resolve(source, 'coremind'), resolve(target, 'coremind'), { recursive: true });
   await copyFile(resolve(source, 'work.sqlite'), resolve(target, pending), constants.COPYFILE_EXCL);
   if (!isDeepStrictEqual(manifest.files, await checksums(target, pending))) throw new Error('恢复校验失败，请改用新的恢复目录');
-  await relocateSessions(target, manifest.files);
+  await relocateSessions(target, manifest.files, runtimeDirectory ?? target);
   await rename(resolve(target, pending), resolve(target, 'work.sqlite'));
   return target;
 }

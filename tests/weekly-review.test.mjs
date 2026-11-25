@@ -62,9 +62,28 @@ test('项目周报沿用验收和日报依据，部门及中心投入按权限�
     const yesterday = new Date(Date.parse(current) - 86_400_000).toISOString().slice(0, 10);
     const milestone = await create('Milestone', { nameZh: '接口通过验证', milestoneOf: projectA.id, plannedEnd: yesterday });
     const issue = await create('Issue', { nameZh: '现场鉴权问题', description: '待项目组与运维协调', affects: [projectA.id] });
+    const deliver = async (project, lead) => {
+      const owner = { ownedBy: lead.person.id };
+      const document = await create('Document', { nameZh: '交付文件', aboutEntity: [project.id], ...owner });
+      const artifact = await create('DocumentVersion', { nameZh: '交付文件版本', documentVersionOf: document.id, ...owner });
+      const deliverable = await create('Deliverable', { nameZh: '交付项', deliverableOf: [project.id], hasArtifact: [artifact.id], ...owner });
+      const batch = await create('DeliveryBatch', { nameZh: '交付批次', batchOf: deliverable.id, scopeKey: '首批', quantity: 1, unitCode: 'each', hasArtifact: [artifact.id], ...owner });
+      await action(lead.client, await action(lead.client, batch, 'delivery.submit', { evidence: '已提交验收文件版本。' }),
+        'delivery.accept', { quantity: 1, scopeKey: '首批全部', reason: '已据回执验收。' });
+      return [deliverable.id, batch.id];
+    };
+    const outputA = await deliver(projectA, a);
+    const outputB = await deliver(projectB, b);
     const base = '/api/weekly-review/project/' + projectA.id;
     const department = '/api/weekly-review/department';
     const initial = await a.client(base);
+    const other = await b.client('/api/weekly-review/project/' + projectB.id);
+    assert.deepEqual(other.facts.map(item => item.category), ['已验收产出', '已验收产出']);
+    assert.deepEqual(other.facts.map(item => item.references[0].id).sort(), outputB.slice().sort());
+    assert.ok(other.facts.every(item => item.references.some(link => link.type === 'StateRecord')
+      && item.references.some(link => link.type === 'AcceptanceRecord') && item.references.some(link => link.type === 'DocumentVersion')));
+    for (const id of outputA) assert.ok(initial.facts.some(item => item.category === '已验收产出' && item.references[0].id === id));
+    assert.ok(!initial.facts.some(item => item.references.some(link => outputB.includes(link.id))));
     assert.deepEqual(new Set(initial.facts.map(item => item.category)), new Set(['已验收产出', '里程碑偏差', '阻塞事项', '待协调事项']));
     assert.ok(initial.facts.some(item => item.references.some(link => link.id === milestone.id)));
     assert.ok(initial.facts.some(item => item.references.some(link => link.id === issue.id)));

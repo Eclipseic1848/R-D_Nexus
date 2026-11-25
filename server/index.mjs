@@ -3,6 +3,8 @@ import { createServer as httpServer } from 'node:http';
 import { randomUUID, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { deploymentHoldPath } from './deployment-hold.mjs';
 import { setResponseSecurityHeaders, serveStatic } from './static-response.ts';
 import { catalog, isA } from './catalog.mjs';
 import { validateAll, validDateTime } from './validate.mjs';
@@ -11,6 +13,7 @@ import { workflowCatalog, getActions, runAction, openFollowUp, inboxItem, linkIn
 import { openStore, passwordCredentials } from './store.mjs';
 import { assistantCapabilities, assistantReply, composeDailyReply, dailyTaskIds, usesRecordHistory, visibleThread } from './assistant.mjs';
 import { createAnalysisWorkspace } from './analysis-workspace.mjs';
+import { analysisSourceAccess } from './analysis-source-access.mjs';
 import { attachFeedback, feedbackSources, prepareFeedbackThread } from './feedback-analysis.mjs';
 import { businessSpreadsheetTemplate, parseBusinessSpreadsheet, parseRosterSpreadsheet } from './analysis-materials.mjs';
 import { knowledgeAttachmentReader } from './knowledge-attachments.ts';
@@ -273,9 +276,11 @@ export function canWrite(user, record, records) {
   if (isSensitivePersonnelRecord(record.type)) return false;
   if (record.type === 'KnowledgeItem' && record.data.securityLevel === 'restricted' && record.data.ownedBy !== user.personId) return false;
   if (governanceRecords.has(record.type) || (user.managementOrgId !== undefined && isOrganizationAuthority(record.type))) return false;
-  if (record.type === 'QuoteLine') {
-    const quote = recordById(records, record.data.quoteLineOf);
-    if (quote?.type === 'Quote' && !canWrite(user, quote, records)) return false;
+  const parentField = lineParentField[record.type];
+  if (parentField) {
+    const parent = recordById(records, record.data[parentField]);
+    const parentType = record.type === 'ProcurementLine' ? 'ProcurementOrder' : 'Quote';
+    if (parent?.type !== parentType || !canWrite(user, parent, records)) return false;
   }
   if (!isManagementRole(user.role)) return isAssignedTo(user, record);
   const projects = projectScope(record, records);
@@ -403,6 +408,29 @@ function checkReferences(data, records, user) {
   }
 }
 function record(type, id, data) { const now = date(); return { id, type, data: { entityId: id, isSynthetic: true, ...data }, version: 1, frozen: false, archived: false, deleted: false, createdAt: now, updatedAt: now }; }
+function mergeRecordEdit(input, target, records, user) {
+  const patchMode = Object.hasOwn(input, 'changes');
+  const fields = patchMode ? input.changes : input.data;
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields)) fail(400, '缺少对象内容');
+  const data = patchMode ? { ...target.data, ...fields } : { ...fields };
+  if (patchMode) for (const key of Object.keys(fields)) if (fields[key] === null) delete data[key];
+  const byId = new Map(records.map(item => [item.id, item]));
+  for (const [key, previous] of Object.entries(target.data)) {
+    if (!Object.hasOwn(catalog.relations, key) || (patchMode && !Object.hasOwn(fields, key))) continue;
+    const hidden = values(previous).filter(ref => !canRead(user, byId.get(ref), records));
+    if (!hidden.length) continue;
+    if (Array.isArray(previous)) {
+      const requested = values(data[key]);
+      const previousVisible = previous.filter(ref => !hidden.includes(ref));
+      data[key] = canonical(requested) === canonical(previousVisible) ? previous : [...new Set([...requested, ...hidden])];
+    } else if (data[key] == null || data[key] === previous) data[key] = previous;
+    else fail(403, '当前关联须由有权查看原依据的经办人修改');
+  }
+  const addedReferences = Object.fromEntries(Object.entries(data).filter(([key]) => Object.hasOwn(catalog.relations, key))
+    .map(([key, value]) => [key, values(value).filter(ref => !values(target.data[key]).includes(ref))]));
+  checkReferences(addedReferences, records, user);
+  return data;
+}
 function prepareCreate(input, records, user) {
   if (typeof input.type !== 'string' || !Object.hasOwn(catalog.classes, input.type) || !input.data || typeof input.data !== 'object' || Array.isArray(input.data)) fail(400, '对象类型或内容无效');
   if (systemRecords.has(input.type)) fail(403, '正式办理与审计记录只能由业务动作生成');
@@ -487,7 +515,7 @@ export function pruneExpiredAttempts(attempts, now = Date.now()) {
   }
 }
 
-export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, dailyRuntimeOptions, workReportRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions } = {}) {
+export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, dailyRuntimeOptions, workReportRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions } = {}) {
   const entry = publicOrigin ? URL.parse(publicOrigin) : null;
   if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
     throw new Error('RD_NEXUS_ORIGIN 须填写完整的 HTTP 访问地址，可含端口');
@@ -527,15 +555,22 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     const record = records.find(item => item.id === recordId);
     return !!record && !record.archived && !record.deleted && (write ? canWrite(user, record, records) : canRead(user, record, records));
   }
+  const sourceAccess = analysisSourceAccess(store, (user, id, records = store.records()) => {
+    const account = store.accounts().find(item => item.username === user.id);
+    const record = recordById(records, id);
+    return account?.active && (!account.expiresAt || Date.parse(account.expiresAt) > Date.now())
+      && record && !record.archived && !record.deleted && canRead({ ...user, ...account }, record, records);
+  });
+  function canReadAnalysisSources(user, value, records = store.records()) {
+    return (value?.feedbackIds || []).every(id => canRead(user, recordById(records, id), records))
+      && sourceAccess.canRead(user, value, records);
+  }
   const learning = createAnalysisLearning(store, {
     canReadRecord: (user, id) => learningAccess(user, id, false),
     canPublishRecord: (user, id) => learningAccess(user, id, true),
+    canReadSources: canReadAnalysisSources,
   });
-  const analysisWorkspace = createAnalysisWorkspace(store, learning, (user, thread) => {
-    if (!thread.feedbackIds?.length) return true;
-    const records = store.records();
-    return thread.feedbackIds.every(id => canRead(user, records.find(row => row.id === id), records));
-  });
+  const analysisWorkspace = createAnalysisWorkspace(store, learning, canReadAnalysisSources, sourceAccess.dependencies);
   function commit(before, after, user, action, ids, requestId, message, importFile) {
     const account = store.accounts().find(item => item.username === user.id);
     if (!account?.active || account.role !== user.role || account.personId !== user.personId
@@ -561,7 +596,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     },
   });
   const planning = createProjectPlanningWorkspace({
-    store, canRead, canWrite, prepareCreate, commit, digest,
+    store, canRead, canWrite, prepareCreate, commit, digest, canReadOrigin: canReadAnalysisSources,
     getVersionPlan: (user, requirementId, records) => versionPlanning.latestPlan(user, requirementId, records),
   });
   const versionPlanning = createProductVersionPlanningWorkspace({
@@ -606,10 +641,13 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       if (!validHost) fail(403, '请从平台访问地址打开');
       const requestUrl = new URL(req.url, entry?.origin ?? `http://${host}`);
       route = requestUrl.pathname;
+      const releasePending = deploymentHold && existsSync(deploymentHold);
       if (route === '/api/health' && ['GET', 'HEAD'].includes(req.method)) {
         checkDatabase.get();
+        if (releasePending) res.setHeader('X-RD-Nexus-Release-Hold', '1');
         return send(200, { status: 'ok' });
       }
+      if (releasePending) return send(503, { error: '工作区正在发布，请稍后重新打开' });
       const token = tokenOf(req);
       user = store.session(token);
       if (!['GET', 'HEAD'].includes(req.method)) {
@@ -733,7 +771,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         if (user.role === 'viewer') fail(403, '请由需求经办人确认保存');
         const input = await bodyOf(req);
         if (typeof input.threadId !== 'string' || typeof input.itemId !== 'string') fail(400, '请先选择要确认的需求');
-        const thread = analysisWorkspace.forConfirmation(user.id, input.threadId);
+        const thread = analysisWorkspace.forConfirmation(user.id, input.threadId, user);
         const fingerprint = digest({ updatedAt: input.updatedAt, fields: input.fields });
         const previous = store.analysisConfirmation(thread.id, input.itemId);
         const before = store.records();
@@ -742,6 +780,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           return send(200, { recordId: target.id, thread: analysisWorkspace.thread(user.id, thread.id, user) });
         }
         const { recordInput, snapshot } = prepareAnalysisConfirmation(thread, input, user.id);
+        const knowledgeDependencies = sourceAccess.dependencies(thread);
+        if (knowledgeDependencies.length) snapshot.knowledgeDependencies = knowledgeDependencies;
         let next;
         if (target) {
           editable(target, user, before);
@@ -795,9 +835,11 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const feedbackSources = storedSources.filter(source => feedbackIds.has(source.id)).map(source => ({
           ...source, title: before.find(item => item.id === source.id)?.data.nameZh || source.id,
         }));
+        const canReadAssessment = sourceAccess.canRead(user, snapshot, before);
         return send(200, {
-          origin: { customerText, assessment, materials, confirmedAt, ...(feedbackSources.length && { feedbackSources }),
-            ...(username === user.id && { threadId }) },
+          origin: { customerText, assessment: canReadAssessment ? assessment : null, materials, confirmedAt,
+            ...(!canReadAssessment && { assessmentRestricted: true }), ...(feedbackSources.length && { feedbackSources }),
+            ...(canReadAssessment && username === user.id && { threadId }) },
         });
       }
       if (route === '/api/weekly-review/department' && req.method === 'GET') {
@@ -1845,19 +1887,19 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (!Number.isInteger(input.version) || target.version !== input.version) {
             fail(409, '同事已更新这条记录，请核对最新内容后保存', { code: 'record-version-conflict' });
           }
-          if (!input.data || Array.isArray(input.data)) fail(400, '缺少对象内容');
-          if (input.data.entityId !== id) fail(400, '统一标识不可修改');
-          if (input.data.currentStatus !== target.data.currentStatus) fail(403, '状态只能通过业务动作变更');
-          if (target.type === 'TestExecution' && (input.data.executionRequest || null) !== (target.data.executionRequest || null))
+          const data = mergeRecordEdit(input, target, before, user);
+          if (data.entityId !== id) fail(400, '统一标识不可修改');
+          if (data.currentStatus !== target.data.currentStatus) fail(403, '状态只能通过业务动作变更');
+          if (target.type === 'TestExecution' && (data.executionRequest || null) !== (target.data.executionRequest || null))
             fail(403, '请从提测单登记执行和结果');
-          if (target.type === 'ExternalWorkOrder' && (input.data.actualEnd ?? null) !== (target.data.actualEnd ?? null))
+          if (target.type === 'ExternalWorkOrder' && (data.actualEnd ?? null) !== (target.data.actualEnd ?? null))
             fail(403, '请在客户工单的办理操作中登记实际关单日');
-          if (target.type === 'EntityReference' && input.data.mappingStatus !== target.data.mappingStatus) fail(403, '请通过来源与身份映射核对登记结果');
+          if (target.type === 'EntityReference' && data.mappingStatus !== target.data.mappingStatus) fail(403, '请通过来源与身份映射核对登记结果');
           if (target.type === 'EntityReference' && target.data.mappingStatus === 'Confirmed'
-              && ['sourceNamespace', 'sourceKey', 'mapsToEntity'].some(key => canonical(target.data[key]) !== canonical(input.data[key])))
+              && ['sourceNamespace', 'sourceKey', 'mapsToEntity'].some(key => canonical(target.data[key]) !== canonical(data[key])))
             fail(409, '正式映射已核对，请打开原档案查看确认依据');
-          if (user.role !== 'admin' && (input.data.securityLevel !== target.data.securityLevel || (!workDatabase && input.data.isSynthetic !== target.data.isSynthetic))) fail(403, '不能修改数据访问级别或来源性质');
-          const data = workDatabase ? { ...input.data, isSynthetic: target.data.isSynthetic, sourcedFrom: target.data.sourcedFrom } : input.data;
+          if (user.role !== 'admin' && (data.securityLevel !== target.data.securityLevel || (!workDatabase && data.isSynthetic !== target.data.isSynthetic))) fail(403, '不能修改数据访问级别或来源性质');
+          if (workDatabase) { data.isSynthetic = target.data.isSynthetic; data.sourcedFrom = target.data.sourcedFrom; }
           if (isA(target.type, 'Requirement')) {
             const sources = confirmedFeedbackIds(id, before);
             if (sources.length) data.aboutEntity = [...new Set([...values(data.aboutEntity), ...sources])];
@@ -1878,9 +1920,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (!canWrite(user, next, candidate)) fail(403, '不能把记录转移到未获授权的对象范围');
           if (canonical(data.belongsToOrg) !== canonical(target.data.belongsToOrg)) checkProjectOrganization(user, next, candidate);
           checkLineDraft(next, before);
-          checkReferences(next.data, before, user);
           const result = store.transaction(() => commit(before, candidate, user, 'record.update', [id], randomUUID(), `更新${target.data.nameZh || id}`));
-          return send(200, result);
+          return send(200, { ...result, record: visibleRecords(user, candidate.map(item => item.id === id ? result.record : item)).find(item => item.id === id) });
         }
         if (section === 'archive' && req.method === 'POST') {
           checkVersion(target, input.version); editable(target, user, before);
@@ -1928,9 +1969,10 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           const result = store.transaction(() => {
             // 回收站记录保留编号占位，业务引擎按归档态忽略，返回后还原原始历史元数据。
             const outcome = runAction(before.map(r => r.deleted ? { ...r, archived: true } : r), id, actionId, input.input || {}, user, signedPriceFile);
-            outcome.records = outcome.records.map(r => before.find(old => old.id === r.id && old.deleted) || r);
+            const beforeById = new Map(before.map(item => [item.id, item]));
+            outcome.records = outcome.records.map(current => beforeById.get(current.id)?.deleted ? beforeById.get(current.id) : current);
             for (const changed of outcome.records) {
-              const old = before.find(r => r.id === changed.id);
+              const old = beforeById.get(changed.id);
               if (old && canonical([old.data, old.frozen, old.archived]) === canonical([changed.data, changed.frozen, changed.archived])) continue;
               const confirmedRelease = actionId === 'version.release.confirm' && old?.type === 'Release' && old.id === outcome.details?.releaseId;
               if (old && !confirmedRelease && !(old.id === id && (testRequestActions.has(actionId) || isSensitivePersonnelRecord(old.type)))
@@ -2004,8 +2046,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const publicOrigin = work ? process.env.RD_NEXUS_ORIGIN : undefined;
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('RD_NEXUS_PORT 须填写 1 至 65535 的端口号');
   if (bind !== '127.0.0.1' && !publicOrigin) throw new Error('使用内网地址监听时，请在 RD_NEXUS_ORIGIN 填写用户访问的 HTTP 地址');
+  const dataDirectory = resolve(root, process.env.RD_NEXUS_DATA_DIR || 'data');
   const app = work
-    ? createApp({ filename: resolve(root, process.env.RD_NEXUS_DATA_DIR || 'data', 'work.sqlite'), publicOrigin,
+    ? createApp({ filename: resolve(dataDirectory, 'work.sqlite'), publicOrigin, deploymentHold: deploymentHoldPath(dataDirectory),
       initialAdmin: { username: process.env.RD_CENTER_ADMIN_USERNAME, name: process.env.RD_CENTER_ADMIN_NAME } })
     : createApp({ seed: seedRecords });
   app.server.listen(port, bind, () => console.log(`研发管理服务：${publicOrigin || `http://127.0.0.1:${port}`}`));

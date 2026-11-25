@@ -145,6 +145,12 @@ test('HTTP 确认写入修改后的计划，与需求修订关联并保存可重
   assert.ok(task.data.description.includes(handoff.source.revision.acceptanceCriteria));
   assert.equal(milestone.data.milestoneOf, 'PRJ-A');
   assert.deepEqual((await manager(endpoint + '/confirm', confirm)).data.receipt, receipt);
+  const followup = await manager(endpoint + '/chat', { threadId: draft.id, message: '交付日期请调整到下月。' });
+  assert.equal(followup.status, 409);
+  assert.match(followup.data.error, /打开承接项目/);
+  const reread = (await manager(endpoint)).data.thread;
+  assert.deepEqual(reread.plan, saved.data.thread.plan);
+  assert.deepEqual(reread.receipt, receipt);
   assert.equal(app.store.records().filter(record => record.data.nameZh === '人工确认的实现任务').length, 1);
 });
 

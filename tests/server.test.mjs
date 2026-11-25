@@ -1678,3 +1678,62 @@ test('导入预检一次列出所有错行，并保留可导入记录', async ()
     assert.deepEqual(preview.body.records.map(item => item.id), ['GOOD-ENTITY-1']);
   } finally { await running.app.close(); }
 });
+
+
+test('经办人更新档案关系仅修改当前可见成员，并保持原版本核对', async t => {
+  const running = await start(':memory:', () => [
+    ...fixture(),
+    row('Document', 'EVIDENCE-RESTRICTED', { securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN' }),
+    row('Document', 'EVIDENCE-VISIBLE-A'),
+    row('Document', 'EVIDENCE-VISIBLE-B'),
+    row('Organization', 'CONTRACT-EDIT-PARTY'),
+    row('Organization', 'CONTRACT-EDIT-COUNTERPART'),
+    row('Contract', 'CONTRACT-EDIT', { hasParty: ['CONTRACT-EDIT-PARTY', 'CONTRACT-EDIT-COUNTERPART'], ownedBy: 'PERSON-CHEN', supportedBy: ['EVIDENCE-RESTRICTED', 'EVIDENCE-VISIBLE-A'] }),
+  ]);
+  t.after(() => running.app.close());
+  const member = running.client(), admin = running.client();
+  await Promise.all([login(member, 'member'), login(admin, 'admin')]);
+  const path = '/api/records/CONTRACT-EDIT';
+  const before = (await member(path)).body.record;
+  assert.deepEqual(before.data.supportedBy, ['EVIDENCE-VISIBLE-A']);
+  const edit = await member(path, 'PUT', { version: before.version, changes: { nameZh: '更新后的合同名称' } });
+  assert.equal(edit.status, 200, JSON.stringify(edit.body));
+  assert.deepEqual(edit.body.record.data.supportedBy, ['EVIDENCE-VISIBLE-A']);
+  assert.equal(edit.body.record.data.nameZh, '更新后的合同名称');
+  const adminRead = (await admin(path)).body.record;
+  assert.deepEqual(adminRead.data.supportedBy, ['EVIDENCE-RESTRICTED', 'EVIDENCE-VISIBLE-A']);
+  assert.equal((await member(path, 'PUT', { version: before.version, changes: { nameZh: '并发修改' } })).status, 409);
+  const replace = await member(path, 'PUT', { version: adminRead.version, data: { ...edit.body.record.data, supportedBy: ['EVIDENCE-VISIBLE-B'] } });
+  assert.equal(replace.status, 200, JSON.stringify(replace.body));
+  assert.deepEqual(replace.body.record.data.supportedBy, ['EVIDENCE-VISIBLE-B']);
+  assert.deepEqual((await admin(path)).body.record.data.supportedBy.sort(), ['EVIDENCE-RESTRICTED', 'EVIDENCE-VISIBLE-B']);
+});
+
+test('采购通用表单和采购助手使用父单的经办权限', async t => {
+  const running = await start(':memory:', () => [
+    ...fixture(),
+    row('Product', 'PURCHASE-ITEM'),
+    row('ProcurementOrder', 'ORDER-MEMBER', { ownedBy: 'PERSON-CHEN' }),
+    row('ProcurementOrder', 'ORDER-ADMIN', { ownedBy: 'PERSON-ADMIN' }),
+  ]);
+  t.after(() => running.app.close());
+  const member = running.client(), admin = running.client();
+  await Promise.all([login(member, 'member'), login(admin, 'admin')]);
+  const line = { type: 'ProcurementLine', data: { nameZh: '研发工装', purchasesItem: 'PURCHASE-ITEM', procurementLineOf: 'ORDER-MEMBER',
+    amountFor: 'ORDER-MEMBER', quantity: 1, unitPrice: 10, amount: 10, unitCode: '套', currency: 'CNY', amountKind: '采购预算' } };
+  assert.equal((await member('/api/procurement-preparation?orderId=ORDER-MEMBER')).status, 200);
+  const created = await member('/api/records', 'POST', line);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const record = created.body.record;
+  const detail = '/api/records/' + record.id;
+  const edit = await member(detail, 'PUT', { version: record.version, changes: { nameZh: '已补充采购说明' } });
+  assert.equal(edit.status, 200, JSON.stringify(edit.body));
+  const otherOrder = 'ORDER-ADMIN';
+  assert.equal((await member('/api/procurement-preparation?orderId=' + otherOrder)).status, 404);
+  const oldLine = await admin('/api/records', 'POST', { ...line, data: { ...line.data, ownedBy: 'PERSON-CHEN', procurementLineOf: otherOrder, amountFor: otherOrder } });
+  assert.equal(oldLine.status, 201, JSON.stringify(oldLine.body));
+  const readOnly = (await member('/api/records/' + oldLine.body.record.id)).body.record;
+  assert.equal(readOnly.canEdit, false);
+  const amend = await member(detail, 'PUT', { version: edit.body.record.version, changes: { procurementLineOf: otherOrder, amountFor: otherOrder } });
+  assert.equal(amend.status, 403);
+});

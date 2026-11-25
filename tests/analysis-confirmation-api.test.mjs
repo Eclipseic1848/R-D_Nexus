@@ -207,3 +207,63 @@ test('客户反馈能带原件确认新需求，多条反馈也能幂等归入�
   assert.equal((await viewer(requirementUrl + '/analysis-origin')).status, 404);
   assert.equal((await admin(requirementUrl + '/analysis-origin')).data.origin.materials[0].excerpts[0].text, rawFile.toString('utf8'));
 });
+
+
+test('分析引文沿用知识所属需求的实时授权，兼容原有知识标识', async t => {
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: fixturePassword });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const base = 'http://127.0.0.1:' + app.server.address().port;
+  const [manager, member, admin] = await Promise.all(['manager', 'member', 'admin'].map(username => login(base, username)));
+  const known = await admin('/api/records', 'POST', { type: 'Requirement',
+    data: { nameZh: '专用导出估算依据', ownedBy: 'PERSON-MANAGER', securityLevel: 'restricted' } });
+  assert.equal(known.status, 201, JSON.stringify(known.data));
+  const source = known.data.record;
+  const libraryId = randomUUID();
+  app.store.db.prepare("INSERT INTO analysis_learning VALUES(?,?,?,?,?,?,?,?)")
+    .run(libraryId, 'manager', 'history', source.id, 'published', 1, '2026-11-18T08:00:00.000Z', JSON.stringify({ recordId: source.id }));
+
+  const confirmUrl = '/api/requirement-analysis/confirm';
+  const saved = [];
+  for (const legacy of [false, true]) {
+    const thread = seedThread(app.store, 'manager');
+    const quote = thread.analysis.requirements[0].evidence[0];
+    quote.sourceId = 'knowledge-' + libraryId;
+    quote.quote = '专用估算依据每次需 3 人时';
+    if (!legacy) {
+      quote.sourceRecordId = source.id;
+      quote.sourceType = 'knowledge';
+      thread.knowledgeDependencies = [source.id];
+    }
+    app.store.saveThread('manager', thread);
+    const confirmed = await manager(confirmUrl, 'POST', { threadId: thread.id, itemId: 'export-daily', updatedAt: thread.updatedAt,
+      fields: { title: legacy ? '既有导出需求' : '当前导出需求' } });
+    assert.equal(confirmed.status, 201, JSON.stringify(confirmed.data));
+    const target = '/api/records/' + confirmed.data.recordId;
+    const originPath = target + '/analysis-origin';
+    if (legacy) {
+      const snapshot = app.store.analysisOrigin(confirmed.data.recordId);
+      delete snapshot.knowledgeDependencies;
+      app.store.saveAnalysisOrigin(confirmed.data.recordId, snapshot);
+    }
+    assert.equal((await manager(originPath)).data.origin.assessment.evidence[0].quote, quote.quote);
+    assert.equal((await member(target)).status, 200);
+    const view = (await member(originPath)).data.origin;
+    assert.equal(view.assessment, null);
+    assert.equal(view.assessmentRestricted, true);
+    saved.push({ target, originPath, thread: confirmed.data.thread });
+  }
+
+  const orphan = seedThread(app.store, 'manager');
+  orphan.analysis.requirements[0].evidence[0].sourceId = 'knowledge-' + randomUUID();
+  app.store.saveThread('manager', orphan);
+  assert.equal((await manager('/api/requirement-analysis/' + orphan.id)).status, 404);
+
+  const updated = await admin('/api/records/' + source.id, 'PUT', { version: source.version, changes: { ownedBy: 'PERSON-ADMIN' } });
+  assert.equal(updated.status, 200, JSON.stringify(updated.data));
+  for (const { originPath, thread } of saved) {
+    assert.equal((await manager(originPath)).data.origin.assessment, null);
+    assert.equal((await manager('/api/requirement-analysis/' + thread.id)).status, 404);
+    assert.equal((await manager(confirmUrl, 'POST', { threadId: thread.id, itemId: 'export-daily', updatedAt: thread.updatedAt, fields: {} })).status, 403);
+  }
+});
