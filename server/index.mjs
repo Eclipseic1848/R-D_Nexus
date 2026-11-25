@@ -13,6 +13,7 @@ import { createAnalysisWorkspace } from './analysis-workspace.mjs';
 import { attachFeedback, feedbackSources, prepareFeedbackThread } from './feedback-analysis.mjs';
 import { parseBusinessSpreadsheet, parseRosterSpreadsheet } from './analysis-materials.mjs';
 import { knowledgeAttachmentReader } from './knowledge-attachments.ts';
+import { canReadSharedKnowledge, knowledgeReadGrant } from './knowledge-access.ts';
 import { isSignedPrice, signedPriceOptions } from './signed-price.ts';
 import { previewRoster } from './roster-preview.ts';
 import { prepareAnalysisConfirmation } from './analysis-confirmation.mjs';
@@ -180,11 +181,12 @@ function canReadFeedbackIds(user, ids, records, visited = new Set()) {
 export function canRead(user, record, records = [], visited = new Set()) {
   if (!record) return false;
   if (user.role === 'admin') return true;
-  if (sensitiveRecords.has(record.type)) return false;
+  if (sensitiveRecords.has(record.type) || knowledgeReadGrant(record)) return false;
   if (user.managementOrgId !== undefined && (accountAuditDefinitions.has(record.id)
       || (record.type === 'ActionExecution' && accountAuditDefinitions.has(record.data.executesAction)))) return false;
   const securityLevel = record.data.securityLevel;
-  if (securityLevel === 'restricted' && record.data.ownedBy !== user.personId) return false;
+  if (securityLevel === 'restricted' && (!user.personId || record.data.ownedBy !== user.personId)
+      && !canReadSharedKnowledge(record, user.personId, records)) return false;
   if (securityLevel === 'confidential' && user.role === 'viewer') return false;
   if (user.managementOrgId !== undefined && securityLevel !== 'restricted'
       && (securityLevel === 'confidential' || isPersonalBusinessRecord(record))
@@ -259,6 +261,7 @@ export function canWrite(user, record, records) {
   if (!canRead(user, record, records) || user.role === 'viewer') return false;
   if (isRegisteredRecordSource(record) || isBuiltInSourceChannel(record)) return false;
   if (user.role === 'admin') return true;
+  if (record.type === 'KnowledgeItem' && record.data.securityLevel === 'restricted' && record.data.ownedBy !== user.personId) return false;
   if (governanceRecords.has(record.type) || (user.managementOrgId !== undefined && isOrganizationAuthority(record.type))) return false;
   if (record.type === 'QuoteLine') {
     const quote = recordById(records, record.data.quoteLineOf);
