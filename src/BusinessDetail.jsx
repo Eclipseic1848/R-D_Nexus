@@ -197,6 +197,7 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     : record.type === 'ProcurementOrder' ? ['ownedBy', 'currentStatus', 'aboutEntity', 'suppliedBy', 'supportedBy']
     : record.type === 'ProcurementLine' ? ['procurementLineOf', 'purchasesItem', 'quantity', 'unitPrice', 'amount', 'supportedBy']
     : record.type === 'ApplicationCase' ? ['applicationSubject', 'applicationKind', 'applicationOffice', 'applicationProject', 'governedBy', 'ownedBy', 'internalDueOn', 'currentStatus']
+    : record.type === 'ExternalWorkOrder' ? ['externalTicketCode', 'hasCustomer', 'ticketProject', 'ticketTask', 'ownedBy', 'currentStatus', 'plannedEnd', 'actualEnd', 'supportedBy']
     : record.type === 'Opportunity' ? ['hasCustomer', 'ownedBy', 'currentStatus', 'reportedDate', 'plannedEnd', 'convertedToRequirement', 'aboutEntity', 'supportedBy']
     : record.type === 'Quote' ? ['forOpportunity', 'hasCustomer', 'ownedBy', 'currentStatus', 'effectiveFrom', 'effectiveTo', 'supportedBy']
     : record.type === 'QuoteLine' ? ['quoteLineOf', 'quotedItem', 'quantity', 'unitCode', 'unitPrice', 'amount', 'taxBasis', 'serviceTerm', 'supportedBy']
@@ -298,6 +299,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
   const fieldName = (key, type = record.type) => (type === 'WorkAllocation' ? allocationLabels[key] : schedulingLabels[type]?.[key] || procurementLabels[type]?.[key] || quoteLabels[type]?.[key] || indicatorLabels[type]?.[key]
     || (key === 'requestCaseOutcome' && '本轮结论')
     || (type === 'PriceRecord' && key === 'effectiveTo' && '有效截止日')
+    || (type === 'ExternalWorkOrder' && { plannedEnd: '计划关单日', actualEnd: '实际关单日' }[key])
     || (type === 'EntityReference' && mappingLabels[key])
     || (type === 'TestRequest' && { ownedBy: '测试负责人', requestPlan: '测试计划', plannedEnvironment: '提测环境' }[key])
     || (type === 'TestExecution' && key === 'executionRequest' && '提测单')

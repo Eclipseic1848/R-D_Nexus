@@ -50,7 +50,8 @@ export function RecordForm({ catalog, records, record, latest, onResolve, initia
       if (valueField === 'effortValue' && hasValue(data[unitField])) required.add(valueField);
     }
   }
-  const slots = Object.keys(schema.properties).filter(k => !hidden.has(k) && !(workDatabase && k === 'sourcedFrom'));
+  const slots = Object.keys(schema.properties).filter(k => !hidden.has(k) && !(workDatabase && k === 'sourcedFrom')
+    && !(type === 'ExternalWorkOrder' && k === 'actualEnd'));
   const profile = formProfiles[type] || { label: catalog.classes[type].name, fields: ['nameZh', ...slots.filter(key => !catalog.effectiveSlots.Entity?.includes(key)), 'ownedBy', 'description'], labels: {} };
   const visible = [...new Set([...profile.fields, ...required, ...Object.keys(initialData || {})])].filter(k => slots.includes(k));
   const sections = (profile.sections || [{ id: 'business', label: `${profile.label}信息`, fields: profile.fields }]).map(item => ({ ...item, fields: item.fields.filter(k => visible.includes(k)) }));
@@ -111,6 +112,7 @@ export function ActionForm({ action, catalog, record, records, initialInput, sav
     {action.description && action.description !== action.label && <div className="form-intro">{action.description}</div>}
     <div className="form-grid">{(action.fields || []).map(field => {
       const key = field.key || field.name, val = input[key] ?? field.default ?? '';
+      if (action.id === 'metric.calculate' && key === 'asOf' && input.method !== '工单按时关单率') return null;
       const fieldRecords = field.optionIds ? records.filter(item => field.optionIds.includes(item.id))
         : materials && key === 'planId' ? records.filter(item => item.data.targetsVersion?.includes(record.id))
         : materials && key === 'environmentId' ? records.filter(item => materials.plan?.data.plannedEnvironment?.includes(item.id))

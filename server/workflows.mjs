@@ -743,10 +743,19 @@ define('delivery.accept', '确认交付验收数量', 'DeliveryBatch', '待验�
   const deliverable = get(context.records, context.record.data.batchOf);
   if (deliverable && typed(context.records, 'DeliveryBatch').filter(item => item.data.batchOf === deliverable.id).every(item => status(item, context.records) === '已验收')) transition(context.records, deliverable, '已验收', context.user, [acceptance.id]);
 });
-define('ticket.close', '登记客户确认并关闭工单', 'ExternalWorkOrder', '草稿|处理中|待客户确认|进行中', '已关闭', [note], 'R14', context => {
+const closedOnField = f('closedOn', '实际关单日', 'date', { description: '按客户确认或约定的关闭依据填写。' });
+function saveTicketClosure(context) {
+  const { closedOn } = context.input;
+  assert(closedOn <= today(), '实际关单日不能晚于今天');
+  const evidence = saveEvidence(context, '客户确认或约定关闭依据');
+  evidence.data.reportedDate = closedOn;
+  context.record.data.actualEnd = closedOn;
+}
+define('ticket.close', '登记客户确认并关闭工单', 'ExternalWorkOrder', '草稿|处理中|待客户确认|进行中', '已关闭', [closedOnField, note], 'R14', context => {
   assert(list(context.record.data.ticketTask).length && list(context.record.data.ticketTask).every(id => done(get(context.records, id), context.records)), '内部关联任务尚未全部完成');
-  saveEvidence(context, '客户确认或约定关闭依据');
+  saveTicketClosure(context);
 });
+define('ticket.record-closed-on', '补录实际关单日', 'ExternalWorkOrder', '已关闭', '保持当前状态', [closedOnField, note], 'R14', saveTicketClosure);
 
 define('finance.confirm', '核对并确认金额记录', 'Budget,CostRecord', '草稿|待核对|待确认', '已确认', [approval], 'R09', context => {
   const data = context.record.data;
@@ -959,12 +968,57 @@ define('planning.approve', '批准规划与路线图', 'ProductPlan,TechnologyRo
   assert(context.record.data.plannedStart && context.record.data.plannedEnd && context.record.data.plannedStart <= context.record.data.plannedEnd, '规划起止日期缺失或顺序错误'); simpleApproval(context);
 });
 define('objective.approve', '确认目标与关键结果', 'Objective,KeyResult,BusinessGoal', '草稿|待确认', '已生效', [approval], '', context => { assert(context.record.data.ownedBy, '请指定目标责任人'); simpleApproval(context); });
-define('metric.calculate', '计算并生成指标观测', 'MetricDefinition', '', '保持当前状态', [ref('scopeId', '统计对象', 'Entity'), ref('periodId', '统计期间', 'TimePeriod'), options('method', '计算口径', ['任务完成率', '测试通过率', '实际成本合计']), note], 'R04,R09,R10', context => {
+const ticketRateMethod = '工单按时关单率';
+function workOrderObservation(records, scope, period, cutoff) {
+  assert(isA(scope.type, 'Project'), '工单按时关单率的统计对象须为承接项目');
+  assert(cutoff >= period.data.periodStart && cutoff <= today(), '统计截至日须在统计开始日和今天之间');
+  const byId = new Map(active(records).map(record => [record.id, record]));
+  const sources = typed(records, 'ExternalWorkOrder').filter(item => {
+    const due = item.data.plannedEnd;
+    return item.data.ticketProject === scope.id && validCalendarDate(due) && due >= period.data.periodStart
+      && due < period.data.periodEnd && due <= cutoff;
+  });
+  const groups = new Map();
+  for (const item of sources) {
+    const customers = [...list(item.data.hasCustomer)].sort();
+    const namespaces = [...new Set(list(item.data.sourcedFrom).flatMap(id => {
+      const source = byId.get(id);
+      const namespace = source?.type === 'SourceRecord' && !isRegisteredRecordSource(source)
+        ? byId.get(source.data.sourceOfRecord)?.data.sourceNamespace : undefined;
+      return namespace ? [namespace] : [];
+    }))].sort();
+    const key = customers.length ? JSON.stringify([customers, namespaces, item.data.externalTicketCode]) : item.id;
+    const group = groups.get(key) || [];
+    const closed = status(item, records) === '已关闭';
+    group.push({ id: item.id, due: item.data.plannedEnd, closed, closedOn: closed ? item.data.actualEnd : undefined });
+    groups.set(key, group);
+  }
+  let numerator = 0;
+  const unresolved = [];
+  for (const group of groups.values()) {
+    const first = group[0];
+    if (group.some(item => item.closed && !validCalendarDate(item.closedOn)
+      || item.due !== first.due || item.closed !== first.closed || item.closedOn !== first.closedOn)) {
+      unresolved.push(...group.map(item => item.id));
+    } else if (first.closed && first.closedOn <= first.due) {
+      numerator++;
+    }
+  }
+  return { sources, numerator, denominator: groups.size, unresolved };
+}
+define('metric.calculate', '计算并生成指标观测', 'MetricDefinition', '', '保持当前状态', [
+  options('method', '计算口径', ['任务完成率', '测试通过率', '实际成本合计', ticketRateMethod]),
+  ref('scopeId', '统计对象', 'Entity'), ref('periodId', '统计期间', 'TimePeriod'),
+  f('asOf', '统计截至日', 'date', { required: false, description: '按上海日期统计，截至当天已到期的工单计入分母。' }), note,
+], 'R04,R09,R10,R14', context => {
   const scope = requireRecord(context.records, context.input.scopeId); const period = requireRecord(context.records, context.input.periodId, 'TimePeriod');
   assert(context.record.data.formulaText && context.record.data.versionLabel, '指标定义须先有公式说明与版本');
-  const formulas = { 任务完成率: '已验收完成任务数/项目任务总数', 测试通过率: '通过用例数/计划用例数', 实际成本合计: '同期间已确认实际成本求和' };
+  const formulas = { 任务完成率: '已验收完成任务数/项目任务总数', 测试通过率: '通过用例数/计划用例数', 实际成本合计: '同期间已确认实际成本求和',
+    [ticketRateMethod]: '按时关单数/到期工单数' };
   assert(context.record.data.formulaText.replace(/\s/g, '') === formulas[context.input.method], '指标公式与所选计算口径不一致；请核对指标定义后重新计算');
+  const recordedAt = now();
   let numerator = 0; let denominator = 0; let sources = []; let value; let unit = 'ratio';
+  let cutoff = recordedAt; let missingReason = 'NotCollected'; let unresolved = [];
   if (context.input.method === '任务完成率') {
     sources = typed(context.records, 'Task').filter(item => { const date = item.data.actualEnd || item.data.plannedEnd; return item.data.taskInProject === scope.id && date && date >= period.data.periodStart && date < period.data.periodEnd; });
     denominator = sources.length; numerator = sources.filter(item => done(item, context.records)).length;
@@ -982,6 +1036,11 @@ define('metric.calculate', '计算并生成指标观测', 'MetricDefinition', ''
     sources = [plan, ...cases, ...results];
     denominator = cases.length; numerator = results.filter(item => String(item.data.resultCode).toLowerCase() === 'pass').length;
     if (denominator) value = numerator / denominator;
+  } else if (context.input.method === ticketRateMethod) {
+    cutoff = context.input.asOf || today(recordedAt);
+    ({ sources, numerator, denominator, unresolved } = workOrderObservation(context.records, scope, period, cutoff));
+    if (!denominator) missingReason = 'NotApplicable';
+    else if (!unresolved.length) value = numerator / denominator;
   } else {
     sources = typed(context.records, 'CostRecord').filter(item => item.data.amountFor === scope.id && item.data.inPeriod === period.id
       && status(item, context.records) === '已确认' && (item.data.recordBasis === 'Actual'
@@ -992,11 +1051,14 @@ define('metric.calculate', '计算并生成指标观测', 'MetricDefinition', ''
   }
   const snapshot = documentEvidence(context.records, '指标计算输入快照', JSON.stringify({ method: context.input.method, formula: context.record.data.formulaText,
     formulaVersion: context.record.data.versionLabel, population: context.record.data.populationDefinition, period: period.data,
+    ...(context.input.method === ticketRateMethod && { cutoff, numerator, denominator, unresolved }),
     sources: sources.map(item => ({ id: item.id, version: item.version, data: item.data, status: item.data.resultCode || status(item, context.records) })),
     explanation: context.input.evidence,
   }), [...new Set([context.record.id, scope.id, period.id, ...sources.map(item => item.id)])]);
-  const observation = add(context.records, 'MetricObservation', `${name(context.record)} · ${name(period)}`, { metricDefinition: context.record.id, observes: scope.id, inPeriod: period.id, numericValue: value, missingReason: value == null ? 'NotCollected' : undefined, isComplete: value != null, unitCode: unit, supportedBy: snapshot.id, aboutEntity: sources.map(item => item.id), recordedAt: now(), description: JSON.stringify({ method: context.input.method, numerator, denominator, formulaVersion: context.record.data.versionLabel, cutoff: now(), explanation: context.input.evidence }) });
-  transition(context.records, observation, value == null ? '待补数据' : '待复核', context.user); context.details = { observationId: observation.id, value, numerator, denominator };
+  const observation = add(context.records, 'MetricObservation', `${name(context.record)} · ${name(period)}`, { metricDefinition: context.record.id, observes: scope.id, inPeriod: period.id, numericValue: value, missingReason: value == null ? missingReason : undefined, isComplete: value != null, unitCode: unit, supportedBy: snapshot.id, aboutEntity: sources.map(item => item.id), recordedAt, description: JSON.stringify({ method: context.input.method, numerator, denominator, formulaVersion: context.record.data.versionLabel, cutoff, explanation: context.input.evidence }) });
+  transition(context.records, observation, value == null ? '待补数据' : '待复核', context.user);
+  context.details = { observationId: observation.id, value, numerator, denominator,
+    ...(unresolved.length ? { explanation: '已保存待补数据的观测。请到原始工单补录实际关单日或核对重复工单。' } : {}) };
 });
 define('metric.publish', '复核发布指标快照', 'MetricObservation', '待复核', '已发布', [approval], 'R10,R17', context => {
   assert(context.record.data.numericValue != null && list(context.record.data.supportedBy).length, '缺少指标数值或可下钻来源，不能发布'); simpleApproval(context); context.record.frozen = true;
@@ -1056,6 +1118,7 @@ function inapplicableReason(action, record, records, user) {
   if (!action.types.includes(record.type)) return '该动作不适用于此对象类型';
   if (!action.roles.includes(user?.role)) return '当前角色没有该业务动作权限';
   if (action.from.length && !action.from.includes(status(record, records))) return `当前为“${status(record, records)}”，需要：${action.from.join('、')}`;
+  if (action.id === 'ticket.record-closed-on' && record.data.actualEnd) return '已登记实际关单日';
   if (action.id === 'application.follow-up.complete' && (!isApplicationFollowUp(record, records) || record.data.ownedBy !== user.personId)) return '请由申报待办经办人完成';
   if (action.id === 'issue.close' && isApplicationFollowUp(record, records)) return '请在申报待办中登记完成情况';
   if (user.role === 'member' && (['Task', 'WorkLog'].includes(record.type) || isA(record.type, 'Requirement'))) {
@@ -1088,7 +1151,9 @@ export function getActions(record, records, user) {
   return definitions.filter(action => action.types.includes(record.type)).map(action => {
     const unavailable = inapplicableReason(action, record, records, user);
     const reason = unavailable || blockingReason(action, record, records);
-    const fields = action.id === 'source.verify' && record.type === 'SourceRecord' ? action.fields.filter(field => field !== mappingDecision) : action.fields;
+    const fields = action.id === 'source.verify' && record.type === 'SourceRecord' ? action.fields.filter(field => field !== mappingDecision)
+      : action.id === 'ticket.close' ? action.fields.map(field => field === closedOnField ? { ...field, default: today() } : field)
+      : action.fields;
     return { ...action, fields, applicable: !unavailable, enabled: !reason, reason,
       ...(action.id === 'project.close' && !unavailable && { blockers: projectCloseIssues(record, records) }) };
   });
