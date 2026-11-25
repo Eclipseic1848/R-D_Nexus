@@ -215,7 +215,12 @@ export default function ProcurementPreparation({ orderId, back, open, refresh }:
           <label className="field"><span>采购标的</span><select aria-label="采购标的" value={line.itemId} required onChange={event => {
             const itemId = event.target.value;
             const selected = options.items.find(item => item.id === itemId);
-            updateLine(line.key, { itemId, title: selected?.title ?? '', priceId: '', unitPrice: '', unitCode: '', currency: '', note: '' });
+            const previousTitle = options.items.find(item => item.id === line.itemId)?.title;
+            updateLine(line.key, {
+              itemId,
+              title: !line.title.trim() || line.title === previousTitle ? selected?.title ?? '' : line.title,
+              ...(line.priceId && { priceId: '', unitPrice: '', unitCode: '', currency: '' }),
+            });
           }}>
             <option value="">选择采购标的</option>{options.items.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
           </select></label>

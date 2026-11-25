@@ -3,6 +3,7 @@ import { Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, B
 import { accountRoleNames as roles } from '../shared/account-roles.mjs';
 import { api, csv, dateText, download, edgesOf, formatMappingStatus, isA, newRequestId, showsWorkflowStatus, titleOf } from './api';
 import { clearRosterPreviews } from './roster-preview-storage.js';
+import { auditActionName } from './audit-action.js';
 import { readWorkspace } from './workspace-refresh.js';
 import { RecordForm, ActionForm } from './RecordForm';
 import { RecordAttachments } from './RecordAttachments';
@@ -577,7 +578,7 @@ export function AuditList({ items, workflows = [] }) {
   const pages = Math.max(1, Math.ceil(ordered.length / 20));
   const current = Math.min(page, pages);
   if (!ordered.length) return <Empty text="尚无办理记录" />;
-  const labelOf = item => item.actionLabel || workflows.find(a => a.id === item.action)?.label || ({'record.create':'新建业务档案','record.update':'更新业务档案','record.archive':'归档业务对象','record.delete':'删除记录','record.restore':'恢复记录','assistant.confirm':'执行智能体提案','file.upload':'上传证据文件','file.download':'下载证据文件','account.create':'创建账户','account.update':'更新账户授权','account.password.change':'修改密码','account.password.reset':'重置密码',import:'导入档案'}[item.action]) || item.action || item.label || item.data?.nameZh || '业务操作';
+  const labelOf = item => auditActionName(item, workflows);
   return <>
     <div className="audit-list">{ordered.slice((current - 1) * 20, current * 20).map((item, i) => <div key={item.id || i}><span className="audit-dot" /><div><b>{labelOf(item)}</b><p>{item.message || item.detail || item.description || item.data?.description || item.recordId || item.targetId}</p><small>{item.actorName || item.actor?.name || item.userName || (typeof item.actor === 'string' ? roles[item.actor] || item.actor : '系统')} · {dateText(item.createdAt || item.at || item.timestamp)}</small></div><Badge>{item.result || item.status || '已记录'}</Badge></div>)}</div>
     <div className="pagination"><span>共 {ordered.length} 条 · 每页 20 条</span><div><button type="button" aria-label="上一页" disabled={current === 1} onClick={() => setPage(current - 1)}><ChevronLeft size={16} /></button><span>{current} / {pages}</span><button type="button" aria-label="下一页" disabled={current === pages} onClick={() => setPage(current + 1)}><ChevronRight size={16} /></button></div></div>
