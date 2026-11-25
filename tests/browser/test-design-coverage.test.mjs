@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import test from 'node:test';
+import { chromium } from 'playwright';
+import { createApp } from '../../server/index.mjs';
+import { seedRecords } from '../../server/seed.mjs';
+
+test('测试经办人从已批准修订发现遗漏情形、补写用例并回查原修订', { timeout: 60_000 }, async t => {
+  const password = randomBytes(18).toString('base64url');
+  const criteria = '凭证看不清编号、缺编号或编号与工单登记不一致时均退回';
+  const seed = () => {
+    const records = seedRecords();
+    records.find(record => record.id === 'REV-017-2').data.acceptanceCriteria = criteria;
+    return records;
+  };
+  const run = async () => ({ value: { cases: [{
+    title: '核对凭证资料', quote: criteria, steps: '上传模糊凭证\n上传缺少编号的凭证', expected: '退回并显示原因',
+    coverage: [
+      { scenarioId: 1, step: '上传模糊凭证', expected: '退回并显示原因' },
+      { scenarioId: 2, step: '上传缺少编号的凭证', expected: '退回并显示原因' },
+    ],
+  }] } });
+  const app = createApp({ filename: ':memory:', seed, initialPassword: password, testDesignRuntimeOptions: { run } });
+  t.after(() => app.close());
+  await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto('http://127.0.0.1:' + app.server.address().port);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.getByLabel('账号', { exact: true }).fill('member');
+  await page.getByLabel('密码', { exact: true }).fill(password);
+  await button('登录').click();
+  await button('测试与质量').click();
+  await page.getByRole('tab', { name: /^用例拟订/u }).click();
+  await page.locator('[data-record-id="REV-017-2"]').getByRole('button', { name: '拟订测试用例', exact: true }).click();
+  await button('拟订测试用例').click();
+  const form = page.getByRole('form', { name: '验收用例草稿' });
+  const summary = form.locator('summary');
+  const gap = form.getByRole('listitem', { name: '编号与工单登记不一致时均退回' });
+  await gap.getByText('待补', { exact: true }).waitFor();
+  assert.match(await summary.innerText(), /1 项待补/u);
+  await gap.getByRole('button', { name: '补写用例', exact: true }).click();
+  const supplement = form.locator('article').last();
+  await supplement.getByLabel('用例名称').fill('设备编号与工单不符');
+  await supplement.getByLabel('操作步骤').fill('工单 SB-001 上传带 SB-002 的凭证');
+  await supplement.getByLabel('预期结果').fill('退回并显示原因，实际关单日仍为空');
+  assert.match(await summary.innerText(), /0 项待补/u);
+  await supplement.getByRole('checkbox').uncheck();
+  assert.match(await summary.innerText(), /1 项待补/u);
+  await gap.getByRole('button', { name: '补写用例', exact: true }).click();
+  await summary.click();
+  await gap.getByText('工单 SB-001 上传带 SB-002 的凭证', { exact: true }).waitFor();
+  await form.locator('article').first().getByRole('checkbox').uncheck();
+  assert.match(await summary.innerText(), /2 项待补/u);
+  await button('确认并保存用例').click();
+  await button('设备编号与工单不符').click();
+  await page.getByText('编号与工单登记不一致时均退回', { exact: false }).first().waitFor();
+  assert.ok(app.store.records().find(item => item.data.nameZh === '设备编号与工单不符' && item.data.coversRequirement.includes('REV-017-2')));
+});

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronRight, ClipboardList, FileText, FolderOpen, LoaderCircle, MessageSquare, Plus, RefreshCw, SendHorizontal, SlidersHorizontal, X } from 'lucide-react';
 import { api, dateText, isA, shanghaiDate, titleOf } from './api';
 import { contractCounterparts } from '../shared/contract-comparison.ts';
+import { verifiedCaseEvidence } from '../shared/test-design-coverage.ts';
 import { CostCheck, CostCheckInput } from './CostCheck.tsx';
 import { DeliveryAcceptance, DeliveryCheckInputs } from './DeliveryAcceptance.tsx';
 import { InspectionEvidence, InspectionRectificationForm } from './InspectionRectification';
@@ -292,14 +293,43 @@ function TestDesignSource({ design, open }) {
 
 function TestDesignForm({ design, formId, busy, onSubmit }) {
   const [included, setIncluded] = useState(() => new Set(design.cases.map(item => item.id)));
+  const [cases, setCases] = useState(design.cases);
+  const scenarios = design.scenarios || [];
+  const selectedCases = cases.filter(item => included.has(item.id));
+  const evidenceByScenario = new Map();
+  for (const item of selectedCases) {
+    const entries = item.scenarioId && item.steps.trim() && item.expected.trim()
+      ? [{ scenarioId: item.scenarioId, step: item.steps, expected: item.expected }]
+      : verifiedCaseEvidence(item.coverage, item.steps, item.expected, scenarios);
+    for (const entry of entries) {
+      if (!evidenceByScenario.has(entry.scenarioId)) evidenceByScenario.set(entry.scenarioId, entry);
+    }
+  }
+  function supplement(scenario) {
+    const id = `scenario-${scenario.id}`;
+    if (!cases.some(item => item.id === id)) setCases([...cases, { id, scenarioId: scenario.id, quote: scenario.quote, title: '', steps: '', expected: '' }]);
+    setIncluded(new Set([...included, id]));
+    requestAnimationFrame(() => document.getElementById(formId + '-' + id)?.focus());
+  }
+  function editCase(id, field, value) {
+    setCases(current => current.map(item => item.id === id ? { ...item, [field]: value } : item));
+  }
   return <form id={formId} className="aw-test-design" aria-label="验收用例草稿" onSubmit={event => {
     event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    onSubmit({ cases: design.cases.filter(item => included.has(item.id)).map(({ id }) => ({
-      id, title: fields.get(id + '-title'), steps: fields.get(id + '-steps'), expected: fields.get(id + '-expected'),
-    })) });
+    onSubmit({ cases: selectedCases.map(({ id, title, steps, expected }) => ({ id, title, steps, expected })) });
   }}>
-    {design.cases.map(item => {
+    {scenarios.length > 0 && <details className="aw-test-coverage" open={evidenceByScenario.size < scenarios.length}>
+      <summary>核对验收情形 · {scenarios.length - evidenceByScenario.size} 项待补</summary>
+      <ul>{scenarios.map(scenario => {
+        const evidence = evidenceByScenario.get(scenario.id);
+        return <li key={scenario.id} aria-label={scenario.quote}>
+          <p>{scenario.quote}</p>
+          {evidence ? <dl className="aw-test-quote"><dt>操作输入</dt><dd>{evidence.step}</dd><dt>预期结果</dt><dd>{evidence.expected}</dd></dl>
+            : <div><span className="badge amber">待补</span>{!included.has(`scenario-${scenario.id}`) && <button type="button" className="text-button" disabled={busy} onClick={() => supplement(scenario)}>补写用例</button>}</div>}
+        </li>;
+      })}</ul>
+    </details>}
+    {cases.map(item => {
       const selected = included.has(item.id);
       return <article key={item.id} aria-label={item.title} className="aw-test-case">
         <label className="aw-test-choose"><input type="checkbox" checked={selected} disabled={busy || (selected && included.size === 1)} onChange={event => {
@@ -310,9 +340,9 @@ function TestDesignForm({ design, formId, busy, onSubmit }) {
         }} />纳入用例</label>
         <dl className="aw-test-quote"><dt>验收条件原文</dt><dd>{item.quote}</dd></dl>
         <fieldset className="aw-capability-fields" disabled={busy || !selected}>
-          <label className="aw-field aw-field-wide"><span>用例名称</span><input aria-label="用例名称" name={item.id + '-title'} defaultValue={item.title} maxLength={160} required /></label>
-          <label className="aw-field aw-field-wide"><span>操作步骤</span><textarea aria-label="操作步骤" name={item.id + '-steps'} defaultValue={item.steps} rows={3} maxLength={2000} required /></label>
-          <label className="aw-field aw-field-wide"><span>预期结果</span><textarea aria-label="预期结果" name={item.id + '-expected'} defaultValue={item.expected} rows={2} maxLength={2000} required /></label>
+          <label className="aw-field aw-field-wide"><span>用例名称</span><input aria-label="用例名称" id={formId + '-' + item.id} value={item.title} onChange={event => editCase(item.id, 'title', event.target.value)} maxLength={160} required /></label>
+          <label className="aw-field aw-field-wide"><span>操作步骤</span><textarea aria-label="操作步骤" value={item.steps} onChange={event => editCase(item.id, 'steps', event.target.value)} rows={3} maxLength={2000} required /></label>
+          <label className="aw-field aw-field-wide"><span>预期结果</span><textarea aria-label="预期结果" value={item.expected} onChange={event => editCase(item.id, 'expected', event.target.value)} rows={2} maxLength={2000} required /></label>
         </fieldset>
       </article>;
     })}
