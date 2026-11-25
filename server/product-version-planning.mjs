@@ -144,17 +144,18 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
   const attachedFiles = store.db.prepare('SELECT id,recordId,name,sha256 FROM files WHERE recordId=? ORDER BY createdAt DESC LIMIT 6');
   const fileContent = store.db.prepare('SELECT content FROM files WHERE id=?');
 
-  function readableThread(thread, readable) {
-    const ids = new Set(readable.map(record => record.id));
-    return thread && values(thread.accessIds).every(id => ids.has(id)) ? thread : null;
+  function readableThread(thread, byId, revisionOnly) {
+    return thread && (!revisionOnly || thread.revisionOnly === true)
+      && values(thread.accessIds).every(id => byId.has(id)) ? thread : null;
   }
 
-  function latestPlan(user, requirementId, records = store.records()) {
+  function latestPlan(user, requirementId, records = store.records(), revisionOnly = false) {
     const readable = records.filter(record => active(record) && canRead(user, record, records));
     if (!readable.some(record => record.id === requirementId)) return null;
     const byId = new Map(readable.map(record => [record.id, record]));
     for (const row of plans.iterate(kind, requirementId)) {
-      const thread = JSON.parse(row.json);
+      const thread = readableThread(JSON.parse(row.json), byId, revisionOnly);
+      if (!thread) continue;
       const record = byId.get(thread.receipt.recordId);
       if (!isProductVersionPlan(record)) continue;
       const { productId, targetVersionId, referenceVersionId } = thread.selection;
@@ -172,7 +173,7 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
   }
 
   function context(user, requirementId, records) {
-    const { source: requirementSource } = requirementContext(user, requirementId);
+    const { source: requirementSource, revisionOnly } = requirementContext(user, requirementId);
     const readable = records.filter(record => active(record) && canRead(user, record, records));
     const byId = new Map(readable.map(record => [record.id, record]));
     const requirement = byId.get(requirementId);
@@ -192,7 +193,7 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
       })),
     })).filter(product => product.versions.length);
     const canConfirm = (user.role === 'admin' || isManagementRole(user.role)) && canWrite(user, requirement, records);
-    return { source, readable, byId, requirement, products, canConfirm };
+    return { source, readable, byId, requirement, products, canConfirm, revisionOnly };
   }
 
   function select(context, ids) {
@@ -216,10 +217,10 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
     latestPlan,
     get(user, requirementId) {
       const records = store.records();
-      const { source, products, canConfirm, readable } = context(user, requirementId, records);
+      const { source, products, canConfirm, byId, revisionOnly } = context(user, requirementId, records);
       const row = threadRows.get(kind, requirementId, user.id);
-      return { source, products, canConfirm, thread: readableThread(row && JSON.parse(row.json), readable),
-        latestPlan: latestPlan(user, requirementId, records) };
+      return { source, products, canConfirm, thread: readableThread(row && JSON.parse(row.json), byId, revisionOnly),
+        latestPlan: latestPlan(user, requirementId, records, revisionOnly) };
     },
     async chat(user, requirementId, input) {
       const message = typeof input.message === 'string' ? input.message.trim() : '';
@@ -228,7 +229,8 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
       const selection = { productId: input.productId, referenceVersionId: input.referenceVersionId, targetVersionId: input.targetVersionId };
       const chosen = select(current, selection);
       const stored = input.threadId && store.thread(user.id, input.threadId);
-      const previous = stored && stored.kind === kind && stored.requirementId === requirementId && readableThread(stored, current.readable);
+      const previous = stored && stored.kind === kind && stored.requirementId === requirementId
+        && readableThread(stored, current.byId, current.revisionOnly);
       if (input.threadId && !previous) fail(404, '请重新发起本需求的版本核对');
       if (previous?.receipt) fail(409, '该方案已保存，请另拟新方案');
       const lock = `${user.id}:${requirementId}`;
@@ -263,11 +265,13 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
         const { value, runtime } = await run({ assistantId: kind, systemPrompt: instructions,
           input: { source: current.source, reference: titleOf(chosen.reference), target: titleOf(chosen.target),
             turns: turns.slice(-16), ...(sameReference && { previous: previous.items }) }, tools: [readEvidence] });
+        const latest = context(user, requirementId, store.records());
+        if (latest.revisionOnly && !current.revisionOnly) fail(409, '需求依据已更新，请从当前修订重新核对');
         const reply = text(value?.reply, 4000);
         if (!reply) fail(502, '本轮未返回版本核对结果，请再发送一次');
         const updatedAt = new Date().toISOString();
         const thread = { id: previous?.id || randomUUID(), kind, requirementId, selection,
-          createdAt: previous?.createdAt || currentMessage.createdAt, updatedAt, sourceFingerprint: signature,
+          createdAt: previous?.createdAt || currentMessage.createdAt, updatedAt, sourceFingerprint: signature, revisionOnly: current.revisionOnly === true,
           accessIds: [...new Set([requirementId, ...(current.source.revision ? [current.source.revision.id] : []),
             selection.productId, selection.referenceVersionId, selection.targetVersionId,
             ...sources.map(item => item.record.id), ...(sameReference ? previous.accessIds : [])])],
@@ -283,7 +287,8 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
       if (!current.canConfirm) fail(403, '请由负责此需求的产品经理确认版本规划');
       if (busy.has(`${user.id}:${requirementId}`)) fail(409, '请等本轮核对结束再保存');
       const stored = typeof input.threadId === 'string' && store.thread(user.id, input.threadId);
-      const thread = stored && stored.kind === kind && stored.requirementId === requirementId && readableThread(stored, current.readable);
+      const thread = stored && stored.kind === kind && stored.requirementId === requirementId
+        && readableThread(stored, current.byId, current.revisionOnly);
       if (!thread) fail(404, '请先发起本需求的版本核对');
       const confirmation = digest({ targetVersionId: input.targetVersionId, updatedAt: input.updatedAt, items: input.items });
       if (thread.receipt) {

@@ -808,6 +808,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           store.saveAnalysisOrigin(next.id, { ...snapshot, materials, confirmedAt, recordVersion: outcome.record.version, fingerprint });
           store.saveThread(user.id, {
             ...thread,
+            ...(knowledgeDependencies.length && { knowledgeDependencies }),
             updatedAt: confirmedAt,
             savedItems: { ...thread.savedItems, [input.itemId]: { recordId: next.id, savedAt: confirmedAt } },
             analysis: {

@@ -254,13 +254,27 @@ test('分析引文沿用知识所属需求的实时授权，兼容原有知识�
     saved.push({ target, originPath, thread: confirmed.data.thread });
   }
 
+  const manuallyRevised = seedThread(app.store, 'manager');
+  manuallyRevised.analysis.requirements[0].evidence[0].sourceId = 'knowledge-' + libraryId;
+  app.store.saveThread('manager', manuallyRevised);
+  const revised = await manager(confirmUrl, 'POST', {
+    threadId: manuallyRevised.id, itemId: 'export-daily', updatedAt: manuallyRevised.updatedAt,
+    fields: { title: '人工调整的导出需求', hours: '7 人时', cost: '2500 元', estimateBasis: '独立核对人工和费用口径' },
+  });
+  assert.equal(revised.status, 201, JSON.stringify(revised.data));
+  assert.deepEqual(revised.data.thread.analysis.requirements[0].evidence, []);
   const orphan = seedThread(app.store, 'manager');
   orphan.analysis.requirements[0].evidence[0].sourceId = 'knowledge-' + randomUUID();
   app.store.saveThread('manager', orphan);
   assert.equal((await manager('/api/requirement-analysis/' + orphan.id)).status, 404);
+  const unresolvedOrigin = app.store.analysisOrigin(saved[1].target.slice('/api/records/'.length));
+  unresolvedOrigin.assessment.evidence[0].sourceId = 'knowledge-' + randomUUID();
+  app.store.saveAnalysisOrigin(saved[1].target.slice('/api/records/'.length), unresolvedOrigin);
+  assert.equal((await manager(saved[1].originPath)).data.origin.assessment, null);
 
   const updated = await admin('/api/records/' + source.id, 'PUT', { version: source.version, changes: { ownedBy: 'PERSON-ADMIN' } });
   assert.equal(updated.status, 200, JSON.stringify(updated.data));
+  assert.equal((await manager('/api/requirement-analysis/' + manuallyRevised.id)).status, 404);
   for (const { originPath, thread } of saved) {
     assert.equal((await manager(originPath)).data.origin.assessment, null);
     assert.equal((await manager('/api/requirement-analysis/' + thread.id)).status, 404);
