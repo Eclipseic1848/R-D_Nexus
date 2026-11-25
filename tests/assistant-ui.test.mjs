@@ -72,6 +72,15 @@ test('合同与报价选择同客户对照单据，申报期限使用当前申�
   assert.equal(prepareAssistantRequest(deadline, app.id, '', {}, records, catalog).contextId, app.id);
 });
 
+test('期间成本校验项目和起止日，经营简报直接使用本人可见范围', () => {
+  const query = (id, project, fields) => prepareAssistantRequest(capability(id), project, '', fields, records, catalog);
+  const days = { periodStart: '2026-11-01', periodEnd: '2026-11-30' };
+  assert.deepEqual(query('cost.period', 'PRJ-A', days), { capabilityId: 'cost.period', contextId: 'PRJ-A', message: '查询期间成本', fields: days });
+  assert.throws(() => query('cost.period', 'PRJ-A', { ...days, periodEnd: '2026-10-31' }), /开始日期不能晚于/u);
+  assert.throws(() => query('cost.period', '', days), /选择业务对象/u);
+  assert.deepEqual(query('ops.brief', '', {}), { capabilityId: 'ops.brief', message: '查看本月经营简报', fields: {} });
+});
+
 test('上下文按继承类型、当前权限与存续状态过滤，默认能力对应业务对象', () => {
   const input = [...records, { ...record('PRJ-A'), id: 'ARCHIVED', archived: true }, { ...record('PRJ-A'), id: 'DENIED', canEdit: false }, { ...record('PRJ-A'), id: 'DELETED', deleted: true }];
   const contexts = assistantContexts(capability('project.tasks'), input, catalog);

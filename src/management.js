@@ -3,6 +3,14 @@ import { isA, shanghaiDate } from './api.js';
 
 const tab = (id, label, types, createType, columns = ['nameZh', 'ownedBy', 'currentStatus', 'plannedEnd']) => ({ id, label, types, createType, columns });
 
+function periodProject(record, state, catalog) {
+  if (isA(catalog, record.type, 'Project')) return record.id;
+  if (record.type !== 'Budget') return;
+  const targets = [].concat(record.data.amountFor || []);
+  const project = targets.length === 1 && state.records?.find(item => item.id === targets[0]);
+  if (project && !project.archived && !project.deleted && isA(catalog, project.type, 'Project')) return project.id;
+}
+
 export const assistantWorkspaces = [
   { path: 'assistant/knowledge/', capability: 'knowledge.search', title: '知识检索助手', module: 'D07', label: '查研发知识',
     listTabs: ['knowledge', 'documents', 'intellectual-property'], available: r => ['KnowledgeItem', 'LessonLearned', 'ResearchPaper'].includes(r.type) },
@@ -10,6 +18,10 @@ export const assistantWorkspaces = [
     listTabs: ['contracts', 'quotes'], available: r => ['Contract', 'Quote'].includes(r.type) },
   { path: 'assistant/application-deadlines/', capability: 'application.deadlines', title: '查看申报期限', module: 'D07', label: '查看申报期限',
     listTabs: ['applications'], available: r => r.type === 'ApplicationCase' },
+  { path: 'assistant/period-cost/', capability: 'cost.period', title: '查询期间成本', module: 'D09', label: '查询期间成本',
+    listTabs: ['budgets', 'costs', 'allocations'], available: periodProject, contextId: periodProject },
+  { path: 'assistant/operations-brief/', capability: 'ops.brief', title: '查看本月经营简报', module: 'D10', label: '查看本月经营简报',
+    listTabs: ['objectives', 'key-results', 'metrics', 'observations'] },
   { path: 'assistant/requirement-draft/', capability: 'requirement.draft', title: '需求草稿', back: '返回需求池', module: 'D02', label: '整理需求草稿' },
   { path: 'assistant/project-tasks/', capability: 'project.tasks', title: '项目任务编排', back: '返回项目详情', module: 'D04', label: '编排项目任务', available: (r, s, c) => r.canEdit && !r.frozen && isA(c, r.type, 'Project') && s.createTypes?.includes('Task') },
   { path: 'assistant/project-risk/', capability: 'project.execution', title: '项目执行与风险助手', back: '返回项目详情', module: 'D04', label: '核对项目风险', available: (r, s, c) => r.canEdit && isManagementRole(s.user.role) && isA(c, r.type, 'Project') },
@@ -51,7 +63,7 @@ export function recordAssistantEntries(record, state, catalog) {
   const canPlanVersion = record.canEdit && (state.user.role === 'admin' || isManagementRole(state.user.role));
   return recordAssistantWorkspaces.filter(item => item.available?.(record, state, catalog)).map(item => ({
     label: (record.frozen && item.frozenLabel) || (!canPlanVersion && item.readLabel) || item.label,
-    route: item.path + (item.contextId ? item.contextId(record) : record.id),
+    route: item.path + (item.contextId ? item.contextId(record, state, catalog) : record.id),
   }));
 }
 

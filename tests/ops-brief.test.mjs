@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assistantReply } from '../server/assistant.mjs';
+import { assistantReply, visibleThread } from '../server/assistant.mjs';
 import { shanghaiDate } from '../server/time.mjs';
 
 const user = { id: 'director', role: 'director', personId: 'PERSON-DIRECTOR', managementOrgId: 'ORG-ROOT' };
@@ -37,7 +37,9 @@ test('本月简报按统计期间归属，历史无期间记录按上海时间�
   ];
   const reply = ask(source, (_, item) => item.id !== 'P-HIDDEN');
   assert.match(reply.content, /本月指标观测 2 条/u);
-  assert.deepEqual(reply.references.map(item => item.id), ['OBS-NOV', 'OBS-LEGACY']);
+  assert.deepEqual(reply.references.map(item => item.id), ['OBS-NOV', 'OBS-LEGACY', 'P-NOV']);
+  const history = visibleThread({ capabilityId: 'ops.brief', messages: [reply] }, source, user, (_, item) => item.id !== 'P-NOV');
+  assert.doesNotMatch(history.messages[0].content, /本月指标观测/u);
 });
 
 test('汇总本月指标、目标和在管项目，排除上月观测和已结项项目', () => {
@@ -46,5 +48,14 @@ test('汇总本月指标、目标和在管项目，排除上月观测和已结�
   assert.match(reply.content, /月度收入：1200 万元/u);
   assert.match(reply.content, /目标：收入增长/u);
   assert.ok(!reply.references.some(item => ['OBS-OLD', 'PRJ-DONE'].includes(item.id)));
-  assert.deepEqual(new Set(reply.references.map(item => item.id)), new Set(['OBS-1', 'OBJ-1', 'PRJ-1']));
+  assert.deepEqual(new Set(reply.references.map(item => item.id)), new Set(['OBS-1', 'OBJ-1', 'PRJ-1', 'METRIC-REV']));
+});
+
+test('计入简报的第 31 个项目归档后，历史不再显示之前的汇总', () => {
+  const source = Array.from({ length: 31 }, (_, i) => record('P-' + i, 'Project', {}));
+  const reply = ask(source);
+  assert.match(reply.content, /在管项目 31 项/u);
+  source.at(-1).archived = true;
+  const history = visibleThread({ capabilityId: 'ops.brief', messages: [reply] }, source, user, () => true);
+  assert.doesNotMatch(history.messages[0].content, /在管项目 31 项/u);
 });
