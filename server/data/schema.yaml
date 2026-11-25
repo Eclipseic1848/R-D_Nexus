@@ -2,7 +2,7 @@ id: https://example.org/rd-application/rd-center-data
 name: rd_center_data
 title: 研发中心完整数据规范
 description: 研发中心本体的完整数据表达，覆盖原有类、对象关系、数据属性及数量要求。流程与跨记录业务规则另由校验工具和平台服务实现。
-version: 0.3.0-20261029-linkml.1
+version: 0.3.0-20261029-linkml.2
 prefixes:
   linkml: https://w3id.org/linkml/
   rd: https://example.org/rd#
@@ -3344,6 +3344,7 @@ classes:
     - ticketTask
     - ticketIssue
     - externalTicketCode
+    - actualEnd
   DatasetVersion:
     title: 数据集版本
     description: 某数据集的一次确定内容快照，保存内容摘要、范围、质量口径和访问条件。
@@ -10418,14 +10419,13 @@ slots:
         value: data_property
       source_domains:
         tag: source_domains
-        value: '["Activity"]'
+        value: '["Activity", "ExternalWorkOrder"]'
       source_cardinality:
         tag: source_cardinality
         value: 0..1
       source_datatype:
         tag: source_datatype
         value: date
-    domain: Activity
     range: date
   effectiveFrom:
     title: 生效日期

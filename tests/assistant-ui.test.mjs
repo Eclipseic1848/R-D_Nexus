@@ -9,7 +9,8 @@ import { seedRecords } from '../server/seed.mjs';
 import { assistantCapabilities, assistantReply } from '../server/assistant.mjs';
 import { reviewProjectExecution } from '../server/project-execution.mjs';
 import { reviewRequirementChange } from '../server/requirement-change-impact.mjs';
-import { generateTestDesign } from '../server/test-design.mjs';
+import { generateTestDesign, prepareTestDesign } from '../server/test-design.mjs';
+import { verifiedCaseEvidence } from '../shared/test-design-coverage.ts';
 import { reviewInspectionRectification } from '../server/inspection-rectification.mjs';
 import { reviewDelivery } from '../server/delivery-check.ts';
 import { runAction } from '../server/workflows.mjs';
@@ -421,6 +422,36 @@ test('测试设计可从冻结修订拟订用例，引文只读，每条草稿�
   assert.match(html, /type="submit" form="test-cases-/u);
   const applied = { ...draft.proposal, status: 'applied', recordIds: draft.testDesign.cases.map(item => item.id) };
   assert.match(render(AssistantProposal, { proposal: applied }), /查看测试用例/u);
+});
+
+test('测试设计对照实际步骤列出并列验收情形，补写和改动步骤后重新核对', async () => {
+  const criteria = '凭证看不清编号、缺编号或编号与工单登记不一致时均退回';
+  const revision = record('REV-017-2');
+  const adjusted = records.map(item => item.id === revision.id
+    ? { ...item, data: { ...item.data, acceptanceCriteria: criteria } } : item);
+  const args = { records: adjusted, user, contextId: revision.id, canRead: () => true, canWrite: () => true };
+  const draft = await generateTestDesign(args, { run: async ({ input }) => {
+    assert.deepEqual(input.scenarios.map(scenario => scenario.quote), ['凭证看不清编号', '缺编号', '编号与工单登记不一致时均退回']);
+    return { value: { cases: [{
+      title: '检查补件退回', quote: criteria, steps: '上传模糊凭证\n上传无编号凭证', expected: '显示退回原因',
+      coverage: [
+        { scenarioId: 1, step: '上传模糊凭证', expected: '显示退回原因' },
+        { scenarioId: 2, step: '上传无编号凭证', expected: '显示退回原因' },
+        { scenarioId: 3, step: '上传其他设备的凭证', expected: '显示退回原因' },
+      ],
+    }] } };
+  } });
+  const { scenarios, cases: [draftCase] } = draft.testDesign;
+  assert.deepEqual(draftCase.coverage.map(entry => entry.scenarioId), [1, 2]);
+  assert.match(render(AssistantMessage, { message: draft, records: adjusted, proposalHandlers: {} }), /编号与工单登记不一致时均退回<\/p><div><span class="badge amber">待补/u);
+  const revised = { ...draftCase, steps: '上传模糊凭证' };
+  assert.deepEqual(verifiedCaseEvidence(draftCase.coverage, revised.steps, revised.expected, scenarios).map(entry => entry.scenarioId), [1]);
+  const supplement = { id: 'scenario-3', title: '凭证编号不匹配', steps: '工单 SB-001 上传带 SB-002 的凭证', expected: '显示退回原因，实际关单日仍为空' };
+  const saved = prepareTestDesign(args, draft.testDesign, [revised, supplement]);
+  assert.deepEqual(saved.cases.flatMap(item => item.coverage.map(entry => entry.scenarioId)), [1, 3]);
+  assert.match(saved.operations[1].data.description, /编号与工单登记不一致时均退回[\s\S]*工单 SB-001 上传带 SB-002 的凭证/u);
+  assert.deepEqual(prepareTestDesign(args, draft.testDesign, [supplement]).cases.map(item => item.quote), [scenarios[2].quote]);
+  assert.throws(() => prepareTestDesign(args, draft.testDesign, [{ ...supplement, id: 'scenario-4' }]), { status: 400 });
 });
 
 test('巡检整改保留发现和原证据，项目经理可编辑要求、复验事项后安排任务', async () => {

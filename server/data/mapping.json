@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0-20261029-linkml.1",
+  "version": "0.3.0-20261029-linkml.2",
   "source_version": "0.3.0-20261029",
   "collections": {
     "Entity": "entity_records",
@@ -4339,7 +4339,8 @@
       "id": "actualEnd",
       "name": "实际结束日期",
       "from": [
-        "Activity"
+        "Activity",
+        "ExternalWorkOrder"
       ],
       "type": "date",
       "count": "0..1",
@@ -10495,6 +10496,7 @@
       "isSynthetic"
     ],
     "ExternalWorkOrder": [
+      "actualEnd",
       "hasCustomer",
       "ticketProject",
       "ticketTask",
@@ -10932,6 +10934,6 @@
     ]
   },
   "duration_pattern": "^-?P(?:(?:[0-9]+Y(?:[0-9]+M)?(?:[0-9]+D)?|[0-9]+M(?:[0-9]+D)?|[0-9]+D)(?:T(?:[0-9]+H(?:[0-9]+M)?(?:[0-9]+(?:\\.[0-9]+)?S)?|[0-9]+M(?:[0-9]+(?:\\.[0-9]+)?S)?|[0-9]+(?:\\.[0-9]+)?S))?|T(?:[0-9]+H(?:[0-9]+M)?(?:[0-9]+(?:\\.[0-9]+)?S)?|[0-9]+M(?:[0-9]+(?:\\.[0-9]+)?S)?|[0-9]+(?:\\.[0-9]+)?S))$",
-  "schema_sha256": "8c57c310b5e134815ee010255fe24a13e1eca61e8d372c264025727a16544dfb",
-  "json_schema_sha256": "07da739ba967c35c40483ac390b1d5a7fffb72ecc74eaa2d8cbca8c6060ad496"
+  "schema_sha256": "627ad201f85b4fb3015dd3bda5de51e03d01b3fb92fa5c18450f3dec97366917",
+  "json_schema_sha256": "bd56a5960dde86234c43352ffa69b0f2be844047759014a5e64d1b79d4c74373"
 }

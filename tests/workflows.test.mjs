@@ -329,6 +329,72 @@ test('指标从项目事实计算，复核后发布可追溯快照', () => {
   assert.equal(observation.frozen, true); assert.ok(observation.data.supportedBy.length); assert.equal(state(records, observation.id), '已发布');
 });
 
+test('工单按计划关单日和统计截至日归期，冻结业务日期和九成关单率', () => {
+  let records = seedRecords();
+  const period = add(records, 'TimePeriod', 'TICKET-NOVEMBER', { periodStart: '2024-11-01', periodEnd: '2024-12-01' });
+  const empty = add(records, 'TimePeriod', 'TICKET-DECEMBER', { periodStart: '2024-12-01', periodEnd: '2025-01-01' });
+  const metric = add(records, 'MetricDefinition', 'TICKET-METRIC', { versionLabel: '1.0', formulaText: '按时关单数/到期工单数' });
+  const customer = records.find(item => isA(item.type, 'Organization'));
+  setStatus(records, record(records, 'TASK-031'), '已完成');
+  const ticket = (id, code, data) => add(records, 'ExternalWorkOrder', id, {
+    externalTicketCode: code, hasCustomer: [customer.id], ticketProject: 'PRJ-A', plannedEnd: '2024-11-24',
+    ticketTask: ['TASK-031'], ...data,
+  });
+  const first = ticket('TICKET-01', 'XJ-001');
+  const historical = ticket('TICKET-02', 'XJ-002');
+  setStatus(records, historical, '已关闭');
+  for (let i = 3; i <= 9; i++) setStatus(records, ticket(`TICKET-0${i}`, `XJ-00${i}`, { actualEnd: '2024-11-23' }), '已关闭');
+  setStatus(records, ticket('TICKET-01-COPY', 'XJ-001', { actualEnd: '2024-11-24' }), '已关闭');
+  setStatus(records, ticket('TICKET-10', 'XJ-010', { actualEnd: '2024-11-25' }), '已关闭');
+  ticket('TICKET-FUTURE', 'XJ-011', { plannedEnd: '2024-11-25' });
+  ticket('TICKET-NEXT-MONTH', 'XJ-012', { plannedEnd: '2024-12-01' });
+  ticket('TICKET-OTHER-PROJECT', 'XJ-013', { ticketProject: 'PRJ-B', ticketTask: [] });
+  const input = { scopeId: 'PRJ-A', periodId: period.id, method: '工单按时关单率', asOf: '2024-11-24', evidence: '核对客户关单回执及到期工单。' };
+  assert.throws(() => runAction(records, first.id, 'ticket.close', { closedOn: '2999-01-01', evidence: '客户回执。' }, manager), /不能晚于今天/);
+  records = act(records, first.id, 'ticket.close', { closedOn: '2024-11-24', evidence: '客户确认已按原日期关单。' }).records;
+  const firstClosed = record(records, first.id);
+  assert.equal(firstClosed.data.actualEnd, '2024-11-24');
+  assert.equal(state(records, first.id), '已关闭');
+  const closureEvidence = record(records, firstClosed.data.supportedBy.at(-1));
+  assert.equal(closureEvidence.frozen, true);
+  assert.equal(closureEvidence.data.reportedDate, '2024-11-24');
+  const closureState = records.findLast(item => item.type === 'StateRecord' && item.data.stateOf === first.id);
+  assert.ok(closureState.data.effectiveFrom > firstClosed.data.actualEnd);
+  assert.match(closureState.data.recordedAt, /T.*Z$/u);
+
+  const incomplete = act(records, metric.id, 'metric.calculate', input);
+  const pending = record(incomplete.records, incomplete.details.observationId);
+  assert.equal(state(incomplete.records, pending.id), '待补数据');
+  assert.equal(pending.data.numericValue, undefined);
+  assert.match(incomplete.message, /补录实际关单日/);
+  records = act(records, historical.id, 'ticket.record-closed-on', { closedOn: '2024-11-23', evidence: '补录历史客户确认单中的关单日期。' }).records;
+  assert.equal(state(records, historical.id), '已关闭');
+  assert.throws(() => runAction(records, historical.id, 'ticket.record-closed-on',
+    { closedOn: '2024-11-24', evidence: '重复补录。' }, manager), /已登记实际关单日/);
+
+  const calculated = act(records, metric.id, 'metric.calculate', input);
+  const observation = record(calculated.records, calculated.details.observationId);
+  assert.deepEqual([calculated.details.numerator, calculated.details.denominator, calculated.details.value], [9, 10, 0.9]);
+  assert.equal(state(calculated.records, observation.id), '待复核');
+  assert.equal(observation.data.unitCode, 'ratio');
+  const snapshot = record(calculated.records, observation.data.supportedBy[0]);
+  const { cutoff, numerator, denominator, sources } = JSON.parse(snapshot.data.description);
+  assert.deepEqual([cutoff, numerator, denominator], ['2024-11-24', 9, 10]);
+  assert.equal(snapshot.frozen, true);
+  assert.equal(sources.find(item => item.id === 'TICKET-10').data.actualEnd, '2024-11-25');
+  assert.ok(!sources.some(item => ['TICKET-FUTURE', 'TICKET-NEXT-MONTH', 'TICKET-OTHER-PROJECT'].includes(item.id)));
+  records = act(calculated.records, observation.id, 'metric.publish', { reason: '与截止日工单清单核对相符。' }).records;
+  assert.equal(state(records, observation.id), '已发布');
+  assert.equal(record(records, observation.id).frozen, true);
+
+  const noTickets = act(records, metric.id, 'metric.calculate', { ...input, scopeId: 'PRJ-B', periodId: empty.id, asOf: '2024-12-02' });
+  const noRate = record(noTickets.records, noTickets.details.observationId);
+  assert.equal(noTickets.details.denominator, 0);
+  assert.equal(noRate.data.missingReason, 'NotApplicable');
+  assert.equal(noRate.data.numericValue, undefined);
+  assert.throws(() => runAction(records, metric.id, 'metric.calculate', { ...input, asOf: '2024-10-31' }, manager), /统计开始日/);
+});
+
 test('测试指标按期间取结果，并保留计划用例供核对分母', () => {
   const records = ready();
   const metric = add(records, 'MetricDefinition', 'PASS-INDICATOR', { versionLabel: '1.0', formulaText: '通过用例数/计划用例数' });

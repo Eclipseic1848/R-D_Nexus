@@ -246,6 +246,12 @@
 .aw-test-quote dt{font-size:12px;color:var(--muted)}
 .aw-test-quote dd{margin:4px 0 0;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
 .aw-test-case fieldset{padding:0;border:0;min-width:0;margin:0}
+.aw-test-coverage{padding:13px 14px;border-bottom:1px solid var(--border)}
+.aw-test-coverage summary{cursor:pointer;font-weight:600}
+.aw-test-coverage ul{list-style:none;padding:0;margin:10px 0 0}
+.aw-test-coverage li+li{padding-top:8px;margin-top:8px;border-top:1px solid var(--border)}
+.aw-test-coverage p{margin:0 0 5px;overflow-wrap:anywhere}
+.aw-test-coverage .text-button{margin-left:8px}
 .aw-release-ready,.aw-release-missing{padding:3px 7px;border-radius:4px;font-size:12px;line-height:1.5}
 .aw-release-ready{color:var(--success-ink);background:var(--success-soft)}
 .aw-release-missing{color:#805b1b;background:#fff7e8}

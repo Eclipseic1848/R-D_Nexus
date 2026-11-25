@@ -4176,7 +4176,8 @@
       "id": "actualEnd",
       "name": "实际结束日期",
       "from": [
-        "Activity"
+        "Activity",
+        "ExternalWorkOrder"
       ],
       "type": "date",
       "count": "0..1",

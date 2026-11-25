@@ -3667,7 +3667,8 @@
     "name": "实际结束日期",
     "kind": "attributes",
     "domains": [
-      "Activity"
+      "Activity",
+      "ExternalWorkOrder"
     ],
     "source_cardinality": "0..1",
     "source_text": "完成事实的日期；状态完成并不自动补当前日期。",

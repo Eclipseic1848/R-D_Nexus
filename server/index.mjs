@@ -395,6 +395,7 @@ function prepareCreate(input, records, user) {
   if (typeof input.type !== 'string' || !Object.hasOwn(catalog.classes, input.type) || !input.data || typeof input.data !== 'object' || Array.isArray(input.data)) fail(400, '对象类型或内容无效');
   if (systemRecords.has(input.type)) fail(403, '正式办理与审计记录只能由业务动作生成');
   if (input.type === 'TestExecution' && input.data.executionRequest) fail(403, '请从提测单登记执行和结果');
+  if (input.type === 'ExternalWorkOrder' && input.data.actualEnd != null) fail(403, '请在客户工单中办理关闭并登记实际关单日');
   const id = input.data.entityId || `${input.type}-${randomUUID()}`;
   if (typeof id !== 'string' || id.length > 160 || !/^[\p{L}\p{N}_.:-]+$/u.test(id)) fail(400, '统一标识只能包含文字、数字、点、横线、下划线或冒号');
   if (records.some(r => r.id === id)) fail(409, '统一标识已存在');
@@ -1665,6 +1666,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (workDatabase && item.data.isSynthetic != null && item.data.isSynthetic !== false) { errors.push({ row, id: item.id, error: '请选择真实业务记录导入' }); continue; }
           if (old) { if (old.type === item.type && importContent(old.data) === importContent(item.data)) duplicates.push(item.id); else errors.push({ row, id: item.id, error: '编号已存在且内容冲突，请在对象档案办理更正' }); continue; }
           if (item.type === 'EntityReference' && item.data.mappingStatus !== 'Proposed') { errors.push({ row, id: item.id, field: 'mappingStatus', error: '请导入待核对映射，再办理来源核对' }); continue; }
+          if (item.type === 'ExternalWorkOrder' && item.data.actualEnd != null) { errors.push({ row, id: item.id, field: 'actualEnd', error: '导入工单后办理关闭并登记实际关单日' }); continue; }
           const importedState = before.find(r => r.id === item.data.currentStatus);
           if (systemRecords.has(item.type) || item.frozen || item.archived || item.deleted || item.deletedAt || item.deletedBy || (item.data.currentStatus && importedState?.data.nameZh !== '草稿')) { errors.push({ row, id: item.id, error: '请选择草稿记录导入，审批等已办记录请在对应业务中查询' }); continue; }
           added.push(record(item.type, item.id, workDatabase ? { ...item.data, isSynthetic: item.data.isSynthetic } : item.data));
@@ -1814,6 +1816,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (input.data.currentStatus !== target.data.currentStatus) fail(403, '状态只能通过业务动作变更');
           if (target.type === 'TestExecution' && (input.data.executionRequest || null) !== (target.data.executionRequest || null))
             fail(403, '请从提测单登记执行和结果');
+          if (target.type === 'ExternalWorkOrder' && (input.data.actualEnd ?? null) !== (target.data.actualEnd ?? null))
+            fail(403, '请在客户工单的办理操作中登记实际关单日');
           if (target.type === 'EntityReference' && input.data.mappingStatus !== target.data.mappingStatus) fail(403, '请通过来源与身份映射核对登记结果');
           if (target.type === 'EntityReference' && target.data.mappingStatus === 'Confirmed'
               && ['sourceNamespace', 'sourceKey', 'mapsToEntity'].some(key => canonical(target.data[key]) !== canonical(input.data[key])))

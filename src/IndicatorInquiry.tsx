@@ -61,6 +61,7 @@ function InquiryFacts({ facts, reply }: { facts: IndicatorFacts; reply: Reply | 
         <div><dt>本期</dt><dd><RecordLink item={period}>{periodText(period)}</RecordLink></dd></div>
         {previous && <div><dt>对照期间</dt><dd><RecordLink item={previous.period}>{periodText(previous.period)}</RecordLink> <RecordLink item={previous.observation}>对照期间观测</RecordLink></dd></div>}
         {observation && <div><dt>本期观测</dt><dd><RecordLink item={observation} /><small>{status}</small></dd></div>}
+        {facts.cutoff && <div><dt>数据截至</dt><dd>{facts.cutoff}</dd></div>}
         {target && <div><dt>目标与关键结果</dt><dd><RecordLink item={target.goal} /> <RecordLink item={target.keyResult} /></dd></div>}
         {metric.formula && <div><dt>计算公式</dt><dd>{metric.formula}</dd></div>}
         {metric.population && <div><dt>统计口径</dt><dd>{metric.population}</dd></div>}

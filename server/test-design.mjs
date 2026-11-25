@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
 import { approvedRevision } from './project-planning-workspace.mjs';
+import { verifiedCaseEvidence } from '../shared/test-design-coverage.ts';
 
 export const testDesignCapability = {
   id: 'test.design', label: '测试设计助手', description: '根据已确认修订的验收条件拟订用例。',
@@ -50,6 +51,13 @@ function verifiedQuote(value, acceptanceCriteria) {
   return quote && quote.length <= 160 && acceptanceCriteria.includes(quote) ? quote : '';
 }
 
+function acceptanceScenarios(criteria) {
+  const clauses = criteria.split(/[；;。！？\r\n]+/u)
+    .map(clause => clause.trim().replace(/^(?:\d+[）.)、]|[（(]\d+[）)])\s*/u, ''));
+  const quotes = clauses.flatMap(clause => clause.split(/、|或(?:者)?/u)).map(text).filter(Boolean);
+  return [...new Set(quotes)].map((quote, index) => ({ id: index + 1, quote }));
+}
+
 function caseOperations(cases, relations) {
   return cases.map(({ id, title, quote, steps, expected }) => ({ kind: 'create', type: 'TestCase', data: {
     entityId: id, nameZh: title, testCaseKey: `TC-${id.slice(caseIdPrefix.length).replaceAll('-', '').slice(0, 12).toUpperCase()}`,
@@ -71,18 +79,21 @@ export async function generateTestDesign(args, { run } = {}) {
   const source = {
     requirement: { id: requirement.id, title: titleOf(requirement) },
     revision: { id: revision.id, title: titleOf(revision), versionLabel: revision.data.versionLabel || '', acceptanceCriteria: revision.data.acceptanceCriteria },
+    scenarios: acceptanceScenarios(revision.data.acceptanceCriteria),
   };
   const id = randomUUID();
   const execute = run ?? (await import('./coremind-runtime.mjs')).runCoreMindJson;
   const { value, runtime } = await execute({
     assistantId: 'test-design', sessionId: id,
-    systemPrompt: '你是研发测试设计助手。根据这份修订的验收条件拟订 1 至 8 条简明可执行的测试用例，优先覆盖语义不同的验收条件。只输出 JSON 对象 {"cases":[{"title":"用例标题","quote":"验收条件的连续原文片段","steps":"操作步骤","expected":"可观察的预期结果"}]}。quote 逐字摘自输入的 acceptanceCriteria，保留原用词和标点，选用能识别本项条件的短片段，最长 160 字。步骤写用户操作，预期写能在页面、导出结果或对应接口直接观察的结论。步骤和预期使用可含换行的文本。',
+    systemPrompt: '你是研发测试设计助手。按需求修订和列出的验收情形拟订 1 至 8 条可执行用例。并列条件分别设计操作和输入，steps 中每行只写一种具体操作和输入。只输出 JSON 对象 {"cases":[{"title":"用例标题","quote":"验收条件的连续原文片段","steps":"具体操作和输入","expected":"可观察的预期结果","coverage":[{"scenarioId":1,"step":"逐字摘录 steps 的对应整行","expected":"摘自该用例 expected 的对应结果"}]}]}。quote 逐字摘自 acceptanceCriteria，最长 160 字。coverage 的每条对应 scenarios 中一个情形，expected 必须是本用例预期结果的连续原文，两个情形分别关联不同的具体操作或输入。缺少独立步骤或对应预期时省略该条。',
     input: source,
   });
   const cases = (Array.isArray(value?.cases) ? value.cases : []).flatMap(input => {
     const fields = editableFields(input);
     const quote = verifiedQuote(input?.quote, source.revision.acceptanceCriteria);
-    return fields && quote ? [{ id: `${caseIdPrefix}${randomUUID()}`, ...fields, quote }] : [];
+    if (!fields || !quote) return [];
+    return [{ id: `${caseIdPrefix}${randomUUID()}`, ...fields, quote,
+      coverage: verifiedCaseEvidence(input.coverage, fields.steps, fields.expected, source.scenarios) }];
   }).slice(0, maxCases);
   if (!cases.length) fail(502, '未整理出可核对验收条件的用例，请重新拟订');
   return {
@@ -98,16 +109,24 @@ export async function generateTestDesign(args, { run } = {}) {
 export function prepareTestDesign(args, design, input) {
   const { revision, requirement, relations } = testDesignSource(args);
   if (revision.id !== design.revision.id || requirement.id !== design.requirement.id) fail(409, '适用修订已变更，请重新拟订测试用例');
-  if (!Array.isArray(input) || !input.length || input.length > design.cases.length) fail(400, '请保留至少一条测试用例');
+  const scenarios = design.scenarios || [];
+  if (!Array.isArray(input) || !input.length || input.length > design.cases.length + scenarios.length) fail(400, '请保留至少一条测试用例');
   const proposed = new Map(design.cases.map(item => [item.id, item]));
+  const supplemental = new Map(scenarios.map(scenario => [`scenario-${scenario.id}`, scenario]));
   const cases = input.map(item => {
     const original = proposed.get(item?.id);
-    if (!original) fail(400, '请选择本次拟订的测试用例');
-    proposed.delete(original.id);
+    const scenario = supplemental.get(item?.id);
+    if (!original && !scenario) fail(400, '请选择本次拟订的测试用例');
+    proposed.delete(item.id);
+    supplemental.delete(item.id);
     const fields = editableFields(item);
     if (!fields) fail(400, '请填写用例标题、操作步骤和可观察的预期结果');
-    if (!verifiedQuote(original.quote, revision.data.acceptanceCriteria)) fail(409, '验收条件已更新，请重新拟订测试用例');
-    return { id: original.id, ...fields, quote: original.quote };
+    const quote = verifiedQuote(original?.quote || scenario?.quote.slice(0, 160), revision.data.acceptanceCriteria);
+    if (!quote) fail(409, '验收条件已更新，请重新拟订测试用例');
+    const coverage = scenario
+      ? [{ scenarioId: scenario.id, step: fields.steps, expected: fields.expected }]
+      : verifiedCaseEvidence(original.coverage, fields.steps, fields.expected, scenarios);
+    return { id: original?.id || `${caseIdPrefix}${randomUUID()}`, ...fields, quote, coverage };
   });
   return { cases, operations: caseOperations(cases, relations) };
 }
