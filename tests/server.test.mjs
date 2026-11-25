@@ -46,6 +46,106 @@ async function login(client, username, password = fixturePassword) {
   assert.equal(response.status, 200); assert.match(response.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/); return response.body.user;
 }
 
+test('从模拟签约工作簿登记合同义务单价，核对差额及原件权限，重试不重复登记', async t => {
+  const initialAdmin = { username: 'contract.pilot', name: '合同试点经办人' };
+  const running = await listen(createApp({ filename: ':memory:', initialAdmin, initialPassword: fixturePassword }));
+  t.after(() => running.app.close());
+  const admin = running.client(), manager = running.client(), viewer = running.client();
+  await login(admin, initialAdmin.username);
+  const add = async (type, id, data = {}) => {
+    const result = await admin('/api/records', 'POST', { type, data: { entityId: id, nameZh: id, ...data } });
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+  };
+  const get = async id => (await admin('/api/records/' + id)).body.record;
+  const act = async (id, name, input, requestId) => manager('/api/records/' + id + '/actions/' + name, 'POST',
+    { version: (await get(id)).version, requestId, input });
+  await add('Person', 'PRICE-VIEWER');
+  assert.equal((await admin('/api/accounts', 'POST', { username: 'price.viewer', name: '价格只读试点', role: 'viewer', personId: 'PRICE-VIEWER', password: fixturePassword })).status, 201);
+  await login(viewer, 'price.viewer');
+  await add('Organization', 'CUSTOMER');
+  await add('Organization', 'SELLER');
+  await add('OrganizationalUnit', 'SALES-DEPT', { orgUnitOf: 'SELLER' });
+  await add('Person', 'PRICE-MANAGER', { belongsToOrg: ['SALES-DEPT'] });
+  assert.equal((await admin('/api/accounts', 'POST', { username: 'price.manager', name: '合同试点经理', role: 'manager', personId: 'PRICE-MANAGER', password: fixturePassword })).status, 201);
+  await login(manager, 'price.manager');
+  await add('Product', 'PRODUCT');
+  await add('Quote', 'QUOTE', { hasCustomer: ['CUSTOMER'], ownedBy: 'PRICE-MANAGER' });
+  await add('Contract', 'CONTRACT', { hasCustomer: ['CUSTOMER'], hasParty: ['CUSTOMER', 'SELLER'], ownedBy: 'PRICE-MANAGER' });
+  const items = [
+    { label: '计算节点', quantity: 2, unit: '台', quoted: 12000, signed: 11500, tax: '含税' },
+    { label: '部署服务', quantity: 1, unit: '项', quoted: 3600, signed: 3600, tax: '不含税' },
+  ];
+  for (const [index, item] of items.entries()) {
+    await add('QuoteLine', 'QL-' + index, { nameZh: item.label, quoteLineOf: 'QUOTE', amountFor: 'QUOTE', quotedItem: 'PRODUCT',
+      quantity: item.quantity, unitPrice: item.quoted, amount: item.quoted * item.quantity, unitCode: item.unit, taxBasis: '含税', currency: 'CNY', amountKind: '对客报价' });
+    await add('ContractObligation', 'OB-' + index, { nameZh: item.label, obligationOf: 'CONTRACT', quantity: item.quantity, unitCode: item.unit, ownedBy: 'PRICE-MANAGER' });
+  }
+  const approved = await act('QUOTE', 'quote.approve', { reason: '核对模拟报价' }, 'price-approval-pilot');
+  assert.equal(approved.status, 200, JSON.stringify(approved.body));
+  const activated = await act('CONTRACT', 'contract.activate', { evidence: '签约价格见试点模拟清单' }, 'price-contract-pilot');
+  assert.equal(activated.status, 200, JSON.stringify(activated.body));
+  await add('Document', 'ORIGINAL', { nameZh: '模拟签约价格清单', aboutEntity: ['CONTRACT'] });
+  const register = async (index, fileId, price = items[index].signed, request = 'register-pilot-' + index) =>
+    act('OB-' + index, 'contract.register-price', { quoteLineId: 'QL-' + index, fileId, unitPrice: price, currency: 'CNY',
+      taxBasis: items[index].tax, unitCode: items[index].unit }, request);
+  assert.equal((await register(0, 'no-original')).status, 422);
+  const fileName = '报价与签约价格核对样表.xlsx';
+  const bytes = await readFile(new URL('../docs/' + fileName, import.meta.url));
+  const upload = await admin('/api/files', 'POST', { recordId: 'ORIGINAL', name: fileName, content: bytes.toString('base64') });
+  assert.equal(upload.status, 201, JSON.stringify(upload.body));
+  assert.equal(upload.body.file.sha256, createHash('sha256').update(bytes).digest('hex'));
+  const fileId = upload.body.file.id;
+  const options = (await manager('/api/records/OB-0/actions')).body.actions.find(action => action.id === 'contract.register-price');
+  assert.ok(options.enabled);
+  assert.ok(options.fields.find(field => field.key === 'fileId').options.some(option => option.value === fileId && option.label.includes(fileName)));
+  await add('Document', 'UNRELATED', { nameZh: '其他业务价格清单' });
+  const unrelated = await admin('/api/files', 'POST', { recordId: 'UNRELATED', name: fileName, content: bytes.toString('base64') });
+  assert.equal(unrelated.status, 201);
+  assert.equal((await register(0, unrelated.body.file.id)).status, 422);
+  let firstPrice, firstEvidence;
+  for (const index of [0, 1]) {
+    const result = await register(index, fileId);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    if (index === 0) { firstPrice = result.body.details.priceId; firstEvidence = result.body.details.evidenceId; }
+  }
+  assert.equal((await register(0, fileId)).body.replayed, true);
+  assert.equal((await register(0, fileId, 11500, 'same-price-new-request')).body.details.priceId, firstPrice);
+  const price = await get(firstPrice), evidence = await get(firstEvidence);
+  assert.equal(price.frozen, true);
+  assert.equal(price.data.recordBasis, 'Actual');
+  assert.equal(evidence.frozen, true);
+  assert.equal(evidence.data.fileLocation, '/api/files/' + fileId);
+  assert.deepEqual((await viewer(evidence.data.fileLocation)).body, bytes);
+  const question = { capabilityId: 'contract.quote-diff', contextId: 'CONTRACT', fields: { counterpartId: 'QUOTE' }, message: '核对合同与报价' };
+  const answer = await viewer('/api/assistant/chat', 'POST', question);
+  assert.equal(answer.status, 200, JSON.stringify(answer.body));
+  const message = answer.body.thread.messages.at(-1);
+  assert.match(message.content.replaceAll(',', ''), /-1000(?:\.00)?/u);
+  assert.match(message.content, /税口径/u);
+  assert.ok(message.references.some(ref => ref.id === 'ORIGINAL'));
+  const correction = await register(0, fileId, 11520, 'correct-price-new-request');
+  assert.equal(correction.status, 200, JSON.stringify(correction.body));
+  assert.equal((await get(correction.body.details.priceId)).data.replacesPrice, firstPrice);
+  assert.equal((await get(firstPrice)).data.unitPrice, 11500);
+  const revised = await viewer('/api/assistant/chat', 'POST', question);
+  assert.match(revised.body.thread.messages.at(-1).content, /-960\.00/u);
+  const original = await get('ORIGINAL');
+  assert.equal((await admin('/api/records/ORIGINAL', 'PUT', { version: original.version, data: { ...original.data, securityLevel: 'restricted', ownedBy: 'PERSON-' + initialAdmin.username } })).status, 200);
+  assert.equal((await viewer('/api/records/' + firstPrice)).status, 404);
+  assert.equal((await viewer('/api/records/' + firstEvidence)).status, 404);
+  assert.equal((await viewer(evidence.data.fileLocation)).status, 404);
+  await add('Contract', 'PRIVATE-CONTRACT', { securityLevel: 'restricted', ownedBy: 'PRICE-MANAGER', hasParty: ['CUSTOMER', 'SELLER'] });
+  await add('ContractObligation', 'PRIVATE-CLAUSE', { obligationOf: 'PRIVATE-CONTRACT' });
+  const privateUpload = await admin('/api/files', 'POST', { recordId: 'PRIVATE-CLAUSE', name: fileName, content: bytes.toString('base64') });
+  assert.equal(privateUpload.status, 201);
+  assert.equal((await viewer('/api/records/PRIVATE-CLAUSE')).status, 404);
+  assert.equal((await viewer('/api/files/' + privateUpload.body.file.id)).status, 404);
+  const again = await viewer('/api/assistant/chat', 'POST', question);
+  assert.doesNotMatch(again.body.thread.messages.at(-1).content, /11,?5[02]0|模拟签约价格清单/u);
+  const history = (await viewer('/api/assistant?capabilityId=contract.quote-diff')).body.threads.find(thread => thread.id === answer.body.thread.id);
+  assert.doesNotMatch(JSON.stringify(history), /11500|11,500|模拟签约价格清单/u);
+});
+
 test('新建回执丢失后，本人用同一提交标识可回查且只产生一次写入', async () => {
   const running = await start(':memory:');
   try {
@@ -1030,6 +1130,55 @@ test('成果申报在原案核对规则和材料，保存并完成本人的待�
     assert.ok(!(await inbox()).some(item => item.id === issue.id));
     assert.equal((await member(endpoint)).body.application.status, view.application.status);
   } finally { await running.app.close(); }
+});
+
+test('资金申报收回执后在负责人待办跟进主办方，补正显示截止日期，核定及到账后退出', async t => {
+  const caseId = 'INBOX-APPLICATION', programId = 'INBOX-PROGRAM', materialId = 'INBOX-DOCUMENT-R1';
+  const seed = () => [...fixture(),
+    row('ControlledConcept', 'INBOX-TO-FILE', { nameZh: '待提交' }),
+    row('ControlledConcept', 'INBOX-FILED', { nameZh: '已提交' }),
+    row('Organization', 'INBOX-OFFICE'),
+    row('FundingProgram', programId, { programIssuer: ['INBOX-OFFICE'], programBatch: '第一批', programDeadline: '2026-10-10' }),
+    row('FundingProgram', 'INBOX-PRIVATE-PROGRAM', { programIssuer: ['INBOX-OFFICE'], programBatch: '受限批次',
+      securityLevel: 'restricted', ownedBy: 'PERSON-MANAGER' }),
+    row('ApplicationCase', 'INBOX-PRIVATE-CASE', { ownedBy: 'PERSON-CHEN', applicationSubject: 'INBOX-PRIVATE-PROGRAM',
+      currentStatus: 'INBOX-FILED', applicationKind: '资金荣誉', procedureKind: '申报' }),
+    row('ApplicationCase', caseId, { ownedBy: 'PERSON-CHEN', applicationSubject: programId, applicationOffice: 'INBOX-OFFICE',
+      currentStatus: 'INBOX-TO-FILE', applicationKind: '资金荣誉', procedureKind: '申报', internalDueOn: '2026-10-09' }),
+    row('Document', 'INBOX-DOCUMENT'),
+    row('DocumentVersion', materialId, { documentVersionOf: 'INBOX-DOCUMENT', versionLabel: 'R1' }, true),
+  ];
+  const running = await start(':memory:', seed);
+  t.after(() => running.app.close());
+  const member = running.client(), manager = running.client();
+  await login(member, 'member'); await login(manager, 'manager');
+  const next = async client => (await client('/api/state')).body.notifications.filter(item => item.id === caseId);
+  const act = async (id, input, requestId = id) => {
+    const record = (await manager('/api/records/' + caseId)).body.record;
+    const reply = await manager('/api/records/' + caseId + '/actions/' + id, 'POST', { version: record.version, requestId, input });
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  };
+  const submit = receiptNumber => act('application.submit', { evidence: '已收到受理回执', materialIds: materialId, receiptNumber }, receiptNumber);
+  await submit('INBOX-RECEIPT-1');
+  const roster = (await member('/api/state')).body;
+  assert.ok(!roster.records.some(item => item.id === 'INBOX-PRIVATE-CASE'));
+  assert.ok(!roster.notifications.some(item => item.id === 'INBOX-PRIVATE-CASE'));
+  const [follow] = await next(member);
+  assert.equal(follow.actionLabel, '跟进主办方办理进度');
+  assert.equal(follow.actionId, undefined);
+  assert.equal(follow.actionReason, '');
+  const managerTasks = await next(manager);
+  assert.ok(managerTasks.some(item => item.actionId && item.actionLabel !== follow.actionLabel));
+  assert.ok(managerTasks.every(item => item.actionLabel !== follow.actionLabel));
+  await act('application.examine', { noticeId: materialId, noticeKind: '补正通知', receivedOn: '2026-11-22',
+    replyDueOn: '2026-12-08', internalDueOn: '2026-12-01' });
+  assert.match((await next(member))[0].actionReason, /待答复轮次最近截止日：2026-12-08/u);
+  await submit('INBOX-RECEIPT-2');
+  assert.equal((await next(member)).length, 1);
+  await act('funding.approve', { programId, amount: 10000, currency: 'CNY', reason: '主办方已核定金额' });
+  assert.deepEqual(await next(member), []);
+  await act('funding.receive', { amount: 4000, paymentReference: 'INBOX-BANK-01', paymentOn: '2026-12-11', evidence: '首笔到账' });
+  assert.deepEqual(await next(member), []);
 });
 
 test('空库生成首次登录密码，重启后仍使用原密码', async () => {

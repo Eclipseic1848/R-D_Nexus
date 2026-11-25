@@ -3,9 +3,13 @@ import { isA, shanghaiDate } from './api.js';
 
 const tab = (id, label, types, createType, columns = ['nameZh', 'ownedBy', 'currentStatus', 'plannedEnd']) => ({ id, label, types, createType, columns });
 
-export const knowledgeSearchPath = 'assistant/knowledge/';
 export const assistantWorkspaces = [
-  { path: knowledgeSearchPath, capability: 'knowledge.search', title: '知识检索助手', module: 'D07', label: '查研发知识', available: r => ['KnowledgeItem', 'LessonLearned', 'ResearchPaper'].includes(r.type) },
+  { path: 'assistant/knowledge/', capability: 'knowledge.search', title: '知识检索助手', module: 'D07', label: '查研发知识',
+    listTabs: ['knowledge', 'documents', 'intellectual-property'], available: r => ['KnowledgeItem', 'LessonLearned', 'ResearchPaper'].includes(r.type) },
+  { path: 'assistant/contract-comparison/', capability: 'contract.quote-diff', title: '核对合同与报价', module: 'D08', label: '核对合同与报价',
+    listTabs: ['contracts', 'quotes'], available: r => ['Contract', 'Quote'].includes(r.type) },
+  { path: 'assistant/application-deadlines/', capability: 'application.deadlines', title: '查看申报期限', module: 'D07', label: '查看申报期限',
+    listTabs: ['applications'], available: r => r.type === 'ApplicationCase' },
   { path: 'assistant/requirement-draft/', capability: 'requirement.draft', title: '需求草稿', back: '返回需求池', module: 'D02', label: '整理需求草稿' },
   { path: 'assistant/project-tasks/', capability: 'project.tasks', title: '项目任务编排', back: '返回项目详情', module: 'D04', label: '编排项目任务', available: (r, s, c) => r.canEdit && !r.frozen && isA(c, r.type, 'Project') && s.createTypes?.includes('Task') },
   { path: 'assistant/project-risk/', capability: 'project.execution', title: '项目执行与风险助手', back: '返回项目详情', module: 'D04', label: '核对项目风险', available: (r, s, c) => r.canEdit && isManagementRole(s.user.role) && isA(c, r.type, 'Project') },
@@ -145,7 +149,7 @@ export const businessModules = {
     tab('contracts', '合同与义务', ['Contract', 'ContractObligation'], 'Contract', ['nameZh', 'hasParty', 'obligationOf', 'ownedBy', 'currentStatus']),
     tab('work-orders', '客户工单', ['ExternalWorkOrder'], 'ExternalWorkOrder', ['nameZh', 'externalTicketCode', 'ownedBy', 'currentStatus', 'plannedEnd']),
     tab('interactions', '客户活动', ['CustomerInteraction', 'SupportActivity', 'PromotionActivity'], 'CustomerInteraction'),
-    tab('funding', '资金与荣誉计划', ['FundingProgram'], 'FundingProgram', ['nameZh', 'programBatch', 'programIssuer', 'plannedEnd']),
+    tab('funding', '资金与荣誉计划', ['FundingProgram'], 'FundingProgram', ['nameZh', 'programBatch', 'programIssuer', 'programDeadline']),
   ] },
   D09: { label: '成本与价值', tabs: [
     tab('budgets', '预算', ['Budget'], 'Budget', ['nameZh', 'amountFor', 'amount', 'currency', 'inPeriod', 'currentStatus']),

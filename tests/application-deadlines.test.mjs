@@ -34,6 +34,90 @@ test('指定申报时只返回该申报', () => {
   assert.doesNotMatch(reply.content, /APP-2/u);
 });
 
+test('申报详情引用可见计划登记的批次截止日，查询其他申报及撤权后不展示', () => {
+  const source = [
+    ...records,
+    record('PROGRAM', 'FundingProgram', { nameZh: '年度专项', programDeadline: offset(45), plannedEnd: offset(90) }),
+    record('APPLICATION', 'ApplicationCase', { applicationSubject: 'PROGRAM' }),
+  ];
+  const reply = ask('APPLICATION', source);
+  assert.match(reply.content, new RegExp('年度专项.*' + offset(45), 'u'));
+  assert.ok(!reply.content.includes(offset(90)));
+  assert.deepEqual(reply.references.map(item => item.id), ['APPLICATION', 'PROGRAM']);
+  assert.doesNotMatch(ask('APP-1', source).content, /年度专项/u);
+  const canRead = (_, item) => item.id !== 'PROGRAM';
+  assert.doesNotMatch(ask('APPLICATION', source, canRead).content, /年度专项/u);
+  const after = visibleThread({ messages: [reply] }, source, user, canRead);
+  assert.doesNotMatch(JSON.stringify(after), new RegExp('年度专项|' + offset(45), 'u'));
+});
+
+test('批次截止提醒在登记回执后改为跟进主办方，补正按轮次提醒，办结后退出', () => {
+  const subject = 'PROGRAM';
+  const application = (id, status) => record(id, 'ApplicationCase', { applicationSubject: subject, currentStatus: status, internalDueOn: offset(-1) });
+  const receipt = (id, caseId) => record(id, 'FilingSubmission', { submissionFor: caseId, receiptNumber: '回执' + id, submittedAt: offset(-3) + 'T02:00:00Z' });
+  const source = [
+    ...records,
+    record('TO-FILE', 'ControlledConcept', { nameZh: '待提交' }),
+    record('FILED', 'ControlledConcept', { nameZh: '已提交' }),
+    record('RECTIFY', 'ControlledConcept', { nameZh: '待补正' }),
+    record('PENDING', 'ControlledConcept', { nameZh: '待答复' }),
+    record(subject, 'FundingProgram', { nameZh: '年度奖项', programDeadline: offset(-2) }),
+    application('待交项目', 'TO-FILE'), application('已取得回执项目', 'FILED'),
+    application('补正项目', 'RECTIFY'), application('已完成项目', 'STATUS-DONE'),
+    receipt('完成回执', '已完成项目'), receipt('提交回执', '已取得回执项目'), receipt('补正回执', '补正项目'),
+    { ...receipt('预填回执', '待交项目'), frozen: false },
+    record('第三轮', 'ExaminationRound', { examinationCase: '补正项目', currentStatus: 'PENDING', roundNumber: 3, replyDueOn: offset(4) }),
+  ];
+  const all = ask(undefined, source);
+  assert.match(all.content, /待交项目.*批次申报截止.*逾期 2 天/u);
+  assert.match(all.content, /跟进主办方办理进度/u);
+  assert.match(all.content, /补正项目 · 第 3 轮.*剩余 4 天/u);
+  assert.doesNotMatch(all.content, /已完成项目|完成回执|预填回执/u);
+  const filed = ask('已取得回执项目', source);
+  assert.match(filed.content, /跟进主办方办理进度/u);
+  assert.doesNotMatch(filed.content, /批次申报截止|内部截止|逾期 [12] 天/u);
+  assert.deepEqual(new Set(filed.references.map(item => item.id)), new Set(['已取得回执项目', subject, '提交回执']));
+  const later = receipt('第二次提交', '已取得回执项目');
+  later.data.submittedAt = offset(-1) + 'T02:00:00Z';
+  const updated = ask('已取得回执项目', [later, ...source]);
+  assert.match(updated.content, /回执编号 回执第二次提交/u);
+  assert.doesNotMatch(updated.content, /回执编号 回执提交回执/u);
+  const hidden = ask('已取得回执项目', source, (_, row) => row.id !== '提交回执');
+  assert.match(hidden.content, /跟进主办方办理进度/u);
+  assert.doesNotMatch(JSON.stringify(hidden), /提交回执|批次申报截止|逾期 [12] 天/u);
+  const revoked = visibleThread({ messages: [filed] }, source, user, (_, item) => item.id !== '提交回执');
+  assert.doesNotMatch(JSON.stringify(revoked), /跟进主办方办理进度|提交回执/u);
+  assert.doesNotMatch(ask('已完成项目', source).content, /跟进主办方办理进度|年度奖项/u);
+});
+
+test('批次总览按通知日期选取今天至第 30 天，保留逾期，排除不可见与未定日期', () => {
+  const programs = [[-1, '逾期批次'], [0, '当日批次'], [30, '第30天批次'], [31, '第31天批次'], [0, '隐去批次']];
+  const source = programs.flatMap(([days, label]) => [
+    record(label, 'FundingProgram', { programDeadline: offset(days) }),
+    record(label + '申报', 'ApplicationCase', { applicationSubject: label }),
+  ]);
+  source.push(record('日期未定', 'FundingProgram', { plannedEnd: offset(1) }),
+    record('日期未定申报', 'ApplicationCase', { applicationSubject: '日期未定' }));
+  const reply = ask(undefined, source, (_, item) => item.id !== '隐去批次');
+  assert.match(reply.content, /逾期批次申报.*逾期 1 天[\s\S]*当日批次申报.*今天到期[\s\S]*第30天批次申报.*剩余 30 天/u);
+  assert.doesNotMatch(JSON.stringify(reply), /第31天批次|隐去批次|日期未定/u);
+});
+
+test('批次被隐藏时已提交的申报仍按可见类型跟进，部分到账停止所有申报提醒', () => {
+  const source = [
+    record('隐藏批次', 'FundingProgram', { programDeadline: offset(-2) }),
+    record('提交状态', 'ControlledConcept', { nameZh: '已提交' }),
+    record('部分到账状态', 'ControlledConcept', { nameZh: '部分到账' }),
+    ...[['已提交项目', '提交状态'], ['部分到账项目', '部分到账状态']].map(([id, status]) => record(id, 'ApplicationCase', {
+      applicationKind: '资金荣誉', applicationSubject: '隐藏批次', currentStatus: status, internalDueOn: offset(-3) })),
+    record('隐藏回执', 'FilingSubmission', { submissionFor: '已提交项目', receiptNumber: '私有回执', submittedAt: offset(-3) }),
+  ];
+  const result = ask(undefined, source, (_, item) => !['隐藏批次', '隐藏回执'].includes(item.id));
+  assert.match(result.content, /跟进主办方办理进度：[\s\S]*已提交项目/u);
+  assert.deepEqual(result.references.map(item => item.id), ['已提交项目']);
+  assert.doesNotMatch(result.content, /批次申报截止|内部截止|逾期 3 天|部分到账项目|隐藏|私有/u);
+});
+
 test('审查轮次单列正式答复截止日，仅提醒可见申报的待答复轮次', () => {
   const round = (id, application, status, days) => record(id, 'ExaminationRound', {
     examinationCase: application, currentStatus: status, replyDueOn: offset(days), internalDueOn: offset(days - 2),

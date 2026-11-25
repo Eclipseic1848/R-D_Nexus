@@ -54,6 +54,24 @@ test('需求草稿可选关联项目，项目任务编排固定在当前项目',
   assert.doesNotMatch(draft + project, /新日报|办理事项/);
 });
 
+test('合同与报价选择同客户对照单据，申报期限使用当前申报或列表范围', () => {
+  const doc = (id, type, customer) => ({ id, type, data: { nameZh: id, hasCustomer: customer } });
+  const quote = doc('报价甲', 'Quote', ['客户甲']);
+  const contract = doc('合同甲', 'Contract', '客户甲');
+  const other = doc('另一客户的合同', 'Contract', '客户乙');
+  const pair = [quote, contract, other];
+  const compare = (list, fields = {}) => prepareAssistantRequest(capability('contract.quote-diff'), quote.id, '', fields, list, catalog);
+  assert.deepEqual(compare(pair).fields, { counterpartId: contract.id });
+  assert.throws(() => compare(pair, { counterpartId: other.id }), /同一客户/u);
+  pair.push(doc('合同乙', 'Contract', '客户甲'));
+  assert.throws(() => compare(pair), /选择/u);
+  assert.equal(compare(pair, { counterpartId: '合同乙' }).fields.counterpartId, '合同乙');
+  const deadline = capability('application.deadlines');
+  const app = records.find(item => item.type === 'ApplicationCase');
+  assert.deepEqual(prepareAssistantRequest(deadline, '', '', {}, records, catalog), { capabilityId: deadline.id, message: '查询期限', fields: {} });
+  assert.equal(prepareAssistantRequest(deadline, app.id, '', {}, records, catalog).contextId, app.id);
+});
+
 test('上下文按继承类型、当前权限与存续状态过滤，默认能力对应业务对象', () => {
   const input = [...records, { ...record('PRJ-A'), id: 'ARCHIVED', archived: true }, { ...record('PRJ-A'), id: 'DENIED', canEdit: false }, { ...record('PRJ-A'), id: 'DELETED', deleted: true }];
   const contexts = assistantContexts(capability('project.tasks'), input, catalog);

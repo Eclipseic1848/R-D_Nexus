@@ -8,11 +8,12 @@ import { validateAll, validDateTime } from './validate.mjs';
 import { seedRecords } from './seed.mjs';
 import { workflowCatalog, getActions, runAction, openFollowUp, inboxItem, linkInspectionRectification } from './workflows.mjs';
 import { openStore, passwordCredentials } from './store.mjs';
-import { assistantCapabilities, assistantReply, composeDailyReply, dailyTaskIds, visibleThread } from './assistant.mjs';
+import { assistantCapabilities, assistantReply, composeDailyReply, dailyTaskIds, usesRecordHistory, visibleThread } from './assistant.mjs';
 import { createAnalysisWorkspace } from './analysis-workspace.mjs';
 import { attachFeedback, feedbackSources, prepareFeedbackThread } from './feedback-analysis.mjs';
 import { parseBusinessSpreadsheet, parseRosterSpreadsheet } from './analysis-materials.mjs';
 import { knowledgeAttachmentReader } from './knowledge-attachments.ts';
+import { isSignedPrice, signedPriceOptions } from './signed-price.ts';
 import { previewRoster } from './roster-preview.ts';
 import { prepareAnalysisConfirmation } from './analysis-confirmation.mjs';
 import { createAnalysisLearning } from './analysis-learning.mjs';
@@ -28,6 +29,7 @@ import { staffingMatch, staffingTasks } from './staffing-match.ts';
 import { reservableResource, resourceSchedule, resourceSchedulingOptions, schedulableReservation } from './resource-scheduling.ts';
 import { canPrepareProcurement, procurementEvidence, procurementOptions } from './procurement-preparation.ts';
 import { applicationPreparation, applicationFollowUpBasis, draftApplicationFollowUp, applicationFollowUpKind } from './application-preparation.ts';
+import { applicationReminders } from './application-reminders.ts';
 import { quotePreparation, parseQuoteDraft } from './quote-preparation.ts';
 import { indicatorInquiry } from './indicator-inquiry.ts';
 import { answerIndicatorInquiry, indicatorInquiryRefs } from './indicator-answer.ts';
@@ -120,6 +122,7 @@ const inheritedReadFields = {
   ProcurementLine: ['procurementLineOf', 'purchasesItem', 'supportedBy'],
   Quote: ['hasCustomer', 'forOpportunity', 'supportedBy'],
   QuoteLine: ['quoteLineOf', 'quotedItem', 'supportedBy'],
+  ContractObligation: ['obligationOf'],
   TestRequest: ['targetsVersion', 'requestPlan', 'aboutEntity'],
   TestExecution: ['executionRequest'],
   TestResult: ['resultOfExecution'],
@@ -202,7 +205,8 @@ export function canRead(user, record, records = [], visited = new Set()) {
   const scopedDocument = user.managementOrgId !== undefined && ['Document', 'DocumentVersion'].includes(record.type);
   const sourceFields = indicatorEvidenceNames.has(generatedEvidenceName) || governanceEvidenceNames.has(generatedEvidenceName)
     || scopedDocument ? ['documentVersionOf', 'aboutEntity'] : inheritedReadFields[record.type]
-    || (record.type === 'Issue' && record.data.recordBasis === applicationFollowUpKind ? ['affects', 'governedBy', 'supportedBy']
+    || (isSignedPrice(record) ? ['priceFor', 'aboutEntity', 'supportedBy']
+      : record.type === 'Issue' && record.data.recordBasis === applicationFollowUpKind ? ['affects', 'governedBy', 'supportedBy']
       : record.type === 'ValueClaim' && values(record.data.valueCalculatedFrom).length ? ['valueCalculatedFrom', 'supportedBy']
       : record.type === 'Document' && (indicatorEvidenceNames.has(record.data.nameZh) || governanceEvidenceNames.has(record.data.nameZh)) ? ['aboutEntity']
       : isProductVersionPlan(record) || (record.type === 'Report' && [costReportKind, projectWeeklyReportKind].includes(record.data.reportKind)) ? ['aboutEntity', 'plansFor', 'supportedBy'] : []);
@@ -477,6 +481,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
   const readKnowledgeAttachments = knowledgeAttachmentReader(store.db);
   const selectFiles = store.db.prepare('SELECT id,recordId,name,mediaType,size,sha256,createdAt,createdBy FROM files WHERE recordId=?');
   const filesForRecord = id => selectFiles.all(id);
+  const priceOptions = (obligation, records, user) => signedPriceOptions(obligation, records.filter(item => canRead(user, item, records)), filesForRecord);
   const insertFile = store.db.prepare('INSERT INTO files VALUES(?,?,?,?,?,?,?,?,?)');
   const saveFile = (file, content) => insertFile.run(file.id, file.recordId, file.name, file.mediaType, file.size, file.sha256, file.createdAt, file.createdBy, content);
   const attempts = new Map();
@@ -1358,9 +1363,9 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         let records = store.records();
         const previous = input.threadId && store.thread(user.id, input.threadId);
         if (input.threadId && (!previous || (previous.kind && previous.kind !== 'workflow'))) fail(404, '对话不存在或无访问权限');
-        const changedKnowledgeContext = previous && [input.capabilityId, previous.capabilityId].includes('knowledge.search')
+        const changedRecordContext = previous && [input.capabilityId, previous.capabilityId].some(usesRecordHistory)
           && (previous.capabilityId !== input.capabilityId || (previous.contextId || null) !== (input.contextId || null));
-        let thread = previous && !changedKnowledgeContext ? previous : { id: randomUUID(), title: '', messages: [], createdAt: date() };
+        let thread = previous && !changedRecordContext ? previous : { id: randomUUID(), title: '', messages: [], createdAt: date() };
         const knowledge = input.capabilityId === 'knowledge.search';
         let knowledgeAttachments;
         if (knowledge) {
@@ -1545,10 +1550,17 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         indexWorkspaceRecords(all);
         const records = visibleRecords(user, all), ids = new Set(records.map(r => r.id));
         const live = all.filter(record => !record.deleted);
-        const notifications = records.filter(record => record.canEdit || (record.type === 'TestRequest'
+        const filing = user.role !== 'viewer' && user.personId
+          ? applicationReminders(records).filter(item => item.followUp && item.application.data.ownedBy === user.personId) : [];
+        const filedIds = new Set(filing.map(item => item.application.id));
+        const notifications = records.filter(record => !filedIds.has(record.id) && (record.canEdit || (record.type === 'TestRequest'
           && canRunRecordAction(user, record, all, 'test.request.accept')) || (record.frozen && ['ProcurementOrder', 'DeliveryBatch'].includes(record.type)
-          && !record.deleted && !record.archived && canWrite(user, record, all)))
+          && !record.deleted && !record.archived && canWrite(user, record, all))))
           .map(record => inboxItem(record, live, user)).filter(Boolean);
+        for (const { application, stage, replyDue } of filing) {
+          notifications.push({ id: application.id, title: application.data.nameZh, status: stage, actionLabel: '跟进主办方办理进度',
+            actionReason: replyDue ? '待答复轮次最近截止日：' + replyDue : '', actionEnabled: true });
+        }
         const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type)
           && (user.role === 'admin' || (!governanceRecords.has(type) && !sensitiveRecords.has(type) && (!workDatabase || !isOrganizationAuthority(type)))));
         const planningRequirementIds = planning.eligibleRequirementIds(records);
@@ -1750,6 +1762,12 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           return send(200, { actions: actions.map(action => {
             if (!canRunRecordAction(user, target, before, action.id))
               return { ...action, blockers: undefined, applicable: false, enabled: false, reason: '无此对象的办理权限' };
+            if (action.id === 'contract.register-price' && action.enabled) {
+              const { lines, files, reason } = priceOptions(target, before, user);
+              return { ...action, enabled: !reason, reason, fields: action.fields.map(field =>
+                field.key === 'quoteLineId' ? { ...field, type: 'select', options: lines }
+                  : field.key === 'fileId' ? { ...field, type: 'select', options: files.map(file => ({ value: file.id, label: file.label })) } : field) };
+            }
             if (action.blockers) return { ...action, blockers: action.blockers.map(item => ({
               ...item, recordIds: item.recordIds.filter(recordId => canRead(user, before.find(record => record.id === recordId), before)),
             })) };
@@ -1806,6 +1824,11 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             const requirements = confirmedFeedbackLinks(before).filter(link => link.feedbackIds.includes(id)).map(link => link.requirementId);
             if (requirements.length) data.convertedToRequirement = [...new Set([...values(data.convertedToRequirement), ...requirements])];
           }
+          if (target.type === 'ContractObligation') {
+            const priceRefs = source => values(source.supportedBy).filter(ref => isSignedPrice(recordById(before, ref))).sort();
+            if (canonical(priceRefs(data)) !== canonical(priceRefs(target.data)))
+              fail(409, '请从合同义务的“登记签约价格”办理价格变更。');
+          }
           if (target.type === 'Issue' && target.data.recordBasis === applicationFollowUpKind
               && ['recordBasis', 'affects', 'aboutEntity', 'governedBy', 'supportedBy'].some(key => canonical(data[key]) !== canonical(target.data[key])))
             fail(409, '申报待办保留原核对依据，请在申报页核对新增材料');
@@ -1852,9 +1875,18 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             if (preview.previewToken !== input.previewToken) fail(409, '测算依据已更新，请重新复算');
           }
           for (const field of available.fields || []) if (field.type === 'reference' && input.input?.[field.key]) recordOf(live, input.input[field.key], user);
+          let signedPriceFile;
+          if (actionId === 'contract.register-price') {
+            const { lines, files, reason } = priceOptions(target, before, user);
+            if (reason) fail(422, reason);
+            const line = lines.find(option => option.value === input.input?.quoteLineId);
+            const file = files.find(option => option.id === input.input?.fileId);
+            if (!line || !file) fail(422, '请重新选择同一客户的已批准报价明细和本合同的签约原件。');
+            signedPriceFile = { ...file, quoteLineId: line.value };
+          }
           const result = store.transaction(() => {
             // 回收站记录保留编号占位，业务引擎按归档态忽略，返回后还原原始历史元数据。
-            const outcome = runAction(before.map(r => r.deleted ? { ...r, archived: true } : r), id, actionId, input.input || {}, user);
+            const outcome = runAction(before.map(r => r.deleted ? { ...r, archived: true } : r), id, actionId, input.input || {}, user, signedPriceFile);
             outcome.records = outcome.records.map(r => before.find(old => old.id === r.id && old.deleted) || r);
             for (const changed of outcome.records) {
               const old = before.find(r => r.id === changed.id);
