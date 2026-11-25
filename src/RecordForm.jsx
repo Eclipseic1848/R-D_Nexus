@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { formatMappingStatus, isA, shanghaiDateTime, shanghaiInstant, titleOf } from './api';
 import { formProfiles } from './management';
 import { testRequestMaterials } from '../shared/test-request.ts';
@@ -37,11 +37,14 @@ export function Field({ name, spec = {}, definition, relation, value, onChange, 
   </Container>;
 }
 
-export function RecordForm({ catalog, records, record, latest, onResolve, initialType, initialData, lockType = false, workDatabase, save, busy }) {
+export function RecordForm({ catalog, records, record, latest, onResolve, initialType, initialData, lockType = false, workDatabase, save, busy, cancel, onDirtyChange }) {
   const [base, setBase] = useState(record);
   const [type, setType] = useState(record?.type || initialType || 'Requirement');
   const [data, setData] = useState(() => record ? { ...record.data } : { nameZh: '', ...formProfiles[initialType || 'Requirement']?.defaults, ...initialData });
   const [showAll, setShowAll] = useState(false);
+  const initialValues = base?.data ?? { nameZh: '', ...formProfiles[initialType || 'Requirement']?.defaults, ...initialData };
+  const dirty = type !== (base?.type || initialType || 'Requirement') || Object.keys({ ...initialValues, ...data }).some(key => JSON.stringify(initialValues[key] ?? '') !== JSON.stringify(data[key] ?? ''));
+  useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
   const schema = catalog.schema.$defs[type];
   const required = new Set([...(schema.required || []), 'nameZh']);
   for (const [valueField, unitField] of [['effortValue', 'effortUnit'], ['quantity', 'unitCode']]) {
@@ -95,7 +98,7 @@ export function RecordForm({ catalog, records, record, latest, onResolve, initia
     {profile.description && <div className="form-intro">{profile.description}</div>}
     {sections.filter(item => item.fields.length).map(item => <fieldset className="business-form-section" key={item.id}><legend>{item.label}</legend><div className="form-grid">{item.fields.map(renderField)}</div></fieldset>)}
     {advanced.length > 0 && <><button className="text-button show-fields" type="button" aria-expanded={showAll} aria-controls="advanced-fields" onClick={() => setShowAll(!showAll)}>{showAll ? '收起高级字段' : `高级字段（${advanced.length}项${populated ? `，已填写${populated}项` : ''}）`}</button>{showAll && <fieldset className="business-form-section" id="advanced-fields"><legend>高级字段</legend><div className="form-grid">{advanced.map(renderField)}</div></fieldset>}</>}
-    <footer className="form-footer"><span>* 为必填项</span><button className="primary" type="submit" disabled={busy || !!conflict}>{busy ? '正在保存…' : `保存${profile.label}`}</button></footer>
+    <footer className="form-footer"><span>* 为必填项</span>{cancel && <button type="button" disabled={busy} onClick={cancel}>取消</button>}<button className="primary" type="submit" disabled={busy || !!conflict}>{busy ? '正在保存…' : `保存${profile.label}`}</button></footer>
   </form>;
 }
 

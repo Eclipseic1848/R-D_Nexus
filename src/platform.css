@@ -17,4 +17,7 @@
 
 .accounts-workspace .accounts-panel{display:grid;grid-template-columns:1fr 1fr;gap:0 36px}.accounts-workspace .panel-title{grid-column:1/-1}.accounts-workspace .account-list{grid-column:1}.accounts-workspace .account-form{grid-column:2;grid-row:3/span 3;border-top:0;border-left:1px solid var(--border);padding:0 0 0 30px}.accounts-workspace .account-confirm{grid-column:1}.accounts-workspace .account-list article{display:flex;justify-content:space-between;align-items:center;padding:20px 0;gap:15px}.accounts-workspace .error{grid-column:1/-1}@media(max-width:700px){.accounts-workspace .accounts-panel{display:block}.accounts-workspace .account-form{border:0;border-top:1px solid var(--border);padding:20px 0 0}}
 .accounts-workspace .account-permissions{grid-column:1/-1;grid-row:2;min-width:0;margin:0 0 18px}
+.account-form h3{scroll-margin-top:84px}
+.account-read-error{margin:16px 0}
+@media(max-width:700px){.accounts-workspace .account-list article{flex-wrap:wrap}.account-list .text-button{min-width:44px;min-height:44px;padding:6px}}
 .account-permissions table{margin-top:10px}

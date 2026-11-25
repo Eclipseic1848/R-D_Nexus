@@ -23,6 +23,7 @@ const emptyRow = (workId: string | null = null): WorkReportRow => (
 const workType = (type: string) => ['Task', 'DeploymentActivity'].includes(type) ? '任务'
   : ['Project', 'POCProject'].includes(type) ? '项目'
     : '活动';
+const validHours = (hours: number | null) => hours != null && hours > 0 && hours <= 24;
 
 export default function WorkReportPage(props: Props) {
   const [date, setDate] = useState(() => resolveWorkReportDate(props.initialDate, history.state, props.accountId, shanghaiDate()));
@@ -48,6 +49,7 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
   const [error, setError] = useState('');
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [dirty, setDirty] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const draftKey = JSON.stringify(['work-report', accountId, date]);
 
   useEffect(() => {
@@ -63,14 +65,14 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
       setDirty(!!local && JSON.stringify(draft) !== JSON.stringify(loaded.draft));
     }).catch((failure: Error) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [date, draftKey, preferredWorkId]);
+  }, [date, draftKey, preferredWorkId, loadAttempt]);
 
   const draft = view?.draft;
   const candidates = view?.candidates ?? [];
   const workNames = new Map(candidates.map(item => [item.id, item.name]));
   const rows = draft?.rows ?? [];
   const ready = rows.filter(row => row.workId && workNames.has(row.workId)
-    && row.description.trim() && row.hours != null && row.hours > 0 && row.hours <= 24);
+    && row.description.trim() && validHours(row.hours));
   const completed = view?.submitted ?? [];
   const firstLog = completed.find(item => item.id === initialLogId);
   const logs = firstLog ? [firstLog, ...completed.filter(item => item.id !== initialLogId)] : completed;
@@ -157,7 +159,7 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
       const failed = results.filter(item => item.error);
       setRowErrors(Object.fromEntries(failed.map(item => [item.rowId, item.error || ''])));
       const count = results.filter(item => item.recordId).length;
-      if (count) setMessage(`已提交 ${count} 项日报${failed.length ? `，另有 ${failed.length} 项待处理` : ''}`);
+      if (count) setMessage(`已提交 ${count} 项日报，剩余 ${result.draft.rows.length} 项待补`);
       await refresh();
     } catch (failure) { setError((failure as Error).message); }
     finally { setBusy(''); }
@@ -178,7 +180,9 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
       </div>
       {view && <p>填报人 <strong>{view.person.name}</strong></p>}
     </section>
-    {error && <div className="error" role="alert">{error}</div>}
+    {error && <div><p className="error" role="alert">{error}</p>
+      {!view && <button type="button" onClick={() => { setError(''); setLoadAttempt(attempt => attempt + 1); }}>重新读取</button>}
+    </div>}
     {message && <p className="work-report-message" role="status">{message}</p>}
     {!view && !error && <p role="status">正在读取当天日报…</p>}
     {view && draft && <div className="work-report-layout">
@@ -213,7 +217,10 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
             ? '请为待提交条目选择关联工作。暂未确定归属的条目可以保存为草稿。'
             : '当天没有可关联的工作。可以先保存草稿，请主管在「组织与人才 → 工作安排」中安排这项工作后再提交。'}</p>
         )}
-        {rows.map((row, index) => <fieldset className="work-report-row" key={row.id} disabled={!!busy}>
+        {rows.map((row, index) => {
+          const hoursError = row.hours != null && !validHours(row.hours);
+          const rowError = hoursError ? '请填写大于 0 且不超过 24 的实际人时。' : rowErrors[row.id];
+          return <fieldset className="work-report-row" key={row.id} disabled={!!busy}>
           <legend>第 {index + 1} 项</legend>
           <div className="work-report-row-fields">
             <div className="field">
@@ -228,16 +235,19 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
             </div>
             <div className="field">
               <label htmlFor={`work-report-hours-${row.id}`}>实际人时</label>
-              <input id={`work-report-hours-${row.id}`} type="number" min="0" max="24" step="any" value={row.hours ?? ''} onChange={event => changeRow(row.id, { hours: event.target.value === '' ? null : event.target.valueAsNumber })} />
+              <input id={`work-report-hours-${row.id}`} type="number" max="24" step="any" value={row.hours ?? ''}
+                aria-invalid={hoursError || undefined} aria-describedby={hoursError ? `work-report-error-${row.id}` : undefined}
+                onChange={event => changeRow(row.id, { hours: event.target.value === '' ? null : event.target.valueAsNumber })} />
             </div>
           </div>
           <div className="field">
             <label htmlFor={`work-report-description-${row.id}`}>工作内容</label>
             <textarea id={`work-report-description-${row.id}`} rows={2} value={row.description} onChange={event => changeRow(row.id, { description: event.target.value })} />
           </div>
-          {rowErrors[row.id] && <p className="error" role="alert">{rowErrors[row.id]}</p>}
+          {rowError && <p id={`work-report-error-${row.id}`} className="error" role="alert">{rowError}</p>}
           <button type="button" className="text-button" aria-label={`移除第 ${index + 1} 项`} onClick={() => changeDraft({ rows: rows.filter(item => item.id !== row.id) })}>移除此项</button>
-        </fieldset>)}
+          </fieldset>;
+        })}
         <div className="button-row work-report-actions">
           <button type="button" disabled={!!busy || (!draft.sourceText.trim() && !rows.length && !dirty)} onClick={save}>{busy === 'save' ? '正在保存…' : '保存草稿'}</button>
           <button type="button" className="primary" disabled={!!busy || !ready.length} onClick={submit}>{busy === 'submit' ? '正在提交…' : '提交齐备条目'}</button>

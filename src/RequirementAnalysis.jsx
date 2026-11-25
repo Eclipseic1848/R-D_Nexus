@@ -138,8 +138,7 @@ function ReviewDialog({ item, changes, saved, saving, error, onChange, onClose, 
 export function RequirementAnalysis({ user, threadId, openRecord, onSaved }) {
   const [threads, setThreads] = useState([]);
   const [activeId, setActiveId] = useState(threadId || '');
-  const [message, setMessage] = useState('');
-  const [materials, setMaterials] = useState([]);
+  const [composers, setComposers] = useState({});
   const [loadError, setLoadError] = useState('');
   const [inputError, setInputError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -154,6 +153,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved }) {
   const fileInput = useRef(null);
   const form = useRef(null);
   const thread = threads.find(item => item.id === activeId);
+  const { message = '', materials = [] } = composers[activeId] || {};
   const editing = thread?.analysis?.requirements?.find(item => item.id === editingId);
   const messages = thread?.messages || [];
   const materialNames = new Map(thread?.materials?.map(item => [item.id, item.name]));
@@ -164,12 +164,15 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved }) {
     setLoadError('');
     try {
       const { threads: recent } = await api('/requirement-analysis');
-      setThreads(recent);
       const requested = requestedId && (recent.find(item => item.id === requestedId)
         || (await api(`/requirement-analysis/${encodeURIComponent(requestedId)}`)).thread);
       setThreads(requested && !recent.some(item => item.id === requested.id) ? [requested, ...recent] : recent);
-      if (requested?.feedbackIds?.length && !requested.analysis) setMessage('请根据以上客户反馈和原始附件整理需求。');
-      setActiveId(current => requested?.id || (recent.some(item => item.id === current) ? current : recent[0]?.id) || '');
+      if (requested?.feedbackIds?.length && !requested.analysis) {
+        setComposers(current => Object.hasOwn(current, requested.id) ? current : {
+          ...current, [requested.id]: { message: '请根据以上客户反馈和原始附件整理需求。' },
+        });
+      }
+      setActiveId(requested?.id || '');
     } catch (error) {
       setLoadError(error.message);
     } finally {
@@ -185,11 +188,12 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved }) {
 
   function chooseThread(id) {
     setActiveId(id);
-    setMessage('');
-    setMaterials([]);
     setInputError('');
-    setLoadError('');
     input.current?.focus();
+  }
+
+  function updateComposer(changes) {
+    setComposers(current => ({ ...current, [activeId]: { ...current[activeId], ...changes } }));
   }
 
   function closeReview() {
@@ -246,7 +250,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved }) {
       setInputError('每次最多发送 10 份资料，合计不超过 5 MB。');
       return;
     }
-    setMaterials(next);
+    updateComposer({ materials: next });
     setInputError('');
   }
 
@@ -262,8 +266,11 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved }) {
       const { thread: updated } = await api('/requirement-analysis/chat', { ...(activeId && { threadId: activeId }), message: content, materials: attached });
       setThreads(current => [updated, ...current.filter(item => item.id !== updated.id)]);
       setActiveId(updated.id);
-      setMessage('');
-      setMaterials([]);
+      setComposers(current => {
+        const next = { ...current };
+        delete next[activeId];
+        return next;
+      });
     } catch (error) {
       setInputError(error.message);
     } finally {
@@ -279,11 +286,11 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved }) {
       <header className="rna-panel-header">
         <h2><Sparkles size={17} />对话</h2>
         <div className="rna-thread-actions">
-          {threads.length > 0 && <select aria-label="历史对话" value={activeId} disabled={loading || submitting} onChange={event => chooseThread(event.target.value)}>
-            <option value="">新对话</option>
+          {threads.length > 0 && <select aria-label="继续历史对话" value={activeId} disabled={loading || submitting || !!loadError} onChange={event => chooseThread(event.target.value)}>
+            <option value="">选择历史对话</option>
             {threads.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
           </select>}
-          <button type="button" disabled={loading || submitting || (!thread && !message && !materials.length && !loadError)} onClick={() => chooseThread('')}><Plus size={15} />新对话</button>
+          <button type="button" disabled={loading || submitting || !!loadError || !activeId} onClick={() => chooseThread('')}><Plus size={15} />新对话</button>
         </div>
       </header>
       <div className="rna-messages" role="log" aria-label="对话消息" ref={messageList}>
@@ -315,10 +322,10 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved }) {
       <form className="rna-composer" ref={form} onSubmit={send}>
         {materials.length > 0 && <div className="rna-attachments" aria-label="待发送资料">
           {materials.map(file => <span key={fileKey(file)}><FileText size={14} />{file.name}
-            <button type="button" aria-label={`移除 ${file.name}`} disabled={submitting} onClick={() => { setMaterials(current => current.filter(item => item !== file)); setInputError(''); }}><X size={13} /></button>
+            <button type="button" aria-label={`移除 ${file.name}`} disabled={submitting} onClick={() => { updateComposer({ materials: materials.filter(item => item !== file) }); setInputError(''); }}><X size={13} /></button>
           </span>)}
         </div>}
-        <textarea ref={input} aria-label="需求或追问" value={message} onChange={event => setMessage(event.target.value)} disabled={loading || submitting} rows={3} placeholder={thread ? '回答助手的问题，或继续追问人数、工期和成本…' : '粘贴客户原话，或说明要分析的需求…'} onKeyDown={event => {
+        <textarea ref={input} aria-label="需求或追问" value={message} onChange={event => updateComposer({ message: event.target.value })} disabled={loading || submitting} rows={3} placeholder={thread ? '回答助手的问题，或继续追问人数、工期和成本…' : '粘贴客户原话，或说明要分析的需求…'} onKeyDown={event => {
           if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); form.current.requestSubmit(); }
         }} />
         {inputError && <p className="rna-input-error" role="alert">{inputError}</p>}

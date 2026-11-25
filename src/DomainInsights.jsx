@@ -1,15 +1,17 @@
 import { useState } from 'react';
 import { ArrowRight, CheckCircle2, FileText, Flag } from 'lucide-react';
 import { qualitySummary, financialGroups } from './metrics';
-import { titleOf } from './api';
+import { isA, titleOf } from './api';
 
 export function DomainInsights({ route, record, records, status, open, catalog }) {
-  const plans = records.filter(r => r.type === 'TestPlan' && (!record || !['ProductVersion', 'Requirement'].includes(record.type) || [].concat(r.data.targetsVersion || []).includes(record.id) || record.type === 'Requirement'));
+  const plans = records.filter(plan => plan.type === 'TestPlan' && !plan.archived && !plan.deleted
+    && (!record || plan.id === record.id || (record.type === 'ProductVersion' && [].concat(plan.data.targetsVersion || []).includes(record.id))));
   const [planId, setPlanId] = useState('');
   const summary = qualitySummary(records, plans.find(p => p.id === planId)?.id || plans[0]?.id);
-  if ((route === 'D05' || record?.type === 'ProductVersion') && summary) return <section className="panel quality-overview"><div className="panel-title"><div><h2>版本质量工作台</h2><p>按计划用例去重，采用每个用例的最新结果</p></div><select aria-label="质量统计计划" value={summary.plan.id} onChange={e => setPlanId(e.target.value)}>{plans.map(p => <option value={p.id} key={p.id}>{titleOf(p)}</option>)}</select></div><div className="quality-stats">{[['计划用例', summary.total], ['已执行', summary.executed], ['通过', summary.passed], ['失败', summary.failed], ['阻塞', summary.blocked], ['未执行', summary.notRun], ['执行覆盖率', summary.coverage == null ? '不适用' : `${(summary.coverage * 100).toFixed(1)}%`], ['执行通过率', summary.passRate == null ? '不适用' : `${(summary.passRate * 100).toFixed(1)}%`]].map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}</div><div className="quality-cases">{summary.rows.map(row => <button key={row.id} onClick={() => open(row.result?.id || row.id)}><span className={`result-dot ${row.code}`} /><span>{titleOf(records.find(r => r.id === row.id))}</span><b>{{ pass: '通过', fail: '失败', blocked: '阻塞', notrun: '未执行' }[row.code] || '待核对'}</b><ArrowRight size={13} /></button>)}</div></section>;
-  if (route === 'D04') {
-    const tasks = records.filter(r => r.type === 'Task');
+  if ((route === 'D05' || record?.type === 'ProductVersion') && summary) return <section className="panel quality-overview"><div className="panel-title"><div><h2>{record?.type === 'TestPlan' ? '测试计划统计' : '版本质量工作台'}</h2><p>按计划用例去重，采用每个用例的最新结果</p></div><select aria-label="质量统计计划" value={summary.plan.id} onChange={e => setPlanId(e.target.value)}>{plans.map(p => <option value={p.id} key={p.id}>{titleOf(p)}</option>)}</select></div><div className="quality-stats">{[['计划用例', summary.total], ['已执行', summary.executed], ['通过', summary.passed], ['失败', summary.failed], ['阻塞', summary.blocked], ['未执行', summary.notRun], ['执行覆盖率', summary.coverage == null ? '不适用' : `${(summary.coverage * 100).toFixed(1)}%`], ['执行通过率', summary.passRate == null ? '不适用' : `${(summary.passRate * 100).toFixed(1)}%`]].map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}</div><div className="quality-cases">{summary.rows.map(row => <button key={row.id} onClick={() => open(row.result?.id || row.id)}><span className={`result-dot ${row.code}`} /><span>{titleOf(records.find(r => r.id === row.id))}</span><b>{{ pass: '通过', fail: '失败', blocked: '阻塞', notrun: '未执行' }[row.code] || '待核对'}</b><ArrowRight size={13} /></button>)}</div></section>;
+  if (route === 'D04' && (!record || isA(catalog, record.type, 'Project'))) {
+    const tasks = records.filter(task => isA(catalog, task.type, 'Task') && !task.archived && !task.deleted
+      && (!record || task.data.taskInProject === record.id));
     const columns = [['待安排', ['草稿', '待处理', '待开始', '已安排']], ['进行中', ['进行中', '执行中', '处理中']], ['待处理异常', ['已阻塞', '待返工', '待验收']], ['已完成', ['已完成', '已关闭']]];
     return <section className="panel"><div className="panel-title"><div><h2>项目执行看板</h2></div><Flag size={20} /></div><div className="kanban-board">{columns.map(([name, states]) => <div key={name}><h3>{name}<span>{tasks.filter(t => states.includes(status(t))).length}</span></h3>{tasks.filter(t => states.includes(status(t))).map(t => <button key={t.id} onClick={() => open(t.id)}><small>{t.id}</small><b>{titleOf(t)}</b><span>{t.data.plannedEnd || '期限待安排'}<ArrowRight size={12} /></span></button>)}</div>)}</div></section>;
   }

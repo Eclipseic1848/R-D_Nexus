@@ -82,6 +82,42 @@ test('测试、缺陷复核、评审、批准、实际发布是独立状态和�
   assert.ok(records.some(item => item.type === 'StateRecord' && item.data.stateOf === 'VER-012'));
 });
 
+test('待核实沿同一发布补登回执，失败后按新证据重新评审', () => {
+  const versionId = 'VER-012';
+  let records = act(ready(), versionId, 'version.review', { reason: '核对本次发布材料' }).records;
+  records = act(records, versionId, 'version.approve', { reason: '批准本次发布' }).records;
+  const pending = act(records, versionId, 'version.release', { outcome: '待核实', evidence: '部署已经执行，等待回执' });
+  const releaseId = pending.details.releaseId;
+  const originalRelease = record(pending.records, releaseId);
+  const originalApproval = record(pending.records, originalRelease.data.aboutEntity[0]);
+  const originalReceipt = record(pending.records, originalRelease.data.supportedBy[0]);
+  const originalHistory = pending.records.find(item => item.type === 'StateRecord' && item.data.stateOf === releaseId);
+  assert.equal(state(pending.records, versionId), '结果待核实');
+  assert.equal(getActions(record(pending.records, versionId), pending.records, manager).find(item => item.id === 'version.release.confirm').enabled, true);
+  assert.throws(() => runAction(pending.records, versionId, 'version.release.confirm', { outcome: '待核实', evidence: '结果待定' }, manager), /允许的选项/);
+  // 既有待核实执行未显式保存批准关系，补登时仍须找到原回执和批准依据。
+  delete originalRelease.data.aboutEntity;
+  originalRelease.frozen = false;
+  const final = act(pending.records, versionId, 'version.release.confirm', { outcome: '失败', evidence: '收到失败回执' });
+  assert.equal(final.details.releaseId, releaseId);
+  assert.equal(state(final.records, releaseId), '失败');
+  assert.equal(state(final.records, versionId), '发布失败');
+  assert.deepEqual(record(final.records, originalReceipt.id), originalReceipt);
+  assert.deepEqual(record(final.records, originalApproval.id), originalApproval);
+  assert.equal(record(final.records, releaseId).data.supportedBy.length, 2);
+  assert.deepEqual(record(final.records, releaseId).data.aboutEntity, [originalApproval.id]);
+  assert.ok(record(final.records, originalHistory.id).data.effectiveTo);
+  const newReport = act(final.records, 'PLAN-017', 'test.report', { evidence: '按本次修正情况形成新报告' });
+  let next = act(newReport.records, versionId, 'version.review', { reason: '按新报告重新评审' }).records;
+  next = act(next, versionId, 'version.approve', { reason: '按新报告重新批准' }).records;
+  const retried = act(next, versionId, 'version.release', { outcome: '成功', evidence: '第二次发布完成' });
+  const newRelease = record(retried.records, retried.details.releaseId);
+  assert.notEqual(newRelease.id, releaseId);
+  assert.equal(state(retried.records, releaseId), '失败');
+  assert.equal(state(retried.records, versionId), '已发布');
+  assert.ok(record(retried.records, newRelease.data.aboutEntity[0]).data.supportedBy.includes(newReport.details.reportId));
+});
+
 test('测试报告按绝对时点核对上海零点前后的测试证据', () => {
   const records = ready();
   const report = records.findLast(item => item.data.reportPlan === 'PLAN-017');

@@ -39,6 +39,11 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
   try {
     db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON');
     migrateStoreSchema(db);
+    // 此表是审计事件的附加关系，旧版本仍可按主对象读写原审计表。
+    db.exec(`CREATE TABLE IF NOT EXISTS audit_subjects(audit_id INTEGER NOT NULL REFERENCES audit(id) ON DELETE CASCADE, subject TEXT NOT NULL, PRIMARY KEY(audit_id, subject));
+      CREATE INDEX IF NOT EXISTS audit_subjects_by_subject ON audit_subjects(subject, audit_id);
+      CREATE INDEX IF NOT EXISTS audit_by_subject ON audit(subject, id);
+      CREATE INDEX IF NOT EXISTS audit_by_actor ON audit(actor, id)`);
   } catch (error) {
     db.close();
     throw error;
@@ -134,8 +139,46 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
       if (account) db.prepare('DELETE FROM sessions WHERE username=?').run(username);
       return account;
     },
-    audit(actor, action, subject, result, detail = '') {
-      db.prepare('INSERT INTO audit(at,actor,action,subject,result,detail) VALUES(?,?,?,?,?,?)').run(new Date().toISOString(), actor, action, subject, result, detail);
+    audit(actor, action, subject, result, detail = '', related = []) {
+      const row = db.prepare('INSERT INTO audit(at,actor,action,subject,result,detail) VALUES(?,?,?,?,?,?)').run(new Date().toISOString(), actor, action, subject, result, detail);
+      if (related.length) {
+        const link = db.prepare('INSERT OR IGNORE INTO audit_subjects(audit_id,subject) VALUES(?,?)');
+        for (const id of related) if (id && id !== subject) link.run(row.lastInsertRowid, id);
+      }
+    },
+    auditPage({ user, workDatabase, visibleIds, recordId = '', query = '', action = '', outcome = '', actionLabel = action => action, before = null, after = null, page = 1, size = 20 }) {
+      const conditions = [], args = [];
+      if (user.role !== 'admin') {
+        conditions.push(`(a.actor = ? OR (CASE WHEN ? AND a.action GLOB 'account.*' THEN a.subject = ? ELSE a.subject IN (SELECT value FROM json_each(?)) END))`);
+        args.push(user.id, Number(workDatabase), user.personId || '', JSON.stringify(visibleIds));
+      }
+      if (recordId) {
+        conditions.push('(a.subject = ? OR a.id IN (SELECT audit_id FROM audit_subjects WHERE subject = ?))');
+        args.push(recordId, recordId);
+      }
+      const scope = conditions.length ? ' WHERE ' + conditions.join(' AND ') : '';
+      const options = page && !recordId && size === 20
+        ? db.prepare('SELECT DISTINCT a.action, a.result FROM audit a' + scope).all(...args) : [];
+      if (query) {
+        conditions.push(`(instr(lower(coalesce(a.actor,'') || ' ' || coalesce(a.action,'') || ' ' || coalesce(a.subject,'') || ' ' || coalesce(a.detail,'')), ?) > 0 OR a.action IN (SELECT value FROM json_each(?)))`);
+        args.push(query.toLowerCase(), JSON.stringify(options.filter(row => actionLabel(row.action).toLowerCase().includes(query.toLowerCase())).map(row => row.action)));
+      }
+      if (action) { conditions.push('a.action = ?'); args.push(action); }
+      if (outcome) { conditions.push('a.result = ?'); args.push(outcome); }
+      const where = conditions.length ? ' WHERE ' + conditions.join(' AND ') : '';
+      if (recordId) {
+        const cursor = before === null && after === null ? '' : ' AND a.id ' + (before === null ? '>' : '<') + ' ?';
+        const rows = db.prepare('SELECT a.* FROM audit a' + where + cursor + ' ORDER BY a.id ' + (after === null ? 'DESC' : 'ASC') + ' LIMIT ?')
+          .all(...args, ...(cursor ? [before ?? after] : []), size + 1);
+        const more = rows.length > size;
+        const items = rows.slice(0, size).map(displayAudit);
+        if (after !== null) items.reverse();
+        return { items, previous: (before !== null || (after !== null && more)) ? items[0]?.id : null, next: (after !== null || more) ? items.at(-1)?.id : null };
+      }
+      const total = db.prepare('SELECT count(*) AS count FROM audit a' + where).get(...args).count;
+      const current = Math.min(page, Math.max(1, Math.ceil(total / size)));
+      const items = db.prepare('SELECT a.* FROM audit a' + where + ' ORDER BY a.id DESC LIMIT ? OFFSET ?').all(...args, size, (current - 1) * size).map(displayAudit);
+      return { items, total, page: current, actions: [...new Set(options.map(row => row.action))].filter(Boolean), outcomes: [...new Set(options.map(row => row.result))].filter(Boolean) };
     },
     audits: () => db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 300').all().map(displayAudit),
     threads: (username, kind = 'workflow', contextId = null, capabilityId = null) => db.prepare(`

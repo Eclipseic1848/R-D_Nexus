@@ -4,6 +4,7 @@ const actionLabels = {
   'version.review': '返回版本办理发布评审',
   'version.approve': '返回版本办理发布批准',
   'version.release': '返回版本登记发布',
+  'version.release.confirm': '返回版本补登最终结果',
 };
 const resultLabels = { fail: '验证未通过', blocked: '验证受阻' };
 

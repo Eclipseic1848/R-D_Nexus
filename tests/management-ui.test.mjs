@@ -70,10 +70,10 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
     resourceSchedulingIds: ['REC-EQUIPMENT-001', 'ENV-UAT', 'REC-RESOURCE-ALLOCATION-001'],
     procurementPreparationIds: [procurement.id], applicationPreparationIds: [application.id] };
   const pool = render('D02', { state: scoped });
-  assert.match(pool, /分析需求/);
+  assert.match(pool, /开始分析新需求/);
   assert.match(pool, /整理需求草稿/);
   assert.doesNotMatch(viewer, /整理需求草稿/);
-  assert.doesNotMatch(render('D02/changes', { state: scoped }), /分析需求|整理需求草稿/);
+  assert.doesNotMatch(render('D02/changes', { state: scoped }), /开始分析新需求|整理需求草稿/);
   for (const [route, id, label] of [
     ['D02', 'REQ-017', '规划产品版本'], ['D02', 'REQ-017', '查看需求关联'], ['D03/version-scope', 'REQ-017', '规划产品版本'],
     ['D04/project-plans', 'REQ-017', '拟订项目计划'], ['D04/projects', 'PRJ-A', '编排项目任务'],
