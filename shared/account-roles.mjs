@@ -19,7 +19,7 @@ function directOrganizations(personId, records) {
     .filter(id => records.some(record => record.id === id && isManagedOrganization(record)));
 }
 
-function containsOrganization(scopeId, targetId, records) {
+export function containsOrganization(scopeId, targetId, records) {
   const visited = new Set();
   let current = records.find(record => record.id === targetId && isManagedOrganization(record));
   while (current && !visited.has(current.id)) {

@@ -22,6 +22,63 @@ type Options = ProcurementOptions & { draftToken?: string };
 type Evidence = ProcurementEvidence & { basisToken: string };
 type Source = { evidence?: Evidence; error?: string };
 type Price = ProcurementEvidence['prices'][number];
+type FormDraft = { title: string; purpose: string; projectId: string; lines: Line[] };
+type Choice = 'mine' | 'latest';
+
+function formDraft(draft: Options['draft']): FormDraft {
+  const { title = '', purpose = '', projectId = '' } = draft || {};
+  const lines = (draft?.lines ?? []).map(({ id, title, itemId, unitCode, currency, quantity, unitPrice, priceId, note }) => ({
+    key: id, id, title, itemId, unitCode, currency, quantity: quantity?.toString() ?? '', unitPrice: unitPrice?.toString() ?? '', priceId, note,
+  }));
+  return { title, purpose, projectId, lines };
+}
+
+const lineFields = [
+  ['itemId', '采购标的'], ['title', '明细名称'], ['quantity', '采购数量'], ['unitCode', '计量单位'],
+  ['currency', '币种'], ['unitPrice', '预算单价'], ['priceId', '采用询价'], ['note', '金额依据说明'],
+] as const;
+
+function mergeDraft(base: FormDraft, mine: FormDraft, latest: FormDraft, choices: Record<string, Choice>, references: Map<string, string>) {
+  const conflicts: { key: string; label: string; mine: string; latest: string }[] = [];
+  const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const display = (value: string) => references.get(value) ?? (value || '未填写');
+  const compare = <T,>(key: string, label: string, initial: T, local: T, updated: T, format: (value: T) => string): T => {
+    if (equal(initial, local)) return updated;
+    if (equal(initial, updated) || equal(local, updated)) return local;
+    conflicts.push({ key, label, mine: format(local), latest: format(updated) });
+    return choices[key] === 'latest' ? updated : local;
+  };
+  const title = compare('title', '申请标题', base.title, mine.title, latest.title, display);
+  const purpose = compare('purpose', '采购用途', base.purpose, mine.purpose, latest.purpose, display);
+  const projectId = compare('projectId', '关联项目', base.projectId, mine.projectId, latest.projectId, display);
+  const lineDescription = (line?: Line) => line
+    ? lineFields.map(([field, label]) => label + ' ' + display(line[field])).join(' · ')
+    : '已移除明细';
+  const keys = new Set([...latest.lines, ...mine.lines, ...base.lines].map(line => line.key));
+  const lines: Line[] = [];
+  for (const key of keys) {
+    const initial = base.lines.find(line => line.key === key);
+    const local = mine.lines.find(line => line.key === key);
+    const updated = latest.lines.find(line => line.key === key);
+    const label = initial?.title || updated?.title || local?.title || '采购明细';
+    if (!initial || !local || !updated) {
+      const chosen = compare(key, label, initial, local, updated, lineDescription);
+      if (chosen) lines.push(updated ? chosen : { ...chosen, id: undefined });
+      continue;
+    }
+    if (initial.itemId !== local.itemId || initial.itemId !== updated.itemId) {
+      const chosen = compare(key, label, initial, local, updated, lineDescription);
+      lines.push(chosen);
+      continue;
+    }
+    const line = { ...updated };
+    for (const [field, name] of lineFields) {
+      line[field] = compare(key + ':' + field, label + ' · ' + name, initial[field], local[field], updated[field], display);
+    }
+    lines.push(line);
+  }
+  return { form: { title, purpose, projectId, lines }, conflicts };
+}
 
 const blankLine = (): Line => ({
   key: newRequestId(), itemId: '', title: '', quantity: '', unitCode: '',
@@ -89,25 +146,35 @@ export default function ProcurementPreparation({ orderId, back, open, refresh }:
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [savedId, setSavedId] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [latest, setLatest] = useState<Options | null>(null);
+  const [choices, setChoices] = useState<Record<string, Choice>>({});
   const request = useRef<{ body: string; id: string } | null>(null);
+  const conflictHeading = useRef<HTMLHeadingElement>(null);
+  const endpoint = orderId ? `/procurement-preparation?orderId=${encodeURIComponent(orderId)}` : '/procurement-preparation';
   const itemIds = JSON.stringify([...new Set(lines.map(line => line.itemId).filter(Boolean))].sort());
+  const review = latest && options ? mergeDraft(formDraft(options.draft), { title, purpose, projectId, lines },
+    formDraft(latest.draft), choices, new Map([...options.projects, ...options.items, ...latest.projects, ...latest.items,
+      ...Object.values(sources).flatMap(source => source.evidence?.prices ?? [])].map(item => [item.id, item.title]))) : null;
+
+  function fillForm(draft: FormDraft) {
+    setTitle(draft.title);
+    setPurpose(draft.purpose);
+    setProjectId(draft.projectId);
+    setLines(draft.lines.length ? draft.lines : [blankLine()]);
+  }
 
   useEffect(() => {
     let active = true;
-    const endpoint = orderId ? `/procurement-preparation?orderId=${encodeURIComponent(orderId)}` : '/procurement-preparation';
     api(endpoint).then((available: Options) => {
       if (!active) return;
       setOptions(available);
-      const { draft } = available;
-      setTitle(draft?.title ?? '');
-      setPurpose(draft?.purpose ?? '');
-      setProjectId(draft?.projectId ?? '');
-      setLines(draft?.lines.length ? draft.lines.map(line => ({
-        ...blankLine(), ...line, quantity: line.quantity?.toString() ?? '', unitPrice: line.unitPrice?.toString() ?? '',
-      })) : [blankLine()]);
+      fillForm(formDraft(available.draft));
     }).catch((failure: Error) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [orderId]);
+  }, [endpoint, loadAttempt]);
+
+  useEffect(() => { if (latest) conflictHeading.current?.focus(); }, [latest]);
 
   const [sourceRevision, setSourceRevision] = useState(0);
   useEffect(() => {
@@ -136,6 +203,7 @@ export default function ProcurementPreparation({ orderId, back, open, refresh }:
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || latest) return;
     if (!title.trim() || !purpose.trim()) {
       setError('请填写申请标题和采购用途。');
       return;
@@ -181,7 +249,19 @@ export default function ProcurementPreparation({ orderId, back, open, refresh }:
     } catch (failure) {
       const issue = failure as Error & { status?: number };
       setError(issue.message);
-      if (issue.status === 409) reloadSources();
+      if (issue.status === 409) {
+        if (options?.draft) {
+          try {
+            const updated: Options = await api(endpoint);
+            if (updated.draft && (updated.draft.version !== options.draft.version || updated.draftToken !== options.draftToken)) {
+              setLatest(updated);
+              setChoices({});
+              setError('');
+            }
+          } catch (failure) { setError((failure as Error).message); }
+        }
+        reloadSources();
+      }
     } finally { setBusy(false); }
   }
 
@@ -190,11 +270,29 @@ export default function ProcurementPreparation({ orderId, back, open, refresh }:
       <button className="back-link" type="button" onClick={back}><ArrowLeft size={15} aria-hidden="true" />{orderId ? '返回采购详情' : '返回采购申请与订单'}</button>
       <h1>准备采购申请</h1>
     </div></header>
-    {error && (!options || savedId) && <p className="error" role="alert">{error}</p>}
+    {error && (!options || savedId) && <div><p className="error" role="alert">{error}</p>
+      {!options && <button type="button" onClick={() => { setError(''); setLoadAttempt(attempt => attempt + 1); }}>重新读取</button>}
+    </div>}
     {!options && !error && <section className="panel content-panel"><p role="status">正在读取采购资料…</p></section>}
     {savedId && <section className="panel content-panel"><h2>采购申请已保存</h2><button type="button" onClick={() => open(savedId)}>查看采购申请</button></section>}
     {options && !savedId && <form className="panel content-panel" noValidate onSubmit={save}>
-      <fieldset className="form-grid pp-fields" disabled={busy}>
+      {review && <section className="business-form-section" aria-labelledby="procurement-conflict-title">
+        <h2 id="procurement-conflict-title" ref={conflictHeading} tabIndex={-1}>核对同事的更新</h2>
+        {review.conflicts.length ? review.conflicts.map(conflict => <fieldset key={conflict.key}>
+          <legend>{conflict.label}</legend>
+          <label><input type="radio" name={`procurement-${conflict.key}`} checked={choices[conflict.key] === 'latest'}
+            onChange={() => setChoices(current => ({ ...current, [conflict.key]: 'latest' }))} />最新内容 · {conflict.latest}</label>
+          <label><input type="radio" name={`procurement-${conflict.key}`} checked={choices[conflict.key] === 'mine'}
+            onChange={() => setChoices(current => ({ ...current, [conflict.key]: 'mine' }))} />我的填写 · {conflict.mine}</label>
+        </fieldset>) : <p>两次修改涉及不同字段，可以合并并继续保存。</p>}
+        <button type="button" disabled={review.conflicts.some(conflict => !choices[conflict.key])} onClick={() => {
+          fillForm(review.form);
+          setOptions(latest);
+          setLatest(null);
+          reloadSources();
+        }}>合并并继续填写</button>
+      </section>}
+      <fieldset className="form-grid pp-fields" disabled={busy || !!review}>
         <legend>申请信息</legend>
         <label className="field"><span>申请标题</span><input value={title} required onChange={event => setTitle(event.target.value)} /></label>
         <label className="field"><span>关联项目</span><select aria-label="关联项目" value={projectId} onChange={event => setProjectId(event.target.value)}>
@@ -207,7 +305,7 @@ export default function ProcurementPreparation({ orderId, back, open, refresh }:
       {lines.map((line, index) => {
         const source = sources[line.itemId];
         const subtotal = Math.round(Number(line.quantity) * Number(line.unitPrice) * 100) / 100;
-        return <fieldset className="pp-line" key={line.key} disabled={busy}>
+        return <fieldset className="pp-line" key={line.key} disabled={busy || !!review}>
           <legend>明细 {index + 1}</legend>
           {lines.length > 1 && <button type="button" className="text-button pp-remove" onClick={() => setLines(current => current.filter(item => item.key !== line.key))}>
             <X size={14} aria-hidden="true" />移除明细 {index + 1}
@@ -244,8 +342,8 @@ export default function ProcurementPreparation({ orderId, back, open, refresh }:
       })}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="pp-actions">
-        <button type="button" disabled={busy} onClick={() => setLines(current => [...current, blankLine()])}><Plus size={14} aria-hidden="true" />添加采购明细</button>
-        <button type="submit" className="primary" disabled={busy || !options.items.length}>{busy ? '正在保存申请…' : '确认并保存申请'}</button>
+        <button type="button" disabled={busy || !!review} onClick={() => setLines(current => [...current, blankLine()])}><Plus size={14} aria-hidden="true" />添加采购明细</button>
+        <button type="submit" className="primary" disabled={busy || !!review || !options.items.length}>{busy ? '正在保存申请…' : '确认并保存申请'}</button>
       </div>
     </form>}
   </div>;

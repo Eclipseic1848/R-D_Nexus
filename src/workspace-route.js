@@ -3,7 +3,7 @@
 /**
  * @typedef {{
  *   id: string, type: string, archived?: boolean,
- *   data: { nameZh?: unknown, businessCode?: unknown, description?: unknown, belongsToOrg?: string | string[] | null }
+ *   data: { nameZh?: unknown, businessCode?: unknown, description?: unknown, testCaseKey?: unknown, externalTicketCode?: unknown, belongsToOrg?: string | string[] | null }
  * }} SearchRecord
  */
 
@@ -18,7 +18,8 @@ export function parseWorkspaceRoute(location) {
 
 /** @param {string} hash */
 export function readWorkspaceHash(hash) {
-  return parseWorkspaceRoute(decodeURIComponent(hash.slice(1)) || 'D02');
+  try { return parseWorkspaceRoute(decodeURIComponent(hash.slice(1)) || 'D02'); }
+  catch { return parseWorkspaceRoute('invalid-link'); }
 }
 
 /** @param {string} route @param {URLSearchParams} params */
@@ -45,7 +46,7 @@ const internalTypes = new Set([
 
 /** @param {SearchRecord} record */
 function identifiers(record) {
-  return [record.data.nameZh, record.id, record.data.businessCode].map(normalized);
+  return [record.data.nameZh, record.id, record.data.businessCode, record.data.testCaseKey, record.data.externalTicketCode].map(normalized);
 }
 
 /**

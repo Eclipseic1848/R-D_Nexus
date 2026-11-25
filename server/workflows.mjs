@@ -9,6 +9,7 @@ import { managementRoles } from '../shared/account-roles.mjs';
 import { isSignedPrice, signedPriceScope } from './signed-price.ts';
 import { quoteLineAmount, quoteNumber } from './money.ts';
 import { testRequestMaterials, testRequestProgress } from '../shared/test-request.ts';
+import { directorCanReviewPersonnel, isSensitivePersonnelRecord } from './organization-access.ts';
 
 const manage = managementRoles;
 const work = ['admin', ...managementRoles, 'member'];
@@ -247,6 +248,14 @@ function signedDecision(context, kind) {
   result.data.description = ready.signature;
   return ready;
 }
+function pendingRelease(records, version) {
+  const state = latest(typed(records, 'StateRecord').filter(item => item.data.stateOf === version.id
+    && item.data.stateDimension === '业务办理' && !item.data.effectiveTo && item.data.stateValue === version.data.currentStatus));
+  return list(state?.data.aboutEntity).map(id => get(records, id))
+    .find(item => item?.type === 'Release' && has(item, 'targetsVersion', version.id) && status(item, records) === '待核实');
+}
+
+const releaseStatus = { 成功: '已发布', 失败: '发布失败', 待核实: '结果待核实' };
 function simpleApproval(context) {
   const evidence = saveEvidence(context);
   decision(context.records, context.record, context.action.label, context.user, context.input.reason || context.input.evidence, [evidence.id]);
@@ -550,7 +559,7 @@ define('baseline.freeze', '评审并冻结基线', 'Baseline', '草稿|待评审
   }
   simpleApproval(context); context.record.frozen = true;
 });
-define('version.review', '提交并确认发布评审', 'ProductVersion', '草稿|研发中|验证中|待评审|已批准', '待批准', [approval], 'R02,R03,R04,R17', context => { signedDecision(context, '发布评审'); });
+define('version.review', '提交并确认发布评审', 'ProductVersion', '草稿|研发中|验证中|待评审|已批准|发布失败', '待批准', [approval], 'R02,R03,R04,R17', context => { signedDecision(context, '发布评审'); });
 define('version.approve', '批准发布', 'ProductVersion', '待批准', '已批准发布', [approval], 'R17', context => {
   const ready = readiness(context.records, context.record);
   const review = approved(context.records, context.record, '发布评审');
@@ -558,12 +567,29 @@ define('version.approve', '批准发布', 'ProductVersion', '待批准', '已批
 });
 define('version.release', '登记实际发布结果', 'ProductVersion', '已批准发布', '保持当前状态', [options('outcome', '实际执行结果', ['成功', '失败', '待核实']), note], 'R15,R17', context => {
   const ready = readiness(context.records, context.record);
-  assert(matchesReleaseSignature(approved(context.records, context.record, '发布批准'), ready), '发布批准已不适用于当前基线或证据');
+  const approvalDecision = approved(context.records, context.record, '发布批准');
+  assert(matchesReleaseSignature(approvalDecision, ready), '发布批准已不适用于当前基线或证据');
   const receipt = saveEvidence(context, '发布结果回执');
-  const release = add(context.records, 'Release', `${name(context.record)} · 发布执行`, { targetsVersion: context.record.id, supportedBy: receipt.id, actualEnd: today() });
+  const release = add(context.records, 'Release', `${name(context.record)} · 发布执行`, {
+    targetsVersion: context.record.id, aboutEntity: approvalDecision.id, supportedBy: receipt.id, actualEnd: today(),
+  });
+  release.frozen = true;
   transition(context.records, release, context.input.outcome, context.user, [receipt.id]);
-  transition(context.records, context.record, context.input.outcome === '成功' ? '已发布' : context.input.outcome === '失败' ? '发布失败' : '结果待核实', context.user, [release.id]);
+  transition(context.records, context.record, releaseStatus[context.input.outcome], context.user, [release.id]);
   context.details = { releaseId: release.id, explanation: `发布结果已登记为「${context.input.outcome}」。` };
+});
+define('version.release.confirm', '补登最终发布结果', 'ProductVersion', '结果待核实', '保持当前状态', [options('outcome', '最终执行结果', ['成功', '失败']), note], 'R15,R17', context => {
+  const { records, record, user, input } = context;
+  const release = pendingRelease(records, record);
+  assert(release, '未找到这次待核实的发布执行');
+  const approvalDecision = approved(records, record, '发布批准');
+  if (!list(release.data.aboutEntity).length && approvalDecision) release.data.aboutEntity = [approvalDecision.id];
+  const receipt = saveEvidence(context, '发布最终结果回执');
+  release.data.supportedBy = [...list(release.data.supportedBy), receipt.id];
+  release.frozen = true;
+  transition(records, release, input.outcome, user, [receipt.id]);
+  transition(records, record, releaseStatus[input.outcome], user, [release.id, receipt.id]);
+  context.details = { releaseId: release.id, explanation: `最终发布结果已登记为「${input.outcome}」。` };
 });
 define('deployment.verify', '登记部署验证与回执', 'DeploymentActivity', '草稿|已批准|执行中|进行中|待核实', '保持当前状态', [options('outcome', '部署结果', ['成功', '失败', '待核实']), note], 'R15', context => {
   const version = requireRecord(context.records, context.record.data.deploysVersion, 'ProductVersion');
@@ -1117,6 +1143,8 @@ function inapplicableReason(action, record, records, user) {
   if (!record || record.archived) return '对象已归档或不存在';
   if (!action.types.includes(record.type)) return '该动作不适用于此对象类型';
   if (!action.roles.includes(user?.role)) return '当前角色没有该业务动作权限';
+  if (action.id === 'people.review' && isSensitivePersonnelRecord(record.type) && !directorCanReviewPersonnel(user, record, records))
+    return '请由本研发中心总监复核';
   if (action.from.length && !action.from.includes(status(record, records))) return `当前为“${status(record, records)}”，需要：${action.from.join('、')}`;
   if (action.id === 'ticket.record-closed-on' && record.data.actualEnd) return '已登记实际关单日';
   if (action.id === 'application.follow-up.complete' && (!isApplicationFollowUp(record, records) || record.data.ownedBy !== user.personId)) return '请由申报待办经办人完成';
@@ -1130,6 +1158,7 @@ function inapplicableReason(action, record, records, user) {
 }
 
 function blockingReason(action, record, records) {
+  if (action.id === 'version.release.confirm' && !pendingRelease(records, record)) return '未找到这次待核实的发布执行';
   if (action.id === 'issue.close' && !rectificationCompleted(record, records)) return rectificationPending;
   if (action.id === 'project.close') return projectCloseIssues(record, records).map(item => item.label).join('；');
   if (action.id === 'test.request.complete') {
@@ -1154,7 +1183,8 @@ export function getActions(record, records, user) {
     const fields = action.id === 'source.verify' && record.type === 'SourceRecord' ? action.fields.filter(field => field !== mappingDecision)
       : action.id === 'ticket.close' ? action.fields.map(field => field === closedOnField ? { ...field, default: today() } : field)
       : action.fields;
-    return { ...action, fields, applicable: !unavailable, enabled: !reason, reason,
+    const label = action.id === 'version.review' && status(record, records) === '发布失败' ? '重新发起发布评审' : action.label;
+    return { ...action, label, fields, applicable: !unavailable, enabled: !reason, reason,
       ...(action.id === 'project.close' && !unavailable && { blockers: projectCloseIssues(record, records) }) };
   });
 }

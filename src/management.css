@@ -19,3 +19,7 @@
   .management-table .row-operations{flex-wrap:wrap;gap:2px 6px}
   .management-table .row-operations button,.management-table .object-name{min-height:32px}
 }
+
+.archive-filter{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.record-assistant-actions details>summary{min-height:24px;cursor:pointer;color:var(--primary)}
+.record-assistant-actions details>.text-button{display:flex}

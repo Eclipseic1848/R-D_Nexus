@@ -105,6 +105,32 @@ test('正式库按中心总监和部门经理的管理组织办理业务', async
     const action = (client, record, id, expected = 200, input = {}) => client(`${path(record)}/actions/${id}`, expected, 'POST', {
       requestId: randomUUID(), version: record.version, input,
     });
+    const { client: observer } = await open('rd.observer', '工作区访客', 'viewer', first);
+    const personnelEvidence = await create('Document', { nameZh: '评价及奖励依据' });
+    for (const [type, subjectFields] of [
+      ['CompensationRecord', subject => ({ amountFor: subject, amount: 100, currency: 'CNY', amountKind: '专项奖励' })],
+      ['PerformanceAssessment', subject => ({ assessesAgent: subject, assessedBy: [directorPerson.id] })],
+      ['CultureAssessment', subject => ({ assessesAgent: subject, assessedBy: [directorPerson.id] })],
+    ]) {
+      // 经办人与被评价者可能属于不同组织，权限跟随评价对象。
+      const inside = await create(type, { nameZh: '研发中心待复核', ...subjectFields(developerB.id), supportedBy: [personnelEvidence.id] });
+      const outside = await create(type, { nameZh: '中心以外待复核', ...subjectFields(outsideLead.id), supportedBy: [personnelEvidence.id], ownedBy: directorPerson.id });
+      const listed = (await director('/api/state')).records;
+      assert.ok(listed.some(item => item.id === inside.id));
+      assert.ok(!listed.some(item => item.id === outside.id));
+      assert.equal((await director(path(inside))).record.canEdit, false);
+      assert.ok((await director(`${path(inside)}/actions`)).actions.some(item => item.id === 'people.review' && item.enabled));
+      await action(admin, inside, 'people.review', 403, { reason: '记录经办复核意见' });
+      await lead(path(inside), 404);
+      await memberB(path(inside), 404);
+      await observer(path(inside), 404);
+      await director(path(outside), 404);
+      const reviewed = (await action(director, inside, 'people.review', 200, { reason: '已核对本中心评价和奖励依据' })).record;
+      const final = (await director('/api/state')).records;
+      assert.equal(final.find(item => item.id === reviewed.data.currentStatus).data.nameZh, '已确认');
+      assert.ok(final.some(item => item.type === 'Decision' && item.data.decisionAbout.includes(reviewed.id)));
+      assert.ok(!(await observer('/api/state')).records.some(item => item.data.nameZh === '复核人员评价与任命 · 1.0'));
+    }
     const outsidePending = (await action(admin, outsideProject, 'project.submit', 200, { evidence: '运营中心立项依据' })).record;
     await action(director, outsidePending, 'project.approve', 403, { reason: '立项审核意见' });
     const assistantPath = project => `/api/assistant/project-execution/${project.id}`;

@@ -1,5 +1,5 @@
 import { isA } from './catalog.mjs';
-import { effectiveManagementOrganizationId, isManagedOrganization } from '../shared/account-roles.mjs';
+import { containsOrganization, effectiveManagementOrganizationId, isManagedOrganization } from '../shared/account-roles.mjs';
 
 type ScopeRecord = {
   id: string;
@@ -13,6 +13,7 @@ type ManagementUser = ScopeUser & { role: string };
 
 const organizationTypes = ['Organization', 'OrganizationalUnit'];
 const authorityTypes = [...organizationTypes, 'Person', 'Position', 'AccessGrant'];
+const sensitivePersonnelTypes = new Set(['CompensationRecord', 'PerformanceAssessment', 'CultureAssessment']);
 const businessParents: Record<string, string> = {
   RequirementRevision: 'revisionOfRequirement',
   ProductVersion: 'versionOf',
@@ -30,6 +31,22 @@ export function isOrganizationAuthority(type: string) {
 
 export function isPersonalBusinessRecord(record: ScopeRecord) {
   return record.type === 'LeaveRequest' || record.type === 'WorkLog';
+}
+
+export function isSensitivePersonnelRecord(type: string) {
+  return sensitivePersonnelTypes.has(type);
+}
+
+export function directorCanReviewPersonnel(user: ManagementUser, record: ScopeRecord, records: ScopeRecord[]) {
+  if (user.role !== 'director' || !isSensitivePersonnelRecord(record.type)) return false;
+  const centerId = effectiveManagementOrganizationId(user, records);
+  if (!centerId) return false;
+  const subjectId = record.type === 'CompensationRecord' ? record.data.amountFor : record.data.assessesAgent;
+  const subject = records.find(item => item.id === subjectId && !item.archived && !item.deleted);
+  if (!subject) return false;
+  const organizations = isManagedOrganization(subject) ? [subject.id] : ids(subject.data.belongsToOrg);
+  return organizations.length > 0
+    && [...organizations, ...ids(record.data.belongsToOrg)].every(id => containsOrganization(centerId, id, records));
 }
 
 export function isAssignedTo(user: ScopeUser, record: ScopeRecord) {

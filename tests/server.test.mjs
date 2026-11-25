@@ -1454,10 +1454,16 @@ test('真实账号经理可完成主需求发布链，共用产品的其他项�
     assert.equal(approved.approval.applicable, true);
     assert.ok(approved.approval.decision && approved.approval.activity);
     assert.equal(approved.actions.find(item => item.id === 'version.release').enabled, true);
-    await action('VER-012', 'version.release', { outcome: '成功', evidence: '核对办理回执和发布验证结果' });
+    const pendingRelease = await action('VER-012', 'version.release', { outcome: '待核实', evidence: '发布已执行，等待验证回执' });
+    assert.equal((await checkRelease()).versionRelease.actions.find(item => item.id === 'version.release.confirm').enabled, true);
+    const finalRelease = await action('VER-012', 'version.release.confirm', { outcome: '成功', evidence: '核对办理回执和发布验证结果' });
+    assert.equal(finalRelease.details.releaseId, pendingRelease.details.releaseId);
     const finalState = (await client('/api/state')).body;
     const version = finalState.records.find(record => record.id === 'VER-012');
     assert.equal(finalState.records.find(record => record.id === version.data.currentStatus).data.nameZh, '已发布');
+    const release = finalState.records.find(record => record.id === finalRelease.details.releaseId);
+    assert.equal(release.data.supportedBy.length, 2);
+    assert.deepEqual(release.data.aboutEntity, [approved.approval.decision.id]);
     assert.ok(!finalState.notifications.some(item => item.id === version.id));
     const foreign = finalState.records.find(record => record.id === 'PRJ-C');
     assert.equal(foreign.canEdit, false);

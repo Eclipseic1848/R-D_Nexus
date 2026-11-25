@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { extname } from 'node:path';
+import { MAX_BUSINESS_SPREADSHEET_BYTES } from '../shared/business-import.mjs';
 
 export const MAX_ANALYSIS_MATERIAL_BYTES = 5 * 1024 * 1024;
 const MAX_TEXT_LENGTH = 40_000;
@@ -64,6 +65,7 @@ function collectPassages(passages) {
 // 办公解析复用本机 Python 库。文件只经标准输入传递，解析进程不继承模型凭据。
 const OFFICE_READER = String.raw`
 import io
+import base64
 import json
 import sys
 import warnings
@@ -243,6 +245,24 @@ def read_import():
     finally:
         workbook.close()
 
+def create_import_template():
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    from openpyxl.utils import get_column_letter
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "业务导入"
+    sheet.append(json.loads(data))
+    sheet.freeze_panes = "D2"
+    for cell in sheet[1]:
+        cell.font = Font(bold=True)
+        sheet.column_dimensions[get_column_letter(cell.column)].width = 24
+        if cell.column == 1:
+            sheet.column_dimensions[cell.column_letter].number_format = "@"
+    output = io.BytesIO()
+    workbook.save(output)
+    return {"content": base64.b64encode(output.getvalue()).decode("ascii")}
+
 def collect(source):
     excerpts = []
     used = 0
@@ -265,6 +285,8 @@ try:
         result = read_roster()
     elif file_type == "import":
         result = read_import()
+    elif file_type == "import-template":
+        result = create_import_template()
     else:
         source = {".pdf": read_pdf, ".docx": read_word, ".xlsx": read_excel, ".pptx": read_slides}[file_type]
         result = collect(source())
@@ -304,16 +326,17 @@ function readOffice(type, bytes) {
   });
 }
 
-function materialBytes(content) {
-  if (typeof content === 'string' && content.length > 4 * Math.ceil(MAX_ANALYSIS_MATERIAL_BYTES / 3)) {
-    throw new Error('单份资料最多 5 MB。');
+function materialBytes(content, maxBytes = MAX_ANALYSIS_MATERIAL_BYTES) {
+  const sizeMessage = `单份资料最多 ${maxBytes / (1024 * 1024)} MB。`;
+  if (typeof content === 'string' && content.length > 4 * Math.ceil(maxBytes / 3)) {
+    throw new Error(sizeMessage);
   }
   if (!Buffer.isBuffer(content)
       && (typeof content !== 'string' || content.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/u.test(content))) {
     throw new Error('资料内容格式有误，请重新上传。');
   }
   const bytes = Buffer.isBuffer(content) ? content : Buffer.from(content, 'base64');
-  if (bytes.length > MAX_ANALYSIS_MATERIAL_BYTES) throw new Error('单份资料最多 5 MB。');
+  if (bytes.length > maxBytes) throw new Error(sizeMessage);
   if (!bytes.length) throw new Error('资料是空文件，请重新选择。');
   return bytes;
 }
@@ -327,7 +350,11 @@ export async function parseRosterSpreadsheet({ name, content } = {}) {
 export async function parseBusinessSpreadsheet({ name, content } = {}) {
   if (typeof name !== 'string' || name.length > 255 || extname(name).toLowerCase() !== '.xlsx')
     throw new Error('请选择 Excel（.xlsx）业务导入文件。');
-  return readOffice('import', materialBytes(content));
+  return readOffice('import', materialBytes(content, MAX_BUSINESS_SPREADSHEET_BYTES));
+}
+
+export function businessSpreadsheetTemplate(headings) {
+  return readOffice('import-template', JSON.stringify(headings));
 }
 
 export async function parseAnalysisMaterial({ name, content } = {}) {

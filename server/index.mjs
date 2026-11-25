@@ -1,3 +1,4 @@
+import { auditActionName } from '../src/audit-action.js';
 import { createServer as httpServer } from 'node:http';
 import { randomUUID, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +12,7 @@ import { openStore, passwordCredentials } from './store.mjs';
 import { assistantCapabilities, assistantReply, composeDailyReply, dailyTaskIds, usesRecordHistory, visibleThread } from './assistant.mjs';
 import { createAnalysisWorkspace } from './analysis-workspace.mjs';
 import { attachFeedback, feedbackSources, prepareFeedbackThread } from './feedback-analysis.mjs';
-import { parseBusinessSpreadsheet, parseRosterSpreadsheet } from './analysis-materials.mjs';
+import { businessSpreadsheetTemplate, parseBusinessSpreadsheet, parseRosterSpreadsheet } from './analysis-materials.mjs';
 import { knowledgeAttachmentReader } from './knowledge-attachments.ts';
 import { canReadSharedKnowledge, knowledgeReadGrant } from './knowledge-access.ts';
 import { isSignedPrice, signedPriceOptions } from './signed-price.ts';
@@ -41,19 +42,23 @@ import { departmentWeeklyView, projectWeeklyReportKind, projectWeeklyView } from
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
 import { nextCalendarDate, shanghaiDate, shanghaiDateTime, validCalendarDate } from './time.mjs';
 import { accountUsernamePattern } from './work-database.ts';
-import { isAssignedTo, isOrganizationAuthority, isPersonalBusinessRecord, managerCanMaintain } from './organization-access.ts';
+import { directorCanReviewPersonnel, isAssignedTo, isOrganizationAuthority, isPersonalBusinessRecord, isSensitivePersonnelRecord, managerCanMaintain } from './organization-access.ts';
 import { accountRoleNames, canChooseManagementOrganization, isManagedOrganization, isManagementRole } from '../shared/account-roles.mjs';
 import { isBuiltInSourceChannel, isRegisteredRecordSource, recordDataForImportComparison, registerRecordSources } from './provenance.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const systemRecords = new Set(['ActionExecution', 'AuditRecord', 'StateRecord', 'Approval', 'Decision']);
 const governanceRecords = new Set(['ControlledConcept', 'PermissionPolicy', 'ActionDefinition', 'EvaluationRule']);
-const sensitiveRecords = new Set(['CompensationRecord', 'PerformanceAssessment', 'CultureAssessment']);
 const costReportKind = '投入成本核对';
 const date = () => new Date().toISOString();
 const fail = (status, message, details) => { throw Object.assign(new Error(message), { status, details }); };
 const canonical = value => JSON.stringify(value, (key, val) => val && typeof val === 'object' && !Array.isArray(val) ? Object.fromEntries(Object.keys(val).sort().map(k => [k, val[k]])) : val);
 const digest = value => createHash('sha256').update(typeof value === 'string' ? value : canonical(value)).digest('hex');
+const importColumnKeys = new Map([['编号', 'id'], ['业务类型', 'type'], ['名称', 'nameZh']]);
+for (const [key, field] of [...Object.entries(catalog.attributes), ...Object.entries(catalog.relations)]) {
+  if (!importColumnKeys.has(key)) importColumnKeys.set(key, key);
+  if (field.name && !importColumnKeys.has(field.name)) importColumnKeys.set(field.name, key);
+}
 function excelCellValue(value, rule) {
   const types = Array.isArray(rule?.type) ? rule.type : [rule?.type];
   if (types.includes('integer') || types.includes('number')) {
@@ -127,6 +132,7 @@ const inheritedReadFields = {
   TestRequest: ['targetsVersion', 'requestPlan', 'aboutEntity'],
   TestExecution: ['executionRequest'],
   TestResult: ['resultOfExecution'],
+  Release: ['targetsVersion'],
   KeyResult: ['keyResultOf', 'metricDefinition'],
   MetricObservation: [...observationScope, 'aboutEntity', 'supportedBy'],
   EntityReference: ['mapsToEntity'],
@@ -181,7 +187,8 @@ function canReadFeedbackIds(user, ids, records, visited = new Set()) {
 export function canRead(user, record, records = [], visited = new Set()) {
   if (!record) return false;
   if (user.role === 'admin') return true;
-  if (sensitiveRecords.has(record.type) || knowledgeReadGrant(record)) return false;
+  if (isSensitivePersonnelRecord(record.type)) return directorCanReviewPersonnel(user, record, records);
+  if (knowledgeReadGrant(record)) return false;
   if (user.managementOrgId !== undefined && (accountAuditDefinitions.has(record.id)
       || (record.type === 'ActionExecution' && accountAuditDefinitions.has(record.data.executesAction)))) return false;
   const securityLevel = record.data.securityLevel;
@@ -204,7 +211,9 @@ export function canRead(user, record, records = [], visited = new Set()) {
     return canRead(user, recordById(records, record.data.sourceKey), records, visited);
   }
   const generatedEvidenceName = record.type === 'DocumentVersion' && record.frozen && record.data.nameZh?.replace(/ · 1\.0$/u, '');
-  const scopedDocument = user.managementOrgId !== undefined && ['Document', 'DocumentVersion'].includes(record.type);
+  const scopedDocument = ['Document', 'DocumentVersion'].includes(record.type)
+    && (user.managementOrgId !== undefined || values(record.data.aboutEntity)
+      .some(id => isSensitivePersonnelRecord(recordById(records, id)?.type)));
   const sourceFields = indicatorEvidenceNames.has(generatedEvidenceName) || governanceEvidenceNames.has(generatedEvidenceName)
     || scopedDocument ? ['documentVersionOf', 'aboutEntity'] : inheritedReadFields[record.type]
     || (isSignedPrice(record) ? ['priceFor', 'aboutEntity', 'supportedBy']
@@ -261,6 +270,7 @@ export function canWrite(user, record, records) {
   if (!canRead(user, record, records) || user.role === 'viewer') return false;
   if (isRegisteredRecordSource(record) || isBuiltInSourceChannel(record)) return false;
   if (user.role === 'admin') return true;
+  if (isSensitivePersonnelRecord(record.type)) return false;
   if (record.type === 'KnowledgeItem' && record.data.securityLevel === 'restricted' && record.data.ownedBy !== user.personId) return false;
   if (governanceRecords.has(record.type) || (user.managementOrgId !== undefined && isOrganizationAuthority(record.type))) return false;
   if (record.type === 'QuoteLine') {
@@ -275,6 +285,8 @@ export function canWrite(user, record, records) {
 const testRequestActions = new Set(['test.request.submit', 'test.request.accept', 'test.request.execute',
   'test.request.complete', 'test.request.return', 'test.request.withdraw']);
 function canRunRecordAction(user, record, records, actionId, input) {
+  if (isSensitivePersonnelRecord(record.type))
+    return actionId === 'people.review' && directorCanReviewPersonnel(user, record, records);
   if (actionId === 'test.request.submit' && record.type === 'ProductVersion') {
     return canWrite(user, record, records) || (user.role === 'member' && records.some(task => task.type === 'Task'
       && !task.archived && !task.deleted && isAssignedTo(user, task) && canRead(user, task, records)
@@ -535,7 +547,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     validateAll(updated);
     const previousRecords = new Set(before);
     store.save(updated.filter(item => !previousRecords.has(item)));
-    store.audit(user.id, action, ids[0] || '', '成功', message);
+    store.audit(user.id, action, ids[0] || '', '成功', message, ids);
     return { message, executionId, record: updated.find(r => r.id === ids[0]) };
   }
   const workReports = createWorkReportWorkspace({ store, canRead, canWrite, runtimeOptions: workReportRuntimeOptions,
@@ -1549,6 +1561,20 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           return send(existing ? 200 : 201, { ...result, account: store.accounts().find(account => account.username === next.username) });
         }
       }
+      if (route === '/api/audit' && req.method === 'GET') {
+        const params = requestUrl.searchParams;
+        const visibleIds = visibleRecords(user, store.records()).map(record => record.id);
+        const recordId = params.get('record') || '';
+        if (recordId && !visibleIds.includes(recordId)) fail(404, '找不到该记录');
+        const positiveInt = key => {
+          const value = Number(params.get(key));
+          return Number.isSafeInteger(value) && value > 0 ? value : null;
+        };
+        const before = positiveInt('before');
+        return send(200, store.auditPage({ user, workDatabase, visibleIds, recordId, before, after: before ? null : positiveInt('after'),
+          query: (params.get('q') || '').trim(), action: params.get('action') || '', outcome: params.get('outcome') || '',
+          page: positiveInt('page') || 1, actionLabel: action => auditActionName({ action }, workflowCatalog) }));
+      }
       if (route === '/api/state' && req.method === 'GET') {
         const all = store.records();
         indexWorkspaceRecords(all);
@@ -1557,7 +1583,9 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const filing = user.role !== 'viewer' && user.personId
           ? applicationReminders(records).filter(item => item.followUp && item.application.data.ownedBy === user.personId) : [];
         const filedIds = new Set(filing.map(item => item.application.id));
-        const notifications = records.filter(record => !filedIds.has(record.id) && (record.canEdit || (record.type === 'TestRequest'
+        const notifications = records.filter(record => !filedIds.has(record.id) && (record.canEdit
+          || (!record.frozen && !record.archived && !record.deleted && directorCanReviewPersonnel(user, record, all))
+          || (record.type === 'TestRequest'
           && canRunRecordAction(user, record, all, 'test.request.accept')) || (record.frozen && ['ProcurementOrder', 'DeliveryBatch'].includes(record.type)
           && !record.deleted && !record.archived && canWrite(user, record, all))))
           .map(record => inboxItem(record, live, user)).filter(Boolean);
@@ -1566,7 +1594,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             actionReason: replyDue ? '待答复轮次最近截止日：' + replyDue : '', actionEnabled: true });
         }
         const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type)
-          && (user.role === 'admin' || (!governanceRecords.has(type) && !sensitiveRecords.has(type) && (!workDatabase || !isOrganizationAuthority(type)))));
+          && (user.role === 'admin' || (!governanceRecords.has(type) && !isSensitivePersonnelRecord(type) && (!workDatabase || !isOrganizationAuthority(type)))));
         const planningRequirementIds = planning.eligibleRequirementIds(records);
         const inspectionHistory = isManagementRole(user.role) ? new Set(store.workflowContextIds(user.id, inspectionRectificationCapability.id)) : new Set();
         return send(200, { records, user, workDatabase, catalogVersion: catalog.version, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
@@ -1588,8 +1616,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           indicatorInquiryIds: live.filter(item => !item.archived && ids.has(item.id) && indicatorContextTypes.has(item.type)).map(item => item.id),
           governanceReviewIds: records.filter(item => !item.deleted && !item.archived && governanceReviewTypes.has(item.type)
             && !isRegisteredRecordSource(item) && !isBuiltInSourceChannel(item)).map(item => item.id),
-          audit: store.audits().filter(a => user.role === 'admin' || a.actor === user.id
-            || (workDatabase && a.action.startsWith('account.') ? a.subject === user.personId : ids.has(a.subject))),
+          audit: store.auditPage({ user, workDatabase, visibleIds: [...ids], size: 300 }).items,
           notifications, workflowCatalog });
       }
       if (route === '/api/export' && req.method === 'GET') {
@@ -1603,21 +1630,28 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const source = await parseRosterSpreadsheet(input).catch(error => fail(422, error.message));
         return send(200, previewRoster(source.rows, store.records()));
       }
+      if (route === '/api/import/excel-template' && req.method === 'GET') {
+        if (user.role !== 'admin') fail(403, '仅数据管理员可以下载导入模板');
+        const type = requestUrl.searchParams.get('type');
+        if (!Object.hasOwn(catalog.classes, type) || systemRecords.has(type)) fail(400, '请选择有效的业务对象类型');
+        const schema = catalog.schema.$defs[type];
+        const fields = new Set([...(schema.required || []), ...Object.keys(schema.properties)]);
+        fields.delete('entityId'); fields.delete('nameZh');
+        const headings = ['编号', '业务类型', '名称'];
+        for (const key of fields) {
+          if (importColumnKeys.get(key) !== key) continue;
+          const label = catalog.attributes[key]?.name || catalog.relations[key]?.name;
+          headings.push(importColumnKeys.get(label) === key ? label : key);
+        }
+        const template = await businessSpreadsheetTemplate(headings).catch(() => fail(503, '暂时无法生成 Excel 模板，请稍后重试。'));
+        return send(200, template);
+      }
       if (route === '/api/import/excel' && req.method === 'POST') {
         if (user.role !== 'admin') fail(403, '仅数据管理员可以导入');
         const input = await bodyOf(req);
         if (!Object.hasOwn(catalog.classes, input.type)) fail(400, '请选择有效的业务对象类型');
         const parsed = await parseBusinessSpreadsheet(input).catch(error => fail(422, error.message));
-        const labelKeys = new Map([['编号', 'id'], ['业务类型', 'type'], ['名称', 'nameZh']]);
-        for (const [key, attribute] of Object.entries(catalog.attributes)) {
-          if (!labelKeys.has(key)) labelKeys.set(key, key);
-          if (attribute.name && !labelKeys.has(attribute.name)) labelKeys.set(attribute.name, key);
-        }
-        for (const [key, relation] of Object.entries(catalog.relations)) {
-          if (!labelKeys.has(key)) labelKeys.set(key, key);
-          if (relation.name && !labelKeys.has(relation.name)) labelKeys.set(relation.name, key);
-        }
-        const columns = parsed.headings.map((label, index) => ({ label, index, key: label ? labelKeys.get(label) : null }))
+        const columns = parsed.headings.map((label, index) => ({ label, index, key: label ? importColumnKeys.get(label) : null }))
           .filter(column => column.label);
         const unknown = [...new Set(columns.filter(column => !column.key).map(column => column.label))];
         if (unknown.length) fail(422, `无法识别的列：${unknown.join('、')}，请按模板表头填写`);
@@ -1898,7 +1932,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             for (const changed of outcome.records) {
               const old = before.find(r => r.id === changed.id);
               if (old && canonical([old.data, old.frozen, old.archived]) === canonical([changed.data, changed.frozen, changed.archived])) continue;
-              if (old && !(old.id === id && testRequestActions.has(actionId))
+              const confirmedRelease = actionId === 'version.release.confirm' && old?.type === 'Release' && old.id === outcome.details?.releaseId;
+              if (old && !confirmedRelease && !(old.id === id && (testRequestActions.has(actionId) || isSensitivePersonnelRecord(old.type)))
                   && !systemRecords.has(old.type) && !canWrite(user, old, before)) fail(403, `动作涉及无权维护的对象：${old.id}`);
               const actionEvidence = systemRecords.has(changed.type) || changed.type === 'Review'
                 || (['Document', 'DocumentVersion'].includes(changed.type) && values(changed.data.aboutEntity).includes(id));

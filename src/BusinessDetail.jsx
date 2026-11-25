@@ -3,6 +3,7 @@ import { ArrowRight, ArrowUpRight, FileText, LockKeyhole, Pencil, Plus } from 'l
 import { dateText, formatIndicatorValue, formatMappingStatus, isA, previousCalendarDate, showsWorkflowStatus, titleOf } from './api';
 import { testRequestProgress } from '../shared/test-request.ts';
 import { formatQuoteDuration } from './quote-duration.ts';
+import { Badge } from './Badge';
 import './business-detail.css';
 
 const values = value => value == null || value === '' ? [] : Array.isArray(value) ? value : [value];
@@ -125,6 +126,8 @@ export function buildBusinessDetail(record, allRecords, catalog, user) {
     add('plans', '测试计划', plans, ['testScope', 'plannedEnvironment', 'ownedBy', 'status'], 'TestPlan', { targetsVersion: [record.id], planRequirement: revisions.length === 1 ? [revisions[0].id] : undefined });
     add('test-requests', '提测单', ofType('TestRequest').filter(item => pointsTo(item, 'targetsVersion', record.id)), ['requestPlan', 'plannedEnvironment', 'ownedBy', 'status']);
     add('baselines', '配置基线', ofType('Baseline').filter(item => pointsTo(item, 'baselineFor', record.id)), ['versionLabel', 'baselineContains', 'status'], 'Baseline', { baselineFor: [record.id] });
+    const releases = ofType('Release').filter(item => pointsTo(item, 'targetsVersion', record.id));
+    if (releases.length) add('releases', '发布执行记录', releases, ['actualEnd', 'status', 'supportedBy', 'aboutEntity']);
     add('modules', '组成模块', linked(record, 'usesModule'), ['ownedBy', 'status']);
   } else if (isA(catalog, record.type, 'Task')) {
     const allocations = ofType('WorkAllocation').filter(item => pointsTo(item, 'workFor', record.id));
@@ -305,14 +308,13 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
     || (type === 'TestExecution' && key === 'executionRequest' && '提测单')
     || (type === 'ApplicationCase' ? applicationLabels[key] : applicationFollowUp && applicationFollowUpLabels[key]))
     || columnLabels[key] || catalog.attributes[key]?.name || catalog.relations[key]?.name || key;
-  const badge = item => <span className={`bd-status ${/失败|阻塞|受阻|驳回|退回|失效/.test(stateOf(item)) ? 'bd-status-warn' : /完成|通过|确认|批准|发布|验收/.test(stateOf(item)) ? 'bd-status-done' : ''}`}>{stateOf(item)}</span>;
   const objectLink = item => <button type="button" className="bd-object-link" onClick={() => open(item.id)}>{titleOf(item)}<ArrowUpRight size={12} aria-hidden="true" /></button>;
   const value = (key, item) => {
     if (key === 'requestCaseOutcome') {
       const outcome = model.testProgress?.results.get(item.id);
       return outcome ? <button type="button" className="bd-object-link" onClick={() => open(outcome.id)}>{testOutcomes[outcome.code]}<ArrowUpRight size={12} aria-hidden="true" /></button> : testOutcomes.pending;
     }
-    if (key === 'status' || key === 'currentStatus') return showsWorkflowStatus(item.type) ? badge(item) : null;
+    if (key === 'status' || key === 'currentStatus') return showsWorkflowStatus(item.type) ? <Badge>{stateOf(item)}</Badge> : null;
     const raw = item.data[key];
     if (raw == null || raw === '' || Array.isArray(raw) && !raw.length) return <span className="bd-unset">未填写</span>;
     if (key === 'effectiveTo' && (['WorkAllocation', 'Quote', 'PriceRecord'].includes(item.type) || schedulingLabels[item.type])) return <span>{previousCalendarDate(raw)}</span>;

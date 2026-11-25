@@ -17,14 +17,15 @@ const periodText = (period: { start: string; end: string }) => period.start + ' 
 
 function useReview<T>(path: string) {
   const [result, setResult] = useState<LoadResponse<T>>({ path: '', data: null, error: '' });
+  const [loadAttempt, setLoadAttempt] = useState(0);
   useEffect(() => {
     let current = true;
     setResult({ path, data: null, error: '' });
     api(path).then((data: T) => { if (current) setResult({ path, data, error: '' }); })
       .catch((error: Error) => { if (current) setResult({ path, data: null, error: error.message }); });
     return () => { current = false; };
-  }, [path]);
-  return result.path === path ? result : { data: null, error: '' };
+  }, [path, loadAttempt]);
+  return { ...(result.path === path ? result : { data: null, error: '' }), retry: () => setLoadAttempt(attempt => attempt + 1) };
 }
 
 export function ProjectWeeklyReview({ accountId, projectId, back, open, refresh }: SharedProps & {
@@ -32,13 +33,13 @@ export function ProjectWeeklyReview({ accountId, projectId, back, open, refresh 
 }) {
   const root = '/weekly-review/project/' + encodeURIComponent(projectId);
   const [date, setDate] = useState('');
-  const { data, error } = useReview<ProjectWeeklyView>(root + queryDate(date));
+  const { data, error, retry } = useReview<ProjectWeeklyView>(root + queryDate(date));
   return <section>
     <button className="back-link" type="button" onClick={back}><ArrowLeft size={14} />返回项目详情</button>
     <div className="panel content-panel">
       <label className="field"><span>工作周</span><input type="date" value={date || data?.period.start || ''}
         onChange={event => setDate(event.target.value)} /></label>
-      {error ? <p role="alert" className="error">{error}</p> : data
+      {error ? <div><p role="alert" className="error">{error}</p><button type="button" onClick={retry}>重新读取</button></div> : data
         ? <ProjectReport key={data.period.start} path={root} initial={data} open={open} refresh={refresh}
           draftKey={JSON.stringify(['project-weekly-report', accountId, projectId, data.period.start])} />
         : <p role="status">正在读取项目周报依据…</p>}
@@ -159,11 +160,11 @@ export function DepartmentWeeklyReview({ back, open, fromAllocations }: SharedPr
   const params = new URLSearchParams();
   if (date) params.set('date', date);
   if (organizationId) params.set('organizationId', organizationId);
-  const { data, error } = useReview<DepartmentWeeklyView>('/weekly-review/department?' + params);
+  const { data, error, retry } = useReview<DepartmentWeeklyView>('/weekly-review/department?' + params);
   return <section>
     <button className="back-link" type="button" onClick={back}><ArrowLeft size={14} />{fromAllocations ? '返回工作安排' : '返回日报与工时'}</button>
     <div className="panel content-panel">
-      {error && <p role="alert" className="error">{error}</p>}
+      {error && <div><p role="alert" className="error">{error}</p><button type="button" onClick={retry}>重新读取</button></div>}
       {!data && !error && <p role="status">正在读取人员投入…</p>}
       {data && <>
         <div className="form-grid">

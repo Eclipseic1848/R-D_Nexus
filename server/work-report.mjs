@@ -29,9 +29,10 @@ function draftInput({ sourceText, rows }) {
   if (!Array.isArray(rows) || rows.length > maximumRows) fail(400, '每份暂存最多包含30项工作');
   const ids = new Set();
   return { sourceText, rows: rows.map(row => {
+    // 个人草稿保留待修改的人时，提交为日报时再校验业务范围。
     if (!row || !rowId(row.id) || ids.has(row.id) || !workId(row.workId)
       || typeof row.description !== 'string' || row.description.length > maximumText
-      || (row.hours !== null && !validHours(row.hours))) fail(400, '请核对工作条目和实际投入人时');
+      || (row.hours !== null && !Number.isFinite(row.hours))) fail(400, '请核对工作条目和实际投入人时');
     ids.add(row.id);
     return { id: row.id, workId: row.workId, description: row.description, hours: row.hours };
   }) };
