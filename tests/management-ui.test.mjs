@@ -31,6 +31,16 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
   assert.match(people, /<th[^>]*>负责人<\/th>/);
   assert.doesNotMatch(people, /<th>状态<\/th>|状态筛选|草稿/);
   assert.match(render('D04/projects'), /<th>状态<\/th>[\s\S]*草稿/u);
+  const funding = render('D08/funding', { params: new URLSearchParams({ sort: 'end' }), records: [
+    { id: 'later', type: 'FundingProgram', data: { nameZh: '下一批申报', programDeadline: '2026-12-15', plannedEnd: '2027-01-01' } },
+    { id: 'undated', type: 'FundingProgram', data: { nameZh: '尚待通知', plannedEnd: '2026-11-01' } },
+    { id: 'funding', type: 'FundingProgram', data: { nameZh: '专项申报', programDeadline: '2026-12-01', plannedEnd: '2027-03-01' } },
+  ] });
+  assert.match(funding, /<th[^>]*>申报截止日期<\/th>/u);
+  assert.match(funding, /<option value="end"[^>]*>申报截止日期<\/option>/u);
+  assert.match(funding, /data-record-id="funding"[\s\S]*data-record-id="later"[\s\S]*data-record-id="undated"/u);
+  assert.match(funding, /2026-12-01/u);
+  assert.doesNotMatch(funding, /2027-03-01/u);
   const tabs = render('D04/tasks');
   const selected = /<button[^>]*id="([^"]+)"[^>]*aria-selected="true"[^>]*aria-controls="([^"]+)"/.exec(tabs);
   assert.ok(selected);
@@ -114,6 +124,12 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
     assert.equal(row.includes('查研发知识'), recordType !== 'Document');
   }
   assert.doesNotMatch(render('D07/applications'), /查研发知识/u);
+  for (const [route, type, action] of [['D08/quotes', 'Quote', '核对合同与报价'], ['D08/contracts', 'Contract', '核对合同与报价'], ['D07/applications', 'ApplicationCase', '查看申报期限']]) {
+    const target = records.find(item => item.type === type);
+    const html = render(route, { records: [target], state: { user: { role: 'viewer' }, createTypes: [] } });
+    assert.ok(html.split('<div class="management-filters">')[0].includes(action));
+    assert.ok(html.split('data-record-id="' + target.id + '"')[1].split('</tr>')[0].includes(action));
+  }
   const indicators = [['objectives', 'Objective'], ['key-results', 'KeyResult'], ['metrics', 'MetricDefinition'], ['observations', 'MetricObservation']]
     .map(([tab, type]) => [tab, records.find(record => record.type === type).id]);
   const indicatorUser = { user: { role: 'viewer' }, createTypes: [], indicatorInquiryIds: indicators.map(([, id]) => id) };

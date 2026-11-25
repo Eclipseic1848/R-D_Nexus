@@ -5,6 +5,8 @@ import { isRegisteredRecordSource } from './provenance.ts';
 import { resourceReservationCheck } from './resource-scheduling.ts';
 import { isApplicationFollowUp } from './application-preparation.ts';
 import { managementRoles } from '../shared/account-roles.mjs';
+import { isSignedPrice, signedPriceScope } from './signed-price.ts';
+import { quoteLineAmount, quoteNumber } from './money.ts';
 import { testRequestMaterials, testRequestProgress } from '../shared/test-request.ts';
 
 const manage = managementRoles;
@@ -667,6 +669,41 @@ define('contract.activate', '登记签约生效', 'Contract', '草稿|待签约'
   assert(typed(context.records, 'ContractObligation').some(item => item.data.obligationOf === context.record.id), '请先登记合同义务与范围');
   saveEvidence(context, '签约依据'); context.record.frozen = true;
 });
+define('contract.register-price', '登记签约价格', 'ContractObligation', '', '保持当前状态', [
+  f('quoteLineId', '对应报价明细'), f('fileId', '签约原件'), f('unitPrice', '签约单价', 'number'),
+  f('currency', '币种'), options('taxBasis', '税口径', ['含税', '不含税']), f('unitCode', '计价单位'),
+], 'R06,R09,R17', context => {
+  const { records, record, input, user, signedPriceFile: file } = context;
+  const contract = requireRecord(records, record.data.obligationOf, 'Contract', '所属合同');
+  const line = requireRecord(records, input.quoteLineId, 'QuoteLine', '报价明细');
+  const quote = requireRecord(records, line.data.quoteLineOf, 'Quote', '报价');
+  assert(contract.frozen && status(contract, records) === '已生效' && quote.frozen && status(quote, records) === '已批准',
+    '请先核对已生效合同和已批准报价。');
+  assert(file && file.id === input.fileId && file.quoteLineId === line.id, '请选择本合同的签约原件与对应报价明细。');
+  const currency = String(input.currency).trim().toUpperCase(), unitCode = input.unitCode;
+  assert(/^[A-Z]{3}$/u.test(currency), '请填写三字母币种代码。');
+  assert(typeof unitCode === 'string' && unitCode.length > 0, '请填写计价单位。');
+  assert(quoteNumber(input.unitPrice) != null && quoteLineAmount(1, input.unitPrice) != null, '请填写有效的签约单价。');
+  const current = list(record.data.supportedBy).map(id => get(records, id)).find(item => isSignedPrice(item) && item.data.priceFor === record.id);
+  const location = '/api/files/' + file.id;
+  if (current && has(current, 'aboutEntity', line.id) && current.data.unitPrice === input.unitPrice
+      && current.data.currency === currency && current.data.unitCode === unitCode && current.data.taxBasis === input.taxBasis
+      && list(current.data.supportedBy).some(id => get(records, id)?.data.fileLocation === location)) {
+    context.details = { priceId: current.id, explanation: '该签约价格已登记。' };
+    return;
+  }
+  const evidence = documentEvidence(records, '签约价格原件 · ' + file.name, file.name,
+    [...new Set([record.id, contract.id, line.id, file.recordId])]);
+  evidence.data.fileLocation = location;
+  const price = add(records, 'PriceRecord', name(record) + ' · 签约单价', {
+    scopeKey: signedPriceScope, recordBasis: 'Actual', priceFor: record.id, aboutEntity: [line.id],
+    supportedBy: [file.recordId, evidence.id], effectiveFrom: today(), unitPrice: input.unitPrice, currency,
+    taxBasis: input.taxBasis, unitCode, replacesPrice: current?.id, ownedBy: record.data.ownedBy || user.personId,
+  });
+  price.frozen = true;
+  record.data.supportedBy = [...list(record.data.supportedBy).filter(id => id !== current?.id), price.id];
+  context.details = { priceId: price.id, evidenceId: evidence.id, explanation: '已登记签约价格。' };
+}, work);
 const fulfillsObligation = (deliverable, obligationId) => has(deliverable, 'deliverableOf', obligationId) || has(deliverable, 'aboutEntity', obligationId);
 export function deliveryObligations(records, deliverable) {
   return typed(records, 'ContractObligation').filter(item => fulfillsObligation(deliverable, item.id));
@@ -1068,7 +1105,7 @@ export function inboxItem(record, records, user) {
   };
 }
 
-export function runAction(source, id, actionId, input = {}, user) {
+export function runAction(source, id, actionId, input = {}, user, signedPriceFile) {
   const action = definitions.find(item => item.id === actionId);
   assert(action, '不支持的业务动作');
   const original = get(source, id);
@@ -1079,7 +1116,10 @@ export function runAction(source, id, actionId, input = {}, user) {
     const value = normalized[field.key];
     if (field.required) assert(value !== undefined && value !== null && String(value).trim() !== '', `请填写${field.label}`);
     if (value == null || value === '') continue;
-    if (field.type === 'number') normalized[field.key] = number(value, field.label);
+    if (field.type === 'number') {
+      if (actionId === 'contract.register-price') assert(quoteNumber(value) != null, '请填写有效的签约单价。');
+      normalized[field.key] = number(value, field.label);
+    }
     if (field.type === 'date') assert(validCalendarDate(value), `${field.label}不是有效日期`);
     if (field.type === 'select') assert(field.options.includes(value), `${field.label}不是允许的选项`);
     if (field.type === 'reference') requireRecord(source, value, field.targetType, field.label);
@@ -1088,7 +1128,7 @@ export function runAction(source, id, actionId, input = {}, user) {
   // 在副本上完成整项办理；任何校验失败均不会向调用者泄漏部分变更。
   const records = structuredClone(source);
   const record = get(records, id);
-  const context = { records, record, action, input: normalized, user, details: undefined };
+  const context = { records, record, action, input: normalized, user, details: undefined, signedPriceFile };
   handlers.get(actionId)(context);
   transition(records, record, action.to, user);
   return { records, message: context.details?.explanation || `${action.label}已办理`, details: context.details };

@@ -8,9 +8,10 @@ import { versionReleaseCheck } from './workflows.mjs';
 import { inspectionRectificationCapability } from './inspection-rectification.mjs';
 import { deliveryCheckCapability } from './delivery-check.ts';
 import { costCheckCapability } from './cost-check.ts';
-import { completedApplicationStatuses } from './application-preparation.ts';
+import { applicationReminders } from './application-reminders.ts';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
 import { searchKnowledge } from './knowledge-search.mjs';
+import { compareContractQuote } from './contract-quote-diff.ts';
 
 const definitions = [
   { id: 'requirement.draft', label: '整理需求草稿', description: '整理客户需求与验收条件。', contextTypes: ['Project'], optionalContext: true, fields: [{ key: 'nameZh', label: '需求名称（留空使用描述首行）', type: 'text', required: false }, { key: 'acceptanceCriteria', label: '验收条件', type: 'textarea', required: true }] },
@@ -22,7 +23,7 @@ const definitions = [
   { id: 'application.deadlines', label: '申报期限助手', description: '汇总临近和逾期未完成的成果申报。', contextTypes: ['ApplicationCase'], optionalContext: true, fields: [], readOnly: true },
   { id: 'cost.period', label: '期间成本助手', description: '按期间汇总项目已确认成本并与预算比对。', contextTypes: ['Project', 'POCProject'],
     fields: [{ key: 'periodStart', label: '期间开始', type: 'date', required: true }, { key: 'periodEnd', label: '期间结束', type: 'date', required: true }], readOnly: true },
-  { id: 'contract.quote-diff', label: '合同与报价差异助手', description: '比对同一客户的报价行与合同义务。', contextTypes: ['Quote', 'Contract'], fields: [], readOnly: true },
+  { id: 'contract.quote-diff', label: '合同与报价差异助手', description: '核对所选报价与合同的数量、单位、服务期限和条款。', contextTypes: ['Quote', 'Contract'], fields: [], readOnly: true },
   { id: 'knowledge.search', label: '知识检索助手', description: '检索可查看的知识记录和文字附件，并列出出处。', contextTypes: ['KnowledgeItem', 'LessonLearned', 'ResearchPaper'], optionalContext: true, fields: [], readOnly: true },
 ];
 const list = value => value == null ? [] : Array.isArray(value) ? value : [value];
@@ -34,6 +35,7 @@ const text = (value, label, required = true, maximum = 6000) => {
   return value.trim();
 };
 const reference = record => ({ id: record.id, name: name(record), type: record.type });
+export const usesRecordHistory = id => ['knowledge.search', 'contract.quote-diff', 'application.deadlines'].includes(id);
 export function assistantCapabilities(user) {
   if (user.role === 'viewer') return [...definitions.filter(item => item.readOnly), deliveryCheckCapability];
   return [...definitions, testDesignCapability, deliveryCheckCapability,
@@ -166,10 +168,18 @@ export function assistantReply({ records, user, capabilityId, contextId, message
       return validCalendarDate(value) ? Math.round((Date.parse(value + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000) : null;
     };
     const statusOf = item => name(visible.find(candidate => candidate.id === item.data.currentStatus)) || '';
-    const finished = new Set([...completedApplicationStatuses, '已办结']);
-    const openCases = new Map(visible.filter(item => item.type === 'ApplicationCase' && (!context || item.id === context.id)
-      && !finished.has(statusOf(item))).map(item => [item.id, item]));
-    const cases = [...openCases.values()].filter(item => day(item.data.internalDueOn) !== null && day(item.data.internalDueOn) <= 30);
+    const reminders = applicationReminders(visible).filter(({ application }) => !context || application.id === context.id);
+    const openCases = new Map(reminders.map(({ application }) => [application.id, application]));
+    const beforeSubmission = new Set(['草稿', '进行中', '待补材料', '已退回', '待审核', '待提交']);
+    const followUps = reminders.filter(item => item.followUp);
+    const filingDates = [];
+    for (const { application, program, stage, followUp } of reminders) {
+      if (!program || followUp || (application.data.currentStatus && !beforeSubmission.has(stage))) continue;
+      const remaining = day(program.data.programDeadline);
+      if (remaining !== null && (remaining <= 30 || context)) filingDates.push({ application, program, remaining });
+    }
+    const cases = reminders.filter(item => item.internalDue).map(item => item.application)
+      .filter(item => day(item.data.internalDueOn) !== null && day(item.data.internalDueOn) <= 30);
     const overdue = cases.filter(item => day(item.data.internalDueOn) < 0);
     const upcoming = cases.filter(item => day(item.data.internalDueOn) >= 0)
       .sort((left, right) => day(left.data.internalDueOn) - day(right.data.internalDueOn));
@@ -180,6 +190,20 @@ export function assistantReply({ records, user, capabilityId, contextId, message
         + [...overdue, ...upcoming].slice(0, 20).map(item =>
           `• ${name(item)}（${item.id}）：内部截止 ${item.data.internalDueOn}，${remainingText(day(item.data.internalDueOn))}`).join('\n')
       : '当前没有内部期限在 30 天内到期或逾期的未完成成果申报。';
+    if (filingDates.length) {
+      content += '\n\n申报批次：\n' + filingDates.sort((a, b) => a.remaining - b.remaining).map(({ application, program, remaining }) => {
+        references.push(reference(application), reference(program));
+        return `• ${name(application)} · ${name(program)}：批次申报截止 ${program.data.programDeadline}，${remainingText(remaining)}`;
+      }).join('\n');
+    }
+    if (followUps.length) {
+      content += '\n\n跟进主办方办理进度：\n' + followUps.map(({ application, program, receipt }) => {
+        references.push(reference(application));
+        if (program) references.push(reference(program));
+        if (receipt) references.push(reference(receipt));
+        return `• ${name(application)}${program ? ' · ' + name(program) : ''}${receipt ? ' · 回执编号 ' + receipt.data.receiptNumber : ''}`;
+      }).join('\n');
+    }
     const replies = visible.filter(item => item.type === 'ExaminationRound'
       && openCases.has(item.data.examinationCase) && statusOf(item) === '待答复')
       .map(round => ({ round, remaining: day(round.data.replyDueOn) }))
@@ -236,36 +260,9 @@ export function assistantReply({ records, user, capabilityId, contextId, message
       ? `「${name(context)}」${start} 至 ${end} 的期间成本：\n${lines.join('\n')}\n成本记录 ${costs.length} 条、分摊 ${allocations.length} 条、已确认预算 ${budgets.length} 条。`
       : `「${name(context)}」在 ${start} 至 ${end} 没有已确认的成本或预算记录。`;
   } else if (capabilityId === 'contract.quote-diff') {
-    const customerIds = list(context.data.hasCustomer);
-    const quotes = context.type === 'Quote' ? [context] : visible.filter(item => item.type === 'Quote'
-      && list(item.data.hasCustomer).some(id => customerIds.includes(id)));
-    const contracts = context.type === 'Contract' ? [context] : visible.filter(item => item.type === 'Contract'
-      && list(item.data.hasCustomer).some(id => customerIds.includes(id)));
-    const lines = visible.filter(item => item.type === 'QuoteLine' && quotes.some(quote => list(item.data.quoteLineOf).includes(quote.id)));
-    const obligations = visible.filter(item => item.type === 'ContractObligation' && contracts.some(contract => list(item.data.obligationOf).includes(contract.id)));
-    const key = item => String(item.data.nameZh || item.id).normalize('NFKC').trim().toLowerCase();
-    const field = (item, name) => item.data[name] == null ? '' : String(item.data[name]).trim();
-    const differences = [];
-    for (const line of lines) {
-      const obligation = obligations.find(item => key(item) === key(line));
-      if (!obligation) { differences.push({ label: '合同未列', line }); continue; }
-      for (const [name, title] of [['quantity', '数量'], ['unitCode', '单位'], ['serviceTerm', '服务期限']]) {
-        if (field(line, name) && field(obligation, name) && field(line, name) !== field(obligation, name)) {
-          differences.push({ label: `${title}不一致`, line, obligation, detail: `报价 ${field(line, name)}，合同 ${field(obligation, name)}` });
-        }
-      }
-      if (field(line, 'clauseText') && field(obligation, 'clauseText') && field(line, 'clauseText') !== field(obligation, 'clauseText')) {
-        differences.push({ label: '条款不一致', line, obligation, detail: '报价条款与合同条款文字不同，请核对原件' });
-      }
-    }
-    for (const obligation of obligations) if (!lines.some(item => key(item) === key(obligation))) differences.push({ label: '报价未列', obligation });
-    references.push(...[...quotes, ...contracts, ...lines, ...obligations].slice(0, 40).map(reference));
-    content = quotes.length && contracts.length
-      ? `「${name(context)}」关联 ${quotes.length} 份报价、${contracts.length} 份合同，报价行 ${lines.length} 条、合同义务 ${obligations.length} 条，发现 ${differences.length} 项差异。\n`
-        + (differences.length
-          ? differences.slice(0, 20).map((item, index) => `${index + 1}. ${item.label}：${name(item.line || item.obligation)}${item.detail ? `（${item.detail}）` : ''}`).join('\n')
-          : '数量、单位、服务期限和同一条款未发现文字差异。')
-      : '未找到与当前对象同一客户的报价和合同，无法比对。';
+    const comparison = compareContractQuote(context, visible, fields.counterpartId);
+    content = comparison.content;
+    references.push(...comparison.records.map(reference));
   } else if (capabilityId === 'knowledge.search') {
     const knowledge = visible.filter(item => capability.contextTypes.includes(item.type));
     const found = searchKnowledge(messageText, knowledge, knowledgeAttachments);
@@ -305,9 +302,9 @@ export function assistantReply({ records, user, capabilityId, contextId, message
 export function visibleThread(thread, records, user, canRead) {
   const byId = new Map(records.map(record => [record.id, record]));
   const context = byId.get(thread.contextId);
-  const knowledge = thread.capabilityId === 'knowledge.search';
-  const readableContext = context && !(knowledge && (context.deleted || context.archived)) && canRead(user, context, records);
-  const hiddenSource = knowledge && thread.contextId && !readableContext;
+  const scoped = usesRecordHistory(thread.capabilityId);
+  const readableContext = context && !(scoped && (context.deleted || context.archived)) && canRead(user, context, records);
+  const hiddenSource = scoped && thread.contextId && !readableContext;
   const readableOwner = owner => {
     const person = byId.get(owner.id);
     return person && !person.deleted && !person.archived && canRead(user, person, records);
@@ -317,7 +314,7 @@ export function visibleThread(thread, records, user, canRead) {
     const references = [...(message.references || []), ...(message.proposal?.preconditions || [])];
     if (hiddenSource || references.some(ref => {
       const record = byId.get(ref.id);
-      return !record || (knowledge && (record.deleted || record.archived)) || !canRead(user, record, records);
+      return !record || (scoped && (record.deleted || record.archived)) || !canRead(user, record, records);
     })) {
       restricted = true;
       return { id: message.id, role: message.role, content: '相关对象的访问权限已变更，请选择当前有权限的对象重新查询。', references: [], steps: [] };
