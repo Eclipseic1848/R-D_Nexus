@@ -2,6 +2,7 @@ import { catalog, isA } from './catalog.mjs';
 import { nextCalendarDate, shanghaiDate as today, validCalendarDate } from './time.mjs';
 import { testCaseDescriptionForRevision } from './test-design.mjs';
 import { isRegisteredRecordSource } from './provenance.ts';
+import { knowledgeReadGrant } from './knowledge-access.ts';
 import { resourceReservationCheck } from './resource-scheduling.ts';
 import { isApplicationFollowUp } from './application-preparation.ts';
 import { managementRoles } from '../shared/account-roles.mjs';
@@ -1012,11 +1013,19 @@ define('inspection.finish', '登记巡检发现', 'Inspection', '草稿|待执�
   transition(context.records, finding, '待处理', context.user); context.details = { findingId: finding.id };
 });
 define('governance.authorize', '登记授权依据', 'AccessGrant', '草稿|待审批', '已生效', [approval], 'R17', context => {
-  requireRecord(context.records, context.record.data.assignmentAgent); requireRecord(context.records, context.record.data.assignmentScope);
-  assert(list(context.record.data.policyOfGrant).length, '授权必须引用确定权限策略');
-  dateRange(context.record.data.effectiveFrom, context.record.data.effectiveTo); simpleApproval(context);
-}, ['admin'], '登记已批准的授权范围、权限策略和有效期。账号访问权限在账户管理中设置。');
-define('governance.revoke', '登记授权撤销依据', 'AccessGrant', '已生效', '已撤销', [approval], 'R17', context => { simpleApproval(context); context.record.data.effectiveTo = today(); }, ['admin'], '登记撤销决定。账号访问权限在账户管理中调整。');
+  const { assignmentAgent, assignmentScope, policyOfGrant, effectiveFrom, effectiveTo } = context.record.data;
+  const knowledge = knowledgeReadGrant(context.record);
+  requireRecord(context.records, assignmentAgent, knowledge ? 'Person' : undefined, '被授权人');
+  const target = requireRecord(context.records, assignmentScope, knowledge ? 'KnowledgeItem' : undefined, '授权业务范围');
+  assert(list(policyOfGrant).length, '授权必须引用确定权限策略');
+  if (knowledge) assert(target.data.securityLevel === 'restricted', '请选择访问级别为受限的知识条目');
+  if (!knowledge || (effectiveFrom && effectiveTo)) dateRange(effectiveFrom, effectiveTo);
+  simpleApproval(context);
+}, ['admin'], '登记已批准的授权范围、权限策略和有效期。指定知识查看授权生效后，被授权人可查看对应知识条目及附件。账号角色及组织范围在账户管理中设置。');
+define('governance.revoke', '登记授权撤销依据', 'AccessGrant', '已生效', '已撤销', [approval], 'R17', context => {
+  if (!knowledgeReadGrant(context.record)) context.record.data.effectiveTo = today();
+  simpleApproval(context);
+}, ['admin'], '登记撤销决定。指定知识查看授权撤销后，被授权人失去该项查看权限。账号角色及组织范围在账户管理中调整。');
 const mappingDecision = { ...options('mappingDecision', '核对结果', ['确认映射', '不采用']), required: false };
 define('source.verify', '核对来源与身份映射', 'SourceRecord,EntityReference', '草稿|待核对', '已核对', [mappingDecision, note], 'R01', context => {
   if (context.record.type === 'EntityReference') {
