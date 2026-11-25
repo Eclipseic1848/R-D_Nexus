@@ -106,6 +106,14 @@ test('管理列表按业务分类创建，删除记录仅在回收站可恢复',
   assert.doesNotMatch(render('D06/procurement', { state: { ...state, user: { role: 'viewer' }, createTypes: [] } }), /准备采购申请/u);
   assert.doesNotMatch(render('D07/filings', { state: scoped }), /核对申报材料/u);
   assert.doesNotMatch(render('D07/applications', { state }), /核对申报材料/u);
+  for (const [tab, recordType] of [['documents', 'Document'], ['knowledge', 'LessonLearned'], ['intellectual-property', 'ResearchPaper']]) {
+    const knowledgeRecord = records.find(item => item.type === recordType);
+    const html = render('D07/' + tab, { records: [knowledgeRecord], state: { user: { role: 'viewer' }, createTypes: [] } });
+    assert.match(html.split('<div class="management-filters">')[0], /查研发知识/u);
+    const row = html.split('data-record-id="' + knowledgeRecord.id + '"')[1].split('</tr>')[0];
+    assert.equal(row.includes('查研发知识'), recordType !== 'Document');
+  }
+  assert.doesNotMatch(render('D07/applications'), /查研发知识/u);
   const indicators = [['objectives', 'Objective'], ['key-results', 'KeyResult'], ['metrics', 'MetricDefinition'], ['observations', 'MetricObservation']]
     .map(([tab, type]) => [tab, records.find(record => record.type === type).id]);
   const indicatorUser = { user: { role: 'viewer' }, createTypes: [], indicatorInquiryIds: indicators.map(([, id]) => id) };

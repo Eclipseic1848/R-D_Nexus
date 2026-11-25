@@ -8,6 +8,11 @@ const MAX_PASSAGE_LENGTH = 2_000;
 const TEXT_TYPES = new Set(['.txt', '.md', '.csv']);
 const OFFICE_TYPES = new Set(['.docx', '.xlsx', '.pptx', '.pdf']);
 
+export function supportsMaterialText(name) {
+  const type = extname(name).toLowerCase();
+  return TEXT_TYPES.has(type) || OFFICE_TYPES.has(type);
+}
+
 function readText(bytes) {
   const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
     : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : null;
@@ -328,7 +333,7 @@ export async function parseBusinessSpreadsheet({ name, content } = {}) {
 export async function parseAnalysisMaterial({ name, content } = {}) {
   if (typeof name !== 'string' || !name.trim() || name.length > 255) throw new Error('请使用有效的资料文件名。');
   const type = extname(name).toLowerCase();
-  if (!TEXT_TYPES.has(type) && !OFFICE_TYPES.has(type)) {
+  if (!supportsMaterialText(name)) {
     throw new Error('请选择 PDF、Word（.docx）、Excel（.xlsx）、PowerPoint（.pptx）、TXT、Markdown 或 CSV 文档。');
   }
   const bytes = materialBytes(content);

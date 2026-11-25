@@ -12,6 +12,7 @@ import { assistantCapabilities, assistantReply, composeDailyReply, dailyTaskIds,
 import { createAnalysisWorkspace } from './analysis-workspace.mjs';
 import { attachFeedback, feedbackSources, prepareFeedbackThread } from './feedback-analysis.mjs';
 import { parseBusinessSpreadsheet, parseRosterSpreadsheet } from './analysis-materials.mjs';
+import { knowledgeAttachmentReader } from './knowledge-attachments.ts';
 import { previewRoster } from './roster-preview.ts';
 import { prepareAnalysisConfirmation } from './analysis-confirmation.mjs';
 import { createAnalysisLearning } from './analysis-learning.mjs';
@@ -473,6 +474,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
   }
   const workDatabase = !seed;
   const store = openStore(filename, seed, initialPassword, initialAdmin);
+  const readKnowledgeAttachments = knowledgeAttachmentReader(store.db);
   const selectFiles = store.db.prepare('SELECT id,recordId,name,mediaType,size,sha256,createdAt,createdBy FROM files WHERE recordId=?');
   const filesForRecord = id => selectFiles.all(id);
   const insertFile = store.db.prepare('INSERT INTO files VALUES(?,?,?,?,?,?,?,?,?)');
@@ -1352,10 +1354,25 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         return send(200, costCheckCandidates(costCheckAccess({ records: store.records(), user, contextId, canRead, canWrite })));
       }
       if (route === '/api/assistant/chat' && req.method === 'POST') {
-        const input = await bodyOf(req), records = store.records();
-        let thread = input.threadId ? store.thread(user.id, input.threadId) : { id: randomUUID(), title: '', messages: [], createdAt: date() };
-        if (!thread || (thread.kind && thread.kind !== 'workflow')) fail(404, '对话不存在或无访问权限');
-        const args = { records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, canRead, canWrite };
+        const input = await bodyOf(req);
+        let records = store.records();
+        const previous = input.threadId && store.thread(user.id, input.threadId);
+        if (input.threadId && (!previous || (previous.kind && previous.kind !== 'workflow'))) fail(404, '对话不存在或无访问权限');
+        const changedKnowledgeContext = previous && [input.capabilityId, previous.capabilityId].includes('knowledge.search')
+          && (previous.capabilityId !== input.capabilityId || (previous.contextId || null) !== (input.contextId || null));
+        let thread = previous && !changedKnowledgeContext ? previous : { id: randomUUID(), title: '', messages: [], createdAt: date() };
+        const knowledge = input.capabilityId === 'knowledge.search';
+        let knowledgeAttachments;
+        if (knowledge) {
+          if (input.contextId) recordOf(records, input.contextId, user);
+          const types = assistantCapabilities(user).find(capability => capability.id === input.capabilityId).contextTypes;
+          const sourceIds = records.filter(item => types.includes(item.type) && !item.deleted && !item.archived && canRead(user, item, records)).map(item => item.id);
+          knowledgeAttachments = await readKnowledgeAttachments(sourceIds);
+          user = store.session(token);
+          if (!user) fail(401, '请重新登录后查询');
+          records = store.records();
+        }
+        const args = { records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, knowledgeAttachments, canRead, canWrite };
         const withModelAudit = ({ run = runCoreMindJson } = {}) => ({
           run: async request => {
             const started = performance.now();
@@ -1390,7 +1407,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const reviewLabel = execution ? '核对项目进展与风险' : change ? '核对需求变更影响' : design ? '拟订测试用例'
           : rectification ? '拟订整改与复验' : delivery ? '核对交付验收' : cost ? '核对投入成本' : '';
         const original = reviewLabel || (daily?.originalContent ?? input.message.trim());
-        if (focused && input.threadId) thread = store.thread(user.id, input.threadId);
+        if ((focused || knowledge) && thread === previous) thread = store.thread(user.id, previous.id);
         if (!thread.title) thread.title = execution?.execution.risks[0].title || change?.changeImpact.change.title || design?.testDesign.revision.title
           || rectification?.inspectionRectification.finding.title || delivery?.deliveryCheck.batch.title || cost?.costCheck.scope.title
           || (daily ? reply.proposal.operations[0].data.nameZh : original.split(/\r?\n/)[0].slice(0, 48));

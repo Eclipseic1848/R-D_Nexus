@@ -10,6 +10,7 @@ import { deliveryCheckCapability } from './delivery-check.ts';
 import { costCheckCapability } from './cost-check.ts';
 import { completedApplicationStatuses } from './application-preparation.ts';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
+import { searchKnowledge } from './knowledge-search.mjs';
 
 const definitions = [
   { id: 'requirement.draft', label: '整理需求草稿', description: '整理客户需求与验收条件。', contextTypes: ['Project'], optionalContext: true, fields: [{ key: 'nameZh', label: '需求名称（留空使用描述首行）', type: 'text', required: false }, { key: 'acceptanceCriteria', label: '验收条件', type: 'textarea', required: true }] },
@@ -22,7 +23,7 @@ const definitions = [
   { id: 'cost.period', label: '期间成本助手', description: '按期间汇总项目已确认成本并与预算比对。', contextTypes: ['Project', 'POCProject'],
     fields: [{ key: 'periodStart', label: '期间开始', type: 'date', required: true }, { key: 'periodEnd', label: '期间结束', type: 'date', required: true }], readOnly: true },
   { id: 'contract.quote-diff', label: '合同与报价差异助手', description: '比对同一客户的报价行与合同义务。', contextTypes: ['Quote', 'Contract'], fields: [], readOnly: true },
-  { id: 'knowledge.search', label: '知识检索助手', description: '在本人可访问的知识条目中检索并列出依据。', contextTypes: [], optionalContext: true, fields: [], readOnly: true },
+  { id: 'knowledge.search', label: '知识检索助手', description: '检索可查看的知识记录和文字附件，并列出出处。', contextTypes: ['KnowledgeItem', 'LessonLearned', 'ResearchPaper'], optionalContext: true, fields: [], readOnly: true },
 ];
 const list = value => value == null ? [] : Array.isArray(value) ? value : [value];
 const name = item => item?.data.nameZh || item?.id;
@@ -73,7 +74,7 @@ export async function composeDailyReply(args, { run } = {}) {
   return { reply, originalContent: dailyContent(original) };
 }
 
-export function assistantReply({ records, user, capabilityId, contextId, message, fields = {}, canRead, canWrite }) {
+export function assistantReply({ records, user, capabilityId, contextId, message, fields = {}, canRead, canWrite, knowledgeAttachments = [] }) {
   const capability = definitions.find(item => item.id === capabilityId);
   if (!capability || (!capability.readOnly && user.role === 'viewer')) error(403, '请选择当前账号可以办理的事项');
   if (!fields || typeof fields !== 'object' || Array.isArray(fields)) error(400, '办理字段格式无效');
@@ -83,9 +84,9 @@ export function assistantReply({ records, user, capabilityId, contextId, message
   if (contextId && (!context || !capability.contextTypes.some(type => isA(context.type, type)))) error(404, '请从列表重新选择适用的业务对象');
   if (!context && !capability.optionalContext) error(400, '请选择业务对象');
   if (!capability.readOnly && context && !canWrite(user, context, records)) error(403, '当前对象为只读，请选择可编辑的对象');
-  const references = context ? [reference(context)] : [];
+  const references = context && capabilityId !== 'knowledge.search' ? [reference(context)] : [];
   const steps = [{ label: '核对角色与业务范围', status: 'completed' }, { label: '读取当前业务记录', status: 'completed' }];
-  let content, summary, versionRelease, operations = [];
+  let content, summary, versionRelease, knowledgeSources, operations = [];
   const draft = (type, data) => ({ kind: 'create', type, data: { entityId: `${type}-${randomUUID()}`, ownedBy: user.personId, ...data } });
   if (capabilityId === 'requirement.draft') {
     const title = text(fields.nameZh, '需求名称', false, 120) || messageText.split(/\r?\n/)[0].slice(0, 120);
@@ -266,42 +267,11 @@ export function assistantReply({ records, user, capabilityId, contextId, message
           : '数量、单位、服务期限和同一条款未发现文字差异。')
       : '未找到与当前对象同一客户的报价和合同，无法比对。';
   } else if (capabilityId === 'knowledge.search') {
-    const normalized = value => String(value || '').normalize('NFKC').toLowerCase();
-    const termsOf = value => {
-      const source = normalized(value);
-      const latin = source.match(/[a-z0-9_]{2,}/g) || [];
-      const cjk = source.match(/[\u4e00-\u9fff]+/g) || [];
-      const grams = cjk.flatMap(sequence => sequence.length <= 2 ? [sequence]
-        : Array.from({ length: sequence.length - 1 }, (_, index) => sequence.slice(index, index + 2)));
-      const stop = new Set(['怎么', '如何', '什么', '为何', '哪里', '是否', '可以', '需要', '应该', '请问', '问题',
-        '处理', '一下', '这个', '那个', '我们', '以及', '或者', '还是']);
-      return [...new Set([...latin, ...grams])].filter(term => !stop.has(term));
-    };
-    const knowledgeTypes = new Set(['KnowledgeItem', 'LessonLearned', 'ResearchPaper']);
-    const searchable = item => [item.data.nameZh, item.data.questionText, item.data.answerText, item.data.description,
-      item.data.fileLocation, item.data.symptom, item.data.resolution].filter(value => typeof value === 'string').join('\n');
-    const question = normalized(messageText).replace(/\s+/g, '');
-    const terms = termsOf(messageText);
-    const hits = visible.filter(item => knowledgeTypes.has(item.type))
-      .map(item => {
-        const body = normalized(searchable(item)).replace(/\s+/g, '');
-        const matched = terms.filter(term => body.includes(term));
-        const exact = question.length >= 4 && body.includes(question);
-        return { item, score: matched.length + (exact ? 5 : 0) };
-      })
-      .filter(hit => hit.score > 0)
-      .sort((left, right) => right.score - left.score
-        || String(right.item.updatedAt || '').localeCompare(String(left.item.updatedAt || ''))
-        || String(left.item.id).localeCompare(String(right.item.id)))
-      .slice(0, 5);
-    if (!terms.length || !hits.length) {
-      content = '现有知识资料无法回答这个问题。可以补充知识条目或上传资料后重新检索。';
-    } else {
-      references.push(...hits.map(hit => reference(hit.item)));
-      const snippet = item => (item.data.answerText || item.data.resolution || item.data.description || item.data.questionText || '').toString().trim().slice(0, 240);
-      content = `在本人可访问的知识中找到 ${hits.length} 条相关资料：\n`
-        + hits.map((hit, index) => `${index + 1}. ${name(hit.item)}（${hit.item.id}）\n${snippet(hit.item) || '资料内容需打开记录查看'}`).join('\n\n');
-    }
+    const knowledge = visible.filter(item => capability.contextTypes.includes(item.type));
+    const found = searchKnowledge(messageText, knowledge, knowledgeAttachments);
+    content = found.content;
+    references.push(...found.records.map(reference));
+    knowledgeSources = found.files;
   } else {
     const byId = new Map(visible.map(item => [item.id, item]));
     const edges = visible.flatMap(item => Object.entries(item.data).flatMap(([key, value]) => catalog.relations[key] ? list(value).filter(id => byId.has(id)).map(id => ({ from: item.id, to: id, label: catalog.relations[key].name })) : []));
@@ -322,6 +292,7 @@ export function assistantReply({ records, user, capabilityId, contextId, message
   }
   const result = { id: randomUUID(), role: 'assistant', content, steps, references: [...new Map(references.map(item => [item.id, item])).values()] };
   if (versionRelease) result.versionRelease = versionRelease;
+  if (knowledgeSources?.length) result.knowledgeSources = knowledgeSources;
   if (operations.length) {
     const targetIds = new Set(context ? [context.id] : []);
     for (const operation of operations) for (const [field, value] of Object.entries(operation.data)) if (catalog.relations[field]) list(value).forEach(id => targetIds.add(id));
@@ -333,6 +304,10 @@ export function assistantReply({ records, user, capabilityId, contextId, message
 
 export function visibleThread(thread, records, user, canRead) {
   const byId = new Map(records.map(record => [record.id, record]));
+  const context = byId.get(thread.contextId);
+  const knowledge = thread.capabilityId === 'knowledge.search';
+  const readableContext = context && !(knowledge && (context.deleted || context.archived)) && canRead(user, context, records);
+  const hiddenSource = knowledge && thread.contextId && !readableContext;
   const readableOwner = owner => {
     const person = byId.get(owner.id);
     return person && !person.deleted && !person.archived && canRead(user, person, records);
@@ -340,9 +315,9 @@ export function visibleThread(thread, records, user, canRead) {
   let restricted = false;
   const messages = thread.messages.map(message => {
     const references = [...(message.references || []), ...(message.proposal?.preconditions || [])];
-    if (references.some(ref => {
+    if (hiddenSource || references.some(ref => {
       const record = byId.get(ref.id);
-      return !record || !canRead(user, record, records);
+      return !record || (knowledge && (record.deleted || record.archived)) || !canRead(user, record, records);
     })) {
       restricted = true;
       return { id: message.id, role: message.role, content: '相关对象的访问权限已变更，请选择当前有权限的对象重新查询。', references: [], steps: [] };
@@ -369,6 +344,5 @@ export function visibleThread(thread, records, user, canRead) {
     }
     return message;
   });
-  const context = byId.get(thread.contextId);
-  return { ...thread, title: restricted ? '访问范围已变更的对话' : thread.title, contextId: context && canRead(user, context, records) ? context.id : null, messages };
+  return { ...thread, title: restricted ? '访问范围已变更的对话' : thread.title, contextId: readableContext ? context.id : null, messages };
 }

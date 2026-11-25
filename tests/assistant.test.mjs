@@ -26,6 +26,42 @@ async function login(client, username) { assert.equal((await client('/login', { 
 const proposalOf = result => result.body.thread.messages.findLast(message => message.proposal)?.proposal;
 const draftInput = { capabilityId: 'requirement.draft', contextId: 'PRJ-A', message: '统一记录客户提出的验收条件\n保留评审原文及修订记录', fields: { acceptanceCriteria: '需求有负责人、可定位来源及确定验收条件' } };
 
+test('知识查询可以跨条目找依据，切换来源保留旧会话，撤权后隐藏来源问答', async () => {
+  const { app, client } = await start();
+  try {
+    const viewer = client(), admin = client();
+    await login(viewer, 'viewer');
+    await login(admin, 'admin');
+    const create = async (id, title, answer) => {
+      const response = await admin('/records', { type: 'KnowledgeItem', data: { entityId: id, nameZh: title, answerText: answer } });
+      assert.equal(response.status, 201, JSON.stringify(response.body));
+    };
+    await create('K-ORIGIN', '网络问题复盘', '连接异常');
+    await create('K-ANSWER', '集群维护', '网络恢复后执行集群自检');
+    const query = extra => viewer('/assistant/chat', { capabilityId: 'knowledge.search', message: '集群自检', ...extra });
+    const first = await query({ contextId: 'K-ORIGIN' });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    const detail = first.body.thread;
+    assert.deepEqual(detail.messages.at(-1).references.map(ref => ref.id), ['K-ANSWER']);
+    const next = await query({ threadId: detail.id, contextId: 'K-ORIGIN', message: 'xyzunknown' });
+    assert.equal(next.body.thread.id, detail.id);
+    assert.deepEqual(next.body.thread.messages.at(-1).references, []);
+    const list = await query({ threadId: detail.id });
+    assert.equal(list.status, 200);
+    assert.notEqual(list.body.thread.id, detail.id);
+    assert.equal(list.body.thread.contextId, null);
+    const threads = async () => (await viewer('/assistant?capabilityId=knowledge.search')).body.threads;
+    assert.equal((await threads()).find(thread => thread.id === detail.id).messages.length, 4);
+    const source = (await admin('/records/K-ORIGIN')).body.record;
+    assert.equal((await admin('/records/K-ORIGIN', { version: source.version, data: { ...source.data, securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN' } }, 'PUT')).status, 200);
+    const history = await threads();
+    const hidden = history.find(thread => thread.id === detail.id);
+    assert.equal(hidden.contextId, null);
+    assert.doesNotMatch(JSON.stringify(hidden), /K-ORIGIN|K-ANSWER|集群自检|xyzunknown/u);
+    assert.match(history.find(thread => thread.id === list.body.thread.id).messages.at(-1).content, /集群自检/u);
+  } finally { await app.close(); }
+});
+
 test('测试阶段助手连续调用不受历史用量限制，仍校验岗位并记录审计', async () => {
   let calls = 0;
   const run = async ({ input }) => {
