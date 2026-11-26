@@ -1067,7 +1067,10 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           periods: () => indicatorInquiry({ ...bound, records: readableNow() }).periods,
           read: (periodId, comparisonPeriodId) => indicatorInquiry({ ...bound, periodId, comparisonPeriodId,
             keyResultId: periodId === bound.periodId ? bound.keyResultId : undefined, records: readableNow() }),
-          source: (periodFacts, id) => indicatorSourceDetails(periodFacts, id, readableNow()),
+          originals: (periodFacts, ids) => {
+            const visible = readableNow();
+            return ids.map(id => indicatorSourceDetails(periodFacts, id, visible)).filter(Boolean);
+          },
         }, {
           ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...indicatorInquiryRuntimeOptions,
           run: withModelAudit(user, inquiryKind, indicatorInquiryRuntimeOptions?.run),

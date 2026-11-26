@@ -47,7 +47,7 @@ test('经营问数按追问查询指定对照期间，区分无观测并引用�
   const view = read(current.id);
   const response = await answerIndicatorInquiry('八月至十一月的变化呢？九月也有记录吗？',
     [{ question: '上个月怎么样？', answer: '十月的完成率为 50%。', askedAt: '2026-11-19T00:00:00Z' }],
-    { view, periods: () => view.periods, read, source: (facts, id) => indicatorSourceDetails(facts, id, available) }, {
+    { view, periods: () => view.periods, read, originals: (facts, ids) => ids.map(id => indicatorSourceDetails(facts, id, available)).filter(Boolean) }, {
       run: async ({ tools, input }) => {
         assert.match(input.对话[0].answer, /十月/);
         const find = tools.find(tool => tool.name === 'find_indicator_periods');
