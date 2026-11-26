@@ -18,7 +18,8 @@ test('工作台无待办时也通过 CoreMind 调用日报工具，再按前文�
     for await (const chunk of req) chunks.push(chunk);
     requests.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
     const first = requests.length === 1;
-    const result = requests.length === 2 ? { message: draft, reportIntent: 'consult', linkIds: [reportRoute] } : { message: revised };
+    const result = requests.length === 2 ? { message: draft, reportIntent: 'consult', linkIds: [reportRoute] }
+      : { message: revised, reportIntent: 'draft', reportDraft: revised, reportDate: null };
     const delta = first ? { role: 'assistant', tool_calls: [{ index: 0, id: 'report-call', type: 'function',
       function: { name: 'read_my_work_report', arguments: '{}' } }] } : { role: 'assistant', content: JSON.stringify(result) };
     const frame = (part, reason) => 'data: ' + JSON.stringify({ id: 'workbench-test', model: 'deepseek-flash',
@@ -58,8 +59,44 @@ test('工作台无待办时也通过 CoreMind 调用日报工具，再按前文�
     { role: 'user', message: question }, { role: 'assistant', message: first.message, linkIds: [reportRoute] },
   ] });
   assert.equal(second.message, revised);
+  assert.deepEqual(reads, [desk.today, desk.today]);
+  assert.deepEqual(second.links[0].reportDraft, { date: desk.today, text: revised });
   assert.match(JSON.stringify(requests[2].messages.at(-1).content), /已复核两份巡检记录，工时待核对/u);
   assert.equal(requests.length, 3);
+});
+
+test('修改日报从本人重新核对历史日期，改写到其他日期时重新查新日期，隐藏和无效入口不授权', async () => {
+  const today = '2026-11-26', past = '2026-11-24';
+  const text = '参加工作填报流程培训，完成一次实操填报，用时半小时。';
+  const question = '把最后的结果写成「完成一次实操填报」，保留培训和半小时，不要增加工作内容。';
+  const route = 'work-report/workbench?date=';
+  const ask = async ({ historyDate = past, reportDate = null, person = 'me' } = {}) => {
+    const reads = [];
+    const tools = createWorkbenchTools({ desk: { today, items: [], reminders: [] }, records: [], personId: 'me', readReport: date => {
+      reads.push(date);
+      return { date, person: { id: person }, candidates: [], submitted: [], draft: { sourceText: '', rows: [] } };
+    } });
+    const reply = await answerWorkbench({ message: question, history: [
+      { role: 'user', message: '参加了工作填报流程培训和实操，用了半小时。' },
+      { role: 'assistant', message: '参加工作填报流程培训并实操半小时。', linkIds: [route + historyDate] },
+    ] }, { ...tools, today, visibleIds: new Set() }, { run: async ({ input }) => ({ value: input.上次回答
+      ? { reportIntent: 'consult', message: '请从本人工作填报查看可用日期。', linkIds: [] }
+      : { reportIntent: 'draft', reportDate, reportDraft: text, message: '成稿（30字）：' + text } }) });
+    return { reads, reply };
+  };
+  const result = await ask();
+  assert.deepEqual(result.reads, [past]);
+  assert.equal(result.reply.message, text);
+  assert.deepEqual(result.reply.links[0].reportDraft, { date: past, text });
+  const changed = await ask({ reportDate: today });
+  assert.deepEqual(changed.reads, [today]);
+  assert.equal(changed.reply.links[0].reportDraft.date, today);
+  const denied = await ask({ person: 'another' });
+  assert.deepEqual(denied.reads, [past]);
+  assert.equal(denied.reply.links.length, 0);
+  const invalid = await ask({ historyDate: past + '&person=another' });
+  assert.deepEqual(invalid.reads, []);
+  assert.equal(invalid.reply.links.length, 0);
 });
 
 test('从本人实际工时修复漏字段的日报答复，只在已核对的成稿日期提供带入按钮', async () => {
