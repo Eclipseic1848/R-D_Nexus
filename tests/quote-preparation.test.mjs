@@ -2,6 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { quoteLineAmount } from '../server/money.ts';
 import { parseQuoteDraft, quotePreparation } from '../server/quote-preparation.ts';
+import { revisedText } from '../server/business-text-revision.mjs';
+
+test('报价草稿只替换唯一对应的原文，多处及交叠的匹配需重新定位', () => {
+  const draft = '现场实施。\n维保：半年。\n价格沿用报价表。';
+  assert.equal(revisedText(draft, [{ original: '半年', replacement: '一年' }]), '现场实施。\n维保：一年。\n价格沿用报价表。');
+  for (const edits of [[{ original: '。', replacement: '；' }], [{ original: '一年', replacement: '三年' }],
+    [{ original: '维保：半年', replacement: '质保一年' }, { original: '半年', replacement: '一年' }]]) {
+    assert.throws(() => revisedText(draft, edits), { status: 502 });
+  }
+});
 
 const record = (id, type, data = {}, extra = {}) => ({ id, type, data: { nameZh: id, ...data }, version: 1, ...extra });
 const cost = (id, amountFor, data = {}, extra = {}) => record(id, 'CostRecord', {

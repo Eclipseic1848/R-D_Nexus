@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import test from 'node:test';
+import { chromium } from 'playwright';
+import { createApp } from '../../server/index.mjs';
+import { seedRecords } from '../../server/seed.mjs';
+
+test('任务及设备的对话可连续查证并带入原确认表，成员只能核对本人周投入', { timeout: 65_000 }, async t => {
+  const date = '2026-11-10', next = '2026-11-11', taskId = 'TASK-032';
+  let resourceId, bookingId;
+  function seed() {
+    const records = seedRecords(), first = type => records.find(row => row.type === type);
+    Object.assign(records.find(row => row.id === taskId).data, { plannedStart: date, plannedEnd: date, effortValue: 4, effortUnit: 'person-hour' });
+    const equipment = first('Equipment'), booking = first('ResourceAllocation'), calibration = first('CalibrationRecord');
+    resourceId = equipment.id; bookingId = booking.id;
+    Object.assign(equipment.data, { nameZh: '信号调试仪', ownedBy: 'PERSON-MANAGER' });
+    const state = structuredClone(records.find(row => row.id === 'STATUS-ACTIVE'));
+    state.id = state.data.entityId = 'BOOKED'; state.data.nameZh = '已分配'; records.push(state);
+    Object.assign(booking.data, { allocatedResource: resourceId, allocatedTo: taskId, effectiveFrom: date, effectiveTo: next,
+      quantity: 1, unitCode: '台', currentStatus: 'BOOKED', ownedBy: 'PERSON-MANAGER' });
+    Object.assign(calibration.data, { calibrationOf: resourceId, ownedBy: 'PERSON-MANAGER', effectiveFrom: '2026-11-01', effectiveTo: '2026-11-12' });
+    return records;
+  }
+  const run = async ({ input, tools }) => {
+    const read = (name, args) => tools.find(tool => tool.name === name).execute(args);
+    if (input.问题 === '这项任务适合安排谁？为什么？') {
+      assert.equal(input.当前业务记录, taskId);
+      const match = await read('read_staffing_match', { taskId });
+      const candidate = match.candidates.rows.find(item => item.person.id === 'PERSON-CHEN');
+      assert.ok(candidate); assert.equal(match.hours, 4);
+      return { value: { message: candidate.person.title + '可供核对，计划四人时。', itemIds: [candidate.person.id], linkIds: match.linkIds } };
+    }
+    if (input.问题 === '他那周的投入呢？') {
+      const personId = input.对话.at(-1).itemIds[0];
+      const week = await read('read_person_week', { personId, date });
+      assert.ok(week.entries.rows.some(entry => entry.hours === 6.5));
+      return { value: { message: '已登记六点五人时的日报，可核对逐条记录。', itemIds: [week.entries.rows[0].id] } };
+    }
+    if (input.问题 === '核对个人投入') {
+      assert.equal(tools.some(tool => tool.name === 'read_staffing_match' || tool.name === 'read_resource_schedule'), false);
+      const week = await read('read_person_week', { date }), other = await read('read_person_week', { personId: 'PERSON-LI', date });
+      assert.equal(week.person.id, 'PERSON-CHEN'); assert.match(other.error, /只能查询本人/);
+      return { value: { message: '已核对本人日报。', itemIds: week.entries.rows.map(row => row.id) } };
+    }
+    assert.equal(input.当前业务记录, resourceId);
+    if (input.问题 === '这台设备十号的占用呢？') {
+      const facts = await read('read_resource_schedule', { resourceId, start: date, end: date });
+      assert.equal(facts.bookings.rows[0].id, bookingId); assert.equal(facts.calibrationConflict, false);
+      assert.equal(facts.canConfirm, undefined); assert.match(facts.needed, /容量/);
+      return { value: { message: '十号已有一台预约，需核对申请量及总容量。', itemIds: [bookingId] } };
+    }
+    assert.match(input.对话.at(-1).message, /已有一台预约/);
+    const result = await read('read_resource_schedule', { resourceId, allocatedTo: taskId, start: next, end: next, quantity: 1, capacity: 1, unitCode: '台' });
+    assert.equal(result.canConfirm, true); assert.equal(result.slots.rows[0].remaining, 1);
+    return { value: { message: '十一号可预约一台。', linkIds: result.linkIds } };
+  };
+  const password = randomBytes(18).toString('base64url');
+  const app = createApp({ filename: ':memory:', initialPassword: password, seed, workbenchRuntimeOptions: { run } });
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  t.after(async () => { await browser.close(); await app.close(); });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + app.server.address().port;
+  async function login(user) {
+    const page = await browser.newPage(); page.setDefaultTimeout(8000);
+    await page.goto(origin);
+    await page.getByLabel('账号', { exact: true }).fill(user); await page.getByLabel('密码', { exact: true }).fill(password);
+    await page.getByRole('button', { name: '登录', exact: true }).click();
+    await page.getByRole('heading', { name: '需求池', exact: true }).waitFor(); return page;
+  }
+  const manager = await login('manager'), button = name => manager.getByRole('button', { name, exact: true });
+  const ask = async (page, message) => {
+    const input = page.getByRole('textbox', { name: '向工作助手提问' });
+    await input.fill(message); await input.press('Enter');
+  };
+  await button('项目管理').click(); await manager.getByRole('tab', { name: /^任务/u }).click();
+  const row = manager.getByRole('row').filter({ hasText: '修复跨版本证据筛选' });
+  await row.getByRole('button', { name: '询问任务排期' }).click();
+  await button('这项任务适合安排谁？为什么？').click();
+  await manager.getByText(/可供核对，计划四人时/).waitFor();
+  await ask(manager, '他那周的投入呢？');
+  await manager.getByText('已登记六点五人时的日报，可核对逐条记录。').waitFor();
+  await button('核对并安排人员').click();
+  assert.equal(await manager.getByLabel('计划投入（人时）').inputValue(), '4');
+  await button('匹配人员').click();
+  await manager.getByRole('radio', { name: /^安排 陈昱/ }).check();
+  await manager.getByLabel('确认意见').fill('已核对工作安排');
+  const confirmed = manager.waitForResponse(response => response.url().endsWith('/api/staffing-match/confirm'));
+  await button('确认人员安排').click();
+  const receipt = await confirmed; assert.equal(receipt.status(), 200, await receipt.text());
+  await button('查看已确认的工作安排').click();
+  await manager.waitForURL(url => decodeURIComponent(url.hash).includes('record/WorkAllocation-'));
+
+  await button('资源采购').click(); await manager.getByRole('tab', { name: /^设备与环境/u }).click();
+  await manager.getByRole('row').filter({ hasText: '信号调试仪' }).getByRole('button', { name: '询问预约时段' }).click();
+  await ask(manager, '这台设备十号的占用呢？'); await manager.getByText(/十号已有一台预约/).waitFor();
+  await ask(manager, '改十一号，修复跨版本证据筛选用一台，容量一台。');
+  await button('核对并预约资源').click();
+  assert.equal(await manager.getByLabel('开始日期').inputValue(), next);
+  assert.equal(await manager.getByLabel('使用人员或工作').inputValue(), taskId);
+  await button('核对可用时段').click(); await manager.getByLabel('确认意见').fill('已核对使用方和校准期');
+  await button('确认资源预约').click(); await button('查看资源预约').click();
+  await manager.waitForURL(url => decodeURIComponent(url.hash).includes('record/ResourceAllocation-'));
+  const member = await login('member');
+  await member.getByRole('button', { name: '我的工作台', exact: true }).click(); await ask(member, '核对个人投入');
+  await member.getByRole('log').getByText('已核对本人日报。').waitFor();
+});

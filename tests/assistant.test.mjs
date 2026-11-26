@@ -510,7 +510,18 @@ test('核对需求新旧修订及明确影响关系，批准后沿用提案分�
     return records;
   };
   const acceptanceCriteria = '按当前需求修订导出时，文件内带上修订编号，并保留原有验收证据查询。';
-  const run = async ({ assistantId, input }) => {
+  const run = async ({ assistantId, input, tools }) => {
+    if (assistantId === 'requirement-change-impact-review') {
+      const task = input.facts.impacts.find(item => item.id === 'TASK-031');
+      assert.ok(task.evidence.length);
+      assert.ok(input.facts.impacts.some(item => item.id === 'CASE-017-1'));
+      const read = tools.find(tool => tool.name === 'read_review_record');
+      assert.equal((await read.execute({ id: task.id })).title, task.title);
+      assert.deepEqual(await read.execute({ id: 'OBL-UNRELATED' }), { found: false });
+      if (input.question === '优先跟哪项？') assert.ok(input.history.some(item => item.content === '哪些任务和用例受影响？'));
+      return { value: { answer: task.title, sourceIds: [task.id, 'CASE-017-1'],
+        changes: input.question === '调整任务跟进建议' ? { suggestions: { Task: '先逐条确认影响任务的适用修订。' } } : {} } };
+    }
     assert.equal(assistantId, 'requirement-change-impact');
     assert.equal(input.baseline.id, 'REV-017-2');
     assert.equal(input.baseline.versionLabel, 'r2');
@@ -553,6 +564,22 @@ test('核对需求新旧修订及明确影响关系，批准后沿用提案分�
     assert.ok(promiseChain.some(edge => edge.fromId === 'DEL-CHANGE' && edge.toId === 'OBL-CHANGE' && edge.relation === 'deliverableOf'));
     assert.ok(promiseChain.some(edge => edge.fromId === 'DEL-CHANGE' && edge.toId === 'REV-017-2'));
     assert.ok(changeImpact.projects.find(project => project.id === 'PRJ-A').owners.some(owner => owner.id === 'PERSON-CHEN'));
+    let lastMessageId = messages.at(-1).id;
+    for (const question of ['哪些任务和用例受影响？', '优先跟哪项？']) {
+      const response = await manager('/assistant/chat', { ...query, threadId, reviewOf: messages.at(-1).id, previousMessageId: lastMessageId, message: question });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      const answer = response.body.thread.messages.at(-1);
+      assert.deepEqual(answer.references.map(item => item.id), ['TASK-031', 'CASE-017-1']);
+      lastMessageId = answer.id;
+    }
+    const reviewAssignment = { sourceId: 'TASK-031', projectId: 'PRJ-A', ownerId: 'PERSON-CHEN', plannedEnd: '2026-11-30', description: '人工补充：按经办人逐项核对' };
+    const revised = await manager('/assistant/chat', { ...query, threadId, reviewOf: messages.at(-1).id, previousMessageId: lastMessageId,
+      message: '调整任务跟进建议', reviewFields: { assignment: reviewAssignment } });
+    assert.equal(revised.status, 200, JSON.stringify(revised.body));
+    const latest = revised.body.thread.messages.at(-1);
+    assert.deepEqual(latest.changeImpact.suggestions, { ...changeImpact.suggestions, Task: '先逐条确认影响任务的适用修订。' });
+    assert.deepEqual(latest.changeImpact.assignment, reviewAssignment);
+    assert.equal((await manager('/assistant/proposals/' + latest.proposal.id + '/cancel', { threadId })).status, 200);
     const taskCount = running.app.store.records().filter(record => record.type === 'Task').length;
     const followUp = { projectId: 'PRJ-A', sourceId: 'OBL-CHANGE', title: '核对导出材料交付承诺', description: '更新含修订编号的验证材料后核对交付范围。', ownerId: 'PERSON-CHEN', plannedEnd: '2026-11-30' };
     const confirmPath = `/assistant/proposals/${proposal.id}/confirm`;
@@ -564,7 +591,7 @@ test('核对需求新旧修订及明确影响关系，批准后沿用提案分�
     assert.equal(approved.status, 200, JSON.stringify(approved.body));
     const candidate = (await manager(`/records/${changeImpact.candidate.id}`)).body.record;
     assert.equal(candidate.data.revisionId, '3');
-    assert.equal((await manager('/assistant')).body.threads.find(thread => thread.id === threadId).messages.at(-1).changeImpact.change.status, '已批准');
+    assert.equal((await manager('/assistant')).body.threads.find(thread => thread.id === threadId).messages.findLast(item => item.changeImpact).changeImpact.change.status, '已批准');
     assert.equal((await manager(confirmPath, { threadId, followUp: { ...followUp, sourceId: 'OBL-UNRELATED' } })).status, 400);
     assert.equal((await manager(confirmPath, { threadId, followUp: { ...followUp, ownerId: 'PERSON-ADMIN' } })).status, 400);
     const saved = await manager(confirmPath, { threadId, followUp });
@@ -592,6 +619,14 @@ test('测试经办人从已确认修订核对原文、编辑用例并保持适�
   let calls = 0;
   const run = async ({ assistantId, input }) => {
     calls++;
+    if (assistantId === 'test-design-review') {
+      const sourceIds = [input.facts.revision.id];
+      if (input.question === '补充新的用例') return { value: { answer: '已补充重复提交用例。', sourceIds,
+        changes: [{ title: '重复提交后核对', quote, steps: '连续两次提交同一修订', expected: '保留同一修订编号' }] } };
+      if (input.question === '引用其他资料') return { value: { answer: '其他记录', sourceIds: ['陌生记录'], changes: [] } };
+      assert.ok(input.history.some(item => item.content === '补充新的用例'));
+      return { value: { answer: '已调整该条预期。', sourceIds, changes: [{ id: input.facts.cases.at(-1).id, expected: '两次返回相同修订编号' }] } };
+    }
     assert.equal(assistantId, 'test-design');
     assert.equal(input.requirement.id, 'REQ-017');
     assert.equal(input.revision.id, 'REV-017-2');
@@ -621,6 +656,28 @@ test('测试经办人从已确认修订核对原文、编辑用例并保持适�
     assert.equal(runtime.sessionId, 'test-design-fixture');
     assert.deepEqual(testDesign.cases.map(item => item.quote), [quote, '保留修订依据']);
     assert.deepEqual(references.map(item => item.id), ['REQ-017', 'REV-017-2']);
+    const review = (previous, message, fields) => member('/assistant/chat', { ...request, threadId, message,
+      previousMessageId: previous.id, reviewOf: previous.id, reviewFields: fields });
+    const manual = testDesign.cases.map((item, i) => i ? item : { ...item, title: '手动编辑的首条用例' });
+    const old = messages.at(-1);
+    assert.equal((await review(old, '引用其他资料')).status, 502);
+    const added = await review(old, '补充新的用例', { cases: manual, included: [manual[0].id] });
+    assert.equal(added.status, 200, JSON.stringify(added.body));
+    const addedEntry = added.body.thread.messages.at(-1);
+    assert.deepEqual(addedEntry.testDesign.cases.slice(0, 2), manual);
+    assert.deepEqual(addedEntry.testDesign.included, [manual[0].id, addedEntry.testDesign.cases.at(-1).id]);
+    assert.equal((await review(old, '补充新的用例')).status, 409);
+    const changed = await review(addedEntry, '只改刚补的那条预期');
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    const changedEntry = changed.body.thread.messages.at(-1);
+    assert.deepEqual(changedEntry.testDesign.cases, [...manual, { ...addedEntry.testDesign.cases.at(-1), expected: '两次返回相同修订编号' }]);
+    for (const entry of [changedEntry, addedEntry]) {
+      const cancelled = await member('/assistant/proposals/' + entry.proposal.id + '/cancel', { threadId });
+      assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
+      const restored = cancelled.body.thread.messages.find(item => item.proposal?.id === entry.proposal.previousReviewId);
+      assert.equal(restored.proposal.status, 'pending');
+      assert.equal(restored.testDesign.cases[0].title, manual[0].title);
+    }
     assert.equal(running.app.store.records().filter(record => record.type === 'TestCase').length, count);
     const confirmPath = `/assistant/proposals/${proposal.id}/confirm`;
     const edited = { id: testDesign.cases[0].id, title: '在需求详情核对版本', steps: '打开需求详情\n点击版本关联', expected: '版本页显示适用的版本编号' };
@@ -678,6 +735,10 @@ test('巡检发现分派整改和复验，验收任务后沿原流程复核关�
   let calls = 0;
   const run = async ({ assistantId, input }) => {
     calls++;
+    if (assistantId === 'inspection-rectify-review') {
+      assert.ok(input.facts.evidence[0].description.includes('筛选截图'));
+      return { value: { answer: '按照现场补充更新了复验事项。', sourceIds: [input.facts.finding.id], changes: { verification: '复核夜间班次截图中的修订编号。' } } };
+    }
     assert.equal(assistantId, 'inspection-rectification');
     assert.equal(input.finding.status, '待处理');
     assert.equal(input.inspection.id, inspectionId);
@@ -718,9 +779,19 @@ test('巡检发现分派整改和复验，验收任务后沿原流程复核关�
     assert.ok(references.some(item => item.id === sourceId));
     assert.deepEqual(inspectionRectification.projects.map(item => item.id), ['PRJ-A']);
     assert.equal(running.app.store.records().filter(record => record.type === 'Task').length, taskCount);
-    const confirmPath = `/assistant/proposals/${proposal.id}/confirm`;
     const followUp = { projectId: 'PRJ-A', ownerId: 'PERSON-CHEN', plannedEnd: '2026-11-30', title: '核对验收清单截图编号',
       requirements: '补齐历史筛选截图的适用修订编号。', verification: '复查全部受影响截图，编号与所选修订一致。' };
+    const question = '现场补充：仅夜间班次出现问题，只调整复验。';
+    const changed = await manager('/assistant/chat', { ...request, threadId, reviewOf: messages.at(-1).id, previousMessageId: messages.at(-1).id,
+      message: question, reviewFields: { recommendation: followUp, assignment: followUp } });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    const updated = changed.body.thread.messages.at(-1);
+    assert.equal(updated.inspectionRectification.recommendation.requirements, followUp.requirements);
+    assert.deepEqual(updated.inspectionRectification.supplements, [question]);
+    assert.equal(updated.inspectionRectification.assignment.ownerId, followUp.ownerId);
+    assert.equal((await manager('/assistant/proposals/' + proposal.id + '/confirm', { threadId, followUp })).status, 409);
+    followUp.verification = updated.inspectionRectification.recommendation.verification;
+    const confirmPath = `/assistant/proposals/${updated.proposal.id}/confirm`;
     assert.equal((await manager(confirmPath, { threadId, followUp: { ...followUp, projectId: 'PRJ-B' } })).status, 403);
     assert.equal((await manager(confirmPath, { threadId, followUp: { ...followUp, verification: '' } })).status, 400);
     assert.deepEqual(await get(manager, findingId), firstFinding);

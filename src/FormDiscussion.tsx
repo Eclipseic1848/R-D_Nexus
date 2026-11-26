@@ -1,0 +1,46 @@
+import { useEffect, useState } from 'react';
+import { api } from './api.js';
+
+type Thread = { id: string; formOrderId?: string; messages: { id: string; role: string; content: string; references: { id: string; name: string }[] }[] };
+type Props = { title: string; capabilityId: string; contextId: string; fields?: { orderId?: string; previewInput?: Record<string, string | number> } };
+
+export default function FormDiscussion({ title, capabilityId, contextId, fields }: Props) {
+  const [thread, setThread] = useState<Thread>();
+  const [question, setQuestion] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const orderId = fields?.orderId;
+  useEffect(() => {
+    let active = true;
+    const query = new URLSearchParams({ capabilityId, contextId });
+    setBusy(true);
+    api('/assistant?' + query).then(({ threads }: { threads: Thread[] }) => {
+      if (active) setThread(threads.find(item => item.formOrderId === orderId));
+    }).catch((failure: Error) => { if (active) setError(failure.message); })
+      .finally(() => { if (active) setBusy(false); });
+    return () => { active = false; };
+  }, [capabilityId, contextId, orderId]);
+
+  async function ask() {
+    if (!question.trim() || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api('/assistant/chat', { capabilityId, contextId, fields, discuss: true,
+        threadId: thread?.id, previousMessageId: thread?.messages.at(-1)?.id, message: question.trim() });
+      setThread(result.thread);
+      setQuestion('');
+    } catch (failure) { setError((failure as Error).message); }
+    finally { setBusy(false); }
+  }
+  return <section className="content-panel" aria-label={title}>
+    <h3>{title}</h3>
+    {thread?.messages.map(message => <article key={message.id}>
+      <strong>{message.role === 'user' ? '我的问题' : '助手答复'}</strong><p className="aw-message-content">{message.content}</p>
+      {message.references.map(item => <a key={item.id} className="text-button" href={'#' + encodeURIComponent('record/' + item.id)} target="_blank" rel="noreferrer">{item.name}</a>)}
+    </article>)}
+    <label className="field"><span>{thread ? '继续追问' : title}</span><textarea rows={2} maxLength={6000} value={question} onChange={event => setQuestion(event.target.value)} /></label>
+    {error && <p role="alert">{error}</p>}
+    <button type="button" disabled={busy || !question.trim()} onClick={ask}>{busy ? '正在读取依据…' : '发送问题'}</button>
+  </section>;
+}

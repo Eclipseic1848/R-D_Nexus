@@ -176,6 +176,7 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
   const [latest, setLatest] = useState<Preparation | null>(null);
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   const [notice, setNotice] = useState('');
+  const [instruction, setInstruction] = useState('');
   const request = useRef<{ body: string; id: string } | null>(null);
   const conflictHeading = useRef<HTMLHeadingElement>(null);
   const review = latest && view && fields
@@ -206,6 +207,7 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
 
   function choose(id: string) {
     setError('');
+    setInstruction('');
     setStale(false);
     setLatest(null);
     setNotice('');
@@ -255,12 +257,14 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
     opportunityId: view.opportunity.id, ...(quoteId && { quoteId }), basisToken: view.basisToken,
   };
   async function suggest() {
-    if (!basis) return;
+    if (!basis || !fields) return;
     setBusy('suggest');
     setError('');
     try {
-      const result: { description: string } = await api(`${endpoint}/suggest`, basis);
+      const revision = fields.description.trim() && instruction.trim() ? { current: fields.description, instruction } : undefined;
+      const result: { description: string } = await api(`${endpoint}/suggest`, { ...basis, revision });
       update({ description: result.description });
+      setInstruction('');
     } catch (failure) { handleFailure(failure); }
     finally { setBusy(''); }
   }
@@ -339,9 +343,11 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
             <label className="field wide-field"><span>报价标题</span><input required value={fields.title} onChange={event => update({ title: event.target.value })} /></label>
             <label className="field"><span>生效日期</span><input required type="date" value={fields.start} onChange={event => update({ start: event.target.value })} /></label>
             <label className="field"><span>有效截止日</span><input required type="date" min={fields.start} value={fields.end} onChange={event => update({ end: event.target.value })} /></label>
-            <label className="field wide-field"><span>报价说明</span><textarea rows={4} value={fields.description} onChange={event => update({ description: event.target.value })} /></label>
+            <label className="field wide-field"><span>报价说明</span><textarea rows={4} maxLength={6000} value={fields.description} onChange={event => update({ description: event.target.value })} /></label>
+            {fields.description.trim() && <label className="field wide-field"><span>修改意见</span><textarea rows={2} maxLength={6000} value={instruction}
+              placeholder="例如，只改第二段的维保范围" onChange={event => setInstruction(event.target.value)} /></label>}
           </div>
-          <button type="button" onClick={suggest}><Sparkles size={16} aria-hidden="true" />{busy === 'suggest' ? '正在拟订报价说明…' : '拟订报价说明'}</button>
+          <button type="button" onClick={suggest}><Sparkles size={16} aria-hidden="true" />{busy === 'suggest' ? '正在整理报价说明…' : fields.description.trim() && instruction.trim() ? '按意见修改报价说明' : '拟订报价说明'}</button>
         </fieldset>
         <h2>报价明细</h2>
         {fields.lines.map((line, index) => {

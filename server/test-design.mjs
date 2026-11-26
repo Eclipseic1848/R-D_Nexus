@@ -130,3 +130,39 @@ export function prepareTestDesign(args, design, input) {
   });
   return { cases, operations: caseOperations(cases, relations) };
 }
+
+export function testDesignRevision(args, source, fields = {}) {
+  const { revision, relations } = testDesignSource(args);
+  const design = source.testDesign;
+  const cases = fields.cases ? prepareTestDesign(args, design, fields.cases).cases : design.cases;
+  const inputIds = (fields.cases || cases).map(item => item.id);
+  const included = fields.included ?? design.included ?? inputIds;
+  if (!Array.isArray(included) || included.some(id => !inputIds.includes(id))) fail(400, '请选择当前草稿中的用例');
+  const selected = cases.filter((item, index) => included.includes(inputIds[index])).map(item => item.id);
+  if (!selected.length) fail(400, '请保留至少一条用例');
+  return {
+    previous: { testDesign: { ...design, cases, included: selected }, operations: caseOperations(cases, relations) },
+    facts: { revision: design.revision, requirement: design.requirement, scenarios: design.scenarios, cases },
+    format: '按问题答复。如需修订用例，changes 是数组。新增用例给出 title、quote、steps、expected、coverage，quote 必须是验收条件的连续原文。修改既有用例给出 id 及仅需改动的 title、steps、expected 或 coverage。只改预期时不能重写步骤或新增用例。纯追问返回空数组。',
+    apply(changes) {
+      if (!Array.isArray(changes)) fail(502, '用例修改内容不完整，请重试');
+      if (!changes.length) return null;
+      const next = [...cases], included = [...selected], seen = new Set();
+      for (const patch of changes) {
+        const existing = patch?.id ? cases.find(item => item.id === patch.id) : null;
+        if (!patch || typeof patch !== 'object' || Array.isArray(patch)
+          || Object.keys(patch).some(key => !['id', 'title', 'quote', 'steps', 'expected', 'coverage'].includes(key))
+          || (patch.id && (!existing || seen.has(patch.id) || (patch.quote && patch.quote !== existing.quote)))) fail(502, '未能定位要修改的用例，请重试');
+        if (existing) seen.add(existing.id);
+        const updated = editableFields({ ...existing, ...patch });
+        const quote = verifiedQuote(existing?.quote || patch.quote, revision.data.acceptanceCriteria);
+        if (!updated || !quote) fail(502, '用例缺少可核对的原文、步骤或预期，请重试');
+        const item = { id: existing?.id || caseIdPrefix + randomUUID(), ...updated, quote,
+          coverage: verifiedCaseEvidence(patch.coverage ?? existing?.coverage, updated.steps, updated.expected, design.scenarios) };
+        if (existing) next[next.findIndex(row => row.id === existing.id)] = item;
+        else { next.push(item); included.push(item.id); }
+      }
+      return { testDesign: { ...design, cases: next, included }, operations: caseOperations(next, relations) };
+    },
+  };
+}

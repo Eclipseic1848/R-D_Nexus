@@ -97,7 +97,8 @@ export async function reviewRequirementChange(args, { run } = {}) {
   const { value, runtime } = await execute({
     assistantId: 'requirement-change-impact', sessionId: id,
     systemPrompt: '你是需求变更影响助手。根据两版文字说明范围和验收条件的实际变化，并为输入中存在的对象类别各写一条具体跟进建议。对象类别 Task 是任务、TestCase 是测试用例、Deliverable 是交付成果、ContractObligation 是合同义务。文字缺失时说明该版未填写。输出 JSON 对象 {"summary":"变更要点","suggestions":{"类别英文键":"跟进建议"}}。按输入类别给建议，各段控制在 400 字内。负责人、期限和审批结论由业务经办人确定。',
-    input: { baseline: comparison.baseline, candidate: comparison.candidate, reason: text(change.data.description), impactTypes: types },
+    input: { baseline: comparison.baseline, candidate: comparison.candidate, reason: text(change.data.description), impactTypes: types,
+      impacts: impacts.map(({ id, type, title }) => ({ id, type, title })) },
   });
   const summary = text(value?.summary);
   const suggestions = Object.fromEntries(types.map(type => [type, text(value?.suggestions?.[type]).slice(0, 1200)]));
@@ -111,6 +112,41 @@ export async function reviewRequirementChange(args, { run } = {}) {
       id: randomUUID(), kind: changeImpactCapability.id, status: 'pending', summary: '需求变更跟进任务', operations: [],
       catalogVersion: catalog.version, contextId: change.id, preconditions: [], recordIds: [],
     } }),
+  };
+}
+
+export function changeImpactRevision(args, source, fields = {}) {
+  const { change, baseline, candidate, impacts, projects, byId } = changeSource(args);
+  const previous = source.changeImpact;
+  let assignment = previous.assignment;
+  if (fields.assignment) {
+    const { projectId, sourceId, ownerId, plannedEnd, description } = fields.assignment;
+    const project = projects.find(item => item.id === projectId), impact = impacts.find(item => item.id === sourceId);
+    if ((projectId && !project) || (sourceId && !impact) || (ownerId && !project?.owners.some(owner => owner.id === ownerId))
+      || (plannedEnd && !validCalendarDate(plannedEnd)) || text(description).length > 2000) fail(400, '请核对跟进措施、依据、项目、负责人和期限');
+    assignment = { projectId: text(projectId), sourceId: text(sourceId), ownerId: text(ownerId), plannedEnd: text(plannedEnd),
+      ...(typeof description === 'string' && description !== previous.suggestions[impact?.type] && { description: text(description) }) };
+  }
+  return {
+    previous: { changeImpact: { ...previous, assignment } },
+    sourceIds: impacts.flatMap(item => [item.id, ...item.evidence.flatMap(edge => [edge.fromId, edge.toId])]),
+    facts: { change: summaryOf(change), baseline: revisionOf(baseline), candidate: revisionOf(candidate),
+      reason: text(change.data.description), impacts: impacts.map(item => ({ ...item,
+        plannedEnd: byId.get(item.id).data.plannedEnd, description: text(byId.get(item.id).data.description).slice(0, 1500) })),
+      summary: previous.summary, suggestions: previous.suggestions },
+    format: '结合实际任务、用例、交付项、合同义务及其关联说明回答追问；追问先跟哪项时给出依据，按需引用具体对象。changes 是对象，仅在要求修改建议时返回 summary 或 suggestions（仅改动的类别）；单纯查询返回空对象。',
+    apply(changes) {
+      if (!changes || Array.isArray(changes) || typeof changes !== 'object'
+        || Object.keys(changes).some(key => !['summary', 'suggestions'].includes(key))) fail(502, '变更建议修改内容不完整，请重试');
+      const edits = changes.suggestions ?? {};
+      if (typeof edits !== 'object' || Array.isArray(edits) || Object.entries(edits).some(([key, value]) =>
+        !Object.hasOwn(previous.suggestions, key) || !text(value) || value.length > 1200)
+        || (Object.hasOwn(changes, 'summary') && (!text(changes.summary) || changes.summary.length > 1200)))
+        fail(502, '未能核对所修改的变更建议，请重试');
+      if (!changes.summary && !Object.keys(edits).length) return null;
+      return { changeImpact: { ...previous, assignment, summary: changes.summary || previous.summary,
+        suggestions: { ...previous.suggestions, ...edits } } };
+    },
   };
 }
 

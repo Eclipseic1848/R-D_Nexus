@@ -19,11 +19,12 @@ const records = [
 ];
 const ask = (fields = { periodStart: '2026-11-01', periodEnd: '2026-11-30' }, source = records, canRead = () => true) => assistantReply({
   records: source, user, capabilityId: 'cost.period', contextId: 'PRJ-1', message: '汇总本月成本', fields,
-  canRead, canWrite: () => true,
+  canRead, canWrite: () => true, includeCostLedger: true,
 });
 
 test('按期间汇总已确认成本和分摊，并与已确认预算比对', () => {
   const reply = ask();
+  assert.deepEqual(reply.costLedger.map(item => item.id).sort(), ['ALLOC-1', 'BUDGET-1', 'COST-1', 'COST-2']);
   assert.deepEqual(reply.costPeriod, { periodStart: '2026-11-01', periodEnd: '2026-11-30' });
   assert.match(reply.content, /2026-11-01 至 2026-11-30/u);
   assert.match(reply.content, /已确认成本 550\.00，预算 1000\.00，差额 -450\.00/u);

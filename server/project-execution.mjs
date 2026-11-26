@@ -1,4 +1,5 @@
 import { isManagementRole } from '../shared/account-roles.mjs';
+import { defineTool } from 'coremind-ai';
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
@@ -70,13 +71,26 @@ export async function reviewProjectExecution(args, { run } = {}) {
     content: `已核对「${risk.title}」的进展和风险。`,
   };
   const evidenceIds = new Set([project.id, risk.id, ...logs.map(log => log.id), ...milestones.map(item => item.id)]);
-  reply.references = [...evidenceIds].map(id => ({ id, name: titleOf(byId.get(id)), type: byId.get(id).type }));
-
   const execute = run ?? (await import('./coremind-runtime.mjs')).runCoreMindJson;
+  const deliveries = [...byId.values()].filter(item => item.type === 'Deliverable'
+    && list(item.data.deliverableOf).includes(project.id)).map(item => ({ ...summaryOf(item), status: statusOf(item), plannedEnd: item.data.plannedEnd }));
+  const linked = milestones.filter(item => risk.milestoneIds.includes(item.id));
+  const readProgress = defineTool({ name: 'read_project_progress', description: '查看所选任务的日报、关联里程碑，或核对同项目交付情况。', effect: { operations: ['read'], reversible: true },
+    parameters: { type: 'object', properties: { category: { type: 'string', enum: ['logs', 'milestones', 'deliveries'] }, offset: { type: 'integer', minimum: 0 } }, required: ['category'], additionalProperties: false },
+    execute: ({ category, offset = 0 }) => {
+      const entries = { logs, milestones: linked, deliveries }[category] || [];
+      const start = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
+      const rows = entries.slice(start, start + 12).map(item => ({ ...item, ...(item.description && { description: item.description.slice(0, 2000) }) }));
+      args.checkSources?.([project.id, risk.id, ...rows.map(item => item.id)]);
+      for (const item of rows) evidenceIds.add(item.id);
+      return { total: entries.length, rows };
+    } });
   const { value, runtime } = await execute({
     assistantId: 'project-execution', sessionId: reply.id,
-    systemPrompt: '你是研发项目执行助手。根据该任务的状态和日期、该任务的日报及关联里程碑，整理风险和一条具体跟进措施。只返回 JSON 对象 {"assessment":"风险判断","suggestion":"跟进建议"}。用日报状态区分已确认和待确认进展，资料为空时说明该任务待核对的内容。关联里程碑的日期和状态是经理核对影响的线索，影响与前置关系作为待核对事项。由项目经理决定具体跟进人和日期。风险和建议各控制在 400 字内。',
+    systemPrompt: '你是研发项目执行助手。结合用户问题、前文和最新补充解释原因与交期影响，可调用 read_project_progress 核对任务日报、关联里程碑及本项目交付。以当前业务事实为准，区分用户报告、已确认进展和待确认内容；依据不足时指出最需要核对的事项。具体跟进人和日期由经理决定。直接给出自然中文答复，以及供确认的风险判断和跟进措施。只返回 JSON 对象 {"answer":"本轮回答","assessment":"风险判断","suggestion":"具体跟进措施"}。',
+    tools: [readProgress],
     input: {
+      question: args.message, history: args.history || [],
       asOf, project: summaryOf(project),
       task: {
         id: risk.id, title: risk.title, status: risk.status, plannedEnd: risk.plannedEnd, delayed: risk.delayed, blocked: risk.blocked,
@@ -88,6 +102,8 @@ export async function reviewProjectExecution(args, { run } = {}) {
   const assessment = typeof value?.assessment === 'string' ? value.assessment.trim() : '';
   const suggestion = typeof value?.suggestion === 'string' ? value.suggestion.trim() : '';
   if (!assessment || !suggestion) fail(502, '风险建议未整理完成，请重新核对任务');
+  reply.content = typeof value.answer === 'string' && value.answer.trim() ? value.answer.trim() : assessment;
+  reply.references = [...evidenceIds].map(id => ({ id, name: titleOf(byId.get(id)), type: byId.get(id).type }));
   reply.execution = { asOf, project: summaryOf(project), owners, milestones,
     risks: [{ ...risk, logs, assessment: assessment.slice(0, 1200), suggestion: suggestion.slice(0, 1200) }] };
   reply.runtime = runtime;

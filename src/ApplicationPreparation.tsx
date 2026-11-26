@@ -23,6 +23,7 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
   const [roundId, setRoundId] = useState('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [instruction, setInstruction] = useState('');
   const [dueOn, setDueOn] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<'suggest' | 'save' | ''>('');
@@ -68,9 +69,11 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
     setBusy('suggest');
     setError('');
     try {
-      const result: { title: string; description: string } = await api(`${path}/suggest`, basis);
+      const revision = instruction.trim() && { title, description, instruction: instruction.trim() };
+      const result: { title: string; description: string } = await api(`${path}/suggest`, { ...basis, ...(revision && { revision }) });
       setTitle(result.title);
       setDescription(result.description);
+      setInstruction('');
     } catch (failure) { handleFailure(failure); }
     finally { setBusy(''); }
   }
@@ -101,7 +104,8 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
       <button className="back-link" type="button" onClick={() => open(caseId)}><ArrowLeft size={15} aria-hidden="true" />返回申报详情</button>
       <h1>核对申报材料</h1>
       {view && <p>{view.application.title} · {view.application.status}</p>}
-    </div></header>
+    </div>{view && <a className="text-button ap-source" href={`#${encodeURIComponent(`assistant/application-deadlines/${caseId}`)}`}
+      target="_blank" rel="noreferrer" aria-label="问申报进度与材料（在新标签打开）"><Sparkles size={15} aria-hidden="true" />问申报进度与材料<ArrowUpRight size={13} aria-hidden="true" /></a>}</header>
     {!view && !error && <p role="status">正在读取申报材料…</p>}
     {error && (!view?.canSave || receipt) && <p className="error" role="alert">{error}</p>}
     {view && <>
@@ -194,13 +198,16 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
                 {view.rounds.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
               </select>
             </label>}
-            <label className="field"><span>待办标题</span><input required value={title} onChange={event => setTitle(event.target.value)} /></label>
+            <label className="field"><span>待办标题</span><input required maxLength={240} value={title} onChange={event => setTitle(event.target.value)} /></label>
             <label className="field"><span>内部期限</span><input type="date" value={internalDate} onChange={event => setDueOn(event.target.value)} /></label>
-            <label className="field wide-field"><span>办理说明</span><textarea required value={description} onChange={event => setDescription(event.target.value)} /></label>
+            <label className="field wide-field"><span>办理说明</span><textarea required maxLength={6000} value={description} onChange={event => setDescription(event.target.value)} /></label>
+            {(title || description || instruction) && <label className="field wide-field"><span>修改意见</span>
+              <textarea rows={2} maxLength={6000} value={instruction} placeholder="例如，只调整办理说明，写清本次要补交的材料"
+                onChange={event => setInstruction(event.target.value)} /></label>}
           </fieldset>
           {error && <p className="error" role="alert">{error}</p>}
           <div className="ap-actions">
-            <button type="button" disabled={!!busy || refreshing} onClick={suggest}><Sparkles size={15} aria-hidden="true" />{busy === 'suggest' ? '正在拟订待办…' : '拟订待办'}</button>
+            <button type="button" disabled={!!busy || refreshing} onClick={suggest}><Sparkles size={15} aria-hidden="true" />{busy === 'suggest' ? '正在整理待办…' : instruction.trim() ? '按意见修改待办' : '拟订待办'}</button>
             <button type="submit" className="primary" disabled={!!busy || refreshing}>{busy === 'save' ? '正在保存待办…' : '保存申报待办'}</button>
           </div>
         </form>

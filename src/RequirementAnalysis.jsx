@@ -135,10 +135,16 @@ function ReviewDialog({ item, changes, saved, saving, error, onChange, onClose, 
   </dialog>;
 }
 
-export function RequirementAnalysis({ user, threadId, openRecord, onSaved }) {
+export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incoming }) {
   const [threads, setThreads] = useState([]);
   const [activeId, setActiveId] = useState(threadId || '');
   const [composers, setComposers] = useState({});
+  useEffect(() => {
+    if (threadId || !incoming?.current) return;
+    const message = incoming.current;
+    incoming.current = '';
+    setComposers(current => ({ ...current, '': { message } }));
+  }, [incoming, threadId]);
   const [loadError, setLoadError] = useState('');
   const [inputError, setInputError] = useState('');
   const [loading, setLoading] = useState(true);

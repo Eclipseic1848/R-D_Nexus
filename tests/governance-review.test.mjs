@@ -1,11 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { governanceReview } from '../server/governance-review.ts';
+import { governanceFacts, governanceScope } from '../server/governance-discussion.mjs';
 
 const at = '2026-11-19T08:00:00Z';
 const row = (type, id, data = {}, state = {}) => ({
   id, type, version: 1, archived: false, frozen: false, createdAt: at, updatedAt: at,
   data: { entityId: id, nameZh: id, isSynthetic: true, ...data }, ...state,
+});
+
+test('导入行问答只查本行涉及的资料，切换行或本体字段会切换会话范围', () => {
+  const records = [row('Project', 'PRJ-A', { nameZh: '台账项目' }), row('Project', 'PRJ-B')];
+  const candidate = { id: 'PRJ-A', type: 'Project', row: 2, data: { entityId: 'PRJ-A', nameZh: '新名称' } };
+  const facts = governanceFacts(records, { candidate }, {});
+  assert.equal(facts.导入行.原字段值.nameZh, '新名称');
+  const original = governanceFacts(records, { candidate }, { recordId: 'PRJ-A' });
+  assert.equal(original.原始字段[0].字段.nameZh, '台账项目');
+  assert.deepEqual(governanceFacts(records, { candidate }, { recordId: 'PRJ-B' }).references, []);
+  assert.notEqual(governanceScope({ candidate }, JSON.stringify), governanceScope({ candidate: { ...candidate, row: 3 } }, JSON.stringify));
+  assert.notEqual(governanceScope({ catalogKind: 'attributes', catalogId: 'nameZh' }, JSON.stringify),
+    governanceScope({ catalogKind: 'attributes', catalogId: 'sourceKey' }, JSON.stringify));
 });
 
 test('同分类内识别同名术语，保留正常修订并定位实际使用记录', () => {

@@ -59,6 +59,15 @@ function calibrationCovers(record: ResourceRecord, from: string, to: string, byI
 
 type Slot = { start: string; end: string; used: number | null; remaining: number | null };
 
+function periodRecords(live: ResourceRecord[], resourceId: string, from: string, to: string, byId: Map<string, ResourceRecord>, allocationId?: string) {
+  const booked = live.filter(record => record.type === 'ResourceAllocation' && record.id !== allocationId
+    && record.data.allocatedResource === resourceId && bookingStatuses.has(statusOf(record, byId))
+    && validCalendarDate(record.data.effectiveFrom) && validCalendarDate(record.data.effectiveTo)
+    && string(record.data.effectiveFrom) < to && string(record.data.effectiveTo) > from);
+  const calibration = live.filter(record => record.type === 'CalibrationRecord' && record.data.calibrationOf === resourceId);
+  return { booked, calibration };
+}
+
 export function resourceReservationCheck(records: ResourceRecord[], data: Record<string, unknown>, capacity: number, allocationId?: string) {
   const live = records.filter(liveRecord);
   const byId = new Map(live.map(record => [record.id, record]));
@@ -67,24 +76,20 @@ export function resourceReservationCheck(records: ResourceRecord[], data: Record
   const from = string(data.effectiveFrom), to = string(data.effectiveTo);
   const quantity = numeric(data.quantity);
   const issues: string[] = [];
-  const booked: ResourceRecord[] = [], calibration: ResourceRecord[] = [], slots: Slot[] = [];
+  const slots: Slot[] = [];
   if (!reservableResource(resource)) issues.push('预约资源不存在或类型不匹配');
   if (!legitimateUse(beneficiary)) issues.push('使用方不存在或类型不匹配');
   if (!validCalendarDate(from) || !validCalendarDate(to) || from >= to) issues.push('请填写有效的预约起止日期');
   if (!string(data.unitCode).trim()) issues.push('请明确资源数量单位');
   if (!Number.isFinite(capacity) || capacity < 0) issues.push('确认容量必须为有效数字，且不小于0');
   if (quantity == null || quantity <= 0) issues.push('申请数量须大于0');
-  if (issues.length || !resource || quantity == null) return { issues, booked, calibration, slots, peak: null };
+  if (issues.length || !resource || quantity == null) return { issues, booked: [], calibration: [], slots, peak: null };
 
   if (unavailableStatuses.has(statusOf(resource, byId))) issues.push('资源当前不可用');
+  const { booked, calibration } = periodRecords(live, resource.id, from, to, byId, allocationId);
   const boundaries = new Set([from, to]);
-  for (const record of live) {
-    if (record.type === 'CalibrationRecord' && record.data.calibrationOf === resource.id) calibration.push(record);
-    if (record.type !== 'ResourceAllocation' || record.id === allocationId || record.data.allocatedResource !== resource.id
-        || !bookingStatuses.has(statusOf(record, byId))) continue;
+  for (const record of booked) {
     const start = string(record.data.effectiveFrom), end = string(record.data.effectiveTo);
-    if (start >= to || end <= from || !validCalendarDate(start) || !validCalendarDate(end)) continue;
-    booked.push(record);
     if (start > from) boundaries.add(start);
     if (end < to) boundaries.add(end);
   }
@@ -153,6 +158,27 @@ export function resourceSchedule(args: ResourceSource & { query: ResourceSchedul
   const result = resourceReservationCheck(live, { allocatedResource: resource.id, allocatedTo: beneficiary.id, quantity, unitCode,
     effectiveFrom: start, effectiveTo: to }, capacity, reservation?.id);
   if (!result.slots.length) fail(422, result.issues[0]);
+  return { ...resourceWindowFacts(resource, start, to, result, { read, byId }),
+    beneficiary: reference(beneficiary), reservation: reservation ? reference(reservation) : null, window: { start, end },
+    quantity, capacity, unitCode, peak: result.peak, slots: result.slots, issues: result.issues, canConfirm: !result.issues.length };
+}
+
+export function resourceWindow(args: ResourceSource & { resourceId: string; start: string; end: string }) {
+  const { live, read, byId } = resourceContext(args);
+  const resource = byId.get(args.resourceId);
+  if (!reservableResource(resource) || !read(resource)) fail(404, '请选择可查看的预约资源');
+  const { start, end } = args;
+  if (!validCalendarDate(start) || !validCalendarDate(end) || start > end) fail(422, '请填写有效的预约起止日期');
+  const to = nextCalendarDate(end);
+  if (!validCalendarDate(to)) fail(422, '请缩短预约期间');
+  const records = periodRecords(live, resource.id, start, to, byId);
+  return { window: { start, end }, ...resourceWindowFacts(resource, start, to, records, { read, byId }),
+    resourceUnavailable: unavailableStatuses.has(statusOf(resource, byId)),
+    calibrationConflict: records.calibration.length > 0 && !records.calibration.some(item => calibrationCovers(item, start, to, byId)) };
+}
+
+function resourceWindowFacts(resource: ResourceRecord, start: string, to: string, result: ReturnType<typeof periodRecords>,
+  { read, byId }: Pick<ReturnType<typeof resourceContext>, 'read' | 'byId'>) {
   const bookings = result.booked.flatMap(record => {
     const use = byId.get(string(record.data.allocatedTo));
     if (!read(record) || (use && !read(use))) return [];
@@ -168,10 +194,7 @@ export function resourceSchedule(args: ResourceSource & { query: ResourceSchedul
   const related = (Array.isArray(resource.data.environmentResource) ? resource.data.environmentResource : [])
     .map(id => byId.get(string(id))).filter(read).map(reference);
   return { resource: { ...reference(resource), type: resource.type, status: statusOf(resource, byId), related },
-    beneficiary: reference(beneficiary), reservation: reservation ? reference(reservation) : null, window: { start, end },
-    quantity, capacity, unitCode, peak: result.peak, slots: result.slots, bookings,
-    hiddenBookings: result.booked.length - bookings.length, calibrations,
-    hiddenCalibrations: result.calibration.length - calibrations.length, issues: result.issues, canConfirm: !result.issues.length };
+    bookings, hiddenBookings: result.booked.length - bookings.length, calibrations, hiddenCalibrations: result.calibration.length - calibrations.length };
 }
 
 export type ResourceSchedulingOptions = ReturnType<typeof resourceSchedulingOptions>;

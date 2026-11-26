@@ -53,8 +53,11 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
   const [view, setView] = useState(initial);
   const [description, setDescription] = useState(() => readDraft<string>(draftKey) ?? initial.saved?.description ?? '');
   const [proposal, setProposal] = useState<string | null>(null);
+  const [question, setQuestion] = useState('');
+  const [history, setHistory] = useState<{ question: string; answer: string }[]>([]);
+  const [selection, setSelection] = useState('');
   const previewHeading = useRef<HTMLHeadingElement>(null);
-  const [operation, setOperation] = useState<'organize' | 'save' | 'reload' | ''>('');
+  const [operation, setOperation] = useState<'organize' | 'revise' | 'save' | 'reload' | ''>('');
   const [stale, setStale] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -66,6 +69,7 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
   function editDescription(next: string) {
     writeDraft(draftKey, next === (view.saved?.description ?? '') ? undefined : next);
     setDescription(next);
+    setSelection(''); setProposal(null);
     setNotice('');
   }
 
@@ -94,12 +98,17 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
     event.preventDefault();
     if (operation || stale) return;
     const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
-    const action = submitter?.value === 'organize' ? 'organize' : 'save';
+    const action = submitter?.value === 'organize' ? 'organize' : submitter?.value === 'revise' ? 'revise' : 'save';
     setOperation(action); setError(''); setNotice('');
     try {
       const result = await api(path + '/' + action, { date: view.period.start, basisToken: view.basisToken,
-        ...(action === 'save' && { description }) });
+        ...(action === 'save' && { description }),
+        ...(action === 'revise' && { description: proposal ?? description, question, selection: proposal === null ? selection : '', history }) });
       if (action === 'organize') setProposal(result.description);
+      else if (action === 'revise') {
+        setHistory(current => [...current, { question, answer: result.answer }]); setQuestion('');
+        if (result.description !== description || proposal !== null) setProposal(result.description);
+      }
       else {
         if (readDraft<string>(draftKey) === description) writeDraft(draftKey);
         setView(result);
@@ -131,7 +140,8 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
     })}
     <form onSubmit={submit}>
       <label className="field"><span>周报正文</span><textarea value={description} rows={9} maxLength={6000}
-        disabled={!!operation} onChange={event => editDescription(event.target.value)} /></label>
+        disabled={!!operation} onChange={event => editDescription(event.target.value)}
+        onSelect={event => { const area = event.currentTarget; setSelection(area.value.slice(area.selectionStart, area.selectionEnd)); }} /></label>
       <div className="button-row">
         <button type="submit" value="organize" disabled={!!operation || stale || !view.facts.length}><Sparkles size={15} />
           {operation === 'organize' ? '正在整理…' : '整理项目周报'}</button>
@@ -139,6 +149,14 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
           {operation === 'save' ? '正在保存…' : '保存项目周报'}</button>
         {view.saved && <button type="button" onClick={() => open(view.saved!.id)}>查看已保存周报</button>}
       </div>
+      {(description.trim() || proposal) && <>
+        {history.map((turn, index) => <div key={index}><strong>{turn.question}</strong><p>{turn.answer}</p></div>)}
+        <label className="field"><span>周报调整要求</span><textarea rows={2} maxLength={1500} value={question} disabled={!!operation}
+          onChange={event => setQuestion(event.target.value)} placeholder="例如，只修改风险段，说明延期对交付的影响" /></label>
+        {selection && !proposal && <p>选中原文：{selection}</p>}
+        <button type="submit" value="revise" disabled={!!operation || stale || !question.trim()}><Sparkles size={15} />
+          {operation === 'revise' ? '正在调整…' : '发送调整要求'}</button>
+      </>}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert" className="error">{error}</p>}
       {stale && <button type="button" disabled={!!operation} onClick={reloadBasis}>

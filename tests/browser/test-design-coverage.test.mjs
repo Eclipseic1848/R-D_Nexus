@@ -13,7 +13,10 @@ test('测试经办人从已批准修订发现遗漏情形、补写用例并回�
     records.find(record => record.id === 'REV-017-2').data.acceptanceCriteria = criteria;
     return records;
   };
-  const run = async () => ({ value: { cases: [{
+  const run = async ({ assistantId, input }) => assistantId === 'test-design-review'
+    ? { value: { answer: '已修改手工补写用例的预期结果。', sourceIds: ['REV-017-2'],
+      changes: [{ id: input.facts.cases.find(item => item.title === '设备编号与工单不符').id, expected: '退回并记录不符的设备编号' }] } }
+    : ({ value: { cases: [{
     title: '核对凭证资料', quote: criteria, steps: '上传模糊凭证\n上传缺少编号的凭证', expected: '退回并显示原因',
     coverage: [
       { scenarioId: 1, step: '上传模糊凭证', expected: '退回并显示原因' },
@@ -53,6 +56,11 @@ test('测试经办人从已批准修订发现遗漏情形、补写用例并回�
   await gap.getByText('工单 SB-001 上传带 SB-002 的凭证', { exact: true }).waitFor();
   await form.locator('article').first().getByRole('checkbox').uncheck();
   await summary.filter({ hasText: /\b2 项待补/u }).waitFor();
+  await page.getByLabel('追问或修改要求').fill('只修改我手工补写那条用例的预期结果');
+  await button('发送').click();
+  await page.getByText('已修改手工补写用例的预期结果。', { exact: true }).waitFor();
+  assert.equal(await form.locator('article').first().getByRole('checkbox').isChecked(), false);
+  assert.equal(await form.locator('article').last().getByLabel('预期结果').inputValue(), '退回并记录不符的设备编号');
   await button('确认并保存用例').click();
   await button('设备编号与工单不符').click();
   await page.getByText('编号与工单登记不一致时均退回', { exact: false }).first().waitFor();

@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight } from 'lucide-react';
 import type { ValueEstimate, ValueMeasurement, ValueMeasurementPreview } from '../server/value-measurement.ts';
 import { api, newRequestId, previousCalendarDate } from './api.js';
+import FormDiscussion from './FormDiscussion.tsx';
 import './value-measurement.css';
 
 type LinkTarget = { id: string; title: string };
@@ -150,6 +151,7 @@ export default function ValueMeasurement({ recordId, open, refresh }: Props) {
     {source.calculation && <section className="panel content-panel vm-section" aria-label="已保存测算">
       <h2>已保存测算</h2><Breakdown value={source.calculation} />
     </section>}
+    <FormDiscussion key={recordId} title="询问测算依据" capabilityId="value.measure" contextId={recordId} fields={{ previewInput: draftCalculation?.input }} />
     {calculate?.enabled && <section className="panel content-panel vm-section" aria-label="复算研发价值">
       <h2>{source.calculation ? '重新测算' : '复算研发价值'}</h2>
       <form onSubmit={event => preview(event, 'value.calculate', {

@@ -25,9 +25,12 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
     update('REC-BUDGET-001', { nameZh: '本期计算平台预算', amount: 1200, currentStatus: 'STATUS-CONFIRMED' }).frozen = true;
     update('REC-COST-RECORD-001', { nameZh: '算力采购费用', amount: 780, confirmedDate: last, currentStatus: 'STATUS-CONFIRMED' }).frozen = true;
     update('REC-COST-ALLOCATION-001', { amount: 140, confirmedDate: last, currentStatus: 'STATUS-CONFIRMED' }).frozen = true;
-    update('REC-METRIC-DEFINITION-001', { nameZh: '本月交付及时率' });
-    update('REC-METRIC-OBSERVATION-001', { nameZh: '交付及时率月报', numericValue: 93, unitCode: '%', inPeriod: 'REC-TIME-PERIOD-001',
-      currentStatus: 'STATUS-RELEASED' }).frozen = true;
+    const metric = update('REC-METRIC-DEFINITION-001', { nameZh: '本月交付及时率' });
+    const observed = update('REC-METRIC-OBSERVATION-001', { nameZh: '交付及时率月报', numericValue: 93, unitCode: '%', inPeriod: 'REC-TIME-PERIOD-001',
+      currentStatus: 'STATUS-RELEASED' });
+    observed.frozen = true;
+    records.push({ ...metric, id: 'TEST-METRIC', data: { ...metric.data, entityId: 'TEST-METRIC', nameZh: '本月回访率' } },
+      { ...observed, id: 'TEST-OBS', data: { ...observed.data, entityId: 'TEST-OBS', nameZh: '回访观测', metricDefinition: 'TEST-METRIC', numericValue: 65 } });
     return records;
   };
   const inquiryRun = async ({ input, tools }) => {
@@ -37,7 +40,17 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
     const facts = await tools.find(tool => tool.name === 'read_indicator_period').execute({ periodId: input.当前指标.period.id });
     return { value: { answer: '本期读数来自' + facts.observation.title + '。', citations: [facts.observation.id] } };
   };
-  const app = createApp({ filename: ':memory:', seed, initialPassword: password, indicatorInquiryRuntimeOptions: { run: inquiryRun } });
+  const discuss = async ({ input, tools }) => {
+    const rows = input.本次办理依据.本月指标;
+    assert.ok(rows.some(row => row.text.includes('本月回访率：65%')));
+    assert.ok(rows.some(row => row.text.includes('本月交付及时率：93%')));
+    if (input.当前问题.includes('优先看什么')) return { value: { answer: '先核对本月回访率 65% 和交付及时率 93% 各自的业务依据。', sourceIds: ['TEST-OBS', 'REC-METRIC-OBSERVATION-001'] } };
+    assert.ok(input.已有对话.some(item => item.content.includes('各自的业务依据')));
+    const facts = await tools.find(tool => tool.name === 'read_business_check').execute({ observationId: 'TEST-OBS' });
+    return { value: { answer: `回访率为 ${facts.本期读数}，对应${facts.观测.title}。`, sourceIds: [facts.观测.id] } };
+  };
+  const app = createApp({ filename: ':memory:', seed, initialPassword: password,
+    indicatorInquiryRuntimeOptions: { run: inquiryRun }, businessDiscussionRuntimeOptions: { run: discuss } });
   t.after(() => app.close());
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const origin = 'http://127.0.0.1:' + app.server.address().port;
@@ -64,7 +77,7 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
   const start = page.getByLabel(/期间开始/u), end = page.getByLabel(/期间结束/u);
   assert.equal(await start.inputValue(), first);
   assert.equal(await end.inputValue(), last);
-  assert.equal(await page.locator('.aw-composer textarea').count(), 0);
+  await page.getByLabel('业务问题').waitFor();
   await start.fill(last);
   await button('查询期间成本').click();
   await answer.getByText(/已确认成本 780\.00，预算 1200\.00，差额 -420\.00/u).first().waitFor();
@@ -94,7 +107,7 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
   await toolbar.getByRole('button', { name: '查看本月经营简报' }).click();
   await button('查看本月经营简报').click();
   await answer.getByText(/本月交付及时率：93%/u).first().waitFor();
-  assert.equal(await page.locator('.aw-composer textarea,.aw-composer select').count(), 0);
+  await page.getByLabel('业务问题').waitFor();
   const inquiry = answer.getByRole('button', { name: /问这个指标：本月交付及时率：93%/u });
   await inquiry.click();
   await answer.getByLabel('经营问题').fill('这个指标本月是多少？');
@@ -121,6 +134,13 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
   await page.goBack();
   await page.getByRole('heading', { name: '交付及时率月报', exact: true }).waitFor();
   await page.goBack();
+  await page.getByLabel('业务问题').fill('本月各指标优先看什么？');
+  await page.locator('.aw-composer button[type=submit]').click();
+  await answer.getByText('先核对本月回访率 65% 和交付及时率 93% 各自的业务依据。').waitFor();
+  await page.getByLabel('业务问题').fill('刚才第一个指标的出处是哪个？');
+  await page.locator('.aw-composer button[type=submit]').click();
+  await answer.getByText('回访率为 65%，对应回访观测。').waitFor();
+  await answer.getByRole('button', { name: /回访观测/u }).waitFor();
   await button('返回指标观测').click();
   await toolbar.getByRole('heading', { name: '指标观测' }).waitFor();
   assert.deepEqual(errors, []);

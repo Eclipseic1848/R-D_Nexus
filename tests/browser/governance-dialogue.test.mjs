@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { test } from 'node:test';
+import { chromium } from 'playwright';
+import { createApp } from '../../server/index.mjs';
+import { seedRecords } from '../../server/seed.mjs';
+
+test('从治理映射问冲突、回查原字段并只修订一段核对说明', { timeout: 60_000 }, async t => {
+  const password = randomBytes(18).toString('base64url');
+  const seed = () => {
+    const records = seedRecords();
+    const original = records.find(row => row.type === 'EntityReference');
+    for (const [id, name, target] of [['GOV-ONE', '治理核对映射甲', 'PRJ-A'], ['GOV-TWO', '治理核对映射乙', 'PRJ-B']]) {
+      records.push({ ...original, id, archived: false, frozen: false, updatedAt: new Date().toISOString(),
+        data: { ...original.data, entityId: id, nameZh: name, sourceNamespace: '治理项目台账', sourceKey: 'XM-128', mapsToEntity: target, mappingStatus: 'Proposed' } });
+    }
+    return records;
+  };
+  const run = async ({ assistantId, input, tools }) => {
+    if (assistantId === 'governance-review') {
+      assert.match(input.原文, /保留首段。\n请复查编号。/u);
+      return { value: { replacements: [{ original: '请复查编号。', replacement: '请对照项目台账核实外部编号。' }] } };
+    }
+    if (input.已有对话.length) {
+      assert.match(input.已有对话.at(-1).content, /映射到两个项目/u);
+      const data = await tools.find(tool => tool.name === 'read_business_check').execute({ recordId: 'GOV-ONE' });
+      return { value: { answer: '第一条映射的原始来源编号是 ' + data.原始字段[0].字段.sourceKey, sourceIds: ['GOV-ONE'] } };
+    }
+    const conflict = input.本次办理依据.核对发现.find(item => item.问题 === '同一来源编号映射到不同对象');
+    assert.ok(conflict.记录.includes('GOV-TWO'));
+    return { value: { answer: '同一个来源编号映射到两个项目。', sourceIds: ['GOV-ONE', 'GOV-TWO'] } };
+  };
+  const app = createApp({ filename: ':memory:', seed, initialPassword: password, governanceReviewRuntimeOptions: { run } });
+  t.after(() => app.close());
+  await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto('http://127.0.0.1:' + app.server.address().port);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.getByLabel('账号', { exact: true }).fill('admin');
+  await page.getByLabel('密码', { exact: true }).fill(password);
+  await button('登录').click();
+  await button('数据治理').click();
+  await page.getByPlaceholder(/搜索.*名称、编号/u).fill('治理核对映射甲');
+  await page.locator('[data-record-id="GOV-ONE"]').getByRole('button', { name: '核对治理影响' }).click();
+  await page.getByLabel('治理问题').fill('为什么显示映射冲突？');
+  await button('发送问题').click();
+  const log = page.getByRole('log', { name: '问答记录' });
+  await log.getByText('同一个来源编号映射到两个项目。').waitFor();
+  await page.getByLabel('继续追问').fill('刚才第一条映射的原始编号是什么？');
+  await button('发送问题').click();
+  await log.getByText('第一条映射的原始来源编号是 XM-128').waitFor();
+  const popup = page.waitForEvent('popup');
+  await log.getByLabel('回答出处').last().getByRole('link', { name: '治理核对映射甲' }).click();
+  const source = await popup;
+  await source.getByRole('heading', { level: 1, name: '治理核对映射甲' }).waitFor();
+  await source.close();
+  await page.getByLabel('选择治理对话').selectOption('');
+  assert.equal(await log.count(), 0);
+  await page.reload();
+  await page.getByLabel('选择治理对话').selectOption({ label: '为什么显示映射冲突？' });
+  await log.getByText('第一条映射的原始来源编号是 XM-128').waitFor();
+  await page.getByLabel('拟映射对象').selectOption('PRJ-B');
+  await page.getByLabel('拟修改内容').fill('按原始台账核对来源编号。');
+  await page.getByLabel('核对说明', { exact: true }).fill('保留首段。\n请复查编号。');
+  await page.getByLabel('说明修改意见').fill('只改第二段，要求对照原台账。');
+  await button('按意见修改核对说明').click();
+  await button('拟订核对说明').waitFor();
+  assert.equal(await page.getByLabel('核对说明', { exact: true }).inputValue(), '保留首段。\n请对照项目台账核实外部编号。');
+  assert.equal(app.store.records().find(row => row.id === 'GOV-ONE').version, 1);
+  await button('保存核对结果').click();
+  await page.getByRole('heading', { level: 1, name: '治理核对映射甲' }).waitFor();
+  const saved = app.store.records().find(row => row.id === 'GOV-ONE');
+  assert.equal(saved.data.mapsToEntity, 'PRJ-B');
+  const evidence = app.store.records().find(row => row.id === saved.data.supportedBy.at(-1));
+  assert.ok(evidence.frozen);
+  assert.match(evidence.data.description, /保留首段。\n请对照项目台账核实外部编号。/u);
+});

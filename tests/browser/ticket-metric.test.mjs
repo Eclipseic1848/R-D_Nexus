@@ -27,6 +27,9 @@ test('从客户工单关单日期计算并发布业务指标', { timeout: 60_000
   const inquiryRun = async ({ input, tools }) => {
     if (!input.对话.length) return { value: { answer: '按时关单率为 ' + input.当前指标.readings.本期 + '。', citations: [input.当前指标.observation.id] } };
     assert.match(input.对话[0].answer, /50%/);
+    const order = input.当前指标.sources.find(item => item.id === 'UI-TICKET-OPEN');
+    assert.equal(order.工单号, 'XJ-002');
+    assert.equal(order.计划结束, '2024-11-24');
     const original = await tools.find(tool => tool.name === 'read_indicator_source').execute({ sourceId: 'UI-TICKET-OPEN' });
     return { value: { answer: original.source.title + '计划在 ' + original.fields.计划结束 + ' 关单。', citations: [original.source.id] } };
   };

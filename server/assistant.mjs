@@ -77,7 +77,7 @@ export async function composeDailyReply(args, { run } = {}) {
   return { reply, originalContent: dailyContent(original) };
 }
 
-export function assistantReply({ records, user, capabilityId, contextId, message, fields = {}, canRead, canWrite }) {
+export function assistantReply({ records, user, capabilityId, contextId, message, fields = {}, canRead, canWrite, includeCostLedger = false }) {
   const capability = definitions.find(item => item.id === capabilityId);
   if (!capability || (!capability.readOnly && user.role === 'viewer')) error(403, '请选择当前账号可以办理的事项');
   if (!fields || typeof fields !== 'object' || Array.isArray(fields)) error(400, '办理字段格式无效');
@@ -89,7 +89,7 @@ export function assistantReply({ records, user, capabilityId, contextId, message
   if (!capability.readOnly && context && !canWrite(user, context, records)) error(403, '当前对象为只读，请选择可编辑的对象');
   const references = context ? [reference(context)] : [];
   const steps = [{ label: '核对角色与业务范围', status: 'completed' }, { label: '读取当前业务记录', status: 'completed' }];
-  let content, summary, versionRelease, operationsBrief, operations = [];
+  let content, summary, versionRelease, operationsBrief, costLedger, operations = [];
   const draft = (type, data) => ({ kind: 'create', type, data: { entityId: `${type}-${randomUUID()}`, ownedBy: user.personId, ...data } });
   if (capabilityId === 'requirement.draft') {
     const title = text(fields.nameZh, '需求名称', false, 120) || messageText.split(/\r?\n/)[0].slice(0, 120);
@@ -256,9 +256,14 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     const lines = [...currencies].map(currency => {
       const spent = actual.get(currency) || 0, budget = planned.get(currency) || 0;
       if (pendingCurrencies.has(currency)) return `${currency}：已确认成本 ${spent.toFixed(2)}，已归期预算 ${budget.toFixed(2)}，预算差额待核对`;
+      if (!planned.has(currency)) return `${currency}：已确认成本 ${spent.toFixed(2)}，缺少本期同币种预算，无法计算差额`;
       return `${currency}：已确认成本 ${spent.toFixed(2)}，预算 ${budget.toFixed(2)}，差额 ${(spent - budget).toFixed(2)}`;
     });
     references.push(...[...budgets, ...costs, ...allocations].map(reference));
+    if (includeCostLedger) costLedger = [...budgets, ...costs, ...allocations].map(item => {
+      const { amount, currency, allocationRatio, confirmedDate, recordedAt, effectiveFrom, unitCode } = item.data;
+      return { ...reference(item), amount, currency, allocationRatio, confirmedDate, recordedAt, effectiveFrom, unitCode };
+    });
     content = costs.length || allocations.length || budgets.length
       ? `「${name(context)}」${start} 至 ${end} 的期间成本：\n${lines.join('\n')}\n成本记录 ${costs.length} 条、分摊 ${allocations.length} 条、已确认预算 ${budgets.length} 条。`
       : `「${name(context)}」在 ${start} 至 ${end} ${pending.length ? '暂无可计入本期的成本和预算' : '没有已确认的成本或预算记录'}。`;
@@ -288,6 +293,7 @@ export function assistantReply({ records, user, capabilityId, contextId, message
   } else error(400, '请选择对应的业务助手');
   const result = { id: randomUUID(), role: 'assistant', content, steps, references: [...new Map(references.map(item => [item.id, item])).values()] };
   if (capabilityId === 'cost.period') result.costPeriod = { periodStart: fields.periodStart, periodEnd: fields.periodEnd };
+  if (costLedger) result.costLedger = costLedger;
   if (operationsBrief) result.operationsBrief = operationsBrief;
   if (versionRelease) result.versionRelease = versionRelease;
   if (operations.length) {
@@ -312,10 +318,10 @@ export function visibleThread(thread, records, user, canRead) {
   let restricted = false;
   const messages = thread.messages.map(message => {
     const references = [...(message.references || []), ...(message.proposal?.preconditions || []),
-      ...(message.knowledgeReadIds || []).map(id => ({ id }))];
+      ...(message.knowledgeReadIds || []).map(id => ({ id })), ...(message.businessReadIds || []).map(id => ({ id }))];
     if (hiddenSource || references.some(ref => {
       const record = byId.get(ref.id);
-      return !record || (scoped && (record.deleted || record.archived)) || !canRead(user, record, records);
+      return !record || ((scoped || message.businessReadIds) && (record.deleted || record.archived)) || !canRead(user, record, records);
     })) {
       restricted = true;
       return { id: message.id, role: message.role, content: '相关对象的访问权限已变更，请选择当前有权限的对象重新查询。', references: [], steps: [] };

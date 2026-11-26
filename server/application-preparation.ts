@@ -185,8 +185,15 @@ export function applicationFollowUpBasis(view: ApplicationPreparation, input: Pa
 const applicationDraftPrompt = `你协助经办人拟订一条申报材料待办。若指定“待办目标”，标题和说明都只围绕该要求，标题写出该要求名称。依据本轮通知和实际选用的材料，写清核对、补齐或复核的下一步。没有选用材料时，说明需要补齐或确认哪项材料。成果或材料版本号、日期只引用对应记录中的明确值。只返回一个 JSON 对象，包含 title（可执行的待办标题）和 description（办理说明）。`;
 
 export async function draftApplicationFollowUp(view: ApplicationPreparation,
-  basis: ReturnType<typeof applicationFollowUpBasis>, { run = runCoreMindJson, dataRoot }: { run?: typeof runCoreMindJson; dataRoot?: string } = {}) {
-  const { value } = await run({ assistantId: 'application-follow-up', sessionId: undefined, systemPrompt: applicationDraftPrompt, input: {
+  basis: ReturnType<typeof applicationFollowUpBasis>, { run = runCoreMindJson, dataRoot, revision }: {
+    run?: typeof runCoreMindJson; dataRoot?: string; revision?: { title?: unknown; description?: unknown; instruction?: unknown };
+  } = {}) {
+  const current = revision && { title: string(revision.title), description: string(revision.description), instruction: string(revision.instruction) };
+  if (current && (!current.instruction || current.instruction.length > 6000 || current.title.length > 240 || current.description.length > 6000)) {
+    fail(422, '请核对待办标题、办理说明和修改意见。');
+  }
+  const prompt = current ? applicationDraftPrompt + ' 本轮按修改意见修订当前草稿，只返回这次要改的字段；保留其他已核对内容。' : applicationDraftPrompt;
+  const { value } = await run({ assistantId: 'application-follow-up', sessionId: undefined, systemPrompt: prompt, input: {
     application: view.application.title, subject: view.subject.title, office: view.office?.title,
     待办目标: basis.selectedRule?.title,
     requirements: (basis.selectedRule ? [basis.selectedRule] : basis.rules).map(rule => ({
@@ -196,8 +203,9 @@ export async function draftApplicationFollowUp(view: ApplicationPreparation,
     notes: basis.deadlineNotes,
     ...(basis.rules.length === 0 && { conditions: view.conditions }),
     round: basis.round?.notice?.title,
+    ...(current && { 当前草稿: { title: current.title, description: current.description }, 修改意见: current.instruction }),
   } }, { dataRoot });
-  const title = string(value.title), description = string(value.description);
-  if (!title || title.length > 240 || !description || description.length > 3000) fail(502, '待办未整理完整，请重新拟订');
+  const title = string(value.title ?? current?.title), description = string(value.description ?? current?.description);
+  if (!title || title.length > 240 || !description || description.length > (current ? 6000 : 3000)) fail(502, '待办未整理完整，请重新拟订');
   return { title, description };
 }

@@ -37,13 +37,15 @@ function ItemRows({ items, today, reminders, openingId, openItem }: {
   })}</ul>;
 }
 
-export default function WorkBench({ openItem, openInbox, openLink, conversation }: {
-  openItem: OpenItem; openInbox: () => void; openLink: (link: WorkBenchLink) => void; conversation: RefObject<WorkBenchMessage[]>;
+export default function WorkBench({ openItem, openInbox, openLink, conversation, context, backToRecord }: {
+  openItem: OpenItem; openInbox: () => void; openLink: (link: WorkBenchLink) => void;
+  conversation: RefObject<WorkBenchMessage[]> & { byRecord?: Map<string, WorkBenchMessage[]> };
+  context?: { id: string; title: string; kind: 'resource' | 'staffing' | 'own' }; backToRecord?: () => void;
 }) {
   const [data, setData] = useState<WorkBenchData>();
   const [refresh, setRefresh] = useState(0);
   const [loadError, setLoadError] = useState('');
-  const [messages, setMessages] = useState(conversation.current);
+  const [messages, setMessages] = useState(() => context ? conversation.byRecord?.get(context.id) ?? [] : conversation.current);
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState('');
   const [chatError, setChatError] = useState('');
@@ -93,11 +95,12 @@ export default function WorkBench({ openItem, openInbox, openLink, conversation 
       const history = messages.slice(-workbenchHistoryLimit).map(({ role, message: prior, items, links }) => ({
         role, message: prior, itemIds: items?.map(item => item.id), linkIds: links?.map(link => link.id),
       }));
-      const answer: WorkBenchReply = await api('/workbench/chat', { message, history });
+      const answer: WorkBenchReply = await api('/workbench/chat', { message, history, contextId: context?.id });
       if (!active.current) return;
       const next: WorkBenchMessage[] = [...messages, { role: 'user', message },
         { role: 'assistant', message: answer.message, items: answer.items, links: answer.links }];
-      conversation.current = next;
+      if (context) (conversation.byRecord ??= new Map()).set(context.id, next);
+      else conversation.current = next;
       setMessages(next);
       setDraft(current => current.trim() === message ? '' : current);
       setPending('');
@@ -127,13 +130,17 @@ export default function WorkBench({ openItem, openInbox, openLink, conversation 
   const dueToday = dueDates.filter(due => due === today).length;
   const itemProps = { today, openingId, openItem: openRecord };
   const detail = [overdue ? `${overdue} 项逾期` : '', dueToday ? `${dueToday} 项今天到期` : ''].filter(Boolean).join('，');
+  const prompts = context?.kind === 'staffing' ? ['这项任务适合安排谁？为什么？', '安排期间有哪些占用或请假？']
+    : context?.kind === 'own' ? ['我这周计划和实际投入分别是多少？', '有哪些安排还没填日报？']
+    : context?.kind === 'resource' ? ['这台设备本周有哪些预约和校准安排？'] : questions;
 
   return <div className="workbench">
     {openError && <p className="workbench-open-error" role="alert">{openError}</p>}
     <section className="workbench-dialogue" aria-labelledby="workbench-assistant-heading">
       <h2 id="workbench-assistant-heading"><Sparkles size={18} aria-hidden="true" />工作助手</h2>
+      {context && <button type="button" className="text-button" onClick={backToRecord}>{context.title} · 查看详情</button>}
       <div className="workbench-log" role="log" aria-label="工作助手对话" ref={log}>
-        {!messages.length && !pending && data && <div className="workbench-intro">
+        {!context && !messages.length && !pending && data && <div className="workbench-intro">
           <p>{`你有 ${data.items.length} 项待办${detail ? `，${detail}` : ''}。`}</p>
         </div>}
         {messages.map((entry, index) => <article key={index} className={`workbench-message workbench-${entry.role}`}>
@@ -154,7 +161,7 @@ export default function WorkBench({ openItem, openInbox, openLink, conversation 
           <button type="button" className="text-button" onClick={event => { void ask(pending, event.detail === 0); }}>重试</button>
         </div>}
         <div className="workbench-questions" role="group" aria-label="常用问法">
-          {questions.map(question => <button key={question} type="button" disabled={busy} onClick={event => { void ask(question, event.detail === 0); }}>{question}</button>)}
+          {prompts.map(question => <button key={question} type="button" disabled={busy} onClick={event => { void ask(question, event.detail === 0); }}>{question}</button>)}
         </div>
         <form noValidate onSubmit={event => { event.preventDefault(); void ask(draft); }}>
           <label className="workbench-label" htmlFor={promptId}>向工作助手提问</label>
