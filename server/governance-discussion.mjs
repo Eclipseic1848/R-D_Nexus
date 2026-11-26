@@ -34,6 +34,8 @@ export function governanceFacts(records, selection, fields) {
   });
   const candidate = selection.candidate;
   return { 本体版本: view.modelVersion, 本体条目: view.catalogSelection, 当前记录: view.context,
+    冲突判定: { 存在冲突: findings.length > 0, 待核对项数: findings.length,
+      身份映射规则: '同一来源命名空间和编号指向不同目标时才构成身份映射冲突。多条映射指向同一目标不构成该冲突。映射确认状态与此判定分别核对。' },
     ...(candidate && { 导入行: { 行号: candidate.row, 类型: candidate.type, 名称: candidate.data.nameZh, 原字段值: fieldValues(candidate.type, candidate.data) } }),
     核对发现: findings.map(item => ({ id: item.id, 问题: item.title, 依据: item.detail, 字段: item.fields, 记录: item.records.map(ref => ref.id) })),
     影响范围: view.affected.map(item => ({ 对象: item.label, 字段: item.fields, 页面: item.pages.map(page => page.label), 记录数: item.records.length })),

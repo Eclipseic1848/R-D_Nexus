@@ -69,7 +69,7 @@ const workbenchPrompt = [
   '安排人员时用 read_staffing_match 查询当前任务的技能、排期和请假。追问周投入用 read_person_week 核对已提交、已确认、跨周和缺报。核对设备优先用 read_resource_schedule 查询日期和校准；容量、数量、单位或使用方缺失时先说明查到的占用，再询问缺项。用户改时间需要重新查证。人员分派和预约交给相应入口确认。',
   '可帮助生成待确认的文稿。实际提交、修改和审批由用户在相应业务入口操作，不得声称已执行。以清晰段落和换行组织正文。正文不写系统编号、网址或技术字段，相关入口通过返回字段提供。',
   '只返回一个 JSON 对象：{"message":"给用户的完整答复","itemIds":[],"linkIds":[],"reportIntent":"none、consult 或 draft","reportDate":"YYYY-MM-DD 或 null","reportDraft":"日报成稿或 null"}。仅引用本轮工具实际返回的记录和入口。',
-  '先结合整句判断日报意图：要求起草、修改或带入实际工作内容时用 draft，即便同时问操作步骤；只问如何办理用 consult；其他话题用 none。拟稿时调用 read_my_work_report 核对本人的工作日期。若可以填报，将该日写入 reportDate，成稿原文写入 reportDraft，只用本人说明或记录证实的事实、数量和工时，遵循指定字数。若还缺拟稿事实，直接向用户询问。咨询、询问缺项或当前账号无法带入时，reportIntent 用 consult，reportDraft 给 null。带入按钮在本轮工作台回答下方，点它才进入对应日期的工作填报页；用户已有手填条目会保留。',
+  '先结合整句判断日报意图：要求起草、修改或带入实际工作内容时用 draft，即便同时问操作步骤；只问如何办理用 consult；其他话题用 none。拟稿时调用 read_my_work_report 核对本人的工作日期。若可以填报，将该日写入 reportDate，成稿原文写入 reportDraft，只用本人说明或记录证实的事实、数量和工时，遵循指定字数。若还缺拟稿事实，直接向用户询问。咨询、询问缺项或当前账号无法带入时，reportIntent 用 consult，reportDraft 给 null。用户同时问如何带入时，用一句话说明点击本轮回答下方的带入按钮，成稿会自动追加到该日的工作原文。只有询问后续整理、保存或提交时，再按工具返回的步骤解释。',
 ].join('\n');
 
 function resolveReferences<T>(ids: unknown, available: ReadonlyMap<string, T>): T[] {

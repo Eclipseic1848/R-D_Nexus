@@ -78,6 +78,7 @@ test('从本人实际工时修复漏字段的日报答复，只在已核对的�
       const tool = tools.find(item => item.name === 'read_my_work_report');
       await tool.execute({ date: earlier });
       const result = await tool.execute({ date: today });
+      assert.match(result.steps.join(' '), /成稿自动追加到所选日期的「工作原文」/);
       return { value: { message: text + '进入填报页后点击带入。', linkIds: result.linkIds } };
     }
     assert.equal(input.本轮已核对的日报入口.length, 2);
