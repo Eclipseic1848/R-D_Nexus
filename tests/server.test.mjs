@@ -46,58 +46,69 @@ async function login(client, username, password = fixturePassword) {
   assert.equal(response.status, 200); assert.match(response.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/); return response.body.user;
 }
 
-test('工作台沿用本人待办，按真实期限和更新排序，对话只引用当前可办记录', async t => {
-  const workbench = '/api/workbench';
-  let prompt;
+test('工作台每轮调用模型，用授权工具查日报、待办和业务记录，核对回复依据', async t => {
+  let respond;
+  let calls = 0;
   const seed = () => [
     ...fixture().map(item => item.id === 'TASK-A'
-      ? { ...item, data: { ...item.data, plannedEnd: '2001-01-01', description: '原始任务正文' } } : item),
+      ? { ...item, data: { ...item.data, plannedEnd: '2001-01-01' } } : item),
     { ...row('Task', 'WB-NEW', { taskInProject: 'PRJ-A', ownedBy: 'PERSON-CHEN', currentStatus: 'STATUS-PENDING',
       nameZh: '更新验收资料', plannedEnd: '9998-12-31' }), updatedAt: '2026-11-12T09:00:00Z' },
-    { ...row('Task', 'WB-ARCHIVED', { taskInProject: 'PRJ-A', ownedBy: 'PERSON-CHEN', currentStatus: 'STATUS-PENDING' }), archived: true },
   ];
   const running = await listen(createApp({ filename: ':memory:', seed, initialPassword: fixturePassword,
-    workbenchRuntimeOptions: { run: async request => {
-      prompt = request;
-      const task = request.input.事项.find(item => item.标题 === '编写验收报告');
-      const first = request.input.对话.at(-1)?.引用事项编号?.[0] || task.编号;
-      return { value: { focus: 'matching', itemIds: [first, first, 10000, 'TASK-B'] } };
-    } } }));
+    workbenchRuntimeOptions: { run: request => { calls++; return respond(request); } } }));
   t.after(() => running.app.close());
-  const anonymous = running.client(), member = running.client(), viewer = running.client();
-  assert.equal((await anonymous(workbench)).status, 401);
+  const member = running.client(), viewer = running.client();
+  const path = '/api/workbench';
+  assert.equal((await member(path)).status, 401);
   await login(member, 'member');
   await login(viewer, 'viewer');
-  const initial = await member(workbench);
-  assert.equal(initial.status, 200, JSON.stringify(initial.body));
-  assert.deepEqual(initial.body.items.map(item => [item.id, item.dueAt, item.actionId]), [
-    ['TASK-A', '2001-01-01', 'task.start'], ['WB-NEW', '9998-12-31', 'task.start'],
-  ]);
+  const initial = await member(path);
+  assert.deepEqual(initial.body.items.map(item => item.id), ['TASK-A', 'WB-NEW']);
   assert.deepEqual(initial.body.reminders.map(item => item.id), ['WB-NEW', 'TASK-A']);
-  assert.deepEqual((await viewer(workbench)).body.items, []);
-  const ask = (message, history) => member(workbench + '/chat', 'POST', { message, history });
+  assert.deepEqual((await viewer(path)).body.items, []);
+  const ask = (message, history) => member(path + '/chat', 'POST', { message, history });
   assert.equal((await ask(' ')).status, 400);
+  assert.equal(calls, 0);
+  const tool = (request, name, args) => request.tools.find(item => item.name === name).execute(args);
+  const answer = (message, itemIds = [], linkIds = []) => ({ value: { message, itemIds, linkIds } });
+  respond = async request => {
+    const result = await tool(request, 'read_my_inbox', { scope: 'overdue' });
+    assert.deepEqual(result.itemIds, ['TASK-A']);
+    return answer('验收报告已过计划截止日。', ['TASK-A', 'PRIVATE-001']);
+  };
   const overdue = await ask('哪些事项已经逾期？');
+  assert.equal(overdue.body.message, '验收报告已过计划截止日。');
   assert.deepEqual(overdue.body.itemIds, ['TASK-A']);
-  assert.equal(prompt, undefined);
-  const reply = await ask('最初要写的是哪份报告？', [{ role: 'user', message: '我想检查验收资料' }]);
-  assert.equal(reply.status, 200, JSON.stringify(reply.body));
-  assert.equal(prompt.assistantId, 'workbench');
-  assert.deepEqual(prompt.input.对话, [{ role: 'user', message: '我想检查验收资料' }]);
-  assert.ok(!JSON.stringify(prompt.input).includes('原始任务正文'));
-  assert.deepEqual(prompt.input.事项.map(item => item.标题).sort(), ['更新验收资料', '编写验收报告'].sort());
-  assert.deepEqual(reply.body.itemIds, ['TASK-A']);
-  assert.deepEqual(reply.body.items.map(item => item.id), ['TASK-A']);
-  assert.match(reply.body.message, /待处理.*开始任务/u);
-  const recent = await ask('上面第一项怎么处理？', [{ role: 'assistant', message: '下面是最近更新的待办提醒。',
-    itemIds: ['WB-NEW', 'TASK-B', 'TASK-A'] }]);
-  assert.equal(recent.status, 200, JSON.stringify(recent.body));
-  assert.deepEqual(prompt.input.对话[0].引用事项编号, [2, 1]);
-  assert.deepEqual(recent.body.itemIds, ['WB-NEW']);
-  const audits = running.app.store.audits().filter(item => item.action === 'assistant.model.run');
-  assert.equal(audits.length, 2);
-  assert.equal(audits[0].subject, 'workbench');
-  assert.match(audits[0].detail, /模型调用耗时/u);
+  respond = async request => {
+    const result = await tool(request, 'read_my_work_report', {});
+    assert.deepEqual(result.linkIds, ['work-report/workbench?date=' + result.date]);
+    return answer('打开工作填报，按实际完成的事项和工时填写。', [], [...result.linkIds, 'invalid-url']);
+  };
+  const report = await ask('我怎么写工作日报？');
+  assert.equal(report.status, 200, JSON.stringify(report.body));
+  assert.deepEqual(report.body.links.map(link => link.route), ['work-report/workbench?date=' + initial.body.today]);
+  respond = async request => {
+    assert.equal(request.input.对话.at(-1).message, report.body.message);
+    const result = await tool(request, 'search_business_records', { query: '报告平台交付' });
+    assert.ok(result.itemIds.includes('PRJ-A'));
+    const detail = await tool(request, 'read_business_record', { id: 'PRJ-A' });
+    assert.ok(detail.itemIds.includes('PRJ-A'));
+    assert.ok(!JSON.stringify(await tool(request, 'read_business_record', { id: 'PRIVATE-001' })).includes('受限合同信息'));
+    return answer('可以把联调经过和待核对的结果写成两句。', ['PRJ-A']);
+  };
+  const draft = await ask('上午做了联调，帮我结合项目整理一下。', [{ role: 'assistant', message: report.body.message }]);
+  assert.deepEqual(draft.body.itemIds, ['PRJ-A']);
+  respond = async () => answer('可以从今天做过的一件事开始。');
+  assert.equal((await viewer(path + '/chat', 'POST', { message: '怎么整理工作思路？' })).body.message, '可以从今天做过的一件事开始。');
+  respond = async request => {
+    await tool(request, 'read_my_inbox', { scope: 'overdue' });
+    await member('/api/logout', 'POST', {});
+    return answer('这段内容不应送达');
+  };
+  assert.equal((await ask('继续上个问题')).status, 401);
+  assert.equal(calls, 5);
+  assert.equal(running.app.store.audits().filter(item => item.subject === 'workbench' && item.action === 'assistant.model.run').length, 5);
 });
 
 test('从模拟签约工作簿登记合同义务单价，核对差额及原件权限，重试不重复登记', async t => {

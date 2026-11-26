@@ -3,12 +3,12 @@ import type { RefObject } from 'react';
 import { ArrowRight, Bell, ChevronRight, ClipboardList, LoaderCircle, SendHorizontal, Sparkles } from 'lucide-react';
 import { api, dateText, shanghaiDate } from './api.js';
 import { workbenchHistoryLimit, workbenchMessageLimit } from '../shared/workbench.ts';
-import type { WorkBenchData, WorkBenchItem, WorkBenchReply, WorkBenchTurn } from '../shared/workbench.ts';
+import type { WorkBenchData, WorkBenchItem, WorkBenchLink, WorkBenchReply, WorkBenchTurn } from '../shared/workbench.ts';
 import './workbench.css';
 
-export type WorkBenchMessage = WorkBenchTurn & { items?: WorkBenchItem[] };
+export type WorkBenchMessage = WorkBenchTurn & { items?: WorkBenchItem[]; links?: WorkBenchLink[] };
 
-const questions = ['我今天需要办什么？', '哪些事项已经逾期？', '最近有哪些提醒？'];
+const questions = ['我今天需要办什么？', '我怎么写工作日报？', '最近有哪些提醒？'];
 
 type OpenItem = (item: WorkBenchItem) => void | Promise<void>;
 
@@ -37,8 +37,8 @@ function ItemRows({ items, today, reminders, openingId, openItem }: {
   })}</ul>;
 }
 
-export default function WorkBench({ openItem, openInbox, conversation }: {
-  openItem: OpenItem; openInbox: () => void; conversation: RefObject<WorkBenchMessage[]>;
+export default function WorkBench({ openItem, openInbox, openRoute, conversation }: {
+  openItem: OpenItem; openInbox: () => void; openRoute: (route: string) => void; conversation: RefObject<WorkBenchMessage[]>;
 }) {
   const [data, setData] = useState<WorkBenchData>();
   const [refresh, setRefresh] = useState(0);
@@ -73,7 +73,11 @@ export default function WorkBench({ openItem, openInbox, conversation }: {
   }, [refresh]);
 
   useEffect(() => {
-    if (log.current) log.current.scrollTop = log.current.scrollHeight;
+    const panel = log.current;
+    if (!panel) return;
+    const answer = panel.querySelector('.workbench-assistant:last-child');
+    if (answer) panel.scrollTop += answer.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+    else panel.scrollTop = panel.scrollHeight;
   }, [messages, pending]);
 
   const busy = Boolean(pending && !chatError);
@@ -86,14 +90,13 @@ export default function WorkBench({ openItem, openInbox, conversation }: {
     setChatError('');
     if (focusEditor) editor.current?.focus();
     try {
-      const history = messages.slice(-workbenchHistoryLimit).map(({ role, message: prior, items }) => ({
-        role, message: prior, ...(role === 'assistant' && items && { itemIds: items.map(item => item.id) }),
+      const history = messages.slice(-workbenchHistoryLimit).map(({ role, message: prior, items, links }) => ({
+        role, message: prior, itemIds: items?.map(item => item.id), linkIds: links?.map(link => link.id),
       }));
       const answer: WorkBenchReply = await api('/workbench/chat', { message, history });
       if (!active.current) return;
-      const itemsById = new Map(answer.items.map(item => [item.id, item]));
-      const items = answer.itemIds.map(id => itemsById.get(id)).filter(item => item !== undefined);
-      const next: WorkBenchMessage[] = [...messages, { role: 'user', message }, { role: 'assistant', message: answer.message, items }];
+      const next: WorkBenchMessage[] = [...messages, { role: 'user', message },
+        { role: 'assistant', message: answer.message, items: answer.items, links: answer.links }];
       conversation.current = next;
       setMessages(next);
       setDraft(current => current.trim() === message ? '' : current);
@@ -130,16 +133,20 @@ export default function WorkBench({ openItem, openInbox, conversation }: {
     <section className="workbench-dialogue" aria-labelledby="workbench-assistant-heading">
       <h2 id="workbench-assistant-heading"><Sparkles size={18} aria-hidden="true" />工作助手</h2>
       <div className="workbench-log" role="log" aria-label="工作助手对话" ref={log}>
-        {!messages.length && !pending && <div className="workbench-intro">
-          <p>{data ? `你有 ${data.items.length} 项待办${detail ? `，${detail}` : ''}。` : '可以按事项名称、办理动作或截止日期提问。'}</p>
+        {!messages.length && !pending && data && <div className="workbench-intro">
+          <p>{`你有 ${data.items.length} 项待办${detail ? `，${detail}` : ''}。`}</p>
         </div>}
         {messages.map((entry, index) => <article key={index} className={`workbench-message workbench-${entry.role}`}>
           <span className="workbench-speaker">{entry.role === 'assistant' ? '工作助手' : '你'}</span>
           <p>{entry.message}</p>
           {!!entry.items?.length && <ItemRows items={entry.items} {...itemProps} />}
+          {!!entry.links?.length && <div className="workbench-links">{entry.links.map(link =>
+            <button type="button" key={link.id} className="text-button" onClick={() => openRoute(link.route)}>
+              {link.label}<ArrowRight size={15} aria-hidden="true" />
+            </button>)}</div>}
         </article>)}
         {pending && <article className="workbench-message workbench-user"><span className="workbench-speaker">你</span><p>{pending}</p></article>}
-        {busy && <p className="workbench-progress"><LoaderCircle size={16} className="workbench-spinner" aria-hidden="true" />正在查询待办与提醒…</p>}
+        {busy && <p className="workbench-progress"><LoaderCircle size={16} className="workbench-spinner" aria-hidden="true" />正在整理回复…</p>}
       </div>
       <div className="workbench-composer">
         {chatError && <div className="workbench-chat-error">
@@ -151,7 +158,7 @@ export default function WorkBench({ openItem, openInbox, conversation }: {
         </div>
         <form noValidate onSubmit={event => { event.preventDefault(); void ask(draft); }}>
           <label className="workbench-label" htmlFor={promptId}>向工作助手提问</label>
-          <textarea id={promptId} ref={editor} className="resize-none" rows={2} placeholder="例如，哪些待办需要我审批？" value={draft} maxLength={workbenchMessageLimit}
+          <textarea id={promptId} ref={editor} className="resize-none" rows={2} placeholder="说说你想处理的工作…" value={draft} maxLength={workbenchMessageLimit}
             aria-describedby={chatError ? `${hintId} ${errorId}` : hintId} onChange={event => setDraft(event.target.value)}
             onKeyDown={event => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BookOpen, Box, BriefcaseBusiness, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Clock3, Database, FileText, Flag, FolderKanban, History, KeyRound, Layers, LayoutDashboard, LogOut, Menu, Network, Plus, Search, Settings2, ShieldCheck, Users, Wallet, X, Trash2, Sparkles } from 'lucide-react';
 import { accountRoleNames as roles } from '../shared/account-roles.mjs';
+import { validCalendarDate } from '../server/time.mjs';
 import { api, csv, dateText, download, edgesOf, formatMappingStatus, isA, newRequestId, shanghaiDate, showsWorkflowStatus, titleOf } from './api';
 import { clearRosterPreviews } from './roster-preview-storage.js';
 import { auditActionName } from './audit-action.js';
@@ -575,6 +576,8 @@ export function App() {
   const [workReportRoute, workReportSource, workReportContextId] = route.split('/');
   const isWorkReport = workReportRoute === 'work-report';
   const workReportLog = workReportSource === 'log' && byId[workReportContextId]?.type === 'WorkLog' ? byId[workReportContextId] : null;
+  const fromWorkbench = isWorkReport && workReportSource === 'workbench';
+  const reportDate = fromWorkbench && validCalendarDate(params.get('date')) ? params.get('date') : workReportLog?.data.reportedDate;
   const canFillWorkReport = state.user.role !== 'viewer' && state.createTypes?.includes('WorkLog');
   const weeklyProjectId = route.startsWith('project-weekly-review/') ? route.slice('project-weekly-review/'.length) : '';
   const [weeklyRoute, weeklyOrigin] = route.split('/');
@@ -614,7 +617,7 @@ export function App() {
 
   {feedbackSource?.type === 'Feedback' && <FeedbackAnalysis key={route} record={feedbackSource} records={records} catalog={catalog} navigate={navigate} refresh={refresh} />}
   {route === 'workbench' && <Suspense fallback={<p role="status">正在打开工作台…</p>}>
-    <WorkBench conversation={workbenchConversation} openInbox={() => navigate('inbox')}
+    <WorkBench conversation={workbenchConversation} openRoute={navigate} openInbox={() => navigate('inbox')}
       openItem={async item => {
         if (!byId[item.id]) await refresh();
         if (sameSession() && readWorkspaceHash(location.hash).route === 'workbench') open(item.id, undefined, item.actionId);
@@ -637,10 +640,10 @@ export function App() {
 
   {valueRecordId && <ValueMeasurement key={valueRecordId} recordId={valueRecordId} open={open} refresh={refresh} />}
   {isWorkReport && (canFillWorkReport ? <Suspense fallback={<p role="status">正在打开工作填报…</p>}>
-    <WorkReport key={route} accountId={state.user.id} initialDate={workReportLog?.data.reportedDate}
+    <WorkReport key={JSON.stringify([route, reportDate])} accountId={state.user.id} initialDate={reportDate}
       preferredWorkId={workReportSource === 'task' ? workReportContextId : workReportLog && !['草稿', '已退回'].includes(status(workReportLog)) ? workReportLog.data.workFor : undefined}
-      initialLogId={workReportLog?.id} backLabel={workReportContextId ? '返回原记录' : '返回日报列表'}
-      back={() => workReportContextId ? open(workReportContextId) : navigate(workReportSource === 'organization' ? 'D01/worklogs' : 'work')}
+      initialLogId={workReportLog?.id} backLabel={fromWorkbench ? '返回我的工作台' : workReportContextId ? '返回原记录' : '返回日报列表'}
+      back={() => workReportContextId ? open(workReportContextId) : navigate(fromWorkbench ? 'workbench' : workReportSource === 'organization' ? 'D01/worklogs' : 'work')}
       open={open} refresh={refresh} />
   </Suspense> : <Empty text="当前账号可查看授权范围内的日报" />)}
   {weeklyProjectId && <ProjectWeeklyReview key={weeklyProjectId} accountId={state.user.id} projectId={weeklyProjectId} open={open} refresh={refresh} back={() => open(weeklyProjectId)} />}

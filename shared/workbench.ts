@@ -25,10 +25,14 @@ export type WorkBenchTurn = {
   role: 'user' | 'assistant';
   message: string;
   itemIds?: string[];
+  linkIds?: string[];
 };
+
+export type WorkBenchLink = { id: string; label: string; route: string };
 
 export type WorkBenchReply = {
   message: string;
   itemIds: string[];
   items: WorkBenchItem[];
+  links: WorkBenchLink[];
 };

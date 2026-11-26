@@ -35,7 +35,8 @@ import { reservableResource, resourceSchedule, resourceSchedulingOptions, schedu
 import { canPrepareProcurement, procurementEvidence, procurementOptions } from './procurement-preparation.ts';
 import { applicationPreparation, applicationFollowUpBasis, draftApplicationFollowUp, applicationFollowUpKind } from './application-preparation.ts';
 import { applicationReminders } from './application-reminders.ts';
-import { replyFromWorkbench, selectWorkbench, workbenchData } from './workbench.ts';
+import { answerWorkbench, workbenchData } from './workbench.ts';
+import { createWorkbenchTools } from './workbench-tools.ts';
 import { quotePreparation, parseQuoteDraft } from './quote-preparation.ts';
 import { indicatorInquiry } from './indicator-inquiry.ts';
 import { answerIndicatorInquiry, indicatorInquiryRefs } from './indicator-answer.ts';
@@ -647,7 +648,45 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     const all = store.records();
     indexWorkspaceRecords(all);
     const active = visibleRecords(user, all).filter(item => !item.deleted && !item.archived);
-    return workbenchData(active, inboxNotifications(user, active, all));
+    return { records: active, desk: workbenchData(active, inboxNotifications(user, active, all)) };
+  }
+  async function chatInWorkbench(token, input) {
+    const currentUser = () => store.session(token) || fail(401, '请重新登录');
+    const actor = currentUser();
+    function toolScope(user, { records, desk }) {
+      const canReport = user.role !== 'viewer' && records.some(item => item.id === user.personId && isA(item.type, 'Person'));
+      return createWorkbenchTools({ desk, records, personId: user.personId,
+        readReport: canReport ? day => workReports.view(user, day) : undefined });
+    }
+    const initial = readWorkbench(actor);
+    const scope = toolScope(actor, initial);
+    const reads = [];
+    const tools = scope.tools.map(definition => ({ ...definition, execute: async (...args) => {
+      const user = currentUser();
+      const live = toolScope(user, readWorkbench(user));
+      const tool = live.tools.find(item => item.name === definition.name);
+      if (!tool) fail(403, '当前账号无法查询这项业务。');
+      const result = await tool.execute(...args);
+      for (const [id, item] of live.items) scope.items.set(id, item);
+      for (const [id, link] of live.links) scope.links.set(id, link);
+      reads.push({ name: tool.name, args, fingerprint: digest(result) });
+      return result;
+    } }));
+    const reply = await answerWorkbench(input, { ...scope, tools, today: initial.desk.today,
+      visibleIds: new Set(initial.records.filter(item => !isSensitivePersonnelRecord(item.type)).map(item => item.id)) }, {
+      ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...workbenchRuntimeOptions,
+      run: withModelAudit(actor, 'workbench', workbenchRuntimeOptions?.run),
+    });
+    const user = currentUser();
+    if (reads.length) {
+      // 回复正文也会引用业务事实，发回前核对模型实际读取的内容。
+      const latest = toolScope(user, readWorkbench(user));
+      for (const { name, args, fingerprint } of reads) {
+        const tool = latest.tools.find(item => item.name === name);
+        if (!tool || digest(await tool.execute(...args)) !== fingerprint) fail(409, '相关业务记录已更新，请重新提问。');
+      }
+    }
+    return reply;
   }
   function withModelAudit(user, context, run = runCoreMindJson) {
     return async (...args) => {
@@ -1688,20 +1727,9 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           query: (params.get('q') || '').trim(), action: params.get('action') || '', outcome: params.get('outcome') || '',
           page: positiveInt('page') || 1, actionLabel: action => auditActionName({ action }, workflowCatalog) }));
       }
-      if (route === '/api/workbench' && req.method === 'GET') return send(200, readWorkbench(user));
+      if (route === '/api/workbench' && req.method === 'GET') return send(200, readWorkbench(user).desk);
       if (route === '/api/workbench/chat' && req.method === 'POST') {
-        const input = await bodyOf(req);
-        user = store.session(token);
-        if (!user) fail(401, '请重新登录');
-        const desk = readWorkbench(user);
-        const selection = await selectWorkbench(input, desk, {
-          ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...workbenchRuntimeOptions,
-          run: withModelAudit(user, 'workbench', workbenchRuntimeOptions?.run),
-        });
-        if (!selection.model) return send(200, replyFromWorkbench(desk, selection));
-        user = store.session(token);
-        if (!user) fail(401, '请重新登录');
-        return send(200, replyFromWorkbench(readWorkbench(user), selection));
+        return send(200, await chatInWorkbench(token, await bodyOf(req)));
       }
       if (route === '/api/state' && req.method === 'GET') {
         const all = store.records();

@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import test from 'node:test';
+import { runCoreMindJson } from '../server/coremind-runtime.mjs';
+import { createWorkbenchTools } from '../server/workbench-tools.ts';
+import { answerWorkbench } from '../server/workbench.ts';
+
+test('工作台无待办时也通过 CoreMind 调用日报工具，再按前文改写草稿', async t => {
+  const requests = [];
+  const draft = '已复核两份巡检记录，工时待核对。';
+  const revised = '复核两份巡检记录。';
+  const reportRoute = 'work-report/workbench?date=2026-11-26';
+  const provider = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    requests.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    const first = requests.length === 1;
+    const result = requests.length === 2 ? { message: draft, linkIds: [reportRoute] } : { message: revised };
+    const delta = first ? { role: 'assistant', tool_calls: [{ index: 0, id: 'report-call', type: 'function',
+      function: { name: 'read_my_work_report', arguments: '{}' } }] } : { role: 'assistant', content: JSON.stringify(result) };
+    const frame = (part, reason) => 'data: ' + JSON.stringify({ id: 'workbench-test', model: 'deepseek-flash',
+      choices: [{ index: 0, delta: part, finish_reason: reason }] }) + '\n\n';
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.end(frame(delta, null) + frame({}, first ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n');
+  });
+  await new Promise(ready => provider.listen(0, '127.0.0.1', ready));
+  const dataRoot = await mkdtemp(join(tmpdir(), 'rd-workbench-runtime-'));
+  t.after(async () => {
+    provider.closeAllConnections();
+    await new Promise(done => provider.close(done));
+    assert.equal(dirname(dataRoot), resolve(tmpdir()));
+    assert.match(basename(dataRoot), /^rd-workbench-runtime-/u);
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+  const desk = { today: '2026-11-26', items: [], reminders: [] };
+  const reads = [];
+  function ask(input) {
+    const context = createWorkbenchTools({ desk, records: [], personId: 'member', readReport: date => {
+      reads.push(date);
+      return { date, person: { id: 'member' }, candidates: [], submitted: [],
+        draft: { sourceText: '今天我复核了两份巡检记录', rows: [] } };
+    } });
+    return answerWorkbench(input, { ...context, today: desk.today, visibleIds: new Set() }, {
+      run: request => runCoreMindJson(request, { dataRoot, baseUrl: 'http://127.0.0.1:' + provider.address().port + '/v1', apiKey: '' }),
+    });
+  }
+  const question = '我怎么写工作日报？';
+  const first = await ask({ message: question });
+  assert.deepEqual(reads, [desk.today]);
+  assert.equal(first.message, draft);
+  assert.deepEqual(first.links.map(link => link.route), [reportRoute]);
+  const toolMessage = requests[1].messages.find(message => message.role === 'tool');
+  assert.match(JSON.stringify(toolMessage.content), /今天我复核了两份巡检记录/u);
+  const second = await ask({ message: '只保留已完成的事情，简短一点', history: [
+    { role: 'user', message: question }, { role: 'assistant', message: first.message, linkIds: [reportRoute] },
+  ] });
+  assert.equal(second.message, revised);
+  assert.match(JSON.stringify(requests[2].messages.at(-1).content), /已复核两份巡检记录，工时待核对/u);
+  assert.equal(requests.length, 3);
+});
