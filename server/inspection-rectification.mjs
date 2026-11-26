@@ -101,3 +101,33 @@ export function prepareInspectionRectification(args, reviewed, followUp) {
     taskInProject: project.id, plannedEnd: followUp.plannedEnd, aboutEntity: [finding.id], supportedBy: evidence.map(item => item.id),
   } };
 }
+
+export function inspectionRevision(args, source, fields = {}) {
+  const { projects } = rectificationSource(args);
+  const previous = source.inspectionRectification;
+  const original = fields.recommendation ? rectificationFields(fields.recommendation) : previous.recommendation;
+  if (!original) fail(400, '请填写整改任务名称、整改要求和复验事项');
+  const { finding, inspection, affected, evidence, supplements = [] } = previous;
+  let assignment = previous.assignment;
+  if (fields.assignment) {
+    const { projectId, ownerId, plannedEnd } = fields.assignment;
+    const project = projects.find(item => item.id === projectId);
+    if ((projectId && !project) || (ownerId && !project?.owners.some(owner => owner.id === ownerId))
+      || (plannedEnd && !validCalendarDate(plannedEnd))) fail(400, '请核对承接项目、负责人和日期');
+    assignment = { projectId: text(projectId), ownerId: text(ownerId), plannedEnd: text(plannedEnd) };
+  }
+  return {
+    previous: { inspectionRectification: { ...previous, recommendation: original, assignment } },
+    facts: { finding, inspection, affected, evidence, supplements, current: original },
+    format: '区分已登记发现、原有证据与经办人在对话中补充的现场事实，不能说已复验。changes 是对象，只放明确要求修改的 title、requirements、verification 字段，其他字段逐字保留。纯追问返回空对象。',
+    apply(changes, question) {
+      if (!changes || Array.isArray(changes) || typeof changes !== 'object'
+        || Object.keys(changes).some(key => !['title', 'requirements', 'verification'].includes(key))) fail(502, '整改修改内容不完整，请重试');
+      if (!Object.keys(changes).length) return null;
+      const recommendation = rectificationFields({ ...original, ...changes });
+      if (!recommendation) fail(502, '整改要求或复验事项不完整，请重试');
+      return { inspectionRectification: { ...previous, recommendation, supplements: [...supplements, question],
+        assignment } };
+    },
+  };
+}

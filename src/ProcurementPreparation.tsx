@@ -5,6 +5,7 @@ import type {
   ProcurementDraftInput, ProcurementEvidence, ProcurementLineInput, ProcurementOptions,
 } from '../server/procurement-preparation.ts';
 import { api, newRequestId, previousCalendarDate } from './api.js';
+import FormDiscussion from './FormDiscussion.tsx';
 import './procurement-preparation.css';
 
 type Props = {
@@ -327,6 +328,7 @@ export default function ProcurementPreparation({ orderId, back, open, refresh }:
           {source?.evidence && <Sources evidence={source.evidence} priceId={line.priceId} choose={price => updateLine(line.key, {
             priceId: price.id, unitCode: price.unitCode, currency: price.currency, unitPrice: String(price.unitPrice),
           })} />}
+          {source?.evidence && <FormDiscussion key={line.itemId} title="询问库存与报价" capabilityId="procurement.prepare" contextId={line.itemId} fields={{ orderId }} />}
           <div className="form-grid">
             <label className="field"><span>明细名称</span><input value={line.title} required onChange={event => updateLine(line.key, { title: event.target.value })} /></label>
             <label className="field"><span>采购数量</span><input type="number" min="0" step="any" value={line.quantity} required onChange={event => updateLine(line.key, { quantity: event.target.value })} /></label>

@@ -26,11 +26,24 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
   const canConfirm = user => (user.role === 'admin' || isManagementRole(user.role));
   function usableThread(user, requirementId, { source, revisionOnly }) {
     const thread = store.projectPlanningThread(user.id, requirementId);
+    if (source.project && thread?.basisIds?.some(id => !source.records.some(item => item.id === id))) return null;
     return !revisionOnly || (thread?.revisionOnly === true && thread.basisRevisionId === source.revision.id) ? thread : null;
   }
 
   function context(user, requirementId, records) {
     const readable = records.filter(record => active(record) && canRead(user, record, records));
+    const project = readable.find(record => record.id === requirementId && isA(record.type, 'Project'));
+    if (project) {
+      if (!canConfirm(user) || project.frozen || !canWrite(user, project, records)) fail(403, '请从本人可办理的项目拟订计划');
+      const describe = record => ({ id: record.id, title: titleOf(record), description: record.data.description || '',
+        plannedStart: record.data.plannedStart, plannedEnd: record.data.plannedEnd, acceptanceCriteria: record.data.acceptanceCriteria || '' });
+      const related = readable.filter(record => (isA(record.type, 'Task') && record.data.taskInProject === project.id)
+        || (record.type === 'Milestone' && record.data.milestoneOf === project.id)
+        || (['Objective', 'BusinessGoal', 'Deliverable'].includes(record.type) && [record.data.aboutEntity, record.data.deliverableOf].flat().includes(project.id)));
+      const source = { project: describe(project), records: related.map(describe) };
+      return { source, fingerprint: digest(source), projects: [{ id: project.id, title: titleOf(project) }],
+        people: readable.filter(record => record.type === 'Person').map(record => ({ id: record.id, title: titleOf(record) })) };
+    }
     const requirement = readable.find(record => record.id === requirementId && isA(record.type, 'Requirement'));
     if (!requirement) fail(404, '没有找到可以访问的需求');
     const originSnapshot = store.analysisOrigin(requirement.id);
@@ -97,11 +110,12 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       return { ...data, thread: confirmedView(usableThread(user, requirementId, data)), canConfirm: canConfirm(user),
         canEditDraft: Boolean(data.source.versionPlan) && user.role !== 'viewer' };
     },
-    async chat(user, requirementId, input) {
+    async chat(user, requirementId, input, currentUser = () => user) {
       const message = typeof input.message === 'string' ? input.message.trim() : '';
       if (!message || message.length > 16_000) fail(400, '请输入计划问题或补充的交付条件');
       const { source, fingerprint, revisionOnly } = context(user, requirementId, store.records());
-      const thread = usableThread(user, requirementId, { source, revisionOnly }) || {
+      const previous = usableThread(user, requirementId, { source, revisionOnly });
+      const thread = (source.project && input.newPlan === true && previous?.receipt ? null : previous) || {
         id: randomUUID(), kind: 'project-planning', requirementId, messages: [], createdAt: time(),
       };
       if (input.threadId && input.threadId !== thread.id) fail(404, '找不到这次项目计划会话');
@@ -111,16 +125,22 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       busy.add(key);
       try {
         const messages = [...thread.messages, { id: randomUUID(), role: 'user', content: message, createdAt: time() }];
+        if (input.targetKey && ![...(thread.plan?.tasks || []), ...(thread.plan?.milestones || [])].some(item => item.key === input.targetKey))
+          fail(400, '请选择当前草稿中要调整的安排');
         const { reply, plan, runtime } = await generate({
-          source, thread: { ...thread, messages }, sessionId: `project:${user.id}:${thread.id}`,
-        });
-        const latest = context(user, requirementId, store.records());
+          source, thread: { ...thread, messages }, targetKey: input.targetKey, sessionId: `project:${user.id}:${thread.id}`,
+        }, user);
+        const latestUser = currentUser();
+        if (latestUser?.id !== user.id) fail(401, '请重新登录后拟订计划');
+        const latest = context(latestUser, requirementId, store.records());
+        if (source.project && latest.fingerprint !== fingerprint) fail(409, '项目依据已更新，请重新拟订计划');
         if (latest.revisionOnly && (!revisionOnly || latest.source.revision.id !== source.revision.id)) {
           fail(409, '需求依据已更新，请从当前修订重新拟订');
         }
         const updatedAt = time();
         const updated = {
-          ...thread, sourceFingerprint: fingerprint, revisionOnly, basisRevisionId: source.revision?.id, plan, runtime, updatedAt,
+          ...thread, sourceFingerprint: fingerprint, revisionOnly, basisRevisionId: source.revision?.id,
+          ...(source.project && { basisIds: source.records.map(item => item.id) }), plan, runtime, updatedAt,
           messages: [...messages, { id: randomUUID(), role: 'assistant', content: reply, createdAt: updatedAt }],
         };
         store.saveThread(user.id, updated);
@@ -148,6 +168,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       }
       const after = [...before];
       let projectId = input.projectId;
+      if (source.project && projectId !== source.project.id) fail(400, '请将计划保存在当前项目');
       if (projectId) {
         if (!projects.some(project => project.id === projectId)) fail(403, '请选择可以维护的承接项目');
       } else {

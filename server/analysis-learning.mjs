@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { defineTool } from 'coremind-ai';
 import { runCoreMindJson } from './coremind-runtime.mjs';
+import { revisedText } from './business-text-revision.mjs';
 
 const instructions = `
 你协助研发中心复盘一条已经由用户确认的需求和它的分析过程。把可供另一条类似需求使用的结论与做法分别写成知识、Skill 候选，等待人确认。
@@ -50,7 +52,7 @@ function contentOf(input, status) {
   };
 }
 
-function snapshotSources(origin) {
+function snapshotSources(origin, includeMaterials = false) {
   const confirmedText = Object.entries({
     '需求名称': origin.assessment.title, '确认范围': origin.assessment.scope,
     '验收条件': origin.assessment.acceptanceCriteria, '人员估算': origin.assessment.people,
@@ -64,10 +66,14 @@ function snapshotSources(origin) {
   for (const reference of (origin.assessment.evidence || []).slice(0, 18)) {
     sources.push({
       id: `evidence-${sources.length}`,
+      originalId: reference.sourceId,
       sourceName: text(reference.sourceName, 240),
       locator: text(reference.locator, 240),
       text: text(reference.quote, 1200),
     });
+  }
+  if (includeMaterials) for (const material of origin.materials || []) for (const part of material.excerpts || []) {
+    sources.push({ id: 'material-' + part.id, originalId: part.id, sourceName: material.name, locator: part.location, text: part.text });
   }
   return sources.filter(source => source.text);
 }
@@ -77,7 +83,7 @@ function evidenceOf(references, sources) {
     const source = sources.find(item => item.id === reference?.sourceId);
     const quote = text(reference?.quote, 500);
     if (!source || quote.length < 3 || !stripSpace(source.text).includes(stripSpace(quote))) return [];
-    return [{ sourceId: source.id, sourceName: source.sourceName, locator: source.locator, quote }];
+    return [{ sourceId: source.id, ...(source.originalId && { originalId: source.originalId }), sourceName: source.sourceName, locator: source.locator, quote }];
   });
 }
 
@@ -110,6 +116,25 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
     return [...latest.values()];
   }
 
+  function ownedDraft(user, draftId) {
+    if (typeof draftId !== 'string' || !draftId) fail(400, '请先打开来源会话中的知识草稿');
+    const row = db.prepare('SELECT status, json FROM analysis_learning WHERE id=? AND owner=?').get(draftId, user.id);
+    if (!row) fail(404, '找不到这份知识草稿');
+    const entry = JSON.parse(row.json);
+    const { origin, thread } = findOrigin(user, entry.threadId, entry.recordId);
+    return { entry, origin, thread, status: row.status };
+  }
+
+  function referencesFor(draft, extra, sources, status) {
+    if (extra == null) return draft.knowledge.evidence;
+    if (!Array.isArray(extra)) fail(status, '引用未能对应到原文，请重新核对');
+    const added = extra.filter(ref => !draft.knowledge.evidence.some(item => item.sourceId === ref?.sourceId && item.quote === ref.quote));
+    const valid = evidenceOf(added, sources);
+    if (valid.length !== added.length) fail(status, '引用未能对应到原文，请重新核对');
+    const refs = [...draft.knowledge.evidence, ...valid];
+    return [...new Map(refs.map(ref => [JSON.stringify([ref.sourceId, ref.quote]), ref])).values()];
+  }
+
   return {
     published,
     latestDraft(user, { threadId } = {}) {
@@ -120,11 +145,13 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
       return canPublishRecord(user, entry.recordId) && canReadSources(user, entry)
         && canReadSources(user, store.analysisOrigin(entry.recordId)) ? entry : null;
     },
-    async draft(user, { threadId, recordId }) {
+    async draft(user, { threadId, recordId, basedOnId }, currentUser = () => user, model = run) {
       const { origin, thread } = findOrigin(user, threadId, recordId);
-      const sources = snapshotSources(origin);
+      const sources = snapshotSources(origin, Boolean(basedOnId));
       const id = randomUUID();
-      const { value, runtime } = await run({
+      const base = basedOnId && published(user, { threadId }).find(item => item.recordId === recordId && item.id === basedOnId);
+      if (basedOnId && !base) fail(409, '已有更新的发布版本，请重新查看');
+      const { value, runtime } = base ? { value: base } : await model({
         assistantId: 'analysis-learning', sessionId: id, systemPrompt: instructions,
         input: {
           analysis: origin.assessment,
@@ -134,12 +161,16 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
       });
       const content = contentOf(value, 502);
       const evidence = evidenceOf(value?.knowledge?.evidence, sources);
+      if (base && evidence.length !== base.knowledge.evidence.length) fail(409, '原版依据已更新，请根据最新需求重新提炼');
       if (!evidence.length) fail(502, '本次没有提炼出能核对原文的知识草稿，请重试');
+      const live = findOrigin(currentUser(), threadId, recordId).origin;
+      if ((live.fingerprint || live.confirmedAt) !== (origin.fingerprint || origin.confirmedAt)) fail(409, '需求确认结果已有更新，请重新提炼');
       const entry = {
         id, threadId, recordId, owner: user.id, createdAt: new Date().toISOString(),
         originStamp: origin.fingerprint || origin.confirmedAt,
         ...(origin.knowledgeDependencies?.length && { knowledgeDependencies: origin.knowledgeDependencies }),
         requirementTitle: origin.assessment.title,
+        ...(base && { basedOnVersion: base.version }),
         ...content,
         knowledge: { ...content.knowledge, evidence },
         runId: runtime?.runId,
@@ -147,6 +178,69 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
       db.prepare('INSERT INTO analysis_learning(id,owner,threadId,recordId,status,version,updatedAt,json) VALUES(?,?,?,?,?,?,?,?)')
         .run(id, user.id, threadId, recordId, 'draft', 0, entry.createdAt, JSON.stringify(entry));
       return entry;
+    },
+    async revise(user, input, currentUser = () => user, model = run) {
+      const check = actor => {
+        const state = ownedDraft(actor, input.draftId);
+        if (state.status !== 'draft' || (state.origin.fingerprint || state.origin.confirmedAt) !== state.entry.originStamp)
+          fail(409, '草稿已发布或来源需求已有更新，请重新提炼');
+        if (state.entry.reviewTurns?.at(-1)?.id !== input.previousTurnId) fail(409, '这份草稿已有新的修改意见，请重新打开后继续');
+        return state;
+      };
+      const { entry, origin } = check(user);
+      const instruction = checkedText(input.instruction, 6000, '修改意见', 400);
+      const current = contentOf(input, 400), sources = snapshotSources(origin, true);
+      const existing = referencesFor(entry, input.revisionEvidence, sources, 400);
+      const read = defineTool({ name: 'read_learning_source', description: '查询本需求确认时留存的材料段落及原句。可按关键词或原文编号查找。',
+        parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false },
+        effect: { operations: ['read'], reversible: true }, execute: ({ query }) => {
+          check(currentUser());
+          const term = text(query, 500);
+          return { passages: term ? sources.filter(source => source.id === term || [source.sourceName, source.text].some(value => value.includes(term)))
+            .slice(0, 8).map(source => ({ ...source, text: source.text.slice(0, 2500) })) : [] };
+        } });
+      const { value } = await model({ assistantId: 'analysis-learning-review', sessionId: randomUUID(), tools: [read],
+        systemPrompt: '你与经办人一起修改已确认需求的可复用知识和办理方法。current 是经办人正在编辑的原稿。只修改意见指定的原句或某一步，保留其他人工编辑。知识事实以 sources 原文为依据，修改建议不能当作已确认事实。引用原文连续片段。输出 JSON {"answer":"说明改了哪里，或回答问题","changes":[{"field":"skill.body","original":"待修改的唯一连续原文","replacement":"新文字"}],"evidence":[{"sourceId":"实际来源编号","quote":"原文"}]}。field 可取 knowledge.title、knowledge.body、knowledge.scope、skill.name、skill.description、skill.body。追问或需要澄清时 changes 可为空。',
+        input: { instruction, current, sources: sources.filter(source => !source.id.startsWith('material-')), evidence: existing,
+          materials: (origin.materials || []).map(material => material.name),
+          history: (entry.reviewTurns || []).slice(-10).map(({ instruction, answer }) => ({ instruction, answer })) },
+      });
+      check(currentUser());
+      if (!text(value?.answer, 3000) || !Array.isArray(value.changes) || !Array.isArray(value.evidence)) fail(502, '未整理出可核对的修改，请重试');
+      const groups = new Map();
+      for (const change of value.changes) {
+        if (!['knowledge.title', 'knowledge.body', 'knowledge.scope', 'skill.name', 'skill.description', 'skill.body'].includes(change?.field)) fail(502, '未能定位需要修改的条目，请重试');
+        if (!groups.has(change.field)) groups.set(change.field, []);
+        groups.get(change.field).push(change);
+      }
+      for (const [key, edits] of groups) {
+        const [section, field] = key.split('.');
+        current[section][field] = revisedText(current[section][field], edits);
+      }
+      if (groups.size && !value.evidence.length) fail(502, '此次修改缺少原文依据，请重试');
+      const evidence = referencesFor({ knowledge: { evidence: existing } }, value.evidence, sources, 502);
+      const content = contentOf(current, 502), turn = { id: randomUUID(), instruction, answer: text(value.answer, 3000) };
+      const reviewTurns = [...(entry.reviewTurns || []), turn];
+      db.prepare("UPDATE analysis_learning SET json=?, updatedAt=? WHERE id=? AND owner=? AND status='draft'")
+        .run(JSON.stringify({ ...entry, reviewTurns }), new Date().toISOString(), entry.id, user.id);
+      return { ...content, evidence, turn, changed: Boolean(groups.size) };
+    },
+    source(user, { draftId, reference }) {
+      const { entry, origin, thread } = ownedDraft(user, draftId);
+      const sources = snapshotSources(origin, true);
+      const verified = evidenceOf([reference], sources)[0];
+      const ref = verified || entry.knowledge.evidence.find(item => item.sourceId === reference?.sourceId && item.quote === reference?.quote);
+      if (!ref) fail(404, '未找到该段原文依据');
+      const matches = text => typeof text === 'string' && stripSpace(text).includes(stripSpace(ref.quote));
+      const message = thread.messages.find(item => item.role === 'user' && (!ref.originalId || item.id === ref.originalId) && matches(item.content));
+      for (const material of thread.materials || []) {
+        const part = material.excerpts.find(item => (ref.originalId ? item.id === ref.originalId : material.name === ref.sourceName && item.location === ref.locator) && matches(item.text));
+        if (part) return { title: material.name, location: part.location, text: part.text, materialId: material.id };
+      }
+      if (message) return { title: '会话原文', location: ref.locator, text: message.content };
+      const snapshot = sources.find(item => item.id === ref.sourceId && matches(item.text));
+      if (snapshot) return { title: snapshot.id.startsWith('evidence-') ? '确认时的原文摘录' : snapshot.sourceName, location: snapshot.locator, text: snapshot.text };
+      fail(404, '原文已更新，当前会话中未定位到此段');
     },
     publish(user, input) {
       if (typeof input.draftId !== 'string') fail(400, '请先生成知识和办理方法草稿');
@@ -162,13 +256,14 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
         }
         if ((origin.fingerprint || origin.confirmedAt) !== draft.originStamp) fail(409, '需求确认结果已有更新，请根据最新结果重新提炼');
         const { version } = db.prepare("SELECT COALESCE(MAX(version),0)+1 AS version FROM analysis_learning WHERE recordId=? AND status='published'").get(draft.recordId);
+        if (draft.basedOnVersion && version !== draft.basedOnVersion + 1) fail(409, '已有更新的发布版本，请基于最新版修改');
         const skillId = `demand-${createHash('sha256').update(draft.recordId).digest('hex').slice(0, 16)}-v${version}`;
         const publishedAt = new Date().toISOString();
         const entry = {
           id: draft.id, threadId: draft.threadId, recordId: draft.recordId, requirementTitle: draft.requirementTitle,
           version, publishedAt, keywords: content.keywords, runId: draft.runId,
           ...(draft.knowledgeDependencies?.length && { knowledgeDependencies: draft.knowledgeDependencies }),
-          knowledge: { ...content.knowledge, evidence: draft.knowledge.evidence },
+          knowledge: { ...content.knowledge, evidence: referencesFor(draft, input.revisionEvidence, snapshotSources(origin, true), 400) },
           skill: { ...content.skill, id: skillId, version },
         };
         db.prepare("UPDATE analysis_learning SET status='published', version=?, updatedAt=?, json=? WHERE id=?")

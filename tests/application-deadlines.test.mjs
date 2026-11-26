@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assistantReply, visibleThread } from '../server/assistant.mjs';
 import { shanghaiDate } from '../server/time.mjs';
+import { readApplicationDeadlines } from '../server/application-discussion.mjs';
 
 const user = { id: 'ip', role: 'manager', personId: 'PERSON-IP', managementOrgId: 'ORG-IP' };
 const today = new Date(shanghaiDate() + 'T00:00:00Z').getTime();
@@ -18,6 +19,29 @@ const records = [
 const ask = (contextId, source = records, canRead = () => true) => assistantReply({
   records: source, user, capabilityId: 'application.deadlines', contextId, message: '查看申报期限',
   canRead, canWrite: () => true,
+});
+
+test('从全局期限追问本案，读取已登记回执、待补材料及通知期限', () => {
+  const source = [record('AWARD', 'FundingProgram', { programDeadline: offset(4) }),
+    record('PENDING', 'ControlledConcept', { nameZh: '待答复' }),
+    record('CASE', 'ApplicationCase', { applicationSubject: 'AWARD', governedBy: ['RULE'] }),
+    record('SECRET', 'ApplicationCase', { applicationSubject: 'AWARD' }),
+    record('RULE', 'EvaluationRule', { description: '随申请附盖章说明。' }),
+    record('RECEIPT', 'FilingSubmission', { submissionFor: 'CASE', submittedAt: offset(-1), receiptNumber: '受理2686' }),
+    record('ROUND', 'ExaminationRound', { examinationCase: 'CASE', currentStatus: 'PENDING', replyDueOn: offset(2), noticeVersion: 'NOTICE' }),
+    record('NOTICE', 'DocumentVersion', { nameZh: '补正原件' })];
+  const read = (fields, id) => readApplicationDeadlines(user, source, fields, (_, item) => item.id !== 'SECRET', () => true, id);
+  assert.deepEqual(read({}).在办申报.map(item => item.id), ['CASE']);
+  const facts = read({ caseId: 'CASE' });
+  assert.match(facts.办理提醒, /跟进主办方办理进度/u);
+  assert.match(facts.办理提醒, /受理2686/u);
+  assert.equal(facts.审查轮次[0].replyDueOn, offset(2));
+  assert.equal(facts.申报要求[0].description, '随申请附盖章说明。');
+  assert.ok(facts.待核对.includes('关联本案拟使用的材料修订'));
+  for (const id of ['ROUND', 'NOTICE', 'RECEIPT', 'RULE']) assert.ok(facts.references.some(ref => ref.id === id));
+  assert.doesNotMatch(JSON.stringify(facts), /SECRET/u);
+  assert.deepEqual(read({ caseId: 'SECRET' }, 'CASE').references, []);
+  assert.throws(() => read({ caseId: 'SECRET' }), { status: 404 });
 });
 
 test('列出逾期和 30 天内到期的未完成申报', () => {

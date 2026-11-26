@@ -1,0 +1,62 @@
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+import { ArrowUpRight, SendHorizontal } from 'lucide-react';
+import { api } from './api.js';
+import type { GovernanceCandidate, GovernanceFinding } from '../server/governance-review.ts';
+
+type Saved = { id: string; title: string };
+type Thread = Saved & { messages: { id: string; role: string; content: string; references: { id: string; name: string }[] }[] };
+type Scope = { contextId?: string; catalogKind?: string; catalogId?: string; candidate?: GovernanceCandidate };
+
+export function GovernanceConversation({ scope, findings, recent }: { scope: Scope; findings: GovernanceFinding[]; recent: Saved[] }) {
+  const [history, setHistory] = useState(recent);
+  const [thread, setThread] = useState<Thread | null>(null);
+  const [selected, setSelected] = useState('');
+  const [question, setQuestion] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function ask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!question.trim() || busy) return;
+    setError(''); setBusy(true);
+    try {
+      const { thread: next }: { thread: Thread } = await api('/governance-review/chat', { ...scope, message: question.trim(),
+        findingId: selected || undefined, threadId: thread?.id, previousMessageId: thread?.messages.at(-1)?.id });
+      setThread(next); setQuestion('');
+      setHistory(prior => [{ id: next.id, title: next.title }, ...prior.filter(item => item.id !== next.id)]);
+    } catch (failure) { setError((failure as Error).message); }
+    finally { setBusy(false); }
+  }
+  async function choose(threadId: string) {
+    setError('');
+    if (!threadId) { setThread(null); setSelected(''); setQuestion(''); return; }
+    setBusy(true);
+    try {
+      const result = await api('/governance-review/history', { ...scope, threadId });
+      setThread(result.thread); setSelected(''); setQuestion('');
+    } catch (failure) { setError((failure as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  return <section className="panel content-panel" aria-label="治理问答">
+    <div className="panel-title"><h2>治理问答</h2>{history.length > 0 && <select aria-label="选择治理对话" value={thread?.id || ''}
+      disabled={busy} onChange={event => { void choose(event.target.value); }}><option value="">新对话</option>
+      {history.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select>}</div>
+    {thread && <div className="governance-dialogue" role="log" aria-label="问答记录">{thread.messages.map(item => <article key={item.id}>
+      <b>{item.role === 'user' ? '你' : '治理助手'}</b><p>{item.content}</p>
+      {!!item.references?.length && <div className="governance-pages" aria-label="回答出处">{item.references.map(ref => <a key={ref.id}
+        className="text-button governance-link" href={`#${encodeURIComponent(`record/${ref.id}`)}`} target="_blank" rel="noreferrer">
+        {ref.name}<ArrowUpRight size={13} aria-hidden="true" /></a>)}</div>}
+    </article>)}</div>}
+    <form onSubmit={ask}>
+      {findings.length > 0 && <label className="field"><span>提问范围</span><select disabled={busy} value={selected} onChange={event => setSelected(event.target.value)}>
+        <option value="">本次核对</option>{findings.map(item => <option key={item.id} value={item.id}>{item.title} · {item.detail}</option>)}
+      </select></label>}
+      <label className="field"><span>{thread ? '继续追问' : '治理问题'}</span><textarea value={question} rows={2} maxLength={6000} disabled={busy}
+        placeholder="例如，哪两个来源字段发生冲突？" onChange={event => setQuestion(event.target.value)} /></label>
+      <button type="submit" disabled={!question.trim() || busy}><SendHorizontal size={15} aria-hidden="true" />{busy ? '正在核对…' : '发送问题'}</button>
+      {error && <p className="error" role="alert">{error}</p>}
+    </form>
+  </section>;
+}

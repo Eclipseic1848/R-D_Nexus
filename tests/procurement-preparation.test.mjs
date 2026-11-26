@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { procurementEvidence, procurementOptions } from '../server/procurement-preparation.ts';
+import { readFormEvidence } from '../server/business-discussion.mjs';
 import { shanghaiDate } from '../server/time.mjs';
 
 const record = (id, type, data = {}, version = 1) => ({ id, type, version, data: { nameZh: id, ...data } });
@@ -35,6 +36,10 @@ test('采购资料可回查规格、库存口径和同标的有效询价，不�
     [['正式询价', 125, '报价原件']]);
   assert.deepEqual(data.prices.map(row => row.id).sort(), ['当天截止旧价', '旧价', '正式询价'].sort());
   assert.deepEqual(data.conditions, []);
+  const report = readFormEvidence('procurement.prepare', { records, user: buyer, canRead, canWrite, contextId: '感测板' }, {});
+  assert.deepEqual(report.evidence, data);
+  assert.ok(report.references.some(item => item.id === '报价原件'));
+  assert.ok(!report.references.some(item => item.id === '受限价'));
 });
 
 test('草稿保留原明细编号和来源，隐藏的采购资料不能被换成另一条来源', () => {

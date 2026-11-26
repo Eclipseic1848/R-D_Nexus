@@ -1,5 +1,6 @@
-import { effectiveManagementOrganizationId, isManagedOrganization, isManagementRole } from '../shared/account-roles.mjs';
+import { containsOrganization, effectiveManagementOrganizationId, isManagedOrganization, isManagementRole } from '../shared/account-roles.mjs';
 import { isA } from './catalog.mjs';
+import { defineTool } from 'coremind-ai';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
 
 type RecordEntry = { id: string; type: string; version: number; updatedAt?: string;
@@ -29,7 +30,6 @@ function addDays(date: string, count: number) {
 }
 
 function basis(args: Source) {
-  if (!isManagementRole(args.user.role)) fail(403, '请由有管理权限的主管办理');
   const date = args.date ?? shanghaiDate();
   if (!validCalendarDate(date)) fail(400, '请选择有效的周内日期');
   const start = addDays(text(date), -((new Date(text(date)).getUTCDay() + 6) % 7));
@@ -57,6 +57,7 @@ function basis(args: Source) {
 }
 
 export function projectWeeklyView(args: Source & { projectId: string }) {
+  if (!isManagementRole(args.user.role)) fail(403, '请由有管理权限的主管办理');
   const { period, asOf, within, records, get, refs, status, projectFor } = basis(args);
   const project = get(args.projectId);
   if (!project || !isA(project.type, 'Project')) fail(404, '请选择可查看的项目');
@@ -122,7 +123,9 @@ export function projectWeeklyView(args: Source & { projectId: string }) {
 }
 
 export function departmentWeeklyView(args: Source & { organizationId?: unknown }) {
-  const { records, get, status, projectFor, period, within } = basis(args);
+  if (!isManagementRole(args.user.role)) fail(403, '请由有管理权限的主管办理');
+  const scope = basis(args);
+  const { records, get, period } = scope;
   const rootId = effectiveManagementOrganizationId(args.user, args.records);
   if (!rootId) fail(403, '请由已获组织授权的主管核对人员投入');
   function under(parentId: string, id: string) {
@@ -139,6 +142,29 @@ export function departmentWeeklyView(args: Source & { organizationId?: unknown }
   const selected = organizations.find(item => item.id === (args.organizationId || rootId));
   if (!selected) fail(403, '请选择当前管理范围内的组织');
   const people = records.filter(item => isA(item.type, 'Person') && list(item.data.belongsToOrg).some(id => under(selected.id, id)));
+  return { period, organization: ref(selected), organizations: organizations.map(ref), people: weeklyPeople(scope, people) };
+}
+
+export function personWeeklyView(args: Source & { personId: string }) {
+  if (!args.personId || args.personId !== args.user.personId && !isManagementRole(args.user.role))
+    fail(403, '只能查询本人或所管理部门内的人员投入');
+  const scope = basis(args);
+  const person = scope.get(args.personId);
+  if (!person || person.type !== 'Person') fail(404, '未找到可查看的人员');
+  if (person.id !== args.user.personId) {
+    const root = effectiveManagementOrganizationId(args.user, args.records);
+    if (!root || !list(person.data.belongsToOrg).some(id => containsOrganization(root, id, scope.records)))
+      fail(403, '该人员不在当前管理范围内');
+  }
+  const [row] = weeklyPeople(scope, [person]);
+  const leave = scope.records.filter(item => item.type === 'LeaveRequest' && item.data.ownedBy === person.id
+    && scope.status(item) === '已批准' && dateOf(item.data.effectiveFrom) && dateOf(item.data.effectiveTo)
+    && text(item.data.effectiveFrom) < scope.period.exclusiveEnd && text(item.data.effectiveTo) > scope.period.start)
+    .map(item => ({ id: item.id, start: text(item.data.effectiveFrom), end: addDays(text(item.data.effectiveTo), -1) }));
+  return { period: scope.period, person: row, leave };
+}
+
+function weeklyPeople({ records, get, status, projectFor, period, within }: ReturnType<typeof basis>, people: RecordEntry[]) {
   const byId = new Map(people.map(item => [item.id, item]));
   const logKinds = new Map([['已提交', 'submitted'], ['待评审', 'submitted'], ['已确认', 'confirmed'], ['已退回', 'returned']] as const);
   type Kind = 'planned' | 'crossWeek' | 'submitted' | 'confirmed' | 'returned';
@@ -161,7 +187,7 @@ export function departmentWeeklyView(args: Source & { organizationId?: unknown }
     const kind = logKinds.get(status(item) as '已提交' | '待评审' | '已确认' | '已退回');
     return within(from) && kind ? [{ ...entry, from, to: from, kind }] : [];
   });
-  return { period, organization: ref(selected), organizations: organizations.map(ref), people: people.map(person => {
+  return people.map(person => {
     const logs = entries.filter(item => item.personId === person.id);
     const totals = (kind: Kind) => Number(logs.filter(item => item.kind === kind).reduce((sum, item) => sum + (item.hours ?? 0), 0).toFixed(4));
     const actual = new Set(logs.filter(item => ['submitted', 'confirmed'].includes(item.kind) && item.hours !== null).map(item => item.work.id));
@@ -170,8 +196,39 @@ export function departmentWeeklyView(args: Source & { organizationId?: unknown }
     return { ...ref(person), planned: totals('planned'), submitted: totals('submitted'), confirmed: totals('confirmed'),
       returned: totals('returned'), crossWeek: logs.some(item => item.kind === 'crossWeek'),
       incomplete: logs.filter(item => item.hours === null).length, missing, entries: logs };
-  }) };
+  });
 }
 
 export type ProjectWeeklyView = ReturnType<typeof projectWeeklyView> & { basisToken: string };
 export type DepartmentWeeklyView = ReturnType<typeof departmentWeeklyView>;
+
+export function projectWeeklyEvidence(read: () => WeeklyFact[]) {
+  return defineTool<Record<string, unknown>>({ name: 'read_project_weekly_facts', description: '按类别或业务记录名称查当前项目本周的真实进展与出处，offset 可翻页。',
+    parameters: { type: 'object', properties: { query: { type: 'string' }, offset: { type: 'integer', minimum: 0 } }, additionalProperties: false },
+    effect: { operations: ['read'], reversible: true }, execute: ({ query, offset }) => {
+      const facts = read().filter(fact => [fact.category, fact.text, ...fact.references.map(ref => ref.title)].some(value => value.includes(text(query).trim())));
+      const start = typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
+      return { total: facts.length, facts: facts.slice(start, start + 15) };
+    } });
+}
+
+export function applyWeeklyEdits(text: string, changes: unknown, selection: string) {
+  if (!Array.isArray(changes) || changes.length > 30) fail(502, '周报修改内容不完整，请重新整理');
+  const spans = changes.map(change => {
+    const original = change?.original, replacement = change?.replacement;
+    if (typeof original !== 'string' || !original || typeof replacement !== 'string' || replacement.length > 6000)
+      fail(502, '周报修改缺少对应原文，请重新整理');
+    const position = text.indexOf(original);
+    if (position < 0 || text.lastIndexOf(original) !== position || (selection && !selection.includes(original)))
+      fail(502, '本次修改没有对应到选定的周报原文，请重新整理');
+    return { position, original, replacement };
+  }).sort((a, b) => b.position - a.position);
+  let end = text.length, result = text;
+  for (const { position, original, replacement } of spans) {
+    if (position + original.length > end) fail(502, '周报修改范围重叠，请重新整理');
+    result = result.slice(0, position) + replacement + result.slice(position + original.length);
+    end = position;
+  }
+  if (result.length > 6000) fail(422, '修改稿超过 6000 字，请缩小修改范围');
+  return result;
+}

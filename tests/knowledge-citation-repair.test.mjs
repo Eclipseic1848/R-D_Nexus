@@ -8,16 +8,17 @@ import { runCoreMindJson } from '../server/coremind-runtime.mjs';
 import { chatWithKnowledge } from '../server/knowledge-agent.mjs';
 
 const record = { id: 'manual', type: 'KnowledgeItem', version: 1, data: { nameZh: '部署手册' } };
-const file = { id: 'linux', name: 'Linux 备份说明.md', excerpts: Array.from({ length: 14 }, (_, i) =>
+const file = { id: 'linux', recordId: record.id, name: 'Linux 备份说明.md', excerpts: Array.from({ length: 14 }, (_, i) =>
   ({ location: '第 ' + (i + 1) + ' 行', text: i === 12 ? '正式站备份保存在 /srv/rd-nexus/backups。' : '上线核对事项 ' + (i + 1) })) };
 const question = '正式站更新前想先留个可恢复的副本，应该去哪里找备份？';
 const invalid = { status: 'answered', answer: '备份在 /srv/rd-nexus/backups。', sourceIds: ['S1', 'S6', 'S9', 'S11', 'S13', 'S15'] };
 
-function setup(run) {
-  const saved = [];
-  return { saved, ask: () => chatWithKnowledge({ message: question }, { currentUser: () => ({ id: 'operator' }),
-    store: { records: () => [record], transaction: fn => fn(), saveThread: (_, thread) => saved.push(thread), audit() {} },
-    canRead: () => true, readAttachments: async () => [file], run }) };
+function setup(run, canRead = () => true) {
+  const saved = [], reads = [];
+  return { saved, reads, ask: (message = question, extra) => chatWithKnowledge({ message, ...extra }, { currentUser: () => ({ id: 'operator' }),
+    store: { records: () => [record], thread: (_, id) => saved.findLast(item => item.id === id), transaction: fn => fn(),
+      saveThread: (_, thread) => saved.push(structuredClone(thread)), audit() {} }, canRead,
+    readAttachments: async ids => { reads.push(ids); return ids.includes(record.id) ? [file] : []; }, run }) };
 }
 
 test('知识助手通过真实 CoreMind 处理格式修正后的虚构引用，再由模型按已读原文校准', async t => {
@@ -67,4 +68,39 @@ test('知识助手再次引用未读段落时不保存该轮答复', async () =>
   await assert.rejects(ask(), error => error.status === 502);
   assert.equal(calls, 2);
   assert.deepEqual(saved, []);
+});
+
+test('上轮已查无权原件，本轮模型直接回复未找到时重新查询当前范围', async () => {
+  let calls = 0;
+  const missing = { status: 'not_found', answer: '当前可查看的资料中没有对应的 Linux 原件。', sourceIds: [] };
+  const { ask, reads } = setup(async ({ tools, input }) => {
+    calls++;
+    if (calls === 1) await tools[0].execute({ query: 'Linux 备份' });
+    if (calls === 3) {
+      assert.deepEqual(input.availablePassages, []);
+      assert.equal(input.history.at(-1).content, missing.answer);
+      assert.doesNotMatch(JSON.stringify(input), /Linux 备份说明\.md|\/srv\/rd-nexus/u);
+    }
+    return { value: missing };
+  }, () => false);
+  const first = await ask();
+  const second = await ask('那就按刚才说的 Linux 目录给我能下载的那一份原件。', {
+    threadId: first.thread.id, previousMessageId: first.thread.messages.at(-1).id,
+  });
+  assert.equal(calls, 3);
+  assert.deepEqual(reads, [[], []]);
+  assert.deepEqual(second.thread.messages.at(-1).knowledgeCitations, []);
+  assert.equal(second.thread.messages.at(-1).content, missing.answer);
+});
+
+test('模型未查询便答未找到，当前账号有命中时重新交由模型按实际段落回答', async () => {
+  const { ask, reads } = setup(async ({ input }) => {
+    if (!input.availablePassages) return { value: { status: 'not_found', answer: '没有查到。', sourceIds: [] } };
+    const hit = input.availablePassages.find(item => item.excerpt.includes('/srv/rd-nexus/backups'));
+    assert.ok(hit);
+    return { value: { status: 'answered', answer: hit.excerpt, sourceIds: [hit.id] } };
+  });
+  const result = await ask('正式站备份存放目录在哪里？');
+  assert.deepEqual(reads, [[record.id]]);
+  assert.equal(result.thread.messages.at(-1).knowledgeCitations[0].fileId, file.id);
 });

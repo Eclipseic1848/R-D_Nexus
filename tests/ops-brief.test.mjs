@@ -3,6 +3,7 @@ import test from 'node:test';
 import { assistantReply, visibleThread } from '../server/assistant.mjs';
 import { shanghaiDate } from '../server/time.mjs';
 import { indicatorInquiry } from '../server/indicator-inquiry.ts';
+import { readOperationsBrief } from '../server/operations-brief-discussion.mjs';
 
 const user = { id: 'director', role: 'director', personId: 'PERSON-DIRECTOR', managementOrgId: 'ORG-ROOT' };
 const month = shanghaiDate().slice(0, 7);
@@ -99,6 +100,27 @@ test('两处选用相同项目和期间的正式快照，显示未发布状态�
   const hidden = ask(source, (_, item) => item.id !== scope.id);
   assert.doesNotMatch(hidden.content, /90%|巡检甲/u);
   assert.ok(!hidden.operationsBrief.rows.some(row => row.observationId === current.id));
+});
+
+test('跨指标对话可查整份简报，指定观测核对最近可比期与出处', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-25T01:00:00Z') });
+  const period = (id, start, end) => record(id, 'TimePeriod', { periodStart: start, periodEnd: end });
+  const observe = (id, metric, scope, inPeriod, value) => observed(id, { metricDefinition: metric, observes: scope, inPeriod,
+    numericValue: value, unitCode: 'ratio', description: JSON.stringify({ formulaVersion: '1' }) });
+  const source = [record('STATUS-PUBLISHED', 'ControlledConcept', { nameZh: '已发布' }),
+    record('交付及时率', 'MetricDefinition', { versionLabel: '1' }), record('测试通过率', 'MetricDefinition', { versionLabel: '1' }),
+    period('十月', '2026-10-01', '2026-11-01'), period('十一月', '2026-11-01', '2026-12-01'), record('甲项目', 'Project'), record('乙项目', 'Project'),
+    observe('交付上期', '交付及时率', '甲项目', '十月', 0.8), observe('交付本期', '交付及时率', '甲项目', '十一月', 0.9),
+    observe('测试本期', '测试通过率', '甲项目', '十一月', 0.6), observe('受限观测', '测试通过率', '乙项目', '十一月', 0.98)];
+  const read = fields => readOperationsBrief(user, source, fields, (_, item) => item.id !== '乙项目');
+  assert.deepEqual(read({}).本月指标.map(row => row.observationId), ['交付本期', '测试本期']);
+  const details = read({ observationId: '交付本期' });
+  assert.equal(details.本期读数, '90%');
+  assert.equal(details.最近可比期间.差额, '+10 个百分点');
+  assert.ok(details.references.some(ref => ref.id === '交付上期'));
+  assert.equal(read({ observationId: '测试本期' }).最近可比期间, null);
+  assert.deepEqual(read({ observationId: '受限观测' }).references, []);
+  assert.doesNotMatch(JSON.stringify(read({})), /乙项目|受限观测|98%/u);
 });
 
 test('计入简报的第 31 个项目归档后，历史不再显示之前的汇总', () => {

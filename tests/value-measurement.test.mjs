@@ -4,6 +4,7 @@ import { seedRecords } from '../server/seed.mjs';
 import { validateAll } from '../server/validate.mjs';
 import { previewValueMeasurement, valueMeasurement } from '../server/value-measurement.ts';
 import { runAction } from '../server/workflows.mjs';
+import { readFormEvidence } from '../server/business-discussion.mjs';
 
 test('测算预览复用正式口径，保留历史单价并按实际版本使用确认归因', () => {
   let records = seedRecords();
@@ -38,6 +39,9 @@ test('测算预览复用正式口径，保留历史单价并按实际版本使�
     evidence: '人工抽检质量一致，核对相同工作量和增量费用。' };
   const beforePreview = structuredClone(records);
   const preview = previewValueMeasurement({ ...args(), actionId: 'value.calculate', input });
+  const explanation = readFormEvidence('value.measure', args(), { previewInput: input });
+  assert.deepEqual(explanation.evidence.preview, preview);
+  assert.ok(explanation.references.some(item => item.id === 'FEE-USED'));
   assert.deepEqual(records, beforePreview);
   assert.equal(preview.calculation.calculatedSaving, 460);
   assert.equal(preview.calculation.baselineRevision, 'R1');

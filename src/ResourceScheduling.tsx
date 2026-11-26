@@ -7,6 +7,7 @@ import './resource-scheduling.css';
 
 type Props = {
   initialResourceId?: string;
+  plan?: string;
   allocationId?: string;
   backLabel: string;
   back: () => void;
@@ -69,7 +70,7 @@ function ScheduleBasis({ report }: { report: Preview }) {
   </>;
 }
 
-export default function ResourceScheduling({ initialResourceId, allocationId, backLabel, back, open, refresh }: Props) {
+export default function ResourceScheduling({ initialResourceId, allocationId, plan, backLabel, back, open, refresh }: Props) {
   const [options, setOptions] = useState<ResourceSchedulingOptions | null>(null);
   const [input, setInput] = useState(blank);
   const [review, setReview] = useState<{ query: ResourceScheduleQuery; report: Preview; requestId: string } | null>(null);
@@ -84,12 +85,18 @@ export default function ResourceScheduling({ initialResourceId, allocationId, ba
     api(path).then((data: ResourceSchedulingOptions) => {
       if (!active) return;
       setOptions(data);
+      const proposed = { ...blank, resourceId: initialResourceId ?? '' };
+      const params = new URLSearchParams(plan);
+      if (data.resources.some(item => item.id === initialResourceId)) {
+        for (const key of ['start', 'end', 'unitCode', 'capacity', 'quantity'] as const) proposed[key] = params.get(key) ?? '';
+        proposed.allocatedTo = data.uses.find(item => item.id === params.get('allocatedTo'))?.id ?? '';
+      }
       setInput(data.draft ? {
         ...blank, ...data.draft, quantity: data.draft.quantity?.toString() ?? '',
-      } : { ...blank, resourceId: initialResourceId ?? '' });
+      } : proposed);
     }).catch((failure: Error) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [initialResourceId, allocationId]);
+  }, [initialResourceId, allocationId, plan]);
 
   function update(key: keyof typeof blank, value: string) {
     setInput(current => ({ ...current, [key]: value }));

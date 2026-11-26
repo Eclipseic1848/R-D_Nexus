@@ -93,11 +93,14 @@ test('草稿经确认才可复用，经办保留原文和版本记录', async t 
   assert.equal(service.retrieve(reviewer, query).knowledge[0].sourceName, '视频标注批次抽检');
   assert.equal(service.retrieve(reviewer, query).skills[0].body, result().skill.body);
 
-  const later = await service.draft(owner, originRef);
+  const later = await service.draft(owner, { ...originRef, basedOnId: published.id });
+  assert.equal(later.knowledge.title, published.knowledge.title);
+  assert.equal(later.basedOnVersion, 1);
   const updated = service.publish(owner, { ...result(), draftId: later.id });
   assert.equal(updated.version, 2);
   assert.equal(service.retrieve(reviewer, query).skills[0].version, 2);
   assert.equal(service.published(reviewer, originRef).length, 1);
+  await assert.rejects(service.draft(owner, { ...originRef, basedOnId: published.id }), { status: 409 });
 });
 
 test('拒绝无原文依据、来源版本过期和越权沉淀', async t => {
@@ -112,4 +115,49 @@ test('拒绝无原文依据、来源版本过期和越权沉淀', async t => {
   origin.fingerprint = 'confirmed-v2';
   assert.throws(() => service.publish(owner, { ...result(), draftId: draft.id }), { status: 409 });
   assert.deepEqual(service.retrieve(owner, query), { knowledge: [], skills: [] });
+});
+
+test('按意见只改办理步骤，保留知识、人工版本与引证直到经办人发布', async t => {
+  const { service, origin } = fixture(t, result());
+  const draft = await service.draft(owner, originRef);
+  const manual = { ...draft, knowledge: { ...draft.knowledge, title: '经办人核实的视频验收口径' },
+    skill: { ...draft.skill, body: '1. 人工已确认的交付清单\n2. 向业务确认抽检比例\n3. 发给经办人' } };
+  const feedback = { ...manual, draftId: draft.id, instruction: '保留知识正文，只调整第二个办理步骤', revisionEvidence: draft.knowledge.evidence };
+  origin.materials = [{ name: '交付确认单', excerpts: [{ id: 'paragraph-3', location: '第 3 行', text: '检查不同交付批次的材料依据。' }] }];
+  const model = async request => {
+    assert.equal(request.input.current.skill.body, manual.skill.body);
+    assert.equal(request.input.instruction, feedback.instruction);
+    assert.equal(request.input.sources.find(item => item.id === 'evidence-2').text, '每个交付批次抽检 20%');
+    const passages = await request.tools[0].execute({ query: '不同交付批次' });
+    assert.equal(passages.passages[0].locator, '第 3 行');
+    return { value: { answer: '已把第二步明确为逐批核对。', changes: [{ field: 'skill.body', original: '向业务确认抽检比例', replacement: '按交付批次核对约定的抽检比例' }],
+      evidence: [{ sourceId: 'evidence-2', quote: '每个交付批次抽检 20%' }] } };
+  };
+  const changed = await service.revise(owner, feedback, () => owner, model);
+  await assert.rejects(service.revise(owner, feedback, () => owner, model), { status: 409 });
+  feedback.previousTurnId = changed.turn.id;
+  const question = await service.revise(owner, { ...feedback, instruction: '上一步改的是什么？' }, () => owner, async request => {
+    assert.equal(request.input.history.at(-1).instruction, feedback.instruction);
+    return { value: { answer: '只调整第二个办理步骤。', changes: [], evidence: [] } };
+  });
+  assert.equal(question.changed, false);
+  feedback.previousTurnId = question.turn.id;
+  assert.deepEqual(changed.knowledge, { title: manual.knowledge.title, body: draft.knowledge.body, scope: draft.knowledge.scope });
+  assert.equal(changed.skill.body, '1. 人工已确认的交付清单\n2. 按交付批次核对约定的抽检比例\n3. 发给经办人');
+  assert.deepEqual(changed.evidence, draft.knowledge.evidence);
+  assert.deepEqual(service.latestDraft(owner, originRef).skill, draft.skill);
+  assert.deepEqual(service.published(owner), []);
+  await assert.rejects(service.revise(reviewer, feedback, () => reviewer, model), { status: 404 });
+  await assert.rejects(service.revise(owner, feedback, () => owner, async () => ({
+    value: { answer: '修改说明', changes: [{ field: 'skill.body', original: '错误的旧步骤', replacement: '新' }], evidence: [] },
+  })), { status: 502 });
+  await assert.rejects(service.revise(owner, feedback, () => owner, async request => {
+    const output = await model(request); origin.fingerprint = 'expired'; return output;
+  }), { status: 409 });
+  origin.fingerprint = draft.originStamp;
+  const published = service.publish(owner, { ...changed, revisionEvidence: changed.evidence, draftId: draft.id });
+  assert.equal(published.version, 1);
+  assert.deepEqual(published.knowledge.evidence, draft.knowledge.evidence);
+  assert.equal(published.skill.body, changed.skill.body);
+  await assert.rejects(service.revise(owner, feedback, () => owner, model), { status: 409 });
 });

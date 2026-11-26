@@ -31,6 +31,9 @@ function LearningDialog({ thread, onClose }) {
   const [published, setPublished] = useState([]);
   const [draft, setDraft] = useState(null);
   const [edits, setEdits] = useState(null);
+  const [instruction, setInstruction] = useState('');
+  const [review, setReview] = useState(null);
+  const [source, setSource] = useState(null);
   const [busy, setBusy] = useState('正在查看已发布知识');
   const [error, setError] = useState('');
 
@@ -42,6 +45,9 @@ function LearningDialog({ thread, onClose }) {
   function editDraft(next) {
     setDraft(next);
     setEdits(next ? editOf(next) : null);
+    setInstruction('');
+    setReview(null);
+    setSource(null);
     if (next) setRecordId(next.recordId);
   }
 
@@ -64,11 +70,11 @@ function LearningDialog({ thread, onClose }) {
     };
   }, [thread.id]);
 
-  async function generate() {
+  async function generate(base) {
     setError('');
     setBusy('正在整理知识和办理方法');
     try {
-      const result = await api(`${path}/draft`, { threadId: thread.id, recordId });
+      const result = await api(`${path}/draft`, { threadId: thread.id, recordId: base?.recordId || recordId, basedOnId: base?.id });
       editDraft(result.draft);
     } catch (err) {
       setError(err.message);
@@ -85,6 +91,7 @@ function LearningDialog({ thread, onClose }) {
       const result = await api(`${path}/publish`, {
         draftId: draft.id,
         ...edits,
+        revisionEvidence: edits.knowledge.evidence,
         keywords: edits.keywords.split(/[、，,\n]/u).map(keyword => keyword.trim()).filter(Boolean),
       });
       const entry = result.publication;
@@ -97,8 +104,41 @@ function LearningDialog({ thread, onClose }) {
     }
   }
 
+  async function revise() {
+    setBusy('正在按意见修改');
+    setError('');
+    try {
+      const { revision } = await api(path + '/revise', { ...edits, draftId: draft.id, instruction,
+        previousTurnId: draft.reviewTurns?.at(-1)?.id,
+        keywords: edits.keywords.split(/[、，,\n]/u).map(word => word.trim()).filter(Boolean), revisionEvidence: edits.knowledge.evidence });
+      setDraft(current => ({ ...current, reviewTurns: [...(current.reviewTurns || []), revision.turn] }));
+      setReview({ answer: revision.turn.answer, before: revision.changed ? edits : null });
+      if (revision.changed) setEdits({ ...edits, knowledge: { ...revision.knowledge, evidence: revision.evidence }, skill: revision.skill });
+      setInstruction('');
+    } catch (err) { setError(err.message); }
+    finally { setBusy(''); }
+  }
+
+  async function openSource(entryId, reference) {
+    setBusy('正在读取原文'); setError(''); setSource(null);
+    try {
+      const { source: original } = await api(path + '/source', { draftId: entryId, reference });
+      const file = thread.materials?.find(item => item.id === original.materialId);
+      setSource({ ...original, file });
+    } catch (err) { setError(err.message); }
+    finally { setBusy(''); }
+  }
+
+  function citations(entryId, evidence) {
+    return evidence.map((item, index) => <blockquote key={index}>
+      <button type="button" className="text-button" disabled={!!busy} onClick={() => openSource(entryId, item)}>
+        {item.sourceName}{item.locator && ` · ${item.locator}`}<ArrowUpRight size={13} />
+      </button><p>{item.quote}</p>
+    </blockquote>);
+  }
+
   function update(group, field) {
-    return value => setEdits(current => ({ ...current, [group]: { ...current[group], [field]: value } }));
+    return value => { setReview(null); setEdits(current => ({ ...current, [group]: { ...current[group], [field]: value } })); };
   }
 
   return <dialog ref={dialog} className="dialog aln-dialog" aria-labelledby="aln-title" onCancel={event => {
@@ -116,14 +156,13 @@ function LearningDialog({ thread, onClose }) {
             <span>来源需求</span>
             <select value={recordId} disabled={!!busy} onChange={event => {
               setRecordId(event.target.value);
-              setDraft(null);
-              setEdits(null);
+              editDraft(null);
               setError('');
             }}>
               {saved.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
             </select>
           </label>
-          <button type="button" disabled={!recordId || !!busy} onClick={generate}>{draft ? '重新提炼' : '生成草稿'}</button>
+          <button type="button" disabled={!recordId || !!busy} onClick={() => generate()}>{draft ? '重新提炼' : '生成草稿'}</button>
         </div>
         {busy && <p className="muted" role="status">{busy}…</p>}
         {error && <p className="rna-input-error" role="alert">{error}</p>}
@@ -135,11 +174,8 @@ function LearningDialog({ thread, onClose }) {
               <TextField label="可复用内容" value={edits.knowledge.body} onChange={update('knowledge', 'body')} rows={4} maxLength={3600} />
               <TextField label="适用范围" value={edits.knowledge.scope} onChange={update('knowledge', 'scope')} rows={2} maxLength={900} />
               <details className="aln-evidence" open>
-                <summary>查看原文依据（{draft.knowledge.evidence.length} 条）</summary>
-                {draft.knowledge.evidence.map((item, index) => <blockquote key={index}>
-                  <b>{item.sourceName}{item.locator && ` · ${item.locator}`}</b>
-                  <p>{item.quote}</p>
-                </blockquote>)}
+                <summary>查看原文依据（{edits.knowledge.evidence.length} 条）</summary>
+                {citations(draft.id, edits.knowledge.evidence)}
               </details>
             </section>
             <section aria-label="办理方法">
@@ -149,7 +185,18 @@ function LearningDialog({ thread, onClose }) {
               <TextField label="办理步骤与验收要求" value={edits.skill.body} onChange={update('skill', 'body')} rows={6} maxLength={5400} />
             </section>
           </div>
-          <TextField label="复用关键词（用顿号分隔）" value={edits.keywords} onChange={keywords => setEdits(current => ({ ...current, keywords }))} maxLength={180} />
+          <TextField label="复用关键词（用顿号分隔）" value={edits.keywords} onChange={keywords => {
+            setReview(null); setEdits(current => ({ ...current, keywords }));
+          }} maxLength={180} />
+          <label className="field"><span>修改意见或问题</span><textarea value={instruction} rows={2}
+            onChange={event => setInstruction(event.target.value)} maxLength={6000} /></label>
+          <div><button type="button" disabled={!instruction.trim()} onClick={revise}>发送意见</button></div>
+          {review && <div role="status"><p>{review.answer}</p>{review.before && <button type="button" onClick={() => {
+            setEdits(review.before); setReview(null);
+          }}>撤销本次修改</button>}</div>}
+          {draft.reviewTurns?.length > 0 && <details className="aln-evidence"><summary>修改记录</summary>
+            {draft.reviewTurns.map(turn => <blockquote key={turn.id}><b>{turn.instruction}</b><p>{turn.answer}</p></blockquote>)}
+          </details>}
         </fieldset>}
         {published.length > 0 && <section className="aln-published" aria-label="已发布">
           <h3>已发布</h3>
@@ -158,7 +205,13 @@ function LearningDialog({ thread, onClose }) {
             <div><Sparkles size={15} /><strong>{entry.skill.name}</strong><span>办理方法 v{entry.skill.version}</span></div>
             <p>{entry.knowledge.scope}</p>
             <small>适用关键词 · {entry.keywords.join('、')}</small>
+            <button type="button" disabled={!!busy} onClick={() => generate(entry)}>基于此版修改</button>
+            <details className="aln-evidence"><summary>查看发布依据</summary>{citations(entry.id, entry.knowledge.evidence)}</details>
           </article>)}
+        </section>}
+        {source && <section aria-label="依据原文" className="aln-evidence" aria-live="polite">
+          <h3>{source.title}</h3><small>{source.location}</small><p style={{ whiteSpace: 'pre-wrap' }}>{source.text}</p>
+          {(source.file?.downloadUrl || source.file?.feedbackId) && <a download href={source.file.downloadUrl || '/api/files/' + encodeURIComponent(source.file.id)}>打开原件</a>}
         </section>}
       </div>
       <footer className="form-footer aln-footer">

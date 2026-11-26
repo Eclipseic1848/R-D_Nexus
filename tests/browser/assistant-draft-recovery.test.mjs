@@ -82,6 +82,19 @@ test('需求草稿改稿可以放弃或接续，重试成功才替换原稿', { 
   assert.equal(await page.getByText('设备报修回执须可追溯', { exact: true }).count(), 2);
 });
 
+test('从快速草稿把客户原话和验收要求带入分析对话', { timeout: 45_000 }, async t => {
+  const { login } = await start(t);
+  const page = await login('manager');
+  await button(page, '整理需求草稿').click();
+  await page.getByLabel('需求描述').fill('门店提交后找不到回执');
+  await page.getByLabel('验收条件').fill('已提交凭证可查看回执编号');
+  await button(page, '用对话分析需求').click();
+  const composer = page.getByRole('textbox', { name: '需求或追问' });
+  await composer.waitFor();
+  assert.match(await composer.inputValue(), /门店提交后找不到回执[\s\S]+已提交凭证可查看回执编号/u);
+  assert.ok(await button(page, '上传资料').isVisible());
+});
+
 test('从产品版本查回较早的发布检查，并继续查看同版本的下一页历史', { timeout: 45_000 }, async t => {
   const { app, login } = await start(t);
   const writeThread = (id, contextId, updatedAt) => app.store.saveThread('manager', {
@@ -109,7 +122,16 @@ test('从产品版本查回较早的发布检查，并继续查看同版本的�
 });
 
 test('项目风险资料读取中断后原页能重试并选中风险任务', { timeout: 45_000 }, async t => {
-  const { login } = await start(t);
+  const runModel = async ({ input, tools }) => {
+    const report = await tools.find(tool => tool.name === 'read_project_progress').execute({ category: 'logs' });
+    assert.ok(report.rows.some(log => log.id === 'LOG-LI-1110'));
+    if (input.question.includes('两天')) {
+      assert.match(JSON.stringify(input.history), /阻塞原因/);
+      return { value: { answer: '延后两天先核实复测时段。', assessment: '复测时段待确认。', suggestion: '与联调人员确认新时段。' } };
+    }
+    return { value: { answer: '先核对日报中的回归进展。', assessment: '回归验证仍受阻。', suggestion: '核对待确认事项。' } };
+  };
+  const { login } = await start(t, { projectExecutionRuntimeOptions: { run: runModel } });
   const page = await login('manager');
   await failFirstRead(page, '**/api/assistant/project-execution/PRJ-A');
   await button(page, '项目管理').click();
@@ -123,6 +145,53 @@ test('项目风险资料读取中断后原页能重试并选中风险任务', { 
   await tasks.selectOption('TASK-033');
   assert.equal(await run.isEnabled(), true);
   assert.equal(await retry.count(), 0);
+  const question = page.getByLabel('风险问题或最新进展');
+  await question.fill('这条任务的阻塞原因是什么？');
+  await run.click();
+  await page.getByText('先核对日报中的回归进展。', { exact: true }).waitFor();
+  await question.fill('联调要推迟两天，怎么调整？');
+  await run.click();
+  await page.getByText('延后两天先核实复测时段。', { exact: true }).waitFor();
+  await page.getByLabel('跟进负责人').selectOption({ index: 1 });
+  await page.getByLabel('完成期限').fill('2026-12-07');
+  await button(page, '确认跟进措施').click();
+  const followUp = page.locator('.aw-saved-records button');
+  await followUp.waitFor();
+  const title = await followUp.innerText();
+  await followUp.click();
+  await page.getByRole('heading', { name: title, exact: true }).waitFor();
+  await page.getByText('与联调人员确认新时段。', { exact: true }).first().waitFor();
+});
+
+test('项目负责人从目标拆任务，只调整一项并确认到原项目', { timeout: 45_000 }, async t => {
+  const run = async ({ input, tools }) => {
+    const source = await tools.find(tool => tool.name === 'read_project_source').execute({});
+    assert.equal(source.projectId, 'PRJ-A');
+    assert.ok(source.documents.some(item => item.id === 'TASK-033'));
+    const tasks = input.targetKey ? [{ key: input.targetKey, title: '核对第二批巡检资料' }]
+      : [{ key: 'first', title: '复核第一批巡检' }, { key: 'second', title: '复核第二批巡检', dependsOn: ['first'] }];
+    return { value: { reply: input.targetKey ? '已调整第二项。' : '按两批安排复核。', plan: { tasks, milestones: [] } } };
+  };
+  const { app, login } = await start(t, { projectPlanningRuntimeOptions: { run } });
+  const page = await login('manager');
+  await button(page, '项目管理').click();
+  const project = page.locator('tr[data-record-id="PRJ-A"]');
+  await project.getByRole('button', { name: '编排项目任务' }).waitFor();
+  await project.getByRole('button', { name: '按目标拆解任务' }).click();
+  const text = page.getByLabel('给项目计划助手的消息');
+  await text.fill('月底前完成两批巡检资料复核，请拆解。');
+  await button(page, '发送').click();
+  await page.getByText('按两批安排复核。', { exact: true }).waitFor();
+  await page.getByLabel('本轮调整范围').selectOption('second');
+  await text.fill('只把它改成核对第二批巡检资料。'); await button(page, '发送').click();
+  await page.getByText('已调整第二项。', { exact: true }).waitFor();
+  await button(page, '确认并保存项目计划').click();
+  await page.getByRole('heading', { name: '已保存项目计划' }).waitFor();
+  const rows = app.store.records().filter(item => ['复核第一批巡检', '核对第二批巡检资料'].includes(item.data.nameZh));
+  assert.equal(rows.length, 2); assert.ok(rows.every(item => item.data.taskInProject === 'PRJ-A' && !item.data.addressesRequirement));
+  assert.deepEqual(rows.find(item => item.data.nameZh === '核对第二批巡检资料').data.dependsOn, [rows.find(item => item.data.nameZh === '复核第一批巡检').id]);
+  await button(page, '核对第二批巡检资料').click();
+  await page.getByRole('heading', { name: '核对第二批巡检资料', exact: true }).waitFor();
 });
 
 test('390 像素宽时知识检索入口在首屏且查询后可继续追问', { timeout: 45_000 }, async t => {
@@ -308,7 +377,12 @@ test('采购回读最新申请并合并不同字段，同一字段由经办人�
 });
 
 test('项目周报读取失败可在原项目重试', { timeout: 45_000 }, async t => {
-  const { app, login } = await start(t);
+  const { app, login } = await start(t, { weeklyReportRuntimeOptions: { run: async ({ input, tools }) => {
+    assert.equal(input.question, '仅改风险段');
+    const result = await tools.find(tool => tool.name === 'read_project_weekly_facts').execute({ query: '阻塞' });
+    assert.ok(Array.isArray(result.facts));
+    return { value: { answer: '已补充风险跟进措施。', changes: [{ original: '风险待说明。', replacement: '风险待经办人核对联调时间。' }] } };
+  } } });
   const page = await login('manager');
   await failFirstRead(page, '**/api/weekly-review/project/PRJ-A*');
   await button(page, '项目管理').click();
@@ -330,8 +404,17 @@ test('项目周报读取失败可在原项目重试', { timeout: 45_000 }, async
   await page.getByRole('heading', { name: /研发协同升级与验收/u }).waitFor();
   await page.getByRole('status').filter({ hasText: /项目信息.*有更新/u }).waitFor();
   assert.equal(await description.inputValue(), '本周已核对交付资料，下一步补充验收记录。');
+  await description.fill('人工确认的正文保留。\n风险待说明。');
+  await page.getByLabel('周报调整要求').fill('仅改风险段');
+  await button(page, '发送调整要求').click();
+  await page.getByText('已补充风险跟进措施。', { exact: true }).waitFor();
+  assert.equal(await description.inputValue(), '人工确认的正文保留。\n风险待说明。');
+  await button(page, '用整理稿替换正文').click();
+  assert.equal(await description.inputValue(), '人工确认的正文保留。\n风险待经办人核对联调时间。');
   await button(page, '保存项目周报').click();
   await page.getByRole('status').filter({ hasText: '项目周报已保存' }).waitFor();
+  await button(page, '查看已保存周报').click();
+  await page.getByText(/人工确认的正文保留。\s*风险待经办人核对联调时间。/u).first().waitFor();
 });
 
 test('两个窗口草稿不同步时，可以刷新并合并日报正文和条目', { timeout: 45_000 }, async t => {

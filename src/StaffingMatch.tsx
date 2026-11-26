@@ -7,6 +7,7 @@ import './staffing-match.css';
 
 type Props = {
   initialTaskId?: string;
+  plan?: string;
   back: () => void;
   open: (id: string) => void;
   refresh: () => Promise<void>;
@@ -74,7 +75,7 @@ function CandidateCard({ item, selected, select, busy }: { item: Candidate; sele
   </article>;
 }
 
-export default function StaffingMatchPage({ initialTaskId, back, open, refresh }: Props) {
+export default function StaffingMatchPage({ initialTaskId, plan, back, open, refresh }: Props) {
   const [tasks, setTasks] = useState<StaffingTask[] | null>(null);
   const [taskId, setTaskId] = useState('');
   const [draft, setDraft] = useState(draftFor());
@@ -93,10 +94,13 @@ export default function StaffingMatchPage({ initialTaskId, back, open, refresh }
       const task = available.find(item => item.id === initialTaskId) || (available.length === 1 ? available[0] : undefined);
       setTasks(available);
       setTaskId(task?.id || '');
-      setDraft(draftFor(task));
+      const values = draftFor(task);
+      const params = new URLSearchParams(plan);
+      if (task?.id === initialTaskId) for (const key of ['start', 'end', 'hours'] as const) values[key] = params.get(key) || values[key];
+      setDraft(values);
     }).catch((failure: Error) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [initialTaskId]);
+  }, [initialTaskId, plan]);
 
   const task = tasks?.find(item => item.id === taskId);
   const candidate = review?.preview.candidates.find(item => item.person.id === personId && item.status !== 'unavailable');

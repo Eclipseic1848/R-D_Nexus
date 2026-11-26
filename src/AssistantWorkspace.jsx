@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronRight, ClipboardList, FileText, FolderOpen, LoaderCircle, MessageSquare, Plus, RefreshCw, SendHorizontal, SlidersHorizontal, X } from 'lucide-react';
 import { api, dateText, isA, shanghaiDate, titleOf } from './api';
 import { contractCounterparts } from '../shared/contract-comparison.ts';
+import { discussionCapabilities } from '../shared/discussion-capabilities.mjs';
 import { verifiedCaseEvidence } from '../shared/test-design-coverage.ts';
 import { CostCheck, CostCheckInput } from './CostCheck.tsx';
 import { DeliveryAcceptance, DeliveryCheckInputs } from './DeliveryAcceptance.tsx';
@@ -130,8 +131,8 @@ export function prepareAssistantRequest(capability, contextId, message, fields, 
     if (fields.receiptFileId) data.receiptFileId = fields.receiptFileId;
   }
   if (capability.id === costCheckCapability) {
-    if (!fields.budgetId) throw new Error('请选择已确认预算。');
-    data.budgetId = fields.budgetId;
+    if (!fields.budgetId && !content) throw new Error('请选择已确认预算。');
+    if (fields.budgetId) data.budgetId = fields.budgetId;
   }
   if (capability.id === 'contract.quote-diff') {
     const choices = contractCounterparts(records.find(item => item.id === contextId), records);
@@ -187,14 +188,14 @@ function ExecutionEvidence({ execution, open }) {
   </section>;
 }
 
-function FollowUpInputs({ suggestion, owners }) {
+function FollowUpInputs({ suggestion, owners, assignment }) {
   return <>
-    <label className="aw-field aw-field-wide"><span>跟进措施</span><textarea aria-label="跟进措施" name="description" rows={3} maxLength={2000} defaultValue={suggestion} required /></label>
-    <label className="aw-field"><span>跟进负责人</span><select aria-label="跟进负责人" name="ownerId" defaultValue="" required>
+    <label className="aw-field aw-field-wide"><span>跟进措施</span><textarea aria-label="跟进措施" name="description" rows={3} maxLength={2000} defaultValue={assignment?.description ?? suggestion} required /></label>
+    <label className="aw-field"><span>跟进负责人</span><select aria-label="跟进负责人" name="ownerId" defaultValue={assignment?.ownerId || ''} required>
       <option value="">请选择负责人</option>
       {owners.map(owner => <option key={owner.id} value={owner.id}>{owner.title}</option>)}
     </select></label>
-    <label className="aw-field"><span>完成期限</span><input aria-label="完成期限" name="plannedEnd" type="date" required /></label>
+    <label className="aw-field"><span>完成期限</span><input aria-label="完成期限" name="plannedEnd" type="date" defaultValue={assignment?.plannedEnd || ''} required /></label>
   </>;
 }
 
@@ -256,8 +257,8 @@ function ChangeImpactEvidence({ impact, references, message, open }) {
 }
 
 function ChangeImpactFollowUp({ impact, formId, busy, onSubmit }) {
-  const [projectId, setProjectId] = useState(impact.projects.length === 1 ? impact.projects[0].id : '');
-  const [sourceId, setSourceId] = useState(impact.impacts.length === 1 ? impact.impacts[0].id : '');
+  const [projectId, setProjectId] = useState(impact.assignment?.projectId ?? (impact.projects.length === 1 ? impact.projects[0].id : ''));
+  const [sourceId, setSourceId] = useState(impact.assignment?.sourceId ?? (impact.impacts.length === 1 ? impact.impacts[0].id : ''));
   const project = impact.projects.find(item => item.id === projectId);
   const source = impact.impacts.find(item => item.id === sourceId);
   return <form id={formId} className="aw-execution-follow-up" onSubmit={event => {
@@ -269,15 +270,16 @@ function ChangeImpactFollowUp({ impact, formId, busy, onSubmit }) {
     } });
   }}>
     <fieldset className="aw-capability-fields" disabled={busy}>
-      <label className="aw-field aw-field-wide"><span>关联项目</span><select aria-label="关联项目" value={projectId} required onChange={event => setProjectId(event.target.value)}>
+      <label className="aw-field aw-field-wide"><span>关联项目</span><select name="projectId" aria-label="关联项目" value={projectId} required onChange={event => setProjectId(event.target.value)}>
         <option value="">请选择项目</option>
         {impact.projects.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
       </select></label>
-      <label className="aw-field aw-field-wide"><span>跟进依据</span><select aria-label="跟进依据" value={sourceId} required onChange={event => setSourceId(event.target.value)}>
+      <label className="aw-field aw-field-wide"><span>跟进依据</span><select name="sourceId" aria-label="跟进依据" value={sourceId} required onChange={event => setSourceId(event.target.value)}>
         <option value="">请选择依据</option>
         {impact.impacts.map(item => <option key={item.id} value={item.id}>{changeImpactTypes[item.type]} · {item.title}</option>)}
       </select></label>
-      {project && source && <FollowUpInputs key={`${projectId}:${sourceId}`} suggestion={impact.suggestions[source.type] || ''} owners={project.owners} />}
+      {project && source && <FollowUpInputs key={`${projectId}:${sourceId}`} suggestion={impact.suggestions[source.type] || ''} owners={project.owners}
+        assignment={impact.assignment?.sourceId === sourceId && impact.assignment.projectId === projectId ? impact.assignment : undefined} />}
     </fieldset>
   </form>;
 }
@@ -295,8 +297,15 @@ function TestDesignSource({ design, open }) {
 }
 
 function TestDesignForm({ design, formId, busy, onSubmit }) {
-  const [included, setIncluded] = useState(() => new Set(design.cases.map(item => item.id)));
+  const [included, setIncluded] = useState(() => new Set(design.included || design.cases.map(item => item.id)));
   const [cases, setCases] = useState(design.cases);
+  const focusAfterAdd = useRef('');
+  useLayoutEffect(() => {
+    if (focusAfterAdd.current) {
+      document.getElementById(formId + '-' + focusAfterAdd.current)?.focus();
+      focusAfterAdd.current = '';
+    }
+  }, [formId, included]);
   const scenarios = design.scenarios || [];
   const selectedCases = cases.filter(item => included.has(item.id));
   const evidenceByScenario = new Map();
@@ -310,9 +319,9 @@ function TestDesignForm({ design, formId, busy, onSubmit }) {
   }
   function supplement(scenario) {
     const id = `scenario-${scenario.id}`;
+    focusAfterAdd.current = id;
     if (!cases.some(item => item.id === id)) setCases([...cases, { id, scenarioId: scenario.id, quote: scenario.quote, title: '', steps: '', expected: '' }]);
     setIncluded(new Set([...included, id]));
-    requestAnimationFrame(() => document.getElementById(formId + '-' + id)?.focus());
   }
   function editCase(id, field, value) {
     setCases(current => current.map(item => item.id === id ? { ...item, [field]: value } : item));
@@ -334,7 +343,7 @@ function TestDesignForm({ design, formId, busy, onSubmit }) {
     </details>}
     {cases.map(item => {
       const selected = included.has(item.id);
-      return <article key={item.id} aria-label={item.title} className="aw-test-case">
+      return <article key={item.id} aria-label={item.title} data-case-id={item.id} className="aw-test-case">
         <label className="aw-test-choose"><input type="checkbox" checked={selected} disabled={busy || (selected && included.size === 1)} onChange={event => {
           const next = new Set(included);
           if (event.target.checked) next.add(item.id);
@@ -343,13 +352,35 @@ function TestDesignForm({ design, formId, busy, onSubmit }) {
         }} />纳入用例</label>
         <dl className="aw-test-quote"><dt>验收条件原文</dt><dd>{item.quote}</dd></dl>
         <fieldset className="aw-capability-fields" disabled={busy || !selected}>
-          <label className="aw-field aw-field-wide"><span>用例名称</span><input aria-label="用例名称" id={formId + '-' + item.id} value={item.title} onChange={event => editCase(item.id, 'title', event.target.value)} maxLength={160} required /></label>
-          <label className="aw-field aw-field-wide"><span>操作步骤</span><textarea aria-label="操作步骤" value={item.steps} onChange={event => editCase(item.id, 'steps', event.target.value)} rows={3} maxLength={2000} required /></label>
-          <label className="aw-field aw-field-wide"><span>预期结果</span><textarea aria-label="预期结果" value={item.expected} onChange={event => editCase(item.id, 'expected', event.target.value)} rows={2} maxLength={2000} required /></label>
+          <label className="aw-field aw-field-wide"><span>用例名称</span><input name="title" aria-label="用例名称" id={formId + '-' + item.id} value={item.title} onChange={event => editCase(item.id, 'title', event.target.value)} maxLength={160} required /></label>
+          <label className="aw-field aw-field-wide"><span>操作步骤</span><textarea name="steps" aria-label="操作步骤" value={item.steps} onChange={event => editCase(item.id, 'steps', event.target.value)} rows={3} maxLength={2000} required /></label>
+          <label className="aw-field aw-field-wide"><span>预期结果</span><textarea name="expected" aria-label="预期结果" value={item.expected} onChange={event => editCase(item.id, 'expected', event.target.value)} rows={2} maxLength={2000} required /></label>
         </fieldset>
       </article>;
     })}
   </form>;
+}
+
+function currentReviewFields(entry) {
+  const proposalId = entry.proposal?.id;
+  if (entry.changeImpact) {
+    const form = document.getElementById('follow-up-' + proposalId);
+    if (form) return { assignment: Object.fromEntries(new FormData(form)) };
+  }
+  if (entry.testDesign) {
+    const form = document.getElementById('test-cases-' + proposalId);
+    if (!form) return;
+    const rows = [...form.querySelectorAll('[data-case-id]')];
+    return { cases: rows.map(row => ({ id: row.dataset.caseId, title: row.querySelector('[name="title"]').value,
+      steps: row.querySelector('[name="steps"]').value, expected: row.querySelector('[name="expected"]').value })),
+      included: rows.filter(row => row.querySelector('input[type="checkbox"]').checked).map(row => row.dataset.caseId) };
+  }
+  if (entry.inspectionRectification) {
+    const form = document.getElementById('rectify-' + proposalId);
+    if (!form) return;
+    const { title, requirements, verification, projectId, ownerId, plannedEnd } = Object.fromEntries(new FormData(form));
+    return { recommendation: { title, requirements, verification }, assignment: { projectId, ownerId, plannedEnd } };
+  }
 }
 
 export function AssistantProposal({ proposal, execution, changeImpact, testDesign, inspectionRectification, catalog, records, open, confirm, cancel, adjust, busy, error, canConfirm = true, readOnly = false }) {
@@ -429,7 +460,7 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
   </article>;
 }
 
-export function AssistantWorkspace({ catalog, records, user, contextId, focusedCapability, comparisonType, testDesignRevisionIds, inspectionRectificationFindingIds, addDeliveryReceipt, costCheckContextIds, open, refresh, notify }) {
+export function AssistantWorkspace({ catalog, records, user, contextId, focusedCapability, comparisonType, testDesignRevisionIds, inspectionRectificationFindingIds, addDeliveryReceipt, costCheckContextIds, open, refresh, notify, startAnalysis }) {
   const [capabilities, setCapabilities] = useState([]), [threads, setThreads] = useState([]), [activeThreadId, setActiveThreadId] = useState(null);
   const [capabilityId, setCapabilityId] = useState(''), [selectedContext, setSelectedContext] = useState(contextId || '');
   const [message, setMessage] = useState(''), [fields, setFields] = useState({}), [loading, setLoading] = useState(true), [submitting, setSubmitting] = useState(false), [proposalBusy, setProposalBusy] = useState(null);
@@ -471,8 +502,11 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   const dailyHistoryOnly = focusedCapability === 'daily.compose';
   const reviewOnly = riskOnly || changeOnly || testOnly || releaseOnly || inspectionOnly || deliveryOnly || costOnly || dailyHistoryOnly;
   const reviewAction = reviewLabels[capabilityId];
+  const discussing = discussionCapabilities.includes(capabilityId) && Boolean(message.trim());
   const viewTitle = periodOnly || briefOnly ? reviewLabels[focusedCapability] : comparisonOnly ? '核对合同与报价' : deadlinesOnly ? '查看申报期限' : knowledgeOnly ? '知识检索助手' : costOnly ? costCheckTitle : deliveryOnly ? deliveryCheckTitle : inspectionOnly ? '质量巡检整改助手' : releaseOnly ? '版本发布检查助手' : testOnly ? '测试设计助手' : changeOnly ? '需求变更影响助手' : riskOnly ? '项目执行与风险助手' : projectTasksOnly ? '项目任务编排' : draftOnly ? '需求草稿' : linksOnly ? '需求关联查询' : dailyHistoryOnly ? '日报整理记录' : '研发工作助手';
   const thread = threads.find(item => item.id === activeThreadId);
+  const reviewKey = { [testDesignCapability]: 'testDesign', [changeImpactCapability]: 'changeImpact', [inspectionCapability]: 'inspectionRectification' }[capabilityId];
+  const reviewEntry = reviewKey && thread?.contextId === selectedContext && thread.messages.findLast(entry => entry[reviewKey] && entry.proposal?.status !== 'cancelled');
   const period = capabilityId === 'cost.period';
   const month = shanghaiDate().slice(0, 7);
   const [yearNumber, monthNumber] = month.split('-').map(Number);
@@ -664,15 +698,19 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     try { payload = prepareAssistantRequest(capability, selectedContext, message, requestFields, activeRecords, catalog); } catch (error) { setInputError(error.message); return; }
     setSubmitting(true); setInputError('');
     try {
-      const threadId = (businessQueries.includes(capabilityId) && capabilityId !== 'knowledge.search') || releaseOnly || delivery || cost || (execution && reviewedTask?.id !== taskId) ? null : activeThreadId;
+      const threadId = !discussing && ((businessQueries.includes(capabilityId) && capabilityId !== 'knowledge.search') || releaseOnly || delivery || cost || (execution && reviewedTask?.id !== taskId)) ? null : activeThreadId;
       const data = await api('/assistant/chat', {
+        ...(reviewEntry && message.trim() && { reviewOf: reviewEntry.id, previousMessageId: thread.messages.at(-1).id,
+          reviewFields: currentReviewFields(reviewEntry) }),
+        ...(discussing && { discuss: true, previousMessageId: thread?.messages.at(-1)?.id }),
+        ...(execution && threadId && { previousMessageId: thread?.messages.at(-1)?.id }),
         ...(capabilityId === 'knowledge.search' && threadId && { previousMessageId: thread?.messages.at(-1)?.id }),
         ...payload, ...(threadId ? { threadId } : {}), ...(adjustingProposalId && { replacesProposalId: adjustingProposalId }),
       });
       if (adjustingProposalId) writeDraft(adjustmentKey(user?.id, threadId));
       mergeThread(data.thread); setMessage(''); setFields(costDates || (comparing ? { counterpartId } : {})); setAdjustingProposalId('');
     } catch (error) {
-      if (capabilityId === 'knowledge.search' && [403, 404, 409].includes(error.status)) await load();
+      if ((capabilityId === 'knowledge.search' || reviewEntry) && [403, 404, 409].includes(error.status)) await load();
       setInputError(error.message);
     } finally { setSubmitting(false); }
   };
@@ -761,9 +799,17 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
           : <p className="aw-adjustment-note" role="status">正在读取预算…</p>)}
         {(capability?.fields || []).length > 0 && <div className="aw-capability-fields">{capability.fields.map(field => <label key={field.key} className={`aw-field ${field.type === 'textarea' ? 'aw-field-wide' : ''}`} htmlFor={`assistant-field-${field.key}`}><span>{field.label}{field.required && <i aria-label="必填">*</i>}</span>{fieldControl(field)}</label>)}</div>}
         {needsDescription(capability) && <label className="aw-message-input" htmlFor="assistant-message"><span>{daily ? '工作进展' : capability?.id === 'knowledge.search' ? '检索问题' : capability?.readOnly ? '核对说明' : '需求描述'}</span><textarea id="assistant-message" placeholder={knowledgeOnly && thread ? '可以继续问原文、适用条件或具体做法' : undefined} ref={inputRef} value={message} onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} required={!daily} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); formRef.current?.requestSubmit(); } }} /></label>}
+        {discussionCapabilities.includes(capability?.id) && <label className="aw-message-input" htmlFor="business-question"><span>业务问题</span><textarea id="business-question" value={message} onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} /></label>}
+        {reviewEntry && <label className="aw-message-input" htmlFor="review-question"><span>追问或修改要求</span><textarea id="review-question" value={message}
+          onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} /></label>}
+        {draftOnly && startAnalysis && <button type="button" className="text-button" disabled={busy} onClick={() => startAnalysis([
+          fields.nameZh, message, fields.acceptanceCriteria && '验收要求：' + fields.acceptanceCriteria,
+          selectedContext && '关联项目：' + titleOf(activeRecords.find(item => item.id === selectedContext)),
+        ].filter(Boolean).join('\n\n'))}>用对话分析需求<ArrowRight size={14} /></button>}
+        {execution && <label className="aw-message-input"><span>风险问题或最新进展</span><textarea rows={2} value={message} disabled={busy} maxLength={6000} onChange={event => setMessage(event.target.value)} /></label>}
         {daily && <label className="aw-message-input" htmlFor="assistant-blockers"><span>遇到的阻塞</span><textarea id="assistant-blockers" value={fields.blockers ?? ''} onChange={event => setFields(current => ({ ...current, blockers: event.target.value }))} disabled={busy} rows={2} maxLength={3000} /></label>}
         {inputError && <p className="aw-inline-error" role="alert">{inputError}</p>}
-        <div className="aw-composer-footer"><button type="submit" className="aw-send" disabled={busy || !capability || Boolean(loadError) || (execution && !taskId) || (delivery && !deliverySource) || (cost && !budgetId) || (comparing && !counterpartId) || (period && !selectedContext)}>{submitting ? <LoaderCircle size={15} className="aw-spin" /> : <SendHorizontal size={15} />}{submitting ? '正在处理' : previewReceipt ? '确认选用签收原件' : reviewAction || (knowledgeOnly ? '发送' : capability?.readOnly ? '查询' : '整理草稿')}</button></div>
+        <div className="aw-composer-footer"><button type="submit" className="aw-send" disabled={busy || !capability || Boolean(loadError) || (execution && !taskId) || (delivery && !deliverySource) || (cost && !budgetId && !discussing) || (comparing && !counterpartId) || (period && !selectedContext)}>{submitting ? <LoaderCircle size={15} className="aw-spin" /> : <SendHorizontal size={15} />}{submitting ? '正在处理' : discussing || (reviewEntry && message.trim()) ? '发送' : previewReceipt ? '确认选用签收原件' : reviewAction || (knowledgeOnly ? '发送' : capability?.readOnly ? '查询' : '整理草稿')}</button></div>
       </form>}
     </div>
     <aside className="aw-history"><div className="aw-history-heading"><span><MessageSquare size={16} />历史对话</span><button type="button" className="aw-history-refresh" aria-label="刷新历史对话" disabled={busy || olderLoading} onClick={load}><RefreshCw size={13} /></button></div>{!releaseOnly && !deliveryOnly && !costOnly && !dailyHistoryOnly && canStartRectification && <button type="button" className="aw-new-thread" disabled={busy} onClick={startNew}><Plus size={15} />{inspectionOnly ? '新整改草稿' : testOnly ? '新用例设计' : changeOnly ? '新变更核对' : riskOnly ? '新风险核对' : projectTasksOnly ? '新任务编排' : draftOnly ? '新需求草稿' : linksOnly || businessQuery ? '新查询' : focusedCapability ? '新日报' : '新任务'}</button>}<div className="aw-thread-list">{threads.map(item => <button type="button" key={item.id} className={item.id === activeThreadId ? 'active' : ''} disabled={busy} onClick={() => selectThread(item)}><MessageSquare size={13} /><div><b>{threadTitle(item)}</b><span>{dateText(item.updatedAt || item.createdAt)}</span></div>{item.messages?.some(entry => entry.proposal?.status === 'pending') && <i title={item.capabilityId === costCheckCapability ? '核对结果待保存' : '有待确认草稿'} />}</button>)}{!threads.length && !loading && <p className="aw-history-empty">暂无历史对话</p>}</div>

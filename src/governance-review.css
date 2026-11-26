@@ -12,3 +12,6 @@
 .governance-references small,.governance-item-heading>.muted{font-size:11px;color:var(--muted)}
 .governance-link{max-width:100%;white-space:normal;text-align:left}
 .governance-review form .button-row{margin-bottom:0}
+.governance-dialogue article{border-top:1px solid var(--border);padding:12px 0}
+.governance-dialogue p{white-space:pre-wrap;line-height:1.65;margin:4px 0}
+.governance-review [aria-label="治理问答"] :is(select,textarea){max-width:100%}

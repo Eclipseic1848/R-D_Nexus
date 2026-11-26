@@ -7,6 +7,11 @@ const blankPlan = { tasks: [], milestones: [], openQuestions: [], summary: '' };
 const newProject = '__new-project__';
 
 function PlanSource({ source, openRecord }) {
+  if (source.project) return <section className="pplan-source" aria-label="项目目标与交期">
+    <div className="pplan-source-title"><button type="button" className="text-button" onClick={() => openRecord(source.project.id)}><ArrowLeft size={15} />返回项目详情</button>
+      <strong>{source.project.title}</strong>{source.project.plannedEnd && <span>计划交付 {source.project.plannedEnd}</span>}</div>
+    {source.project.description && <p>{source.project.description}</p>}
+  </section>;
   const { requirement, revision, versions, assessment, attachments, versionPlan } = source;
   const acceptance = revision ? revision.acceptanceCriteria : assessment?.acceptanceCriteria || requirement.acceptanceCriteria;
   return <section className="pplan-source" aria-label="需求交接资料">
@@ -92,6 +97,8 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
   const [plan, setPlan] = useState(null);
   const [receipt, setReceipt] = useState(null);
   const [message, setMessage] = useState('');
+  const [targetKey, setTargetKey] = useState('');
+  const [newPlan, setNewPlan] = useState(false);
   const [project, setProject] = useState('');
   const [projectTitle, setProjectTitle] = useState('');
   const [busy, setBusy] = useState(false);
@@ -107,6 +114,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
       setThread(result.thread || null);
       setPlan(result.thread?.plan || null);
       setReceipt(result.thread?.receipt || null);
+      if (result.source.project) setProject(result.source.project.id);
     }).catch(err => { if (alive) setError(err.message); });
     return () => { alive = false; };
   }, [url]);
@@ -117,10 +125,17 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
     setError('');
     setBusy(true);
     try {
-      const { thread: next } = await api(`${url}/chat`, { message: content, ...(thread && { threadId: thread.id }) });
+      const { thread: next } = await api(`${url}/chat`, { message: content, ...(newPlan ? { newPlan: true } : thread && { threadId: thread.id }),
+        ...(targetKey && { targetKey }) });
+      setNewPlan(false);
       setThread(next);
       setReceipt(next.receipt || null);
-      if (modified) setNewSuggestion(true);
+      if (modified && targetKey) {
+        setPlan(current => {
+          const update = type => current[type].map(item => item.key === targetKey ? { ...item, ...next.plan[type].find(newItem => newItem.key === targetKey), ownerId: item.ownerId } : item);
+          return { ...current, tasks: update('tasks'), milestones: update('milestones') };
+        });
+      } else if (modified) setNewSuggestion(true);
       else setPlan(next.plan);
       setMessage('');
     } catch (err) {
@@ -180,7 +195,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
         <h2><Sparkles size={18} />计划对话</h2>
         {!receipt && !thread?.messages?.length && <div className="pplan-intro">
           <p>按已确认的范围和验收条件拟订计划。交期、人员或外部依赖已明确时，可一并补充。</p>
-          <button type="button" className="primary" disabled={busy} onClick={() => chat('请按这条需求安排任务和里程碑。')}>拟订计划</button>
+          <button type="button" className="primary" disabled={busy} onClick={() => chat(context.source.project ? '请按当前项目目标和交期拆解任务，并核对已有安排。' : '请按这条需求安排任务和里程碑。')}>拟订计划</button>
         </div>}
         <ol className="pplan-messages" aria-live="polite">
           {(thread?.messages || []).map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>
@@ -189,11 +204,16 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
         </ol>
         {busy && <p className="pplan-status" role="status"><LoaderCircle size={15} />正在更新项目计划</p>}
         {!receipt && <form className="pplan-prompt" onSubmit={event => { event.preventDefault(); chat(message); }}>
+          {thread?.plan && <label><span>本轮调整范围</span><select value={targetKey} disabled={busy} onChange={event => setTargetKey(event.target.value)}>
+            <option value="">按对话要求调整</option>
+            {[...thread.plan.tasks, ...thread.plan.milestones].map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
+          </select></label>}
           <textarea aria-label="给项目计划助手的消息" placeholder="补充交期、人员可用性或任务依赖" rows={3}
             value={message} maxLength={12000} onChange={event => setMessage(event.target.value)} disabled={busy} />
           <button type="submit" className="primary" disabled={!message.trim() || busy}><SendHorizontal size={15} />发送</button>
         </form>}
         {receipt && <p>计划已保存。交期或依赖变更请在承接项目办理。</p>}
+        {receipt && context.source.project && <button type="button" onClick={() => { setReceipt(null); setPlan(null); setThread(null); setTargetKey(''); setModified(false); setNewPlan(true); }}>拟订下一份计划</button>}
       </section>
 
       <section className="pplan-card pplan-draft" aria-label={receipt ? '已确认项目计划' : '项目计划草稿'}>
@@ -233,11 +253,11 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
           {!receipt && <div className="pplan-confirm">
             {context.planningHold && <p>{context.planningHold}</p>}
             {context.canConfirm && !context.planningHold && <>
-              <label><span>承接项目</span><select value={project} onChange={event => setProject(event.target.value)} disabled={busy}>
+              {!context.source.project && <label><span>承接项目</span><select value={project} onChange={event => setProject(event.target.value)} disabled={busy}>
                 <option value="">请选择项目</option>
                 {(context.projects || []).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
                 <option value={newProject}>新建项目草稿</option>
-              </select></label>
+              </select></label>}
               {project === newProject && <label><span>项目名称</span><input value={projectTitle} maxLength={160} onChange={event => setProjectTitle(event.target.value)} disabled={busy} /></label>}
               <button type="button" className="primary" disabled={!canConfirm} onClick={confirm}>确认并保存项目计划</button>
             </>}

@@ -4,6 +4,8 @@ import { businessModules } from '../src/management.js';
 import { catalog, isA } from './catalog.mjs';
 import { isSensitivePersonnelRecord } from './organization-access.ts';
 import { validCalendarDate } from './time.mjs';
+import { schedulingTools } from './workbench-scheduling.ts';
+import type { SchedulingQueries } from './workbench-scheduling.ts';
 import type { WorkReportView } from './work-report.ts';
 import type { WorkBenchData, WorkBenchItem, WorkBenchLink } from '../shared/workbench.ts';
 
@@ -13,6 +15,7 @@ export type WorkbenchToolContext = {
   records: WorkspaceRecord[];
   personId?: string | null;
   readReport?: (date: string) => WorkReportView;
+  scheduling?: SchedulingQueries;
 };
 
 const internalTypes = new Set(['ActionExecution', 'ActionDefinition', 'AuditRecord', 'StateRecord', 'ControlledConcept', 'PermissionPolicy', 'AccessGrant']);
@@ -33,7 +36,7 @@ const page = <T,>(rows: T[], offset: unknown) => {
   return { total: rows.length, nextOffset: start + 20 < rows.length ? start + 20 : null, rows: rows.slice(start, start + 20) };
 };
 
-export function createWorkbenchTools({ desk, records, personId, readReport }: WorkbenchToolContext) {
+export function createWorkbenchTools({ desk, records, personId, readReport, scheduling }: WorkbenchToolContext) {
   const items = new Map<string, WorkBenchItem>();
   const links = new Map<string, WorkBenchLink>();
   const active = records.filter(record => !record.deleted && !record.archived);
@@ -153,5 +156,12 @@ export function createWorkbenchTools({ desk, records, personId, readReport }: Wo
         ...(choices.total === 0 && { arrangement: '当天没有可关联工作时先保存草稿，请主管在「组织人才 → 工作安排」中安排后再提交。' }) };
     }),
   ];
+  if (scheduling) tools.push(...schedulingTools(scheduling, personId || '', desk.today, id => {
+    const record = searchableById.get(id);
+    if (!record) return false;
+    const item = recordItem(record);
+    if (record.type === 'LeaveRequest') item.title = '已批准请假';
+    return true;
+  }, link));
   return { tools, items, links };
 }

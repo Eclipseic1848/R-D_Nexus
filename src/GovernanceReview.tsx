@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
 import { api, newRequestId } from './api.js';
+import { GovernanceConversation } from './GovernanceConversation.tsx';
 import type { GovernanceCandidate, GovernanceField, GovernanceReference, GovernanceReview as Review } from '../server/governance-review.ts';
 import './governance-review.css';
 
-type View = Review & { canSuggest: boolean; canSave: boolean; reviewToken: string };
+type View = Review & { canSuggest: boolean; canSave: boolean; reviewToken: string; history: {id: string; title: string}[] };
 type Props = {
   contextId?: string;
   catalogKind?: string;
@@ -40,6 +41,7 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
   const [targetId, setTargetId] = useState('');
   const [modification, setModification] = useState('');
   const [note, setNote] = useState('');
+  const [instruction, setInstruction] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<'suggest' | 'save' | ''>('');
 
@@ -65,9 +67,11 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
     try {
       const result: { note: string } = await api(`${endpoint}/suggest`, {
         contextId, catalogKind, catalogId, candidate, targetId: targetId || undefined,
+        ...(note.trim() && instruction.trim() && { revision: { current: note, instruction } }),
         modification: modification.trim(), reviewToken: view.reviewToken,
       });
       setNote(result.note);
+      setInstruction('');
     } catch (failure) { setError((failure as Error).message); }
     finally { setBusy(''); }
   }
@@ -96,6 +100,7 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
     </div></header>
     {!view && !error && <p role="status">正在核对治理范围…</p>}
     {view && <>
+      <GovernanceConversation scope={{ contextId, catalogKind, catalogId, candidate }} findings={view.findings} recent={view.history || []} />
       <section className="panel content-panel" aria-label="核对发现">
         <div className="panel-title"><div><h2>核对发现</h2><p>本体版本 {view.modelVersion}</p></div></div>
         {view.findings.length ? view.findings.map(item => <article className="governance-item" key={item.id}>
@@ -119,7 +124,7 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
         <div className="panel-title"><h2>治理核对结论</h2></div>
         <div className="form-grid">
           {mapping && <label className="field wide-field"><span>拟映射对象</span>
-            <select required value={targetId} disabled={!!busy} onChange={event => { setTargetId(event.target.value); setNote(''); }}>
+            <select required value={targetId} disabled={!!busy} onChange={event => { setTargetId(event.target.value); setNote(''); setInstruction(''); }}>
               <option value="">选择拟映射对象</option>
               {view.targets.map(item => <option key={item.id} value={item.id}>{item.title} · {item.id}</option>)}
             </select>
@@ -127,12 +132,14 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
           <label className="field wide-field"><span>拟修改内容</span>
             <textarea rows={3} value={modification} disabled={!!busy} required onChange={event => setModification(event.target.value)} />
           </label>
-          <div className="wide-field"><button type="button" disabled={!canPrepare || !!busy} onClick={suggest}>
-            <Sparkles size={15} aria-hidden="true" />{busy === 'suggest' ? '正在拟订核对说明…' : '拟订核对说明'}
-          </button></div>
           <label className="field wide-field"><span>核对说明</span>
-            <textarea rows={5} value={note} disabled={!!busy} required onChange={event => setNote(event.target.value)} />
+            <textarea aria-label="核对说明" rows={5} maxLength={6000} value={note} disabled={!!busy} required onChange={event => setNote(event.target.value)} />
           </label>
+          {note.trim() && <label className="field wide-field"><span>说明修改意见</span><textarea rows={2} maxLength={6000} value={instruction}
+            disabled={!!busy} placeholder="例如，只修改关于来源编号的结论" onChange={event => setInstruction(event.target.value)} /></label>}
+          <div className="wide-field"><button type="button" disabled={!canPrepare || !!busy} onClick={suggest}>
+            <Sparkles size={15} aria-hidden="true" />{busy === 'suggest' ? '正在整理核对说明…' : note.trim() && instruction.trim() ? '按意见修改核对说明' : '拟订核对说明'}
+          </button></div>
         </div>
         {view.canSave && <div className="button-row"><button className="primary" type="submit" disabled={!canPrepare || !note.trim() || !!busy}>
           {busy === 'save' ? '正在保存…' : '保存核对结果'}

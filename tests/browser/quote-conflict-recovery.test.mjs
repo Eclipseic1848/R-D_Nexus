@@ -22,7 +22,13 @@ test('报价冲突保留不同字段的填写，并逐项核对相同字段和�
       data: { ...line.data, entityId: 'QUOTE-LINE-TRAINING', nameZh: '交付培训', description: '按一次培训计算' } });
     return records;
   };
-  const app = createApp({ filename: ':memory:', seed, initialPassword: password });
+  const reviseQuote = async ({ input }) => {
+    assert.match(input.修改意见, /只改维保/u);
+    assert.match(input.原文, /交付范围以现场确认为准。\n维保期六个月。\n付款计划另议。/u);
+    assert.ok(input.商机.title);
+    return { value: { replacements: [{ original: '维保期六个月。', replacement: '维保期十二个月。' }] } };
+  };
+  const app = createApp({ filename: ':memory:', seed, initialPassword: password, quotePreparationRuntimeOptions: { run: reviseQuote } });
   let browser;
   t.after(async () => {
     await browser?.close();
@@ -99,4 +105,14 @@ test('报价冲突保留不同字段的填写，并逐项核对相同字段和�
   assert.equal(records.find(record => record.id === quoteId).data.nameZh, '同事的巡检报价');
   assert.equal(records.find(record => record.id === 'QUOTE-LINE-TRAINING').deleted, true);
   assert.ok(records.some(record => record.type === 'QuoteLine' && !record.deleted && record.data.description === '包含现场培训'));
+  await openDraft(mine);
+  await description(mine).fill('交付范围以现场确认为准。\n维保期六个月。\n付款计划另议。');
+  await field(mine, '修改意见').fill('只改维保，改为十二个月。');
+  await button(mine, '按意见修改报价说明').click();
+  await button(mine, '拟订报价说明').waitFor();
+  assert.equal(await description(mine).inputValue(), '交付范围以现场确认为准。\n维保期十二个月。\n付款计划另议。');
+  assert.equal(await field(mine, '报价数量').inputValue(), '2');
+  assert.equal(await field(mine, '报价单价').inputValue(), '1500');
+  await submit(mine, 200);
+  assert.match(app.store.records().find(record => record.id === quoteId).data.description, /维保期十二个月/u);
 });
