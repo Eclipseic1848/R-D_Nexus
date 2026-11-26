@@ -182,14 +182,15 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
       return { items, total, page: current, actions: [...new Set(options.map(row => row.action))].filter(Boolean), outcomes: [...new Set(options.map(row => row.result))].filter(Boolean) };
     },
     audits: () => db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 300').all().map(displayAudit),
-    threads: (username, kind = 'workflow', contextId = null, capabilityId = null, { before, limit = 30, contextIds } = {}) => db.prepare(`
+    threads: (username, kind = 'workflow', contextId = null, capabilityId = null, { before, limit = 30, contextIds, requirementId = null } = {}) => db.prepare(`
       SELECT json FROM assistant_threads WHERE username=? AND COALESCE(json_extract(json, '$.kind'), 'workflow')=?
         AND (? IS NULL OR COALESCE(json_extract(json, '$.contextId'), '')=?) AND (? IS NULL OR json_extract(json, '$.capabilityId')=?)
         AND (? IS NULL OR json_extract(json, '$.contextId') IN (SELECT value FROM json_each(?)))
+        AND (? IS NULL OR json_extract(json, '$.requirementId')=?)
         AND (? IS NULL OR (updatedAt, id) < (?, ?))
       ORDER BY updatedAt DESC, id DESC LIMIT ?`).all(username, kind, contextId, contextId, capabilityId, capabilityId,
       contextIds ? JSON.stringify(contextIds) : null, contextIds ? JSON.stringify(contextIds) : null,
-      before?.updatedAt ?? null, before?.updatedAt ?? null, before?.id ?? null, limit).map(row => JSON.parse(row.json)),
+      requirementId, requirementId, before?.updatedAt ?? null, before?.updatedAt ?? null, before?.id ?? null, limit).map(row => JSON.parse(row.json)),
     workflowContextIds: (username, capabilityId) => db.prepare(`
       SELECT DISTINCT json_extract(json, '$.contextId') AS id FROM assistant_threads
       WHERE username=? AND COALESCE(json_extract(json, '$.kind'), 'workflow')='workflow'
@@ -198,9 +199,6 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
       const row = db.prepare("SELECT json FROM assistant_threads WHERE username=? AND id=? AND json_extract(json, '$.kind') IS NOT 'deleted-thread'").get(username, id);
       return row ? JSON.parse(row.json) : null;
     },
-    projectPlanningThreads: (username, requirementId) => db.prepare(`SELECT json FROM assistant_threads
-      WHERE username=? AND json_extract(json, '$.kind')='project-planning' AND json_extract(json, '$.requirementId')=?
-      ORDER BY updatedAt DESC, id DESC LIMIT 30`).all(username, requirementId).map(row => JSON.parse(row.json)),
     saveThread(username, thread) {
       const result = db.prepare(`INSERT INTO assistant_threads(id,username,json,updatedAt) VALUES(?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET json=excluded.json,updatedAt=excluded.updatedAt

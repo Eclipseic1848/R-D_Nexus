@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowUpRight, CalendarDays, ClipboardList, LoaderCircle, Plu
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api, newRequestId } from './api';
 import ConversationHistory from './ConversationHistory.tsx';
+import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
 import './project-planning.css';
 
 const blankPlan = { tasks: [], milestones: [], openQuestions: [], summary: '' };
@@ -97,6 +98,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
   const [context, setContext] = useState(null);
   const [thread, setThread] = useState(null);
   const [threads, setThreads] = useState([]);
+  const [nextCursor, setNextCursor] = useState(null);
   const [plan, setPlan] = useState(null);
   const [receipt, setReceipt] = useState(null);
   const [message, setMessage] = useState('');
@@ -116,6 +118,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
       setContext(result);
       setThread(result.thread || null);
       setThreads(result.threads || []);
+      setNextCursor(result.nextCursor);
       setPlan(result.thread?.plan || null);
       setReceipt(result.thread?.receipt || null);
       if (result.source.project) setProject(result.source.project.id);
@@ -216,6 +219,11 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
             setThreads(current => current.filter(item => item.id !== id));
             chooseConversation('');
           }} />}
+        <OlderConversations cursor={nextCursor} disabled={busy} load={async cursor => {
+          const { threads: older, nextCursor: next } = await api(url + '?' + new URLSearchParams(conversationQuery(cursor)));
+          setThreads(current => mergeConversations(current, older));
+          setNextCursor(next);
+        }} />
         {!receipt && !thread?.messages?.length && <div className="pplan-intro">
           <p>按已确认的范围和验收条件拟订计划。交期、人员或外部依赖已明确时，可一并补充。</p>
           <button type="button" className="primary" {...assistantPurposeProps(context.source.project ? 'project-planning.goal' : 'project-planning')} disabled={busy} onClick={() => chat(context.source.project ? '请按当前项目目标和交期拆解任务，并核对已有安排。' : '请按这条需求安排任务和里程碑。')}>拟订计划</button>

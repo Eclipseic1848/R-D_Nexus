@@ -4,14 +4,19 @@ import { ArrowUpRight, SendHorizontal } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api.js';
 import ConversationDelete from './ConversationDelete.tsx';
+import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
+import type { ConversationCursor } from './OlderConversations.tsx';
 import type { GovernanceCandidate, GovernanceFinding } from '../server/governance-review.ts';
 
 type Saved = { id: string; title: string };
 type Thread = Saved & { messages: { id: string; role: string; content: string; references: { id: string; name: string }[] }[] };
 type Scope = { contextId?: string; catalogKind?: string; catalogId?: string; candidate?: GovernanceCandidate };
 
-export function GovernanceConversation({ scope, findings, recent }: { scope: Scope; findings: GovernanceFinding[]; recent: Saved[] }) {
+export function GovernanceConversation({ scope, findings, recent, initialCursor }: {
+  scope: Scope; findings: GovernanceFinding[]; recent: Saved[]; initialCursor?: ConversationCursor | null;
+}) {
   const [history, setHistory] = useState(recent);
+  const [nextCursor, setNextCursor] = useState(initialCursor);
   const [thread, setThread] = useState<Thread | null>(null);
   const [selected, setSelected] = useState('');
   const [question, setQuestion] = useState('');
@@ -45,6 +50,13 @@ export function GovernanceConversation({ scope, findings, recent }: { scope: Sco
     <div className="panel-title"><h2>治理问答</h2>{history.length > 0 && <select aria-label="选择治理对话" value={thread?.id || ''}
       disabled={busy} onChange={event => { void choose(event.target.value); }}><option value="">新对话</option>
       {history.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select>}
+      <OlderConversations cursor={nextCursor} disabled={busy} load={async cursor => {
+        const page: { history: Saved[]; nextCursor: ConversationCursor | null } = await api('/governance-review/inspect', {
+          ...scope, ...conversationQuery(cursor),
+        });
+        setHistory(current => mergeConversations(current, page.history));
+        setNextCursor(page.nextCursor);
+      }} />
       {thread && <ConversationDelete key={thread.id} threadId={thread.id} disabled={busy} onDeleted={id => {
         setHistory(prior => prior.filter(item => item.id !== id));
         void choose('');

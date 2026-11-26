@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
-test('需求分析原件在会话内可下载，关闭知识弹窗回到触发键', { timeout: 45_000 }, async t => {
+test('需求可打开本人原会话并下载原件，删除对话后正式采纳依据仍可核对', { timeout: 60_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
   const evidence = [{ sourceId: 'evidence-2', quote: '原始需求定稿' }];
   const run = async request => request.assistantId === 'analysis-learning' ? { value: {
@@ -24,15 +24,26 @@ test('需求分析原件在会话内可下载，关闭知识弹窗回到触发�
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const origin = 'http://127.0.0.1:' + app.server.address().port;
   const threadId = randomUUID(), fileId = randomUUID(), bytes = Buffer.from('原始需求定稿', 'utf8');
+  const material = { id: fileId, name: '客户需求原件.txt',
+    excerpts: [{ id: 'paragraph', location: '第 1 行', text: bytes.toString('utf8') }] };
   app.store.saveThread('manager', {
-    id: threadId, kind: 'requirement-analysis', title: '巡检设备需求原文', updatedAt: new Date().toISOString(),
-    messages: [{ id: 'customer-msg', role: 'user', content: '请核对巡检需求定稿' }], materials: [{ id: fileId, name: '客户需求原件.txt', excerpts: [{ id: 'paragraph', location: '第 1 行', text: bytes.toString('utf8') }] }],
+    id: threadId, kind: 'requirement-analysis', title: '巡检设备需求原文', updatedAt: '2026-11-24T00:00:00.000Z',
+    messages: [{ id: 'customer-msg', role: 'user', content: '请核对巡检需求定稿' }], materials: [material],
     analysis: { requirements: [{ id: 'inspection-requirement', title: '巡检设备需求' }] },
     savedItems: { 'inspection-requirement': { recordId: 'REQ-017' } },
   });
   app.store.saveAnalysisMaterial(threadId, fileId, bytes);
+  const savedFileId = app.store.copyAnalysisMaterial(threadId, material, 'REQ-017', 'manager');
+  for (let index = 0; index < 30; index++) {
+    app.store.saveThread('manager', {
+      id: randomUUID(), kind: 'requirement-analysis', title: `后续需求会话 ${index + 1}`, updatedAt: '2026-11-25T00:00:00.000Z',
+      messages: [], materials: [],
+    });
+  }
   app.store.saveAnalysisOrigin('REQ-017', { threadId, itemId: 'inspection-requirement', username: 'manager', fingerprint: 'v1', customerText: '请核对巡检需求定稿',
-    assessment: { title: '巡检设备需求', evidence: [{ sourceId: 'paragraph', quote: '原始需求定稿', sourceName: '客户需求原件.txt', locator: '第 1 行' }] } });
+    confirmedAt: '2026-11-24T00:05:00.000Z', materials: [{ ...material, downloadUrl: '/api/files/' + savedFileId }],
+    assessment: { title: '巡检设备需求', hours: '2 人时', evidence: [{ sourceId: 'paragraph', quote: '原始需求定稿',
+      sourceName: '客户需求原件.txt', locator: '第 1 行', fields: ['hours'] }] } });
   browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
@@ -41,9 +52,15 @@ test('需求分析原件在会话内可下载，关闭知识弹窗回到触发�
   await page.getByLabel('密码', { exact: true }).fill(password);
   await page.getByRole('button', { name: '登录', exact: true }).click();
   await page.getByRole('button', { name: '开始分析新需求' }).click();
-  await page.getByRole('combobox', { name: '继续历史对话' }).selectOption(threadId);
+  const history = page.getByRole('combobox', { name: '继续历史对话' });
+  const older = page.getByRole('button', { name: '更早对话', exact: true });
+  await older.waitFor();
+  assert.equal(await history.locator('option').filter({ hasText: '巡检设备需求原文' }).count(), 0);
+  await older.click();
+  await history.selectOption(threadId);
   await page.getByText('本次资料', { exact: false }).click();
   const original = page.getByRole('link', { name: '客户需求原件.txt' });
+  const chatAttachment = await original.getAttribute('href');
   const [download] = await Promise.all([page.waitForEvent('download', { timeout: 20_000 }), original.click()]);
   assert.equal(download.suggestedFilename(), '客户需求原件.txt');
   assert.deepEqual(await readFile(await download.path()), bytes);
@@ -91,4 +108,30 @@ test('需求分析原件在会话内可下载，关闭知识弹窗回到触发�
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(await trigger.evaluate(element => element === document.activeElement), true);
+
+  const requirementUrl = origin + '/#record/REQ-017';
+  await page.goto(requirementUrl);
+  const basis = page.getByRole('region', { name: '需求来源与估算依据' });
+  const resume = basis.getByRole('link', { name: '继续追问' });
+  const savedChat = await resume.getAttribute('href');
+  await resume.click();
+  await page.getByRole('log', { name: '对话消息' }).getByText('请核对巡检需求定稿', { exact: true }).waitFor();
+  page.once('dialog', native => native.accept());
+  const deletion = page.waitForResponse(response => response.request().method() === 'DELETE' && response.url().endsWith('/assistant/history/' + threadId));
+  await page.getByRole('button', { name: '删除对话', exact: true }).click();
+  assert.equal((await deletion).status(), 200);
+  await page.goto(requirementUrl);
+  await basis.getByText('请核对巡检需求定稿', { exact: true }).waitFor();
+  assert.equal(await resume.count(), 0);
+  await basis.getByText('查看预计工时依据', { exact: true }).click();
+  await basis.getByText('原始需求定稿', { exact: true }).filter({ visible: true }).waitFor();
+  const [savedFile] = await Promise.all([page.waitForEvent('download'), basis.getByRole('link', { name: '打开附件 客户需求原件.txt' }).click()]);
+  assert.deepEqual(await readFile(await savedFile.path()), bytes);
+  assert.equal((await page.request.get(new URL(chatAttachment, origin).href)).status(), 404);
+
+  const gone = page.waitForResponse(response => response.url().endsWith('/requirement-analysis/' + threadId) && response.request().method() === 'GET');
+  await page.goto(new URL(savedChat, requirementUrl).href);
+  assert.equal((await gone).status(), 404);
+  await page.getByText('客户想做什么？', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('log', { name: '对话消息' }).getByText('请核对巡检需求定稿', { exact: true }).count(), 0);
 });

@@ -4,6 +4,7 @@ import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api';
 import { AnalysisLearning } from './AnalysisLearning';
 import ConversationDelete from './ConversationDelete.tsx';
+import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
 import './requirement-analysis.css';
 
 const maxMaterialBytes = 5 * 1024 * 1024;
@@ -139,6 +140,7 @@ function ReviewDialog({ item, changes, saved, saving, error, onChange, onClose, 
 
 export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incoming, onThreadDeleted }) {
   const [threads, setThreads] = useState([]);
+  const [nextCursor, setNextCursor] = useState(null);
   const [activeId, setActiveId] = useState(threadId || '');
   const [composers, setComposers] = useState({});
   useEffect(() => {
@@ -171,7 +173,8 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
     setLoading(true);
     setLoadError('');
     try {
-      const { threads: recent } = await api('/requirement-analysis');
+      const { threads: recent, nextCursor: next } = await api('/requirement-analysis');
+      setNextCursor(next);
       const requested = requestedId && (recent.find(item => item.id === requestedId)
         || (await api(`/requirement-analysis/${encodeURIComponent(requestedId)}`).catch(error => {
           if (error.status !== 404) throw error;
@@ -301,6 +304,11 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
             <option value="">选择历史对话</option>
             {threads.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
           </select>}
+          <OlderConversations cursor={nextCursor} disabled={loading || submitting || saving} load={async cursor => {
+            const { threads: older, nextCursor: next } = await api('/requirement-analysis?' + new URLSearchParams(conversationQuery(cursor)));
+            setThreads(current => mergeConversations(current, older));
+            setNextCursor(next);
+          }} />
           <button type="button" {...assistantPurposeProps('analysis')} disabled={loading || submitting || !!loadError || !activeId} onClick={() => chooseThread('')}><Plus size={15} />新对话</button>
           {thread && <ConversationDelete key={thread.id} threadId={thread.id} disabled={loading || submitting || saving} onDeleted={id => {
             setThreads(current => current.filter(item => item.id !== id));

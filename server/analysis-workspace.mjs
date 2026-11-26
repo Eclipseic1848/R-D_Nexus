@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { analyzeRequirement } from './requirement-analysis.mjs';
 import { parseAnalysisMaterial } from './analysis-materials.mjs';
+import { conversationPage, conversationPageSize } from './conversation-page.mjs';
 
 const kind = 'requirement-analysis';
 const maxUploadBytes = 5 * 1024 * 1024;
@@ -41,7 +42,10 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
     return thread;
   }
   return {
-    threads: (username, user) => store.threads(username, kind).filter(thread => canReadSources(user, thread)).map(thread => view(store, thread)),
+    threads: (username, user, before) => conversationPage(
+      store.threads(username, kind, null, null, { before, limit: conversationPageSize + 1 }),
+      thread => canReadSources(user, thread) && view(store, thread),
+    ),
     thread: (user, id) => view(store, readableThread(user, id)),
     material(user, threadId, materialId) {
       const thread = readableThread(user, threadId);

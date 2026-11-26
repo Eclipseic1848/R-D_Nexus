@@ -56,6 +56,7 @@ test('问策面向两个指定账号，统计按研发中心范围计算，历�
       assert.equal(tool('read_individual_compensation'), undefined);
       if (input.问题.includes('已签约')) {
         assert.deepEqual(input.当前签约范围.map(item => item.id), ['signed-customer']);
+        assert.deepEqual(input.未计入的合同记录.map(item => item.id), ['draft-order']);
         return {value: {message: '仅找到一名已签客户。', referenceIds: ['order']}};
       }
       if (input.问题.includes('盈亏')) {

@@ -2,6 +2,7 @@ import { isManagementRole } from '../shared/account-roles.mjs';
 import { randomUUID } from 'node:crypto';
 import { isA } from './catalog.mjs';
 import { generateProjectPlan, prepareProjectPlan } from './project-planning.mjs';
+import { conversationPage, conversationPageSize } from './conversation-page.mjs';
 
 const titleOf = record => record.data.nameZh || record.id;
 const time = () => new Date().toISOString();
@@ -29,8 +30,9 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
     if (source.project && thread.basisIds?.some(id => !source.records.some(item => item.id === id))) return null;
     return !revisionOnly || (thread.revisionOnly === true && thread.basisRevisionId === source.revision.id) ? thread : null;
   }
-  function history(user, requirementId, data) {
-    return store.projectPlanningThreads(user.id, requirementId).filter(thread => usableThread(thread, requirementId, data));
+  function history(user, requirementId, data, before) {
+    return conversationPage(store.threads(user.id, 'project-planning', null, null, { requirementId, before, limit: conversationPageSize + 1 }),
+      thread => confirmedView(usableThread(thread, requirementId, data)));
   }
 
   function context(user, requirementId, records) {
@@ -108,10 +110,10 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       return records.filter(record => active(record) && isA(record.type, 'Requirement')
         && (revisions.has(record.id) || origins.has(record.id))).map(record => record.id);
     },
-    get(user, requirementId) {
+    get(user, requirementId, before) {
       const { fingerprint, ...data } = context(user, requirementId, store.records());
-      const threads = history(user, requirementId, data).map(confirmedView);
-      return { ...data, thread: threads[0] || null, threads, canConfirm: canConfirm(user),
+      const page = history(user, requirementId, data, before);
+      return { ...data, thread: page.threads[0] || null, ...page, canConfirm: canConfirm(user),
         canEditDraft: Boolean(data.source.versionPlan) && user.role !== 'viewer' };
     },
     async chat(user, requirementId, input, currentUser = () => user) {
@@ -120,7 +122,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       const { source, fingerprint, revisionOnly, people } = context(user, requirementId, store.records());
       const data = { source, revisionOnly };
       const previous = input.threadId ? usableThread(store.thread(user.id, input.threadId), requirementId, data)
-        : input.newPlan === true ? null : history(user, requirementId, data)[0];
+        : input.newPlan === true ? null : history(user, requirementId, data).threads[0];
       const thread = previous || {
         id: randomUUID(), kind: 'project-planning', requirementId, messages: [], createdAt: time(),
       };

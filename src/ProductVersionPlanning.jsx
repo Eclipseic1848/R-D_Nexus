@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowUpRight, ClipboardList, LoaderCircle, SendHorizontal, S
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api';
 import ConversationHistory from './ConversationHistory.tsx';
+import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
 import './project-planning.css';
 
 const coverage = { supported: '已支持', partial: '部分支持', gap: '存在缺口', unknown: '待核实' };
@@ -37,6 +38,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
   const [context, setContext] = useState(null);
   const [thread, setThread] = useState(null);
   const [threads, setThreads] = useState([]);
+  const [nextCursor, setNextCursor] = useState(null);
   const [selection, setSelection] = useState(blankSelection);
   const [savedPlan, setSavedPlan] = useState(null);
   const [edits, setEdits] = useState({});
@@ -51,6 +53,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
       setContext(result);
       setThread(result.thread || null);
       setThreads(result.threads || []);
+      setNextCursor(result.nextCursor);
       setSavedPlan(result.latestPlan || null);
       setSelection(result.thread?.selection || {
         ...blankSelection,
@@ -160,6 +163,11 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
               setThreads(current => current.filter(item => item.id !== id));
               chooseConversation('');
             }} />}
+          <OlderConversations cursor={nextCursor} disabled={Boolean(busy)} load={async cursor => {
+            const { threads: older, nextCursor: next } = await api(url + '?' + new URLSearchParams(conversationQuery(cursor)));
+            setThreads(current => mergeConversations(current, older));
+            setNextCursor(next);
+          }} />
           <h2><Sparkles size={18} />能力核对</h2>
           {matchesReview && !!thread.messages?.length && <ol className="pplan-messages" aria-live="polite">
             {thread.messages.map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>

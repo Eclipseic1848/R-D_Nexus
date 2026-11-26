@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api.js';
 import ConversationHistory from './ConversationHistory.tsx';
+import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
+import type { ConversationCursor } from './OlderConversations.tsx';
 
 type Thread = { id: string; formOrderId?: string; title?: string; updatedAt?: string; messages: { id: string; role: string; content: string; references: { id: string; name: string }[] }[] };
 type Props = { title: string; capabilityId: 'procurement.prepare' | 'value.measure'; contextId: string; fields?: { orderId?: string; previewInput?: Record<string, string | number> } };
@@ -9,6 +11,7 @@ type Props = { title: string; capabilityId: 'procurement.prepare' | 'value.measu
 export default function FormDiscussion({ title, capabilityId, contextId, fields }: Props) {
   const [thread, setThread] = useState<Thread>();
   const [history, setHistory] = useState<Thread[]>([]);
+  const [nextCursor, setNextCursor] = useState<ConversationCursor | null>(null);
   const [question, setQuestion] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -17,11 +20,12 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
     let active = true;
     const query = new URLSearchParams({ capabilityId, contextId });
     setBusy(true);
-    api('/assistant?' + query).then(({ threads }: { threads: Thread[] }) => {
+    api('/assistant?' + query).then(({ threads, nextCursor: next }: { threads: Thread[]; nextCursor: ConversationCursor | null }) => {
       if (active) {
         const applicable = threads.filter(item => item.formOrderId === orderId);
         setHistory(applicable);
         setThread(applicable[0]);
+        setNextCursor(next);
       }
     }).catch((failure: Error) => { if (active) setError(failure.message); })
       .finally(() => { if (active) setBusy(false); });
@@ -51,6 +55,12 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
       setHistory(prior => prior.filter(item => item.id !== id));
       setThread(undefined);
     }} />}
+    <OlderConversations cursor={nextCursor} disabled={busy} load={async cursor => {
+      const query = new URLSearchParams({ capabilityId, contextId, ...conversationQuery(cursor) });
+      const page: { threads: Thread[]; nextCursor: ConversationCursor | null } = await api('/assistant?' + query);
+      setHistory(current => mergeConversations(current, page.threads.filter(item => item.formOrderId === orderId)));
+      setNextCursor(page.nextCursor);
+    }} />
     {thread?.messages.map(message => <article key={message.id}>
       <strong>{message.role === 'user' ? '我的问题' : '助手答复'}</strong><p className="aw-message-content">{message.content}</p>
       {message.references.map(item => <a key={item.id} className="text-button" href={'#' + encodeURIComponent('record/' + item.id)} target="_blank" rel="noreferrer">{item.name}</a>)}

@@ -41,6 +41,8 @@
 
 问策Agent 的对话首页用少量真实业务问法展示其用途，示例简短、排列整齐，方便用户浏览后直接提问。
 
+知识库从左侧「平台能力」进入。知识成果的列表和详情保留按业务查找知识的助手入口。
+
 Before making substantial visual changes, use the Product Design plugin's `get-context` skill when the visual source is unclear or no longer matches the current goal. When the user gives durable prototype-specific design feedback, preferences, or decisions, record them in `AGENTS.md`.
 
 When implementing from a selected generated mock, treat that image as the source of truth for layout, component anatomy, density, spacing, color, typography, visible content, and hierarchy.

@@ -6,10 +6,12 @@ import type { IndicatorFacts, IndicatorInquiry as Inquiry, IndicatorPeriod, Indi
 import type { IndicatorTurn } from '../server/indicator-answer.ts';
 import { api, dateText, formatIndicatorValue as valueText } from './api.js';
 import ConversationDelete from './ConversationDelete.tsx';
+import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
+import type { ConversationCursor } from './OlderConversations.tsx';
 import './indicator-inquiry.css';
 
 type HistoryEntry = { id: string; question: string; askedAt: string };
-type View = Inquiry & { history: HistoryEntry[] };
+type View = Inquiry & { history: HistoryEntry[]; nextCursor?: ConversationCursor | null };
 type Reply = HistoryEntry & IndicatorTurn & { facts: IndicatorFacts; turns?: IndicatorTurn[]; selection?: Selection };
 type Selection = Inquiry['selected'];
 type Props = { contextId?: string; backLabel: string; back: () => void; embedded?: boolean };
@@ -195,7 +197,7 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
       </form> : <section className="panel content-panel">暂无关联指标</section>}
       {error && <p className="error" role="alert">{error}</p>}
       {!loading && facts && <InquiryFacts facts={facts} />}
-      {view.history.length > 0 && <section className="panel content-panel iq-facts" aria-label="最近问数">
+      {(view.history.length > 0 || view.nextCursor) && <section className="panel content-panel iq-facts" aria-label="最近问数">
         <h2>最近问数</h2>
         <ul className="iq-history">{view.history.map(item => <li key={item.id}>
           <button className="text-button" type="button" disabled={unavailable} aria-pressed={reply?.id === item.id}
@@ -206,6 +208,11 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
             setReply(null);
           }} />}
         </li>)}</ul>
+        <OlderConversations cursor={view.nextCursor} disabled={unavailable} load={async cursor => {
+          const query = new URLSearchParams({ ...conversationQuery(cursor), ...(contextId && { contextId }) });
+          const page: View = await api(endpoint + '?' + query);
+          setView(current => current && { ...current, history: mergeConversations(current.history, page.history), nextCursor: page.nextCursor });
+        }} />
       </section>}
     </>}
     {!view && error && <p className="error" role="alert">{error}</p>}

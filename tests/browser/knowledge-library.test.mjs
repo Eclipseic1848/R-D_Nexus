@@ -5,7 +5,7 @@ import { chromium } from 'playwright';
 import { createApp } from '../../server/index.mjs';
 import { answerFromRetrievedPassage } from './knowledge-model.mjs';
 
-test('员工从知识成果起草中心规则，管理员发布后可从知识入口核对原文', { timeout: 50000 }, async t => {
+test('员工从平台能力的知识库起草中心规则，管理员发布后可核对原文', { timeout: 50000 }, async t => {
   const password = randomBytes(18).toString('base64url');
   const administrator = { username: 'library.admin', name: '管理员' };
   const app = createApp({ filename: ':memory:', initialAdmin: administrator, initialPassword: password,
@@ -35,8 +35,13 @@ test('员工从知识成果起草中心规则，管理员发布后可从知识�
   const employee = await browser.newPage();
   await login(employee, 'library.member');
   async function enterLibrary(page) {
-    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '知识成果' }).click();
-    await page.getByRole('button', { name: '知识库', exact: true }).click();
+    const navigation = page.getByRole('navigation', { name: '主导航' });
+    await navigation.getByRole('button', { name: '知识成果', exact: true }).click();
+    await page.locator('.management-toolbar').getByRole('button', { name: '查研发知识', exact: true }).waitFor();
+    assert.equal(await page.locator('.management-toolbar').getByRole('button', { name: '知识库', exact: true }).count(), 0);
+    const library = navigation.getByRole('button', { name: '知识库', exact: true });
+    await library.click();
+    assert.equal(await library.getAttribute('aria-current'), 'page');
   }
   const title = '研发周报检查规则';
   const excerpt = '周报第一项列出交付风险。';

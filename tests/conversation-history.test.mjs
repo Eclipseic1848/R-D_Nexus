@@ -61,3 +61,50 @@ test('工作台重登后可以续谈，只有本人能删除，迟到回复不�
   assert.deepEqual((await (await request('/workbench/history', 'GET', secondLogin)).json()).threads, []);
   assert.equal((await request('/workbench/chat', 'POST', secondLogin, { threadId: thread.id, message: '试图恢复' })).status, 404);
 });
+
+test('五个专用助手从同一正常入口找回第 31 条历史，同秒会话不重不漏', async t => {
+  const password = randomBytes(18).toString('base64url');
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const root = 'http://127.0.0.1:' + app.server.address().port + '/api';
+  async function login(username) {
+    const response = await fetch(root + '/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }) });
+    assert.equal(response.status, 200);
+    return { cookie: response.headers.get('set-cookie').split(';')[0] };
+  }
+  const headers = await login('admin');
+  const updatedAt = '2026-11-24T02:33:00.000Z';
+  const scenarios = [
+    ['requirement-analysis', '/requirement-analysis', 'threads', { materials: [] }],
+    ['project-planning', '/project-planning/REQ-017', 'threads', { requirementId: 'REQ-017' }],
+    ['product-version-planning', '/product-version-planning/REQ-017', 'threads', { requirementId: 'REQ-017', accessIds: [] }],
+    ['indicator-inquiry', '/indicator-inquiry', 'history', { referenceIds: [] }],
+    ['workflow', '/governance-review', 'history', { capabilityId: 'governance.review', contextId: 'governance:overview' }],
+  ];
+  for (const [kind, route, field, extra] of scenarios) {
+    const ids = Array.from({ length: 31 }, (_, index) => kind + '-' + String(index).padStart(2, '0'));
+    ids.forEach(id => app.store.saveThread('admin', {
+      id, kind, updatedAt, title: id, messages: [], ...extra,
+      ...(kind === 'indicator-inquiry' && { response: { id, question: id, askedAt: updatedAt } }),
+    }));
+    const firstResponse = await fetch(root + route, { headers });
+    assert.equal(firstResponse.status, 200, route);
+    const first = await firstResponse.json();
+    assert.equal(first[field].length, 30, route);
+    assert.deepEqual(first.nextCursor, { id: ids[1], updatedAt }, route);
+    const query = new URLSearchParams({ beforeAt: first.nextCursor.updatedAt, beforeId: first.nextCursor.id });
+    const olderResponse = await fetch(root + route + '?' + query, { headers });
+    assert.equal(olderResponse.status, 200, route);
+    const older = await olderResponse.json();
+    assert.deepEqual(older[field].map(item => item.id), [ids[0]], route);
+    assert.equal(older.nextCursor, null, route);
+    assert.deepEqual([...first[field], ...older[field]].map(item => item.id), ids.toReversed(), route);
+  }
+  const invalid = await fetch(root + '/requirement-analysis?beforeAt=bad', { headers });
+  assert.equal(invalid.status, 400);
+  const member = await login('member');
+  const isolated = await fetch(root + '/requirement-analysis?beforeAt=' + encodeURIComponent(updatedAt) + '&beforeId=requirement-analysis-01', { headers: member });
+  assert.deepEqual(await isolated.json(), { threads: [], nextCursor: null });
+});

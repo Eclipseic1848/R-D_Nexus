@@ -4,6 +4,7 @@ import { defineTool } from 'coremind-ai';
 import { parseAnalysisMaterial } from './analysis-materials.mjs';
 import { isA } from './catalog.mjs';
 import { runCoreMindJson } from './coremind-runtime.mjs';
+import { conversationPage, conversationPageSize } from './conversation-page.mjs';
 
 const kind = 'product-version-planning';
 const planPrefix = 'VersionPlan-';
@@ -139,7 +140,6 @@ function confirmedItems(items, draft) {
 export function createProductVersionPlanningWorkspace({ store, canRead, canWrite, prepareCreate, commit, digest,
   requirementContext, run = runCoreMindJson }) {
   const busy = new Set();
-  const threadRows = store.db.prepare("SELECT json FROM assistant_threads WHERE json_extract(json,'$.kind')=? AND json_extract(json,'$.requirementId')=? AND username=? ORDER BY updatedAt DESC, id DESC LIMIT 30");
   const plans = store.db.prepare(`SELECT COALESCE(json_extract(json, '$.confirmedVersionPlan'), json) AS json FROM assistant_threads
     WHERE (json_extract(json, '$.kind')=? AND json_extract(json, '$.requirementId')=? AND json_type(json, '$.receipt.recordId')='text')
       OR json_extract(json, '$.confirmedVersionPlan.requirementId')=? ORDER BY updatedAt DESC`);
@@ -217,12 +217,12 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
 
   return {
     latestPlan,
-    get(user, requirementId) {
+    get(user, requirementId, before) {
       const records = store.records();
       const { source, products, canConfirm, byId, revisionOnly } = context(user, requirementId, records);
-      const threads = threadRows.all(kind, requirementId, user.id)
-        .map(row => readableThread(JSON.parse(row.json), byId, revisionOnly)).filter(Boolean);
-      return { source, products, canConfirm, thread: threads[0] || null, threads,
+      const page = conversationPage(store.threads(user.id, kind, null, null, { requirementId, before, limit: conversationPageSize + 1 }),
+        thread => readableThread(thread, byId, revisionOnly));
+      return { source, products, canConfirm, thread: page.threads[0] || null, ...page,
         latestPlan: latestPlan(user, requirementId, records, revisionOnly) };
     },
     async chat(user, requirementId, input) {

@@ -4,11 +4,13 @@ import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api, newRequestId } from './api.js';
 import { GovernanceConversation } from './GovernanceConversation.tsx';
+import type { ConversationCursor } from './OlderConversations.tsx';
 import type { GovernanceCandidate, GovernanceField, GovernanceReference, GovernanceReview as Review } from '../server/governance-review.ts';
 import './governance-review.css';
 import AssistantRunHistory from './AssistantRunHistory.tsx';
 
-type View = Review & { canSuggest: boolean; canSave: boolean; reviewToken: string; history: {id: string; title: string}[] };
+type View = Review & { canSuggest: boolean; canSave: boolean; reviewToken: string; history: {id: string; title: string}[];
+  nextCursor?: ConversationCursor | null };
 type Props = {
   contextId?: string;
   catalogKind?: string;
@@ -102,7 +104,8 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
     </div></header>
     {!view && !error && <p role="status">正在核对治理范围…</p>}
     {view && <>
-      <GovernanceConversation scope={{ contextId, catalogKind, catalogId, candidate }} findings={view.findings} recent={view.history || []} />
+      <GovernanceConversation scope={{ contextId, catalogKind, catalogId, candidate }} findings={view.findings}
+        recent={view.history || []} initialCursor={view.nextCursor} />
       <section className="panel content-panel" aria-label="核对发现">
         <div className="panel-title"><div><h2>核对发现</h2><p>本体版本 {view.modelVersion}</p></div></div>
         {view.findings.length ? view.findings.map(item => <article className="governance-item" key={item.id}>

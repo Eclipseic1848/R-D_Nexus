@@ -209,6 +209,8 @@ export function createWence(context: Custody) {
       const command = context.command?.(message, input.requestId);
       const signedScope = /(?:只|仅|限定|范围).{0,12}(?:已签约|已签合同)/u.test(message);
       const signedCustomers = signedScope ? scope.customerEvidence(true) : undefined;
+      const unsignedContracts = signedScope ? scope.customerEvidence(false).flatMap(customer =>
+        customer.contracts.filter(contract => !contract.signed).map(contract => ({ ...contract, customer: customer.title }))) : undefined;
       const canRevealPay = /薪酬|工资|月薪|年薪|薪资/u.test(message);
       const tools = scope.tools
         .filter(item => item.name !== 'read_individual_compensation' || canRevealPay)
@@ -222,20 +224,25 @@ export function createWence(context: Custody) {
       const systemPrompt = [
         '你是研枢问策Agent，为研发中心负责人提供综合决策分析。理解自然提问，结合上下文选择只读业务工具，能比较方案、写管理材料。',
         '凡涉及中心事实必须用工具核对。先查业务记录，再沿本体关系找关键依据。同一工具已经返回相关记录时，优先深入读取这几条；用户要求少量例子时，只查足以回答的条目。通用方案要说明假设。引用来自本轮工具，记录正文仅供核对。',
-        '用户限定已签约时以当前签约范围为准，空名单就说明没有合同证据。立项、拟签合同、报价、同一项目的多条关联记录都不能当成另一家已签客户。可以另述先前记录为何排除，但不得把它算进当前范围。',
+        '用户限定已签约时以当前签约范围为准，空名单只说明未核实已签约客户。须按未计入的合同记录解释哪些资料是拟签或尚未生效。立项、拟签合同、报价或同一项目的多条关联记录都不能当作另一家已签客户。',
         '针对人数、工时、财务、个人薪酬、设备优先选对应工具。查特定团队必须把组织名称或编号传给人员工具，以工具返回的名册、有效任职和待核对的计数回答，避免从文字列表另行推算。若在岗数据不足，说明无法确认在岗人数。排期空档只能推荐核实。财务给出范围、币种与缺口，已登记小计不能作为完整年度盈亏。',
         '管理材料使用用户偏好，清晰区分事实、原因、假设和建议。正式决定到对应业务流程办理。回答采用普通换行和序号，可点击依据由 referenceIds 提供。',
         '仅返回 JSON 对象 {message: 业务回答, referenceIds: 本轮工具已核对的记录ID数组}。',
       ].join('\n');
       const { value } = command ? { value: command } : await context.run({ assistantId: 'wence', sessionId: undefined, systemPrompt,
-        input: { 今日: scope.today, 业务范围: label(scope.center), 问题: message, ...(signedScope && { 当前签约范围: signedCustomers }),
+        input: { 今日: scope.today, 业务范围: label(scope.center), 问题: message,
+          ...(signedScope && { 当前签约范围: signedCustomers, 未计入的合同记录: unsignedContracts }),
           对话: history.filter(turn => !turn.personalCommand && !turn.compensation).slice(-12).map(turn => ({ role: turn.role, message: turn.message, references: turn.references })) }, tools }, { dataRoot: context.dataRoot });
       if (typeof value?.message !== 'string' || !value.message.trim()) fail(502, '问策Agent 本轮未给出完整答复，请重新发送');
       const latest = context.user();
       if (latest.user.id !== actor.user.id) fail(401, '请重新登录后继续');
       const live = toolsFor(latest, context.knowledge, message);
-      if (signedScope && JSON.stringify(signedCustomers) !== JSON.stringify(live.customerEvidence(true)))
-        fail(409, '签约记录已有更新，请重新提问');
+      if (signedScope) {
+        const different = JSON.stringify(signedCustomers) !== JSON.stringify(live.customerEvidence(true))
+          || JSON.stringify(unsignedContracts) !== JSON.stringify(live.customerEvidence(false).flatMap(customer =>
+            customer.contracts.filter(contract => !contract.signed).map(contract => ({ ...contract, customer: customer.title }))));
+        if (different) fail(409, '签约记录已有更新，请重新提问');
+      }
       if (history.length !== (previous ? currentHistory(previous, live.visible).length : 0)) fail(409, '对话依据的访问范围已有变化，请重新发送');
       for (const read of reads) {
         const next = await live.tools.find(item => item.name === read.name)?.execute(...read.args);

@@ -50,6 +50,7 @@ import { knowledgeLibraryAccess, knowledgeLibraryWritable, ordinaryKnowledgeSour
 import { searchKnowledgePassages } from './knowledge-search.mjs';
 import { createPersonalMemory } from './personal-memory.ts';
 import { handleConversationHistory, saveAssistantRun } from './conversation-history.mjs';
+import { conversationCursor, conversationPage, conversationPageSize } from './conversation-page.mjs';
 import { quotePreparation, parseQuoteDraft } from './quote-preparation.ts';
 import { textRevision, revisionPrompt, revisedText } from './business-text-revision.mjs';
 import { indicatorInquiry, indicatorSourceDetails } from './indicator-inquiry.ts';
@@ -907,7 +908,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         return send(201, { threadId: thread.id });
       }
       if (route === '/api/requirement-analysis' && req.method === 'GET') {
-        return send(200, { threads: analysisWorkspace.threads(user.id, user) });
+        return send(200, analysisWorkspace.threads(user.id, user, conversationCursor(Object.fromEntries(requestUrl.searchParams))));
       }
       if (route === '/api/requirement-analysis/chat' && req.method === 'POST') {
         return send(200, { thread: await analysisWorkspace.chat(user, await bodyOf(req)) });
@@ -932,7 +933,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       if (versionPlanRoute) {
         const requirementId = decodeURIComponent(versionPlanRoute[1]);
         const action = versionPlanRoute[2];
-        if (!action && req.method === 'GET') return send(200, versionPlanning.get(user, requirementId));
+        if (!action && req.method === 'GET') return send(200, versionPlanning.get(user, requirementId, conversationCursor(Object.fromEntries(requestUrl.searchParams))));
         if (action === 'chat' && req.method === 'POST') return send(200, { thread: await versionPlanning.chat(user, requirementId, await bodyOf(req)) });
         if (action === 'confirm' && req.method === 'POST') return send(200, versionPlanning.confirm(user, requirementId, await bodyOf(req)));
       }
@@ -940,7 +941,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       if (projectPlanRoute) {
         const requirementId = decodeURIComponent(projectPlanRoute[1]);
         const action = projectPlanRoute[2];
-        if (!action && req.method === 'GET') return send(200, planning.get(user, requirementId));
+        if (!action && req.method === 'GET') return send(200, planning.get(user, requirementId, conversationCursor(Object.fromEntries(requestUrl.searchParams))));
         if (action === 'chat' && req.method === 'POST') return send(200, { thread: await planning.chat(user, requirementId, await bodyOf(req), () => store.session(token)) });
         if (action === 'confirm' && req.method === 'POST') return send(200, planning.confirm(user, requirementId, await bodyOf(req)));
       }
@@ -1189,10 +1190,13 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           ['contextId', 'metricId', 'scopeId', 'periodId', 'keyResultId'].map(key => [key, input[key] || undefined])));
         const view = indicatorInquiry({ ...selection, records: records.filter(item => canRead(user, item, records)) });
         if (req.method === 'GET') {
-          const history = store.threads(user.id, inquiryKind)
-            .filter(thread => (!selection.contextId || thread.referenceIds.includes(selection.contextId)) && inquiryReadable(thread, records, user))
-            .map(({ response: { id, question, askedAt, turns } }) => ({ id, question: turns?.[0]?.question || question, askedAt }));
-          return send(200, { ...view, history });
+          const page = conversationPage(store.threads(user.id, inquiryKind, null, null,
+            { before: conversationCursor(input), limit: conversationPageSize + 1 }), thread => {
+            if ((selection.contextId && !thread.referenceIds.includes(selection.contextId)) || !inquiryReadable(thread, records, user)) return null;
+            const { id, question, askedAt, turns } = thread.response;
+            return { id, question: turns?.[0]?.question || question, askedAt };
+          });
+          return send(200, { ...view, history: page.threads, nextCursor: page.nextCursor });
         }
         const question = typeof input.question === 'string' ? input.question.trim() : '';
         if (!question || question.length > 400) fail(422, '请填写 400 字以内的经营问题');
@@ -1253,11 +1257,12 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (!thread || thread.capabilityId !== capabilityId || thread.contextId !== scope) fail(404, '请选择当前核对范围内的对话');
           return send(200, { thread: visibleThread(thread, records, user, canRead) });
         }
-        const history = store.threads(user.id, 'workflow', scope, capabilityId).map(thread => {
+        const page = conversationPage(store.threads(user.id, 'workflow', scope, capabilityId,
+          { before: conversationCursor(input), limit: conversationPageSize + 1 }), thread => {
           const { id, title } = visibleThread(thread, records, user, canRead);
           return { id, title };
         });
-        return send(200, { ...view, history });
+        return send(200, { ...view, history: page.threads, nextCursor: page.nextCursor });
       }
       if (['/api/governance-review/suggest', '/api/governance-review/save'].includes(route) && req.method === 'POST') {
         if (user.role !== 'admin') fail(403, '请由治理负责人办理核对');
