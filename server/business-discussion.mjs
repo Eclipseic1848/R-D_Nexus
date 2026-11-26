@@ -11,6 +11,9 @@ export function readFormEvidence(capabilityId, scope, fields) {
   const evidence = capabilityId === 'procurement.prepare'
     ? procurementEvidence({ ...scope, itemId: scope.contextId, orderId: fields.orderId })
     : valueMeasurement(scope);
+  if (capabilityId === 'procurement.prepare') {
+    evidence.prices = evidence.prices.map(({ end, validThrough, ...price }) => ({ ...price, 有效期最后一天: validThrough }));
+  }
   if (capabilityId === 'value.measure' && fields.previewInput) {
     evidence.preview = previewValueMeasurement({ ...scope, input: fields.previewInput, actionId: 'value.calculate' });
   }

@@ -37,7 +37,13 @@ test('采购资料可回查规格、库存口径和同标的有效询价，不�
   assert.deepEqual(data.prices.map(row => row.id).sort(), ['当天截止旧价', '旧价', '正式询价'].sort());
   assert.deepEqual(data.conditions, []);
   const report = readFormEvidence('procurement.prepare', { records, user: buyer, canRead, canWrite, contextId: '感测板' }, {});
-  assert.deepEqual(report.evidence, data);
+  assert.deepEqual(report.evidence.inventory, data.inventory);
+  const expired = report.evidence.prices.find(row => row.id === '当天截止旧价');
+  const yesterday = new Date(Date.parse(shanghaiDate()) - 86_400_000).toISOString().slice(0, 10);
+  assert.equal(expired.有效期最后一天, yesterday);
+  assert.equal(expired.availability, '已超过适用期限');
+  assert.ok(!Object.hasOwn(expired, 'end'));
+  assert.equal(report.evidence.prices.find(row => row.id === '旧价').availability, '已有替代修订');
   assert.ok(report.references.some(item => item.id === '报价原件'));
   assert.ok(!report.references.some(item => item.id === '受限价'));
 });

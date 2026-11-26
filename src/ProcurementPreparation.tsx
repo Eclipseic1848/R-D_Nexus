@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowUpRight, Plus, X } from 'lucide-react';
 import type {
   ProcurementDraftInput, ProcurementEvidence, ProcurementLineInput, ProcurementOptions,
 } from '../server/procurement-preparation.ts';
-import { api, newRequestId, previousCalendarDate } from './api.js';
+import { api, newRequestId } from './api.js';
 import FormDiscussion from './FormDiscussion.tsx';
 import './procurement-preparation.css';
 
@@ -121,7 +121,7 @@ function Sources({ evidence, priceId, choose }: { evidence: Evidence; priceId: s
         <RecordLink item={price} />
         <span>{[[numberText(price.unitPrice), price.currency].filter(Boolean).join(' '),
           price.unitCode && `每${price.unitCode}`, price.taxBasis, price.revision, price.scopeKey].filter(Boolean).join(' · ')}</span>
-        {(price.start || price.end) && <span>{[price.start, price.end && previousCalendarDate(price.end)].filter(Boolean).join(' 至 ')}</span>}
+        {(price.start || price.validThrough) && <span>{[price.start, price.validThrough].filter(Boolean).join(' 至 ')}</span>}
         {price.supplier && <RecordLink item={price.supplier} />}
         {price.evidence.map(doc => <RecordLink key={doc.id} item={doc} />)}
         {price.id === priceId ? <span className={`badge ${price.usable ? 'green' : 'amber'}`}>{price.usable ? '已采用' : '所选询价已失效'}</span> : price.usable

@@ -145,9 +145,12 @@ export function procurementEvidence(args: ProcurementSource & { itemId: string }
     const price = numeric(unitPrice);
     const usable = !!supplierRef && price !== null && !!string(unitCode).trim() && /^[A-Z]{3}$/.test(string(currency))
       && periodIncludes(record, today) && !replaced.has(record.id);
+    const validThrough = validCalendarDate(effectiveTo) ? new Date(Date.parse(string(effectiveTo)) - 86_400_000).toISOString().slice(0, 10) : '';
+    const availability = usable ? '可采用' : validThrough && validThrough < today ? '已超过适用期限'
+      : string(effectiveFrom) > today ? '尚未生效' : replaced.has(record.id) ? '已有替代修订' : '询价资料不完整';
     return { ...reference(record), supplier: supplierRef, unitPrice: price, unitCode: string(unitCode), currency: string(currency),
       taxBasis: string(taxBasis), start: string(effectiveFrom), end: string(effectiveTo), revision: string(revisionId), scopeKey: string(scopeKey),
-      usable, evidence: evidenceFor(record) };
+      validThrough, availability, description: string(record.data.description), usable, evidence: evidenceFor(record) };
   }).sort((a, b) => Number(b.usable) - Number(a.usable) || b.start.localeCompare(a.start) || byTitle(a, b));
   const conditions = [];
   const model = string(item.data.modelText);
