@@ -4,10 +4,11 @@ import test from 'node:test';
 import { chromium } from 'playwright';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
+import { answerFromRetrievedPassage } from './knowledge-model.mjs';
 
 test('只读员工从知识列表和详情检索，刷新后返回原列表或原记录', { timeout: 45_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
-  const app = createApp({ filename: ':memory:', initialPassword: password, seed: seedRecords });
+  const app = createApp({ filename: ':memory:', initialPassword: password, seed: seedRecords, knowledgeRuntimeOptions: { run: answerFromRetrievedPassage } });
   t.after(() => app.close());
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
@@ -38,8 +39,8 @@ test('只读员工从知识列表和详情检索，刷新后返回原列表或�
   await page.getByRole('heading', { name: '文档与报告', exact: true }).waitFor();
   await listAction.click({ timeout: 5_000 });
   await search.fill('本体关系建模规范');
-  await button('查询').click();
-  const reference = page.getByLabel('业务资料引用').getByRole('button', { name: /本体关系建模规范/u });
+  await button('发送').click();
+  const reference = page.getByRole('region', { name: '原文出处' }).getByRole('button', { name: /本体关系建模规范/u });
   await reference.waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.getByText('本人可查看的知识条目、经验教训、论文及其文字附件').isVisible());
@@ -71,7 +72,7 @@ test('只读员工从知识列表和详情检索，刷新后返回原列表或�
   const detail = page.url();
   await button('查研发知识').click();
   await search.fill('zxqv9876');
-  await button('查询').click();
+  await button('发送').click();
   await page.getByText(/没有找到相关记录/u).waitFor();
   assert.equal(await reference.count(), 0);
   await page.reload();

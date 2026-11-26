@@ -2,14 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
 import type { IndicatorFacts, IndicatorInquiry as Inquiry, IndicatorPeriod, IndicatorReference } from '../server/indicator-inquiry.ts';
+import type { IndicatorTurn } from '../server/indicator-answer.ts';
 import { api, dateText, formatIndicatorValue as valueText } from './api.js';
 import './indicator-inquiry.css';
 
 type HistoryEntry = { id: string; question: string; askedAt: string };
 type View = Inquiry & { history: HistoryEntry[] };
-type Reply = HistoryEntry & { answer: string; facts: IndicatorFacts; historical?: boolean };
+type Reply = HistoryEntry & IndicatorTurn & { facts: IndicatorFacts; turns?: IndicatorTurn[]; selection?: Selection };
 type Selection = Inquiry['selected'];
-type Props = { contextId?: string; backLabel: string; back: () => void };
+type Props = { contextId?: string; backLabel: string; back: () => void; embedded?: boolean };
 
 const endpoint = '/indicator-inquiry';
 
@@ -23,21 +24,12 @@ function RecordLink({ item, children }: { item: IndicatorReference; children?: s
   </a>;
 }
 
-function InquiryFacts({ facts, reply }: { facts: IndicatorFacts; reply: Reply | null }) {
+function InquiryFacts({ facts }: { facts: IndicatorFacts }) {
   const { metric, scope, period, value, unit, status, target, previous, observation, snapshot, sources } = facts;
   const basisChanged = value !== null && target?.delta === null;
-  const heading = useRef<HTMLHeadingElement>(null);
-  const title = reply?.historical ? '历史回答' : reply ? '问数结果' : '本期指标';
-  const replyId = reply?.id;
-  useEffect(() => {
-    if (!replyId) return;
-    heading.current?.scrollIntoView({ block: 'start' });
-    heading.current?.focus({ preventScroll: true });
-  }, [replyId]);
   return <>
-    <section className="panel content-panel iq-facts" aria-label={title}>
-      <h2 ref={heading} tabIndex={-1}>{title}</h2>
-      {reply && <p className="iq-question">{reply.question}</p>}
+    <section className="panel content-panel iq-facts" aria-label="本期指标">
+      <h2>本期指标</h2>
       <dl className="iq-results">
         <div><dt>本期实际值</dt><dd>{value === null ? status : valueText(value, unit)}</dd></div>
         {target && <>
@@ -51,7 +43,6 @@ function InquiryFacts({ facts, reply }: { facts: IndicatorFacts; reply: Reply | 
           <div><dt>本期与对照期间差异</dt><dd>{valueText(previous.delta, unit, true)}</dd></div>
         </>}
       </dl>
-      {reply && <p className="iq-answer" role="status">{reply.answer}</p>}
     </section>
     <section className="panel content-panel iq-facts" aria-label="指标依据">
       <h2>指标依据</h2>
@@ -76,7 +67,7 @@ function InquiryFacts({ facts, reply }: { facts: IndicatorFacts; reply: Reply | 
   </>;
 }
 
-export default function IndicatorInquiry({ contextId, backLabel, back }: Props) {
+export default function IndicatorInquiry({ contextId, backLabel, back, embedded = false }: Props) {
   const [view, setView] = useState<View | null>(null);
   const [filters, setFilters] = useState<Partial<Selection>>({});
   const [question, setQuestion] = useState('');
@@ -84,6 +75,9 @@ export default function IndicatorInquiry({ contextId, backLabel, back }: Props) 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const latest = useRef<HTMLHeadingElement>(null);
+  const turns = reply?.turns || (reply ? [reply] : []);
+  useEffect(() => { if (reply) latest.current?.focus(); }, [reply]);
 
   useEffect(() => {
     let active = true;
@@ -117,9 +111,11 @@ export default function IndicatorInquiry({ contextId, backLabel, back }: Props) 
     setError('');
     setBusy(true);
     try {
-      const response: Reply = await api(endpoint, { contextId, ...selected, question: question.trim() });
+      const response: Reply = await api(endpoint, { contextId, ...selected, question: question.trim(), threadId: reply?.id, turnCount: turns.length });
       setReply(response);
-      setView(current => current && { ...current, history: [response, ...current.history.filter(item => item.id !== response.id)] });
+      setQuestion('');
+      setView(current => current && { ...current, history: [{ id: response.id, askedAt: response.askedAt, question: response.turns?.[0].question || response.question },
+        ...current.history.filter(item => item.id !== response.id)] });
     } catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
   }
@@ -130,7 +126,10 @@ export default function IndicatorInquiry({ contextId, backLabel, back }: Props) 
     setBusy(true);
     try {
       const response: Reply = await api(`${endpoint}/${encodeURIComponent(id)}`);
-      setReply({ ...response, historical: true });
+      const facts = response.facts;
+      setFilters({ metricId: facts.metric.id, scopeId: facts.scope.id, periodId: facts.period.id, keyResultId: facts.target?.keyResult.id || '' });
+      setReply(response);
+      setQuestion('');
     }
     catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
@@ -139,11 +138,12 @@ export default function IndicatorInquiry({ contextId, backLabel, back }: Props) 
   const facts = reply?.facts || view?.facts;
   const unavailable = loading || busy;
   return <div className="indicator-inquiry">
-    <header className="page-heading"><div>
+    {embedded ? <header className="iq-dialogue-heading"><h3>经营问数</h3><button type="button" className="text-button" onClick={back}>{backLabel}</button></header>
+    : <header className="page-heading"><div>
       <button className="back-link" type="button" onClick={back}><ArrowLeft size={15} aria-hidden="true" />{backLabel}</button>
       <h1>经营问数</h1>
       {view?.context && <p>{view.context.title}</p>}
-    </div></header>
+    </div></header>}
     {loading && <p role="status">正在读取指标…</p>}
     {view && <>
       {view.metrics.length > 0 ? <form className="panel content-panel" onSubmit={ask}>
@@ -172,17 +172,27 @@ export default function IndicatorInquiry({ contextId, backLabel, back }: Props) 
               {view.keyResults.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
             </select>
           </label>}
-          <label className="field wide-field"><span>经营问题</span>
-            <textarea rows={3} maxLength={400} required value={question} disabled={unavailable} onChange={event => { setQuestion(event.target.value); setError(''); }}
-              placeholder="例如：本期进度离目标还有多少差距？" />
-          </label>
         </div>
+        {reply && <section className="iq-dialogue" aria-label="问数对话">
+          <div className="iq-dialogue-heading"><h2>问数对话</h2><button type="button" className="text-button" disabled={unavailable} onClick={() => { setReply(null); setQuestion(''); }}>新对话</button></div>
+          {turns.map((turn, index) => <article key={turn.askedAt + index}>
+            <h3 tabIndex={-1} ref={index === turns.length - 1 ? latest : undefined}>{turn.question}</h3>
+            <p className="iq-answer">{turn.answer}</p>
+            {!!turn.citations?.length && <div className="iq-citations" aria-label="回答出处">
+              <span>出处</span>{turn.citations.map(item => <RecordLink key={item.id} item={item} />)}
+            </div>}
+          </article>)}
+        </section>}
+        <label className="field wide-field"><span>{reply ? '继续追问' : '经营问题'}</span>
+          <textarea rows={3} maxLength={400} required value={question} disabled={unavailable} onChange={event => { setQuestion(event.target.value); setError(''); }}
+            placeholder={reply ? '例如，哪几条原始记录能说明原因？' : '例如，本期进度离目标还有多少差距？'} />
+        </label>
         <button className="primary" type="submit" disabled={unavailable || !view.facts || !question.trim()}>
-          <Sparkles size={16} aria-hidden="true" />{busy ? '正在核对指标…' : '查看回答'}
+          <Sparkles size={16} aria-hidden="true" />{busy ? '正在核对指标…' : reply ? '发送追问' : '查看回答'}
         </button>
       </form> : <section className="panel content-panel">暂无关联指标</section>}
       {error && <p className="error" role="alert">{error}</p>}
-      {!loading && facts && <InquiryFacts facts={facts} reply={reply} />}
+      {!loading && facts && <InquiryFacts facts={facts} />}
       {view.history.length > 0 && <section className="panel content-panel iq-facts" aria-label="最近问数">
         <h2>最近问数</h2>
         <ul className="iq-history">{view.history.map(item => <li key={item.id}>

@@ -37,8 +37,8 @@ function ItemRows({ items, today, reminders, openingId, openItem }: {
   })}</ul>;
 }
 
-export default function WorkBench({ openItem, openInbox, openRoute, conversation }: {
-  openItem: OpenItem; openInbox: () => void; openRoute: (route: string) => void; conversation: RefObject<WorkBenchMessage[]>;
+export default function WorkBench({ openItem, openInbox, openLink, conversation }: {
+  openItem: OpenItem; openInbox: () => void; openLink: (link: WorkBenchLink) => void; conversation: RefObject<WorkBenchMessage[]>;
 }) {
   const [data, setData] = useState<WorkBenchData>();
   const [refresh, setRefresh] = useState(0);
@@ -141,7 +141,7 @@ export default function WorkBench({ openItem, openInbox, openRoute, conversation
           <p>{entry.message}</p>
           {!!entry.items?.length && <ItemRows items={entry.items} {...itemProps} />}
           {!!entry.links?.length && <div className="workbench-links">{entry.links.map(link =>
-            <button type="button" key={link.id} className="text-button" onClick={() => openRoute(link.route)}>
+            <button type="button" key={link.id} className="text-button" onClick={() => openLink(link)}>
               {link.label}<ArrowRight size={15} aria-hidden="true" />
             </button>)}</div>}
         </article>)}

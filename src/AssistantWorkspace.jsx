@@ -7,6 +7,7 @@ import { CostCheck, CostCheckInput } from './CostCheck.tsx';
 import { DeliveryAcceptance, DeliveryCheckInputs } from './DeliveryAcceptance.tsx';
 import { InspectionEvidence, InspectionRectificationForm } from './InspectionRectification';
 import { VersionReleaseChecklist } from './VersionReleaseChecklist';
+import OperationsBrief from './OperationsBrief';
 import { readDraft, writeDraft } from './report-draft.ts';
 import './assistant-workspace.css';
 
@@ -404,7 +405,7 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
   const content = checkedVersion ? `${checkedVersion.title} · ${checkedVersion.status}` : message.content;
   return <article className={`aw-message ${isUser ? 'aw-message-user' : 'aw-message-assistant'}`} data-message-id={message.id}>
     <div className={`aw-message-avatar ${isUser ? 'aw-avatar-user' : ''}`}>{isUser ? (user?.name || '我').slice(0, 1) : <SlidersHorizontal size={16} />}</div>
-    <div className="aw-message-main"><div className="aw-message-byline"><b>{isUser ? user?.name || '我' : message.costCheck ? costCheckTitle : message.deliveryCheck ? deliveryCheckTitle : message.inspectionRectification ? '质量巡检整改助手' : message.versionRelease ? '版本发布检查助手' : message.testDesign ? '测试设计助手' : message.changeImpact ? '需求变更影响助手' : message.execution ? '项目执行与风险助手' : '研发工作助手'}</b>{message.createdAt && <time dateTime={message.createdAt}>{dateText(message.createdAt)}</time>}</div><div className="aw-message-content">{content}</div>
+    <div className="aw-message-main"><div className="aw-message-byline"><b>{isUser ? user?.name || '我' : message.knowledgeCitations || message.knowledgeSources ? '知识检索助手' : message.costCheck ? costCheckTitle : message.deliveryCheck ? deliveryCheckTitle : message.inspectionRectification ? '质量巡检整改助手' : message.versionRelease ? '版本发布检查助手' : message.testDesign ? '测试设计助手' : message.changeImpact ? '需求变更影响助手' : message.execution ? '项目执行与风险助手' : '研发工作助手'}</b>{message.createdAt && <time dateTime={message.createdAt}>{dateText(message.createdAt)}</time>}</div>{!isUser && message.operationsBrief ? <OperationsBrief brief={message.operationsBrief} /> : <div className="aw-message-content">{content}</div>}
       {!isUser && message.execution && <ExecutionEvidence execution={message.execution} open={open} />}
       {!isUser && message.changeImpact && <ChangeImpactEvidence impact={message.changeImpact} references={message.references || []} message={message.content} open={open} />}
       {!isUser && message.testDesign && <TestDesignSource design={message.testDesign} open={open} />}
@@ -412,10 +413,17 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
       {!isUser && message.inspectionRectification && <InspectionEvidence rectification={message.inspectionRectification} open={open} />}
       {!isUser && message.deliveryCheck && <DeliveryAcceptance check={message.deliveryCheck} references={message.references || []} open={open} />}
       {!isUser && message.costCheck && <CostCheck check={message.costCheck} references={message.references || []} open={open} />}
+      {!isUser && message.knowledgeCitations?.map((source, index) => <section className="aw-references" aria-label="原文出处" key={index}>
+        <details><summary>{source.fileName || source.recordName} · {source.location}</summary><blockquote>{source.excerpt}</blockquote></details>
+        <div>
+          <button className="aw-execution-link" type="button" aria-label={'打开知识记录 · ' + source.recordName} onClick={() => open(source.recordId)}>打开知识记录</button>
+          {source.fileId && <a className="aw-execution-link" href={'/api/files/' + encodeURIComponent(source.fileId)} aria-label={'下载 ' + source.fileName} download>下载原件</a>}
+        </div>
+      </section>)}
       {!isUser && message.knowledgeSources?.map(file => <a key={file.fileId} className="aw-execution-link" href={'/api/files/' + encodeURIComponent(file.fileId)} download>
         <FileText size={14} />下载 {file.fileName}<ArrowUpRight size={12} />
       </a>)}
-      {!isUser && !(releaseOnly && message.versionRelease) && !message.execution && !message.changeImpact && !message.testDesign && !message.inspectionRectification && !message.deliveryCheck && !message.costCheck && message.references?.length > 0 && <details className="aw-references" aria-label="业务资料引用" open={message.references.length <= 4}><summary><FolderOpen size={13} />引用资料 · {message.references.length}项<ChevronRight size={12} /></summary><div>{message.references.map(reference => <button key={reference.id} type="button" onClick={() => open(reference.id)}><FileText size={12} /><span>{reference.name || reference.id}</span><small>{catalog.classes[reference.type]?.name || '业务对象'}</small><ArrowUpRight size={11} /></button>)}</div></details>}
+      {!isUser && !(releaseOnly && message.versionRelease) && !message.execution && !message.changeImpact && !message.testDesign && !message.inspectionRectification && !message.deliveryCheck && !message.costCheck && !message.knowledgeCitations && message.references?.length > 0 && <details className="aw-references" aria-label="业务资料引用" open={message.references.length <= 4}><summary><FolderOpen size={13} />引用资料 · {message.references.length}项<ChevronRight size={12} /></summary><div>{message.references.map(reference => <button key={reference.id} type="button" onClick={() => open(reference.id)}><FileText size={12} /><span>{reference.name || reference.id}</span><small>{catalog.classes[reference.type]?.name || '业务对象'}</small><ArrowUpRight size={11} /></button>)}</div></details>}
       {!isUser && message.proposal && <AssistantProposal proposal={message.proposal} execution={message.execution} changeImpact={message.changeImpact} testDesign={message.testDesign} inspectionRectification={message.inspectionRectification} catalog={catalog} records={records} open={open} {...proposalHandlers} busy={proposalBusy} error={proposalError?.[message.proposal.id]} readOnly={readOnly} canConfirm={!readOnly && user?.role !== 'viewer' && (message.proposal.kind !== inspectionCapability || canStartRectification) && (!message.costCheck || message.costCheck.canSave)} />}
     </div>
   </article>;
@@ -658,11 +666,15 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     try {
       const threadId = (businessQueries.includes(capabilityId) && capabilityId !== 'knowledge.search') || releaseOnly || delivery || cost || (execution && reviewedTask?.id !== taskId) ? null : activeThreadId;
       const data = await api('/assistant/chat', {
+        ...(capabilityId === 'knowledge.search' && threadId && { previousMessageId: thread?.messages.at(-1)?.id }),
         ...payload, ...(threadId ? { threadId } : {}), ...(adjustingProposalId && { replacesProposalId: adjustingProposalId }),
       });
       if (adjustingProposalId) writeDraft(adjustmentKey(user?.id, threadId));
       mergeThread(data.thread); setMessage(''); setFields(costDates || (comparing ? { counterpartId } : {})); setAdjustingProposalId('');
-    } catch (error) { setInputError(error.message); } finally { setSubmitting(false); }
+    } catch (error) {
+      if (capabilityId === 'knowledge.search' && [403, 404, 409].includes(error.status)) await load();
+      setInputError(error.message);
+    } finally { setSubmitting(false); }
   };
   const proposalAction = async (proposal, action, input) => {
     if (busy || !thread) return null;
@@ -748,10 +760,10 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
           : costError ? <div className="aw-inline-error aw-candidate-error"><span role="alert">{costError}</span><button type="button" onClick={retryCandidates}>重新读取资料</button></div>
           : <p className="aw-adjustment-note" role="status">正在读取预算…</p>)}
         {(capability?.fields || []).length > 0 && <div className="aw-capability-fields">{capability.fields.map(field => <label key={field.key} className={`aw-field ${field.type === 'textarea' ? 'aw-field-wide' : ''}`} htmlFor={`assistant-field-${field.key}`}><span>{field.label}{field.required && <i aria-label="必填">*</i>}</span>{fieldControl(field)}</label>)}</div>}
-        {needsDescription(capability) && <label className="aw-message-input" htmlFor="assistant-message"><span>{daily ? '工作进展' : capability?.id === 'knowledge.search' ? '检索问题' : capability?.readOnly ? '核对说明' : '需求描述'}</span><textarea id="assistant-message" ref={inputRef} value={message} onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} required={!daily} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); formRef.current?.requestSubmit(); } }} /></label>}
+        {needsDescription(capability) && <label className="aw-message-input" htmlFor="assistant-message"><span>{daily ? '工作进展' : capability?.id === 'knowledge.search' ? '检索问题' : capability?.readOnly ? '核对说明' : '需求描述'}</span><textarea id="assistant-message" placeholder={knowledgeOnly && thread ? '可以继续问原文、适用条件或具体做法' : undefined} ref={inputRef} value={message} onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} required={!daily} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); formRef.current?.requestSubmit(); } }} /></label>}
         {daily && <label className="aw-message-input" htmlFor="assistant-blockers"><span>遇到的阻塞</span><textarea id="assistant-blockers" value={fields.blockers ?? ''} onChange={event => setFields(current => ({ ...current, blockers: event.target.value }))} disabled={busy} rows={2} maxLength={3000} /></label>}
         {inputError && <p className="aw-inline-error" role="alert">{inputError}</p>}
-        <div className="aw-composer-footer"><button type="submit" className="aw-send" disabled={busy || !capability || Boolean(loadError) || (execution && !taskId) || (delivery && !deliverySource) || (cost && !budgetId) || (comparing && !counterpartId) || (period && !selectedContext)}>{submitting ? <LoaderCircle size={15} className="aw-spin" /> : <SendHorizontal size={15} />}{submitting ? '正在处理' : previewReceipt ? '确认选用签收原件' : reviewAction || (capability?.readOnly ? '查询' : '整理草稿')}</button></div>
+        <div className="aw-composer-footer"><button type="submit" className="aw-send" disabled={busy || !capability || Boolean(loadError) || (execution && !taskId) || (delivery && !deliverySource) || (cost && !budgetId) || (comparing && !counterpartId) || (period && !selectedContext)}>{submitting ? <LoaderCircle size={15} className="aw-spin" /> : <SendHorizontal size={15} />}{submitting ? '正在处理' : previewReceipt ? '确认选用签收原件' : reviewAction || (knowledgeOnly ? '发送' : capability?.readOnly ? '查询' : '整理草稿')}</button></div>
       </form>}
     </div>
     <aside className="aw-history"><div className="aw-history-heading"><span><MessageSquare size={16} />历史对话</span><button type="button" className="aw-history-refresh" aria-label="刷新历史对话" disabled={busy || olderLoading} onClick={load}><RefreshCw size={13} /></button></div>{!releaseOnly && !deliveryOnly && !costOnly && !dailyHistoryOnly && canStartRectification && <button type="button" className="aw-new-thread" disabled={busy} onClick={startNew}><Plus size={15} />{inspectionOnly ? '新整改草稿' : testOnly ? '新用例设计' : changeOnly ? '新变更核对' : riskOnly ? '新风险核对' : projectTasksOnly ? '新任务编排' : draftOnly ? '新需求草稿' : linksOnly || businessQuery ? '新查询' : focusedCapability ? '新日报' : '新任务'}</button>}<div className="aw-thread-list">{threads.map(item => <button type="button" key={item.id} className={item.id === activeThreadId ? 'active' : ''} disabled={busy} onClick={() => selectThread(item)}><MessageSquare size={13} /><div><b>{threadTitle(item)}</b><span>{dateText(item.updatedAt || item.createdAt)}</span></div>{item.messages?.some(entry => entry.proposal?.status === 'pending') && <i title={item.capabilityId === costCheckCapability ? '核对结果待保存' : '有待确认草稿'} />}</button>)}{!threads.length && !loading && <p className="aw-history-empty">暂无历史对话</p>}</div>

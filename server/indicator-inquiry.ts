@@ -27,7 +27,7 @@ export type IndicatorFacts = {
   target: { goal: IndicatorReference; keyResult: IndicatorReference; value: number; delta: number | null } | null;
   previous: { observation: IndicatorReference; period: IndicatorPeriod; value: number; delta: number } | null;
   snapshot: IndicatorReference | null;
-  sources: (IndicatorReference & { status?: string })[];
+  sources: (IndicatorReference & { status?: string; needsReview?: boolean })[];
 };
 
 type Inquiry = {
@@ -36,6 +36,7 @@ type Inquiry = {
   metricId?: string;
   scopeId?: string;
   periodId?: string;
+  comparisonPeriodId?: string;
   keyResultId?: string;
 };
 
@@ -151,6 +152,7 @@ export function monthlyIndicatorObservations(records: IndicatorRecord[], month: 
     const references = [selected, period, metric, scope, source,
       ...[...ids(data.aboutEntity), ...inputs.map(input => input.id)].map(get)].filter((item): item is IndicatorRecord => !!item);
     return [{ title: reference(metric || selected).title, scope: scope && reference(scope).title, period: period && reference(period).title,
+      inquiryObservationId: metric?.type === 'MetricDefinition' && scope && period ? selected.id : null,
       status, cutoff: published ? cutoff : '',
       value: number(published?.data.numericValue), unit: text(data.unitCode), numerator: published ? number(metadata.numerator) : null,
       denominator: published && metadata.method !== '实际成本合计' ? number(metadata.denominator) : null, references }];
@@ -161,7 +163,7 @@ function periodOrder(left: IndicatorPeriod, right: IndicatorPeriod) {
   return right.end.localeCompare(left.end) || right.start.localeCompare(left.start) || left.id.localeCompare(right.id);
 }
 
-export function indicatorInquiry({ records, contextId, metricId, scopeId, periodId, keyResultId }: Inquiry) {
+export function indicatorInquiry({ records, contextId, metricId, scopeId, periodId, keyResultId, comparisonPeriodId }: Inquiry) {
   const live = records.filter(active);
   const byId = new Map(live.map(record => [record.id, record]));
   const get = (id: unknown) => byId.get(text(id));
@@ -241,7 +243,8 @@ export function indicatorInquiry({ records, contextId, metricId, scopeId, period
   if (metric && scope && frozenPeriod) {
     const sourceVersion = currentBasis?.formulaVersion || '';
     const cost = currentBasis?.metadata.method === '实际成本合计';
-    const previous = actual && value != null && sourceVersion && unit ? scopeObservations.filter(record => published(record) && record.data.unitCode === unit)
+    const previous = actual && value != null && sourceVersion && unit ? scopeObservations.filter(record => published(record) && record.data.unitCode === unit
+      && (!comparisonPeriodId || ids(record.data.inPeriod)[0] === comparisonPeriodId))
       .flatMap(record => {
         const earlier = basis(record), earlierPeriod = get(ids(record.data.inPeriod)[0]);
         const earlierValue = number(record.data.numericValue);
@@ -252,13 +255,15 @@ export function indicatorInquiry({ records, contextId, metricId, scopeId, period
         return slot && slot.end < frozenPeriod.start ? [{ observation: reference(record), period: slot, value: earlierValue, delta: value - earlierValue }] : [];
       }).sort((left, right) => periodOrder(left.period, right.period))[0] : null;
     const frozenSources = new Map(currentBasis?.inputs.map(source => [text(source.id), source]));
+    const unresolved = new Set(ids(currentBasis?.payload?.unresolved));
     const sources = [...new Set([...ids(latest?.data.aboutEntity), ...frozenSources.keys()])].flatMap(id => {
       const linked = get(id);
       if (!linked) return [];
       const frozen = frozenSources.get(id), data = object(frozen?.data), ref = reference(linked);
       const savedStatus = text(frozen?.status);
       const status = testStatuses.get(savedStatus.toLowerCase()) || savedStatus || testStatuses.get(text(data.resultCode).toLowerCase()) || stateOf(data);
-      return [{ ...ref, title: text(data.nameZh) || ref.title, version: number(frozen?.version) ?? ref.version, ...(status && { status }) }];
+      return [{ ...ref, title: text(data.nameZh) || ref.title, version: number(frozen?.version) ?? ref.version,
+        ...(status && { status }), ...(unresolved.has(id) && { needsReview: true }) }];
     });
     facts = {
       metric: { ...reference(metric), formula: currentFormula,
@@ -279,3 +284,22 @@ export function indicatorInquiry({ records, contextId, metricId, scopeId, period
 }
 
 export type IndicatorInquiry = ReturnType<typeof indicatorInquiry>;
+
+export function indicatorSourceDetails(facts: IndicatorFacts, id: string, records: IndicatorRecord[]) {
+  const source = facts.sources.find(item => item.id === id);
+  const record = source && records.find(item => item.id === id && active(item));
+  if (!source || !record) return null;
+  const snapshot = facts.snapshot && records.find(item => item.id === facts.snapshot!.id);
+  const inputs = readJson(snapshot?.data.description).sources;
+  const frozen = Array.isArray(inputs) && inputs.map(object).find(item => item.id === id);
+  const data = frozen ? object(frozen.data) : record.data;
+  const fields = [
+    ['externalTicketCode', '工单号'], ['plannedEnd', '计划结束'], ['actualEnd', '实际结束'],
+    ['reportedDate', '业务日期'], ['resultCode', '执行结果'], ['quantity', '数量'], ['unitCode', '单位'],
+    ['amount', '金额'], ['currency', '币种'], ['taxBasis', '税口径'], ['accountingBasis', '核算口径'],
+    ['description', '原文说明'], ['decisionReason', '办理意见'], ['acceptanceCriteria', '验收条件'],
+  ];
+  return { source, basis: frozen ? '统计快照中的原记录' : '当前可见的原记录', fields: Object.fromEntries(fields
+    .filter(([key]) => typeof data[key] === 'number' || typeof data[key] === 'string' && data[key] !== '' && !text(data[key]).startsWith('{'))
+    .map(([key, label]) => [label, typeof data[key] === 'string' ? text(data[key]).slice(0, 2000) : data[key]])) };
+}

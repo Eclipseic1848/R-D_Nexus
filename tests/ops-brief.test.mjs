@@ -50,6 +50,7 @@ test('汇总本月指标、目标和在管项目，排除上月观测和已结�
   const reply = ask();
   assert.match(reply.content, /本月已发布指标 1 项，目标 1 项，在管项目 1 项/u);
   assert.match(reply.content, /月度收入：1,200 万元/u);
+  assert.equal(reply.operationsBrief.rows[0].observationId, null);
   assert.match(reply.content, /目标：收入增长/u);
   assert.ok(!reply.references.some(item => ['OBS-OLD', 'PRJ-DONE'].includes(item.id)));
   assert.deepEqual(new Set(reply.references.map(item => item.id)), new Set(['OBS-1', 'OBJ-1', 'PRJ-1', 'METRIC-REV']));
@@ -86,6 +87,9 @@ test('两处选用相同项目和期间的正式快照，显示未发布状态�
   assert.match(brief.content, /工单按时关单率：90%（巡检甲 · 十一月 · 数据截至 2026-11-24 · 9\/10）/u);
   assert.doesNotMatch(brief.content, /80%|99%|93%/u);
   assert.equal(query(source).observation.id, current.id);
+  assert.deepEqual(brief.operationsBrief.rows.map(row => row.observationId), [current.id, review.id]);
+  const opened = indicatorInquiry({ records: source, contextId: brief.operationsBrief.rows[0].observationId }).facts;
+  assert.deepEqual([opened.scope.id, opened.metric.id, opened.period.id, opened.value], [scope.id, metric.id, november.id, 0.9]);
   assert.equal(query(source).cutoff, '2026-11-24');
   assert.ok(brief.references.some(item => item.id === query(source).snapshot.id));
   assert.ok(!brief.references.some(item => item.id === draft.id || item.id === earlier.id));
@@ -94,6 +98,7 @@ test('两处选用相同项目和期间的正式快照，显示未发布状态�
   assert.equal(query(movedPeriod).period.end, '2026-11-30');
   const hidden = ask(source, (_, item) => item.id !== scope.id);
   assert.doesNotMatch(hidden.content, /90%|巡检甲/u);
+  assert.ok(!hidden.operationsBrief.rows.some(row => row.observationId === current.id));
 });
 
 test('计入简报的第 31 个项目归档后，历史不再显示之前的汇总', () => {

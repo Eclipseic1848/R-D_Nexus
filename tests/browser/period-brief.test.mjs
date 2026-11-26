@@ -30,7 +30,14 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
       currentStatus: 'STATUS-RELEASED' }).frozen = true;
     return records;
   };
-  const app = createApp({ filename: ':memory:', seed, initialPassword: password });
+  const inquiryRun = async ({ input, tools }) => {
+    assert.equal(input.当前指标.period.id, 'REC-TIME-PERIOD-001');
+    if (!input.对话.length) return { value: { answer: '本期交付及时率为 ' + input.当前指标.readings.本期 + '。', citations: [input.当前指标.observation.id] } };
+    assert.match(input.对话[0].answer, /93%/);
+    const facts = await tools.find(tool => tool.name === 'read_indicator_period').execute({ periodId: input.当前指标.period.id });
+    return { value: { answer: '本期读数来自' + facts.observation.title + '。', citations: [facts.observation.id] } };
+  };
+  const app = createApp({ filename: ':memory:', seed, initialPassword: password, indicatorInquiryRuntimeOptions: { run: inquiryRun } });
   t.after(() => app.close());
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const origin = 'http://127.0.0.1:' + app.server.address().port;
@@ -88,6 +95,22 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
   await button('查看本月经营简报').click();
   await answer.getByText(/本月交付及时率：93%/u).first().waitFor();
   assert.equal(await page.locator('.aw-composer textarea,.aw-composer select').count(), 0);
+  const inquiry = answer.getByRole('button', { name: /问这个指标：本月交付及时率：93%/u });
+  await inquiry.click();
+  await answer.getByLabel('经营问题').fill('这个指标本月是多少？');
+  await button('查看回答').click();
+  await answer.getByText('本期交付及时率为 93%。').waitFor();
+  await answer.getByLabel('继续追问').fill('依据是哪条记录？');
+  await button('发送追问').click();
+  await answer.getByText('本期读数来自交付及时率月报。').waitFor();
+  const citation = answer.getByLabel('回答出处').last().getByRole('link', { name: '交付及时率月报' });
+  const opened = page.waitForEvent('popup');
+  await citation.click();
+  const observation = await opened;
+  await observation.getByRole('heading', { name: '交付及时率月报', exact: true }).waitFor();
+  await observation.close();
+  await button('收起问数').click();
+  assert.equal(await inquiry.evaluate(element => element === document.activeElement), true);
   const sources = answer.getByLabel('业务资料引用');
   if (!await sources.evaluate(element => element.open)) await sources.locator('summary').click();
   await sources.getByRole('button', { name: /交付及时率月报/u }).click();

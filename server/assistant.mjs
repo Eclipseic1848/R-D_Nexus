@@ -11,7 +11,6 @@ import { deliveryCheckCapability } from './delivery-check.ts';
 import { costCheckCapability } from './cost-check.ts';
 import { applicationReminders } from './application-reminders.ts';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
-import { searchKnowledge } from './knowledge-search.mjs';
 import { compareContractQuote } from './contract-quote-diff.ts';
 import { monthlyIndicatorObservations } from './indicator-inquiry.ts';
 
@@ -78,7 +77,7 @@ export async function composeDailyReply(args, { run } = {}) {
   return { reply, originalContent: dailyContent(original) };
 }
 
-export function assistantReply({ records, user, capabilityId, contextId, message, fields = {}, canRead, canWrite, knowledgeAttachments = [] }) {
+export function assistantReply({ records, user, capabilityId, contextId, message, fields = {}, canRead, canWrite }) {
   const capability = definitions.find(item => item.id === capabilityId);
   if (!capability || (!capability.readOnly && user.role === 'viewer')) error(403, '请选择当前账号可以办理的事项');
   if (!fields || typeof fields !== 'object' || Array.isArray(fields)) error(400, '办理字段格式无效');
@@ -88,9 +87,9 @@ export function assistantReply({ records, user, capabilityId, contextId, message
   if (contextId && (!context || !capability.contextTypes.some(type => isA(context.type, type)))) error(404, '请从列表重新选择适用的业务对象');
   if (!context && !capability.optionalContext) error(400, '请选择业务对象');
   if (!capability.readOnly && context && !canWrite(user, context, records)) error(403, '当前对象为只读，请选择可编辑的对象');
-  const references = context && capabilityId !== 'knowledge.search' ? [reference(context)] : [];
+  const references = context ? [reference(context)] : [];
   const steps = [{ label: '核对角色与业务范围', status: 'completed' }, { label: '读取当前业务记录', status: 'completed' }];
-  let content, summary, versionRelease, knowledgeSources, operations = [];
+  let content, summary, versionRelease, operationsBrief, operations = [];
   const draft = (type, data) => ({ kind: 'create', type, data: { entityId: `${type}-${randomUUID()}`, ownedBy: user.personId, ...data } });
   if (capabilityId === 'requirement.draft') {
     const title = text(fields.nameZh, '需求名称', false, 120) || messageText.split(/\r?\n/)[0].slice(0, 120);
@@ -141,15 +140,16 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     const statusOf = item => name(byId.get(item.data.currentStatus)) || '';
     const activeProjects = projects.filter(item => !['已结项', '已关闭', '已归档'].includes(statusOf(item)));
     const pendingCount = pending.length ? `，另有 ${pending.length} 项无正式数值` : '';
-    content = `截至 ${today} 的经营概况：本月已发布指标 ${published.length} 项${pendingCount}，目标 ${objectives.length} 项，在管项目 ${activeProjects.length} 项。\n`
-      + (observations.length
-        ? [...published, ...pending].slice(0, 10).map(({ title, scope, period, status, value, unit, numerator, denominator, cutoff }) => {
-          const details = [scope, period, cutoff && `数据截至 ${cutoff}`,
-            numerator !== null && denominator !== null && `${numerator}/${denominator}`].filter(Boolean);
-          return `• ${title}：${value === null ? status : formatIndicatorValue(value, unit)}${details.length ? `（${details.join(' · ')}）` : ''}`;
-        }).join('\n')
-        : '本月暂无指标观测。')
-      + (objectives.length ? `\n目标：${objectives.slice(0, 10).map(name).join('、')}` : '');
+    const overview = `截至 ${today} 的经营概况：本月已发布指标 ${published.length} 项${pendingCount}，目标 ${objectives.length} 项，在管项目 ${activeProjects.length} 项。`;
+    const rows = [...published, ...pending].map(({ title, scope, period, status, value, unit, numerator, denominator, cutoff, inquiryObservationId }) => {
+      const details = [scope, period, cutoff && `数据截至 ${cutoff}`,
+        numerator !== null && denominator !== null && `${numerator}/${denominator}`].filter(Boolean);
+      const line = `${title}：${value === null ? status : formatIndicatorValue(value, unit)}${details.length ? `（${details.join(' · ')}）` : ''}`;
+      return { text: line, observationId: inquiryObservationId };
+    });
+    const goals = objectives.length ? `目标：${objectives.slice(0, 10).map(name).join('、')}` : '';
+    operationsBrief = { overview, rows, goals };
+    content = [overview, rows.length ? rows.map(row => `• ${row.text}`).join('\n') : '本月暂无指标观测。', goals].filter(Boolean).join('\n');
     for (const source of new Set([...observations.flatMap(item => item.references), ...objectives, ...activeProjects])) references.push(reference(source));
   } else if (capabilityId === 'application.deadlines') {
     const today = shanghaiDate();
@@ -268,13 +268,7 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     const comparison = compareContractQuote(context, visible, fields.counterpartId);
     content = comparison.content;
     references.push(...comparison.records.map(reference));
-  } else if (capabilityId === 'knowledge.search') {
-    const knowledge = visible.filter(item => capability.contextTypes.includes(item.type));
-    const found = searchKnowledge(messageText, knowledge, knowledgeAttachments);
-    content = found.content;
-    references.push(...found.records.map(reference));
-    knowledgeSources = found.files;
-  } else {
+  } else if (capabilityId === 'requirement.impact') {
     const byId = new Map(visible.map(item => [item.id, item]));
     const edges = visible.flatMap(item => Object.entries(item.data).flatMap(([key, value]) => catalog.relations[key] ? list(value).filter(id => byId.has(id)).map(id => ({ from: item.id, to: id, label: catalog.relations[key].name })) : []));
     const seen = new Set([context.id]), paths = [], queue = [{ id: context.id, depth: 0, path: [] }];
@@ -291,11 +285,11 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     content = paths.length
       ? `「${name(context)}」两层内的关联记录如下，下方提供 ${paths.length} 条记录的入口。\n${paths.slice(0, 12).map(item => `• ${name(byId.get(item.id))}：${item.path.join(' → ')}`).join('\n')}`
       : `「${name(context)}」暂无关联记录。`;
-  }
+  } else error(400, '请选择对应的业务助手');
   const result = { id: randomUUID(), role: 'assistant', content, steps, references: [...new Map(references.map(item => [item.id, item])).values()] };
   if (capabilityId === 'cost.period') result.costPeriod = { periodStart: fields.periodStart, periodEnd: fields.periodEnd };
+  if (operationsBrief) result.operationsBrief = operationsBrief;
   if (versionRelease) result.versionRelease = versionRelease;
-  if (knowledgeSources?.length) result.knowledgeSources = knowledgeSources;
   if (operations.length) {
     const targetIds = new Set(context ? [context.id] : []);
     for (const operation of operations) for (const [field, value] of Object.entries(operation.data)) if (catalog.relations[field]) list(value).forEach(id => targetIds.add(id));
@@ -317,7 +311,8 @@ export function visibleThread(thread, records, user, canRead) {
   };
   let restricted = false;
   const messages = thread.messages.map(message => {
-    const references = [...(message.references || []), ...(message.proposal?.preconditions || [])];
+    const references = [...(message.references || []), ...(message.proposal?.preconditions || []),
+      ...(message.knowledgeReadIds || []).map(id => ({ id }))];
     if (hiddenSource || references.some(ref => {
       const record = byId.get(ref.id);
       return !record || (scoped && (record.deleted || record.archived)) || !canRead(user, record, records);

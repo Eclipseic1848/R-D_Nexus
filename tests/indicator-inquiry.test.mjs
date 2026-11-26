@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { indicatorInquiry } from '../server/indicator-inquiry.ts';
+import { indicatorInquiry, indicatorSourceDetails } from '../server/indicator-inquiry.ts';
+import { answerIndicatorInquiry } from '../server/indicator-answer.ts';
 
 const row = (id, type, data = {}, extra = {}) => ({ id, type, data: { nameZh: id, ...data }, version: 1, ...extra });
 const period = (id, start, end) => row(id, 'TimePeriod', { periodStart: start, periodEnd: end });
@@ -38,6 +39,33 @@ const records = [metric, current, prior, overlapping, goal, result, task, row(sc
   ...observation('期间重叠已发布', overlapping, 4, 4),
   ...observation('其他项目已发布', current, 1, 4, { project: otherScope }),
 ];
+
+test('经营问数按追问查询指定对照期间，区分无观测并引用对应快照', async () => {
+  const earlier = period('八月', '2026-08-01', '2026-09-01'), missing = period('九月', '2026-09-01', '2026-10-01');
+  const available = [...records, earlier, missing, ...observation('八月已发布', earlier, 1, 4)];
+  const read = (periodId, comparisonPeriodId) => indicatorInquiry({ records: available, contextId: metric.id, scopeId: scope, periodId, comparisonPeriodId });
+  const view = read(current.id);
+  const response = await answerIndicatorInquiry('八月至十一月的变化呢？九月也有记录吗？',
+    [{ question: '上个月怎么样？', answer: '十月的完成率为 50%。', askedAt: '2026-11-19T00:00:00Z' }],
+    { view, periods: () => view.periods, read, source: (facts, id) => indicatorSourceDetails(facts, id, available) }, {
+      run: async ({ tools, input }) => {
+        assert.match(input.对话[0].answer, /十月/);
+        const find = tools.find(tool => tool.name === 'find_indicator_periods');
+        const lookup = tools.find(tool => tool.name === 'read_indicator_period');
+        const august = (await find.execute({ query: '2026-08' })).periods[0];
+        const comparison = await lookup.execute({ periodId: current.id, comparisonPeriodId: august.id });
+        assert.equal(comparison.previous.observation.id, '八月已发布');
+        assert.equal(comparison.readings.对可比期差异, '+50 个百分点');
+        const absent = await lookup.execute({ periodId: missing.id });
+        assert.equal(absent.readings.本期, null);
+        assert.ok((await lookup.execute({ periodId: '不可见期间' })).error);
+        return { value: { answer: '八月到十一月上升了 50 个百分点。九月' + absent.status + '。',
+          citations: [comparison.previous.observation.id, comparison.observation.id, absent.period.id] } };
+      },
+    });
+  assert.match(response.answer, /50 个百分点。九月暂无观测/);
+  assert.deepEqual(response.citations.map(item => item.id), ['八月已发布', '十一月已发布', '九月']);
+});
 
 test('正式观测按指标、项目和期间匹配，按同口径回查差额和冻结任务', () => {
   const view = indicatorInquiry({ records, contextId: goal.id, periodId: current.id });

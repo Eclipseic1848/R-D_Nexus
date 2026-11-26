@@ -15,7 +15,16 @@ function termsOf(question) {
   return [...new Set([...latin, ...grams])].filter(term => !stopTerms.has(term));
 }
 
-export function searchKnowledge(question, records, attachments) {
+const sourceFields = [
+  ['answerText', '知识答案'], ['resolution', '解决方法'], ['description', '说明'], ['questionText', '知识问题'],
+  ['symptom', '症状'], ['fileLocation', '资料位置'], ['nameZh', '名称'],
+];
+export function recordPassages(record) {
+  return sourceFields.flatMap(([field, location]) => typeof record.data[field] === 'string' && record.data[field].trim()
+    ? [{ location, text: record.data[field].trim() }] : []);
+}
+
+export function searchKnowledgePassages(question, records, attachments) {
   const location = locationQuestion.exec(normalize(question));
   const words = location ? [...segmenter.segment(normalize(question))].filter(({ isWordLike, segment }) =>
     isWordLike && segment.length > 1 && !stopTerms.has(segment) && !locationWords.has(segment)) : [];
@@ -33,7 +42,8 @@ export function searchKnowledge(question, records, attachments) {
   for (const item of records) {
     const { nameZh, questionText, answerText, description, fileLocation, symptom, resolution } = item.data;
     const rank = score([nameZh, questionText, answerText, description, fileLocation, symptom, resolution].filter(value => typeof value === 'string').join('\n'));
-    if (rank) hits.push({ item, rank, snippet: String(answerText || resolution || description || questionText || '资料内容需打开记录查看').trim().slice(0, 240) });
+    const first = recordPassages(item)[0];
+    if (rank && first) hits.push({ item, rank, location: first.location, snippet: first.text.slice(0, 500) });
   }
   let incomplete = false;
   for (const file of attachments) {
@@ -59,17 +69,5 @@ export function searchKnowledge(question, records, attachments) {
   const top = (terms.length ? hits : []).sort((left, right) => right.rank - left.rank
     || String(right.item.updatedAt || '').localeCompare(String(left.item.updatedAt || ''))
     || left.item.id.localeCompare(right.item.id) || (left.file?.id || '').localeCompare(right.file?.id || '')).slice(0, 5);
-  if (!top.length) return {
-    content: '在你能查看的知识中没有找到相关记录。' + (incomplete ? '部分附件未能完整读取。' : '') + '试试产品名称、错误提示或其他关键词。',
-    records: [], files: [],
-  };
-  const lines = top.map(({ item, file, location: passageLocation, snippet }, index) => {
-    const title = file ? file.name + ' · ' + passageLocation : (item.data.nameZh || item.id) + '（' + item.id + '）';
-    return (index + 1) + '. ' + title + '\n' + snippet;
-  });
-  return {
-    content: '在本人可访问的知识中找到 ' + top.length + ' 条相关资料：\n' + lines.join('\n\n'),
-    records: top.map(hit => hit.item),
-    files: top.filter(hit => hit.file).map(({ item, file }) => ({ recordId: item.id, fileId: file.id, fileName: file.name })),
-  };
+  return { top, incomplete };
 }
