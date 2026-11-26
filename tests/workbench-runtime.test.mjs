@@ -12,12 +12,13 @@ test('工作台无待办时也通过 CoreMind 调用日报工具，再按前文�
   const requests = [];
   const draft = '已复核两份巡检记录，工时待核对。';
   const revised = '复核两份巡检记录。';
+  const reportRoute = 'work-report/workbench?date=2026-11-26';
   const provider = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     requests.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
     const first = requests.length === 1;
-    const result = requests.length === 2 ? { message: draft, linkIds: ['work-report'] } : { message: revised };
+    const result = requests.length === 2 ? { message: draft, linkIds: [reportRoute] } : { message: revised };
     const delta = first ? { role: 'assistant', tool_calls: [{ index: 0, id: 'report-call', type: 'function',
       function: { name: 'read_my_work_report', arguments: '{}' } }] } : { role: 'assistant', content: JSON.stringify(result) };
     const frame = (part, reason) => 'data: ' + JSON.stringify({ id: 'workbench-test', model: 'deepseek-flash',
@@ -50,11 +51,11 @@ test('工作台无待办时也通过 CoreMind 调用日报工具，再按前文�
   const first = await ask({ message: question });
   assert.deepEqual(reads, [desk.today]);
   assert.equal(first.message, draft);
-  assert.deepEqual(first.links.map(link => link.route), ['work-report']);
+  assert.deepEqual(first.links.map(link => link.route), [reportRoute]);
   const toolMessage = requests[1].messages.find(message => message.role === 'tool');
   assert.match(JSON.stringify(toolMessage.content), /今天我复核了两份巡检记录/u);
   const second = await ask({ message: '只保留已完成的事情，简短一点', history: [
-    { role: 'user', message: question }, { role: 'assistant', message: first.message, linkIds: ['work-report'] },
+    { role: 'user', message: question }, { role: 'assistant', message: first.message, linkIds: [reportRoute] },
   ] });
   assert.equal(second.message, revised);
   assert.match(JSON.stringify(requests[2].messages.at(-1).content), /已复核两份巡检记录，工时待核对/u);

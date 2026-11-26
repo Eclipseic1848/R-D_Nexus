@@ -122,7 +122,7 @@ export function createWorkbenchTools({ desk, records, personId, readReport }: Wo
       }
       return { entries, linkIds: entries.map(entry => entry.id) };
     }),
-    readTool('read_my_work_report', '获取本人指定日期的工作日报、可关联工作、已填条目、草稿及真实填报步骤。nextOffset 可读取后续条目，条目正文返回前 1000 字。', {
+    readTool('read_my_work_report', '获取本人指定日期的工作日报、可关联工作、已填条目、草稿及填报步骤。linkIds 提供该日填报入口。nextOffset 可读取后续条目，条目正文返回前 1000 字。', {
       date: { type: 'string', description: '工作日期 YYYY-MM-DD，默认上海今天' },
       offset: offsetParam,
     }, ({ date, offset }) => {
@@ -146,7 +146,8 @@ export function createWorkbenchTools({ desk, records, personId, readReport }: Wo
       const draft = { sourceText: report.draft.sourceText, rows: drafts.rows.map(row => ({
         workId: row.workId && searchableById.has(row.workId) ? row.workId : null, description: row.description.slice(0, 1000), hours: row.hours,
       })) };
-      return { date: day, canReport: true, steps, candidates, submitted, draft, itemIds, linkIds: [link('work-report', '帮我填日报').id],
+      const entry = link('work-report/workbench?date=' + day, '填写 ' + day + ' 日报');
+      return { date: day, canReport: true, steps, candidates, submitted, draft, itemIds, linkIds: [entry.id],
         candidateCount: choices.total, submittedCount: logs.total, draftRowCount: drafts.total,
         nextOffset: choices.nextOffset ?? logs.nextOffset ?? drafts.nextOffset,
         ...(choices.total === 0 && { arrangement: '当天没有可关联工作时先保存草稿，请主管在「组织人才 → 工作安排」中安排后再提交。' }) };

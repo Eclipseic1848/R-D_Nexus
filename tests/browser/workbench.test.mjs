@@ -18,12 +18,18 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
     return records;
   };
   const reportQuestion = '我怎么写工作日报？';
+  const pastDate = '2026-07-01';
+  const pastQuestion = '我要补写 ' + pastDate + ' 的日报';
   const followUp = '那我有哪些逾期任务可以写进日报？';
   const reportAnswer = '打开当天的填报页，把实际完成的工作写入工作原文，再核对工时。';
   const run = async ({ input, tools }) => {
     if (input.问题 === reportQuestion) {
       const report = await tools.find(tool => tool.name === 'read_my_work_report').execute({});
       return { value: { message: reportAnswer, itemIds: [], linkIds: report.linkIds } };
+    }
+    if (input.问题 === pastQuestion) {
+      const report = await tools.find(tool => tool.name === 'read_my_work_report').execute({ date: pastDate });
+      return { value: { message: '可以在这一天补写工作记录。', linkIds: report.linkIds } };
     }
     assert.equal(input.问题, followUp);
     assert.ok(JSON.stringify(input.对话).includes(reportAnswer));
@@ -72,9 +78,14 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   await conversation.getByRole('button', { name: /日报/u }).click();
   await page.getByRole('heading', { name: '帮我填日报', exact: true }).waitFor();
   await page.getByLabel('工作原文', { exact: true }).waitFor();
-  await workbench.click();
+  await page.getByRole('button', { name: '返回我的工作台', exact: true }).click();
   await conversation.getByText(reportAnswer, { exact: true }).waitFor();
   const question = page.getByRole('textbox', { name: '向工作助手提问' });
+  await question.fill(pastQuestion);
+  await question.press('Enter');
+  await conversation.getByRole('button', { name: '填写 ' + pastDate + ' 日报', exact: true }).click();
+  assert.equal(await page.getByLabel('工作日期', { exact: true }).inputValue(), pastDate);
+  await page.getByRole('button', { name: '返回我的工作台', exact: true }).click();
   await question.fill(followUp);
   await question.press('Enter');
   await taskButton(conversation).waitFor();
