@@ -103,6 +103,9 @@ test('按对照版本核对证据，确认后保存拟纳入范围并沿用审�
   assert.equal(handoff.targetVersionId, 'VER-014');
   const another = await workspace.chat(manager, requirementId, { ...selection, message: '另拟版本方案' });
   assert.notEqual(another.id, thread.id);
+  assert.equal(store.deleteThread(manager.id, thread.id), true);
+  assert.deepEqual(workspace.get(manager, requirementId).threads.map(item => item.id), [another.id]);
+  assert.deepEqual(workspace.latestPlan(member, requirementId), handoff);
 });
 
 test('版本资料变化或失去访问权限后需重新核对', async t => {

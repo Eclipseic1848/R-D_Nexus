@@ -7,6 +7,7 @@ import { amountInCents, quoteLineAmount } from '../server/money.ts';
 import { api, newRequestId, shanghaiDate } from './api.js';
 import { formatQuoteDuration, parseQuoteDuration } from './quote-duration.ts';
 import './quote-preparation.css';
+import AssistantRunHistory from './AssistantRunHistory.tsx';
 
 type Props = {
   opportunityId?: string;
@@ -351,6 +352,7 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
           <button type="button" {...assistantPurposeProps('quote.note')} onClick={suggest}><Sparkles size={16} aria-hidden="true" />{busy === 'suggest' ? '正在整理报价说明…' : fields.description.trim() && instruction.trim() ? '按意见修改报价说明' : '拟订报价说明'}</button>
         </fieldset>
         <h2>报价明细</h2>
+        {(quoteId || view.opportunity?.id) && <AssistantRunHistory capabilityId="quote.note" contextId={quoteId || view.opportunity?.id || ''} />}
         {fields.lines.map((line, index) => {
           const amount = quoteLineAmount(line.quantity, line.unitPrice);
           return <fieldset className="qp-line" key={line.key} disabled={!!busy || stale}>

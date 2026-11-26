@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowDownToLine, ArrowRight, FileText, Paperclip } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
-import { api } from './api';
+import { api, dateText } from './api';
 import './requirement-analysis-origin.css';
 
 const estimateFields = [
@@ -77,6 +77,7 @@ export function RequirementAnalysisOrigin({ recordId }) {
       <span role="alert">暂时无法读取分析来源</span>
       <button type="button" onClick={() => setAttempt(value => value + 1)}>重试</button>
     </div> : <div className="rao-content">
+      {origin.confirmedBy && origin.confirmedAt && <p className="muted">由 {origin.confirmedBy} 于 {dateText(origin.confirmedAt)} 确认</p>}
       {groupedSources.length ? <div>
         <h3>客户原话与原件</h3>
         {groupedSources.map(source => {

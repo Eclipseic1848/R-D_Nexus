@@ -1,0 +1,138 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+
+type Memory = { id: string; text: string; updatedAt: string };
+type Draft = { title: string; body: string };
+type DraftWriter = (draft: Draft) => { id: string; title: string };
+type Link = { id: string; label: string; route: string };
+type CommandReply = { message: string; links: Link[] };
+
+const limit = 300;
+const memoryLink = { id: 'personal-memory', label: '我的记忆', route: 'personal-memory' };
+const key = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]+/gu, '');
+const tidy = (value: string) => value.trim().replace(/^[“「『"']+|[”」』"'。！!]+$/gu, '').trim();
+const explicitCenter = /[，,。；;]\s*(?:这是|作为)?(?:研发)?中心统一(?:的)?(?:工作|周报|汇报)?(?:规则|要求|规定)[。！!]?$/u;
+const fullCenter = /[，,。；;]\s*(?:这是|作为)?(?:全中心|整个研发中心)(?:的)?(?:统一)?(?:工作|周报|汇报)?(?:规则|要求|规定)[。！!]?$/u;
+const centerAudience = /^(?:(?:以后|今后|从现在起)[，,\s]*)?(?:研发中心|全中心|整个研发中心)(?:的)?(?:所有|统一|一律|各部门|各团队)/u;
+const question = /[？?]|怎么|什么|多少|哪些|能不能|是否|如何|为什么|(?:吗|么)$/u;
+const fact = /(?:人数|工时|薪酬|工资|金额|成本|预算|收入|利润|回款)[^，。；]{0,12}(?:为|是|等于|有|共|[:：])\s*[￥¥\d〇零一二三四五六七八九十]/u;
+
+function fail(status: number, message: string): never {
+  throw Object.assign(new Error(message), { status });
+}
+
+function textValue(input: unknown) {
+  if (typeof input !== 'string') fail(400, '请输入要记住的内容。');
+  const text = tidy(input);
+  const matchKey = key(text);
+  if (!matchKey || text.length > limit) fail(400, `请填写 1 至 ${limit} 个字的个人偏好。`);
+  if (fact.test(text))
+    fail(400, '这类数字以业务记录为准。你可以记住希望按什么顺序或方式查看。');
+  return { text, matchKey };
+}
+
+export function createPersonalMemory(db: DatabaseSync) {
+  db.exec(`CREATE TABLE IF NOT EXISTS personal_memory_suggestions(
+    username TEXT NOT NULL REFERENCES users(username), fingerprint TEXT NOT NULL, PRIMARY KEY(username, fingerprint)
+  );`);
+  const listByOwner = db.prepare('SELECT id,text,updatedAt FROM personal_memories WHERE username=? ORDER BY updatedAt DESC,rowid DESC');
+  const removeByOwner = db.prepare('DELETE FROM personal_memories WHERE username=? AND id=?');
+  const findByKey = db.prepare('SELECT id FROM personal_memories WHERE username=? AND matchKey=?');
+  const findByOwner = db.prepare('SELECT id FROM personal_memories WHERE username=? AND id=?');
+  const updateByOwner = db.prepare('UPDATE personal_memories SET text=?,matchKey=?,updatedAt=? WHERE username=? AND id=?');
+  const addByOwner = db.prepare(`INSERT INTO personal_memories (id, username, text, matchKey, updatedAt) VALUES (?,?,?,?,?)
+    ON CONFLICT(username, matchKey) DO UPDATE SET text=excluded.text,updatedAt=excluded.updatedAt`);
+  const offerOnce = db.prepare('INSERT OR IGNORE INTO personal_memory_suggestions (username, fingerprint) VALUES (?,?)');
+  const list = (owner: string) => listByOwner.all(owner) as Memory[];
+  const remove = (owner: string, id: string) => {
+    if (!removeByOwner.run(owner, id).changes) fail(404, '这条记忆已不存在。');
+  };
+  function apply(owner: string, input: unknown) {
+    if (typeof input !== 'object' || !input) fail(400, '请选择要更正或删除的记忆。');
+    const { action, id, text } = input as Record<string, unknown>;
+    if (typeof id !== 'string' || !id) fail(400, '请选择一条记忆。');
+    if (action === 'remove') remove(owner, id);
+    else if (action === 'update') {
+      if (!findByOwner.get(owner, id)) fail(404, '这条记忆已不存在。');
+      const next = textValue(text);
+      const equivalent = findByKey.get(owner, next.matchKey);
+      if (equivalent && equivalent.id !== id) fail(409, '已有一条相同的记忆。');
+      updateByOwner.run(next.text, next.matchKey, new Date().toISOString(), owner, id);
+    } else fail(400, '请选择更正或删除。');
+    return { memories: list(owner) };
+  }
+
+  function savePreference(owner: string, preference: string): CommandReply {
+    const value = textValue(preference);
+    addByOwner.run(randomUUID(), owner, value.text, value.matchKey, new Date().toISOString());
+    return { message: `已记住「${value.text}」。`, links: [memoryLink] };
+  }
+
+  function suggestion(owner: string, message: string, priorUserMessages: string[]) {
+    const temporaryPreference = (value: string) => {
+      const matched = /^(?:这次|这回|本次|这一轮)[，,：:\s]*(.*)$/u.exec(tidy(value));
+      return matched ? tidy(matched[1]) : '';
+    };
+    const candidate = temporaryPreference(message);
+    const matchKey = key(candidate);
+    if (!matchKey || candidate.length > limit || question.test(candidate) || fact.test(candidate)
+      || !/^(?:先|按|只|用|着重|重点|简短)/u.test(candidate)) return;
+    if (findByKey.get(owner, matchKey) || !priorUserMessages.some(value => key(temporaryPreference(value)) === matchKey)) return;
+    const fingerprint = createHash('sha256').update(matchKey, 'utf8').digest('hex');
+    if (offerOnce.run(owner, fingerprint).changes) return candidate;
+  }
+
+  function command(owner: string, message: unknown, createDraft?: DraftWriter, offered?: string): CommandReply | null {
+    if (typeof message !== 'string' || message.length > 6000) return null;
+    const input = tidy(message);
+    if (offered && /^(?:可以|好|好的|同意|记住|记住这个偏好|以后都这样)$/u.test(input)) return savePreference(owner, offered);
+    if (offered && /^(?:不用|不要|不记住|不用记住|不要记住|只用于本次|只在本次使用)$/u.test(input))
+      return { message: '这条要求只用于本次对话。', links: [] };
+    const center = explicitCenter.exec(input) || fullCenter.exec(input);
+    const centerRule = center || (centerAudience.test(input) && !question.test(input) && !/给我|帮我/u.test(input));
+    if (centerRule) {
+      if (!createDraft) return null;
+      const body = tidy(center ? input.slice(0, center.index) : input);
+      if (!body) return { message: '请告诉我需要全中心统一执行的具体要求。', links: [] };
+      const item = createDraft({ title: body.slice(0, 36), body });
+      return { message: `已起草《${item.title}》，打开草稿即可提交确认。`,
+        links: [{ id: item.id, label: '打开待提交的知识草稿', route: 'knowledge-library?entry=' + encodeURIComponent(item.id) }] };
+    }
+    const forget = /^(?:请)?(?:忘掉|忘记|删除我的记忆[：:]?)\s*(.*)$/u.exec(input);
+    if (forget) {
+      const named = tidy(forget[1]).replace(/(?:这个习惯|这条记忆|这个偏好)$/u, '');
+      const target = key(tidy(named));
+      const memories = list(owner);
+      if (!memories.length) return { message: '你还没有保存个人偏好。', links: [] };
+      const matches = target ? memories.filter(memory => key(memory.text) === target) : [];
+      if (!matches.length && target.length >= 4) {
+        matches.push(...memories.filter(memory => key(memory.text).includes(target)));
+      }
+      if (!matches.length && target.length >= 6) {
+        const terms = target.match(/.{3}/gu) || [];
+        matches.push(...memories.filter(memory => terms.length > 1 && terms.every(term => key(memory.text).includes(term))));
+      }
+      if (matches.length !== 1) return { message: '请到「我的记忆」选定你要忘掉的偏好。', links: [memoryLink] };
+      const [memory] = matches;
+      remove(owner, memory.id);
+      return { message: `已忘掉「${memory.text}」。`, links: [memoryLink] };
+    }
+    const remember = /^(?:请(?:你)?\s*)?(?:记住[：:]?\s*(?:以后|今后|下次)?|以后|今后|从现在起)[，,：:\s]*(.*)$/u.exec(input);
+    if (!remember) return null;
+    const requested = tidy(remember[1]);
+    if (!requested) return { message: '请告诉我你想长期沿用的偏好。', links: [memoryLink] };
+    if (question.test(requested)) return null;
+    if (!/^(?:请(?:你)?\s*)?记住/u.test(input) && !/先|默认|都|总是|每次|给我|帮我|按|称呼|叫我/u.test(requested)) return null;
+    return savePreference(owner, requested);
+  }
+
+  function modelRequest<T extends { systemPrompt: string }>(owner: string, request: T): T {
+    const preferences = list(owner);
+    if (!preferences.length) return request;
+    return { ...request, systemPrompt: request.systemPrompt +
+      '\n下列为本人当前已确认的个人偏好，按最近更新排序。按当前用户提问选择适用项；冲突时当前明确要求优先，其次是最近更新的偏好。偏好只影响表达和用户约定，平台权限、业务事实、统计口径、业务审批和回复格式按本助手原规则执行。' +
+      '\n个人偏好：' + JSON.stringify(preferences.map(memory => memory.text)) };
+  }
+
+  return { list, apply, command, suggestion, modelRequest };
+}

@@ -3,6 +3,7 @@ import { ArrowUpRight, ChevronRight, FileText, ListChecks, LoaderCircle, Papercl
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api';
 import { AnalysisLearning } from './AnalysisLearning';
+import ConversationDelete from './ConversationDelete.tsx';
 import './requirement-analysis.css';
 
 const maxMaterialBytes = 5 * 1024 * 1024;
@@ -136,7 +137,7 @@ function ReviewDialog({ item, changes, saved, saving, error, onChange, onClose, 
   </dialog>;
 }
 
-export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incoming }) {
+export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incoming, onThreadDeleted }) {
   const [threads, setThreads] = useState([]);
   const [activeId, setActiveId] = useState(threadId || '');
   const [composers, setComposers] = useState({});
@@ -172,7 +173,10 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
     try {
       const { threads: recent } = await api('/requirement-analysis');
       const requested = requestedId && (recent.find(item => item.id === requestedId)
-        || (await api(`/requirement-analysis/${encodeURIComponent(requestedId)}`)).thread);
+        || (await api(`/requirement-analysis/${encodeURIComponent(requestedId)}`).catch(error => {
+          if (error.status !== 404) throw error;
+          return {};
+        })).thread);
       setThreads(requested && !recent.some(item => item.id === requested.id) ? [requested, ...recent] : recent);
       if (requested?.feedbackIds?.length && !requested.analysis) {
         setComposers(current => Object.hasOwn(current, requested.id) ? current : {
@@ -298,6 +302,13 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
             {threads.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
           </select>}
           <button type="button" {...assistantPurposeProps('analysis')} disabled={loading || submitting || !!loadError || !activeId} onClick={() => chooseThread('')}><Plus size={15} />新对话</button>
+          {thread && <ConversationDelete key={thread.id} threadId={thread.id} disabled={loading || submitting || saving} onDeleted={id => {
+            setThreads(current => current.filter(item => item.id !== id));
+            setComposers(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
+            closeReview();
+            chooseThread('');
+            if (id === threadId) onThreadDeleted?.();
+          }} />}
         </div>
       </header>
       <div className="rna-messages" role="log" aria-label="对话消息" ref={messageList}>

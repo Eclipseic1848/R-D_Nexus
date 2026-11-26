@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
 import { visibleThread } from './assistant.mjs';
 import { recordPassages, searchKnowledgePassages } from './knowledge-search.mjs';
+import { ordinaryKnowledgeSources } from './knowledge-library.ts';
 
-const types = new Set(['KnowledgeItem', 'ResearchPaper', 'LessonLearned']);
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const text = value => typeof value === 'string' ? value.trim() : '';
 const title = record => text(record.data.nameZh) || record.id;
@@ -20,7 +20,7 @@ function readTool(name, description, properties, required, execute) {
     effect: { operations: ['read'], reversible: true }, execute });
 }
 
-export async function chatWithKnowledge(input, { store, currentUser, canRead, readAttachments, run, dataRoot }) {
+export async function chatWithKnowledge(input, { store, currentUser, canRead, readAttachments, run, dataRoot, personalCommand }) {
   const question = text(input.message);
   if (!question || question.length > 6000) fail(400, '请输入 1 至 6000 个字符的问题');
   if ([input.threadId, input.contextId, input.previousMessageId].some(id => id != null && typeof id !== 'string'))
@@ -37,7 +37,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
   const observed = new Map();
   function currentScope() {
     const actor = currentUser(), records = store.records();
-    const knowledge = records.filter(record => types.has(record.type) && !record.archived && !record.deleted && canRead(actor, record, records));
+    const knowledge = ordinaryKnowledgeSources(records, true).filter(record => canRead(actor, record, records));
     const byId = new Map(knowledge.map(record => [record.id, record]));
     if (contextId && !byId.has(contextId)) fail(404, '这条知识记录已移除或当前无权查看');
     for (const [id, version] of observed) if (byId.get(id)?.version !== version) fail(409, '知识资料或查看权限已变更，请重新提问');
@@ -51,7 +51,20 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
   checkConversation();
   const initial = currentScope(), context = initial.byId.get(contextId);
   if (context) observed.set(contextId, context.version);
-  const history = thread.messages.slice(-12).flatMap(message => {
+  const personal = personalCommand?.(question, input.requestId);
+  if (personal) {
+    const at = new Date().toISOString();
+    const knowledgeReadIds = [...observed.keys()];
+    const linkedIds = personal.links.filter(link => link.route.startsWith('knowledge-library?entry=')).map(link => link.id);
+    thread.messages.push({ id: randomUUID(), role: 'user', content: question, createdAt: at, steps: [], references: [], personalCommand: true,
+      knowledgeReadIds: [...knowledgeReadIds, ...linkedIds] },
+    { id: randomUUID(), role: 'assistant', content: personal.message, createdAt: at, steps: [], references: [], personalCommand: true,
+      personalLinks: personal.links, knowledgeCitations: [], knowledgeReadIds: [...knowledgeReadIds, ...linkedIds] });
+    thread.updatedAt = at;
+    store.saveThread(user.id, thread);
+    return { thread: visibleThread(thread, store.records(), initial.actor, canRead) };
+  }
+  const history = thread.messages.filter(message => !message.personalCommand).slice(-12).flatMap(message => {
     const sources = [...(message.knowledgeReadIds || []), ...(message.references || []).map(ref => ref.id)];
     if (sources.some(id => !initial.byId.has(id))) return [];
     for (const id of sources) observed.set(id, initial.byId.get(id).version);
@@ -64,6 +77,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
   function passage(record, file, location, excerpt) {
     observed.set(record.id, record.version);
     const source = { recordId: record.id, recordName: title(record), location, excerpt: excerpt.slice(0, 1800),
+      ...(record.knowledgeLibrary && { revision: record.knowledgeLibrary.revision }),
       ...(file && { fileId: file.id, fileName: file.name }) };
     const key = JSON.stringify(source);
     if (!keys.has(key)) {
@@ -76,9 +90,11 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
     readTool('search_knowledge', '用问题、术语或同义词搜索知识档案与附件原文；返回带段落位置和本轮引用标识的片段。', { query: string }, ['query'], async ({ query }) => {
       if (!text(query)) return { passages: [] };
       const before = currentScope();
-      const attachments = await readAttachments(before.knowledge.map(item => item.id));
+      const choose = scope => scope.byId.get(contextId)?.knowledgeLibrary
+        ? [scope.byId.get(contextId)] : ordinaryKnowledgeSources(scope.knowledge, false, scope.records);
+      const attachments = await readAttachments(choose(before).map(item => item.id));
       const scope = currentScope();
-      const { top, incomplete } = searchKnowledgePassages(text(query), scope.knowledge, attachments);
+      const { top, incomplete } = searchKnowledgePassages(text(query), choose(scope), attachments);
       queried = true;
       return { passages: top.map(hit => passage(hit.item, hit.file, hit.location, hit.snippet)), incomplete };
     }),

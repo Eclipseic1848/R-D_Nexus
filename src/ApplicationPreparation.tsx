@@ -5,6 +5,7 @@ import { assistantPurposeProps } from './assistant-purpose.js';
 import type { ApplicationFollowUpInput, ApplicationPreparation as Preparation } from '../server/application-preparation.ts';
 import { api, newRequestId } from './api.js';
 import './application-preparation.css';
+import AssistantRunHistory from './AssistantRunHistory.tsx';
 
 type Props = { caseId: string; open: (id: string) => void; refresh: () => Promise<void> };
 type View = Preparation & { basisToken: string };
@@ -185,6 +186,7 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
       </section>}
       {view.canSave && !receipt && <section className="panel content-panel" aria-label="申报待办">
         <h2>申报待办</h2>
+        <AssistantRunHistory capabilityId="application.note" contextId={caseId} />
         <form noValidate onSubmit={save}>
           <fieldset className="form-grid ap-fields" disabled={!!busy}>
             {view.requirements.length > 0 && <label className="field"><span>关联申报要求</span>

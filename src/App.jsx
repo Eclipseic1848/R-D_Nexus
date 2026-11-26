@@ -35,10 +35,13 @@ const IndicatorInquiry = lazy(() => import('./IndicatorInquiry'));
 const GovernanceReview = lazy(() => import('./GovernanceReview'));
 const WorkReport = lazy(() => import('./WorkReport'));
 const WorkBench = lazy(() => import('./WorkBench'));
+const Wence = lazy(() => import('./Wence'));
+const KnowledgeLibrary = lazy(() => import('./KnowledgeLibrary'));
+const PersonalMemory = lazy(() => import('./PersonalMemory').then(module => ({ default: module.PersonalMemory })));
 const PlatformPages = lazy(() => import('./PlatformPages').then(module => ({ default: module.PlatformPages })));
 const AssistantWorkspace = lazy(() => import('./AssistantWorkspace').then(module => ({ default: module.AssistantWorkspace })));
 const workspaceSections = new Set([
-  'home', 'workbench', 'inbox', 'search', 'work', 'work-report', 'recycle', 'ontology', 'data', 'accounts', 'audit', 'assistant',
+  'home', 'workbench', 'wence', 'knowledge-library', 'personal-memory', 'inbox', 'search', 'work', 'work-report', 'recycle', 'ontology', 'data', 'accounts', 'audit', 'assistant',
   'analysis', 'feedback-analysis', 'project-planning', 'product-version-planning', 'value-measurement',
   'staffing-match', 'resource-scheduling', 'procurement-preparation', 'application-preparation',
   'quote-preparation', 'indicator-inquiry', 'governance-review', 'project-weekly-review', 'department-weekly-review',
@@ -53,7 +56,7 @@ const icons = { D01: Users, D02: FileText, D03: Box, D04: FolderKanban, D05: Shi
 const names = Object.fromEntries(Object.entries(businessModules).map(([id, module]) => [id, module.label]));
 const detailViews = { summary: '业务信息', trace: '关系追溯', fields: '全部字段', relations: '关联对象', evidence: '证据附件', history: '历史记录', actions: '办理操作', statistics: '统计分析' };
 const detailTabs = Object.values(detailViews);
-const listLabels = { workbench: '我的工作台', inbox: '我的待办', search: '全局搜索', home: '管理统计', work: '工作填报', recycle: '回收站', audit: '操作审计' };
+const listLabels = { workbench: '我的工作台', wence: '问策Agent', 'knowledge-library': '知识库', 'personal-memory': '我的记忆', inbox: '我的待办', search: '全局搜索', home: '管理统计', work: '工作填报', recycle: '回收站', audit: '操作审计' };
 function listLabel(path) {
   const [domain, category] = path.split('/');
   if (path === 'data/roster') return '人员名册预览';
@@ -171,7 +174,6 @@ function PasswordForm({ account, username, busy, error, clearError, cancel, save
 
 export function App() {
   const [passwordNotice, setPasswordNotice] = useState('');
-  const [workbenchConversation, setWorkbenchConversation] = useState(() => ({ current: [] }));
   const workbenchReport = useRef(null);
   const analysisFromDraft = useRef('');
   const [syncError, setSyncError] = useState('');
@@ -244,7 +246,6 @@ export function App() {
       setToastText(''); setNavOpen(false); setLogoutState(''); setLoadedActions(null); setActionLoad('loading');
       setSyncError(''); setPasswordNotice('');
       clearRosterPreviews(username);
-      setWorkbenchConversation({ current: [] });
       workbenchReport.current = null;
       analysisFromDraft.current = '';
     }
@@ -363,7 +364,9 @@ export function App() {
   const setPage = value => updateParams({ page: value > 1 ? value : null });
   const setTab = label => updateParams({ view: label === detailViews.summary ? null : Object.keys(detailViews).find(key => detailViews[key] === label) });
   const allRecords = state?.records || [], records = useMemo(() => allRecords.filter(r => !r.deleted), [state?.records]), byId = useMemo(() => Object.fromEntries(records.map(r => [r.id, r])), [records]);
-  const status = r => !r || !showsWorkflowStatus(r.type) ? '' : byId[r.data.currentStatus] ? titleOf(byId[r.data.currentStatus]) : r?.frozen ? '已冻结' : '草稿';
+  const status = r => !r || !showsWorkflowStatus(r.type) ? '' : r.knowledgeLibrary
+    ? ({ draft: '草稿', submitted: '待发布', published: '已发布' })[r.knowledgeLibrary.status]
+    : byId[r.data.currentStatus] ? titleOf(byId[r.data.currentStatus]) : r?.frozen ? '已冻结' : '草稿';
   const edges = useMemo(() => catalog ? edgesOf(records, catalog) : [], [records, catalog]);
   const [, recordId, recordFocus] = route.split('/');
   const record = route.startsWith('record/') ? byId[recordId] : null;
@@ -620,12 +623,12 @@ export function App() {
   const related = record ? edges.filter(e => e.source === record.id || e.target === record.id) : [];
   const recentlyUpdated = route === 'home' ? visible.filter(item => ['D02', 'D03', 'D04'].includes(homeRouteFor(item.type, catalog)))
     .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).slice(0, 4) : [];
-  return <div className="app-shell"><WorkspaceTitle title={title} /><a className="skip-link" href="#workspace-main" onClick={event => { event.preventDefault(); main.current?.focus(); }}>跳到正文</a><aside id="navigation-drawer" ref={drawer} onKeyDown={drawerKeys} className={`sidebar ${navOpen ? 'mobile-open' : ''}`}><a className="brand" href="#D02"><img src="/rd-center-mark.png" alt="" /><div><strong>研发管理</strong><small>HOWSO WORKSPACE</small></div></a><nav aria-label="主导航"><button {...assistantPurposeProps('workbench')} className={routeRoot === 'workbench' ? 'active' : ''} aria-current={routeRoot === 'workbench' ? 'page' : undefined} onClick={() => navigate('workbench')}><LayoutDashboard size={18} />我的工作台</button><button className={route === 'inbox' ? 'active' : ''} aria-current={route === 'inbox' ? 'page' : undefined} onClick={() => navigate('inbox')}><ClipboardCheck size={18} />我的待办<span className="nav-count">{pending.length}</span></button><p className="nav-section">业务管理</p>{order.map(id => { const Icon = icons[id]; return <button key={id} className={activeDomain === id ? 'active' : ''} aria-current={activeDomain === id ? 'page' : undefined} onClick={() => navigate(id)}><Icon size={18} />{names[id]}</button>; })}<button className={activeDomain === 'work' ? 'active' : ''} aria-current={activeDomain === 'work' ? 'page' : undefined} onClick={() => navigate('work')}><Clock3 size={18} />工作填报</button><p className="nav-section">平台能力</p>{[['home', '管理统计', Activity], ['ontology', '本体中心', Network], ['data', '数据管理', Database], ['audit', '操作审计', History], ['recycle', '回收站', Trash2], ['accounts', '账户管理', Users]].filter(([id]) => id !== 'accounts' || state.user.role === 'admin').map(([id, name, Icon]) => <button key={id} className={activeDomain === id ? 'active' : ''} aria-current={activeDomain === id ? 'page' : undefined} onClick={() => navigate(id)}><Icon size={18} />{name}</button>)}<button type="button" onClick={() => openModal({ kind: 'password' })}><KeyRound size={16} />修改密码</button></nav><div className="sidebar-user"><span className="avatar">{state.user.name?.slice(0, 1)}</span><div><b>{state.user.name}</b><small>{currentPositionTitle(state.user.personId, records, byId) || roles[state.user.role]}</small></div><button aria-label="退出登录" disabled={logoutState === 'pending'} onClick={logout}><LogOut size={17} /></button></div>{['active', 'unknown'].includes(logoutState) && <p role="alert" className="logout-error">{logoutState === 'active' ? '当前仍已登录。请重试退出。' : '暂时无法确认退出结果。连接恢复后请重试。'}</p>}</aside>{navOpen && <button type="button" tabIndex={-1} className="nav-backdrop" onClick={closeDrawer} aria-label="关闭导航" />}
+  return <div className="app-shell"><WorkspaceTitle title={title} /><a className="skip-link" href="#workspace-main" onClick={event => { event.preventDefault(); main.current?.focus(); }}>跳到正文</a><aside id="navigation-drawer" ref={drawer} onKeyDown={drawerKeys} className={`sidebar ${navOpen ? 'mobile-open' : ''}`}><a className="brand" href="#D02"><img src="/rd-center-mark.png" alt="" /><div><strong>研发管理</strong><small>HOWSO WORKSPACE</small></div></a><nav aria-label="主导航"><button {...assistantPurposeProps('workbench')} className={routeRoot === 'workbench' ? 'active' : ''} aria-current={routeRoot === 'workbench' ? 'page' : undefined} onClick={() => navigate('workbench')}><LayoutDashboard size={18} />我的工作台</button><button className={route === 'inbox' ? 'active' : ''} aria-current={route === 'inbox' ? 'page' : undefined} onClick={() => navigate('inbox')}><ClipboardCheck size={18} />我的待办<span className="nav-count">{pending.length}</span></button><p className="nav-section">业务管理</p>{order.map(id => { const Icon = icons[id]; return <button key={id} className={(activeDomain === id || id === 'D07' && route === 'knowledge-library') ? 'active' : ''} aria-current={activeDomain === id || id === 'D07' && route === 'knowledge-library' ? 'page' : undefined} onClick={() => navigate(id)}><Icon size={18} />{names[id]}</button>; })}<button className={activeDomain === 'work' ? 'active' : ''} aria-current={activeDomain === 'work' ? 'page' : undefined} onClick={() => navigate('work')}><Clock3 size={18} />工作填报</button><p className="nav-section">平台能力</p>{state.canUseWence && <button {...assistantPurposeProps('wence')} className={route === 'wence' ? 'active' : ''} aria-current={route === 'wence' ? 'page' : undefined} onClick={() => navigate('wence')}><Sparkles size={18} />问策Agent</button>}{[['home', '管理统计', Activity], ['ontology', '本体中心', Network], ['data', '数据管理', Database], ['audit', '操作审计', History], ['recycle', '回收站', Trash2], ['accounts', '账户管理', Users]].filter(([id]) => id !== 'accounts' || state.user.role === 'admin').map(([id, name, Icon]) => <button key={id} className={activeDomain === id ? 'active' : ''} aria-current={activeDomain === id ? 'page' : undefined} onClick={() => navigate(id)}><Icon size={18} />{name}</button>)}<button className={route === 'personal-memory' ? 'active' : ''} aria-current={route === 'personal-memory' ? 'page' : undefined} onClick={() => navigate('personal-memory')}><BookOpen size={18} />我的记忆</button><button type="button" onClick={() => openModal({ kind: 'password' })}><KeyRound size={16} />修改密码</button></nav><div className="sidebar-user"><span className="avatar">{state.user.name?.slice(0, 1)}</span><div><b>{state.user.name}</b><small>{currentPositionTitle(state.user.personId, records, byId) || roles[state.user.role]}</small></div><button aria-label="退出登录" disabled={logoutState === 'pending'} onClick={logout}><LogOut size={17} /></button></div>{['active', 'unknown'].includes(logoutState) && <p role="alert" className="logout-error">{logoutState === 'active' ? '当前仍已登录。请重试退出。' : '暂时无法确认退出结果。连接恢复后请重试。'}</p>}</aside>{navOpen && <button type="button" tabIndex={-1} className="nav-backdrop" onClick={closeDrawer} aria-label="关闭导航" />}
   <div className="workspace" inert={navOpen || undefined}><header className="topbar"><button type="button" ref={drawerToggle} className="icon-button mobile-menu" onClick={() => setNavOpen(!navOpen)} aria-label="打开导航" aria-controls="navigation-drawer" aria-expanded={navOpen}><Menu size={20} /></button><div className="breadcrumb">工作空间<ChevronRight size={14} /><span>{record ? names[group?.id] || '业务管理' : title}</span>{record && <><ChevronRight size={14} /><span>{businessName(record.type)}详情</span></>}</div><div className="topbar-right"><button className="search-trigger" onClick={() => route === 'search' ? searchField.current?.focus() : navigate('search')}><Search size={15} />搜索业务对象<span>全局</span></button><button className="icon-button notification-button" aria-label="查看待办" onClick={() => navigate('inbox')}><Bell size={19} />{pending.length > 0 && <i />}</button><span className="topbar-avatar">{state.user.name?.slice(0, 1)}</span></div></header><main id="workspace-main" ref={main} tabIndex={-1}><WorkspaceErrorBoundary key={JSON.stringify([sessionGeneration, route])} back={() => navigate('D02')}>{!isAnalysis && !isWorkReport && !planningRequirementId && !versionRequirementId && !valueRecordId && !isStaffing && !isResourceScheduling && !isProcurementPreparation && !preparationCaseId && !isQuotePreparation && !isIndicatorInquiry && !isGovernanceReview && <div className="page-heading"><div>{focusedCapability && <button className="back-link" onClick={() => assistantReturn ? navigate(assistantReturn) : assistantContextId ? open(assistantContextId) : navigate('D02/requirements')}><ArrowLeft size={14} />{assistantReturn ? '返回' + assistantReturnLabel : focusedAssistant.back}</button>}{record && <button className="back-link" onClick={() => navigate(returnRoute)}><ArrowLeft size={14} />返回{listLabel(parseWorkspaceRoute(returnRoute).route)}</button>}<div className="heading-line"><h1>{title}</h1>{record && showsWorkflowStatus(record.type) && <Badge>{status(record)}</Badge>}</div>{record && <p>{catalog.classes[record.type]?.name} · {record.id}{record.archived ? ' · 已归档' : ''}</p>}</div><div className="heading-actions">{record && !record.archived ? <>{record.canEdit && !record.frozen && <button onClick={() => edit(record)}><Settings2 size={16} />编辑{businessName(record.type)}</button>}{record.canDelete && <button onClick={() => remove(record)}><Trash2 size={16} />删除</button>}{recordAssistantEntries(record, state, catalog).map(entry => <button {...assistantPurposeProps(entry.purpose)} type="button" className="detail-agent-button" key={entry.route} onClick={() => navigate(entry.route)}><Sparkles size={16} />{entry.label}</button>)}{actions.filter(a => a.enabled !== false && !(record.type === 'ValueCalculation' && a.id.startsWith('value.'))).slice(0, 1).map(a => <button className="primary record-primary-action" key={a.id} data-action={a.id} disabled={busy} onClick={() => runAction(a)}>{a.label}<ArrowRight size={16} /></button>)}</> : route === 'home' ? <button {...assistantPurposeProps('indicator-inquiry')} type="button" onClick={() => navigate('indicator-inquiry/home')}><Sparkles size={16} />经营问数</button> : ['search', 'inbox'].includes(route) ? <button onClick={exportList}><ArrowDownToLine size={16} />导出</button> : null}</div></div>}
 
   {feedbackSource?.type === 'Feedback' && <FeedbackAnalysis key={route} record={feedbackSource} records={records} catalog={catalog} navigate={navigate} refresh={refresh} />}
   {routeRoot === 'workbench' && (deskId && !deskRecord ? <Empty text="当前账号无法查看这条业务记录" /> : <Suspense fallback={<p role="status">正在打开工作台…</p>}>
-    <WorkBench key={route} conversation={workbenchConversation}
+    <WorkBench key={route}
       context={deskRecord ? { id: deskId, title: titleOf(deskRecord), kind: deskKind === 'resource' ? 'resource' : state.staffingTaskIds?.includes(deskId) ? 'staffing' : 'own' } : undefined}
       backToRecord={() => open(deskId)} openLink={link => {
       workbenchReport.current = link.reportDraft || null;
@@ -637,7 +640,22 @@ export function App() {
       }} />
   </Suspense>)}
 
+  {route === 'wence' && (state.canUseWence ? <Suspense fallback={<p role="status">正在打开问策Agent…</p>}>
+    <Wence key={state.user.id} open={open} navigate={navigate} />
+  </Suspense> : <Empty text="当前账号无法打开此页面" />)}
+  {route === 'knowledge-library' && <Suspense fallback={<p role="status">正在打开知识库…</p>}>
+    <KnowledgeLibrary key={JSON.stringify([state.user.id, params.get('entry')])} entryId={params.get('entry')}
+      sourceLocation={params.get('location')} open={open}
+      search={async id => {
+        if (id && !byId[id]) await refresh();
+        if (sameSession()) navigate('assistant/knowledge/' + (id || ''));
+      }} />
+  </Suspense>}
+  {route === 'personal-memory' && <Suspense fallback={<p role="status">正在打开我的记忆…</p>}>
+    <PersonalMemory key={state.user.id} />
+  </Suspense>}
   {isAnalysis && <RequirementAnalysis key={JSON.stringify([state.user.id, route])} user={state.user} threadId={analysisThreadId} incoming={analysisFromDraft}
+    onThreadDeleted={() => navigate('analysis')}
     onSaved={() => refresh().catch(failure => setToast(failure.message))} openRecord={async id => {
     await refresh();
     open(id);

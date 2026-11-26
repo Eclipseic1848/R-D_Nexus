@@ -44,6 +44,12 @@ import { applicationPreparation, applicationFollowUpBasis, draftApplicationFollo
 import { applicationReminders } from './application-reminders.ts';
 import { answerWorkbench, workbenchData } from './workbench.ts';
 import { createWorkbenchTools } from './workbench-tools.ts';
+import { createWence } from './wence.ts';
+import { canUseWence } from './wence-scope.ts';
+import { knowledgeLibraryAccess, knowledgeLibraryWritable, ordinaryKnowledgeSources, readKnowledgeLibrary, writeKnowledgeLibrary } from './knowledge-library.ts';
+import { searchKnowledgePassages } from './knowledge-search.mjs';
+import { createPersonalMemory } from './personal-memory.ts';
+import { handleConversationHistory, saveAssistantRun } from './conversation-history.mjs';
 import { quotePreparation, parseQuoteDraft } from './quote-preparation.ts';
 import { textRevision, revisionPrompt, revisedText } from './business-text-revision.mjs';
 import { indicatorInquiry, indicatorSourceDetails } from './indicator-inquiry.ts';
@@ -200,6 +206,8 @@ function canReadFeedbackIds(user, ids, records, visited = new Set()) {
 
 export function canRead(user, record, records = [], visited = new Set()) {
   if (!record) return false;
+  const libraryAccess = knowledgeLibraryAccess(user, record, records, user.knowledgeAdministrator);
+  if (libraryAccess !== undefined) return libraryAccess;
   if (user.role === 'admin') return true;
   if (isSensitivePersonnelRecord(record.type)) return directorCanReviewPersonnel(user, record, records);
   if (knowledgeReadGrant(record)) return false;
@@ -282,6 +290,8 @@ function projectScope(record, records, visited = new Set()) {
 export function canWrite(user, record, records) {
   if (user.expiresAt && Date.parse(user.expiresAt) <= Date.now()) return false;
   if (!canRead(user, record, records) || user.role === 'viewer') return false;
+  const libraryAccess = knowledgeLibraryWritable(user, record);
+  if (libraryAccess !== undefined) return libraryAccess;
   if (isRegisteredRecordSource(record) || isBuiltInSourceChannel(record)) return false;
   if (user.role === 'admin') return true;
   if (isSensitivePersonnelRecord(record.type)) return false;
@@ -301,6 +311,7 @@ export function canWrite(user, record, records) {
 const testRequestActions = new Set(['test.request.submit', 'test.request.accept', 'test.request.execute',
   'test.request.complete', 'test.request.return', 'test.request.withdraw']);
 function canRunRecordAction(user, record, records, actionId, input) {
+  if (record.knowledgeLibrary) return false;
   if (isSensitivePersonnelRecord(record.type))
     return actionId === 'people.review' && directorCanReviewPersonnel(user, record, records);
   if (actionId === 'test.request.submit' && record.type === 'ProductVersion') {
@@ -543,13 +554,18 @@ export function pruneExpiredAttempts(attempts, now = Date.now()) {
   }
 }
 
-export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, analysisLearningRuntimeOptions, knowledgeRuntimeOptions, businessDiscussionRuntimeOptions, dailyRuntimeOptions, workReportRuntimeOptions, projectPlanningRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions, workbenchRuntimeOptions } = {}) {
+export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, analysisLearningRuntimeOptions, knowledgeRuntimeOptions, businessDiscussionRuntimeOptions, dailyRuntimeOptions, workReportRuntimeOptions, projectPlanningRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions, workbenchRuntimeOptions, wenceRuntimeOptions } = {}) {
   const entry = publicOrigin ? URL.parse(publicOrigin) : null;
   if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
     throw new Error('RD_NEXUS_ORIGIN 须填写完整的 HTTP 访问地址，可含端口');
   }
   const workDatabase = !seed;
   const store = openStore(filename, seed, initialPassword, initialAdmin);
+  const personalMemory = createPersonalMemory(store.db);
+  const administrator = initialAdmin?.username || 'Eclipseic1848';
+  const libraryContext = user => ({ user, store, canRead, administrator });
+  const memoryCommand = (user, message, requestId, offered) => personalMemory.command(user.id, message, draft =>
+    writeKnowledgeLibrary({ ...libraryContext(user), input: { ...draft, action: 'save', scope: 'center', requestId } }).item, offered);
   const readKnowledgeAttachments = knowledgeAttachmentReader(store.db);
   const selectFiles = store.db.prepare('SELECT id,recordId,name,mediaType,size,sha256,createdAt,createdBy FROM files WHERE recordId=?');
   const filesForRecord = id => selectFiles.all(id);
@@ -660,7 +676,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     const active = visibleRecords(user, all).filter(item => !item.deleted && !item.archived);
     return { all, records: active, desk: workbenchData(active, inboxNotifications(user, active, all)) };
   }
-  async function chatInWorkbench(token, input) {
+  async function chatInWorkbench(token, input, offered) {
     const currentUser = () => store.session(token) || fail(401, '请重新登录');
     const actor = currentUser();
     function toolScope(user, { all, records, desk }) {
@@ -684,10 +700,11 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       const result = await tool.execute(...args);
       for (const [id, item] of live.items) scope.items.set(id, item);
       for (const [id, link] of live.links) scope.links.set(id, link);
-      reads.push({ name: tool.name, args, fingerprint: digest(result) });
+      reads.push({ name: tool.name, args, fingerprint: digest(result), records: result });
       return result;
     } }));
-    const reply = await answerWorkbench(input, { ...scope, tools, today: initial.desk.today,
+    const memoryReply = memoryCommand(actor, input?.message, input?.requestId, offered);
+    const reply = memoryReply ? { ...memoryReply, items: [], itemIds: [], personalCommand: true } : await answerWorkbench(input, { ...scope, tools, today: initial.desk.today,
       visibleIds: new Set(initial.records.filter(item => !isSensitivePersonnelRecord(item.type)).map(item => item.id)) }, {
       ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...workbenchRuntimeOptions,
       run: withModelAudit(actor, 'workbench', workbenchRuntimeOptions?.run),
@@ -701,14 +718,22 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         if (!tool || digest(await tool.execute(...args)) !== fingerprint) fail(409, '相关业务记录已更新，请重新提问。');
       }
     }
-    return reply;
+    const visibleIds = new Set(initial.records.map(row => row.id));
+    const historySourceIds = new Set();
+    function collect(value) {
+      if (typeof value === 'string' && visibleIds.has(value)) historySourceIds.add(value);
+      else if (value && typeof value === 'object') Object.values(value).forEach(collect);
+    }
+    for (const read of reads) collect(read.records);
+    return { ...reply, historySourceIds: [...historySourceIds] };
   }
   function withModelAudit(user, context, run = runCoreMindJson) {
     return async (...args) => {
       const started = performance.now();
       let result = '失败';
       try {
-        const reply = await run(...args);
+        const usePreferences = ['workbench', 'wence', 'knowledge.search', 'indicator-inquiry', 'ops.brief', 'period.cost'].includes(context);
+        const reply = usePreferences ? await run(personalMemory.modelRequest(user.id, args[0]), ...args.slice(1)) : await run(...args);
         result = '成功';
         return reply;
       } finally {
@@ -742,6 +767,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       if (releasePending) return send(503, { error: '工作区正在发布，请稍后重新打开' });
       const token = tokenOf(req);
       user = store.session(token);
+      if (user) Object.defineProperty(user, 'knowledgeAdministrator', { value: administrator });
       if (!['GET', 'HEAD'].includes(req.method)) {
         const origin = req.headers.origin;
         if (req.headers['sec-fetch-site'] === 'cross-site') fail(403, '拒绝跨站请求');
@@ -804,6 +830,63 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         });
       }
       if (route === '/api/catalog' && req.method === 'GET') return send(200, catalog);
+      if (route === '/api/knowledge-library' && ['GET', 'POST'].includes(req.method)) {
+        if (req.method === 'GET') return send(200, readKnowledgeLibrary(libraryContext(user)));
+        const input = await bodyOf(req), actor = store.session(token);
+        if (!actor) fail(401, '请重新登录');
+        return send(200, writeKnowledgeLibrary({ ...libraryContext(actor), input }));
+      }
+      if (route === '/api/personal-memory' && ['GET', 'POST'].includes(req.method)) {
+        if (req.method === 'GET') return send(200, { memories: personalMemory.list(user.id) });
+        const input = await bodyOf(req);
+        const actor = store.session(token) || fail(401, '请重新登录');
+        return send(200, personalMemory.apply(actor.id, input));
+      }
+      if (route === '/api/wence' || route === '/api/wence/chat') {
+        const current = () => {
+          const actor = store.session(token);
+          if (!canUseWence(actor, administrator)) fail(403, '当前账号无法使用问策Agent');
+          const records = store.records();
+          indexWorkspaceRecords(records);
+          return { user: actor, records, canRead: row => canRead(actor, row, records) };
+        };
+        current();
+        const wence = createWence({
+          user: current, store, run: withModelAudit(user, 'wence', wenceRuntimeOptions?.run),
+          dataRoot: wenceRuntimeOptions?.dataRoot ?? (workDatabase ? resolve(dirname(filename), 'coremind') : undefined),
+          command: (message, requestId) => memoryCommand(user, message, requestId),
+          knowledge: async (rows, query) => {
+            const sources = ordinaryKnowledgeSources(rows, false, store.records());
+            const { top } = searchKnowledgePassages(query, sources, await readKnowledgeAttachments(sources.map(row => row.id)));
+            const hits = top.map(hit => ({ id: hit.item.id, title: hit.item.data.nameZh, location: hit.location, excerpt: hit.snippet,
+              revision: hit.item.knowledgeLibrary?.revision, ...(hit.file && { downloadUrl: '/api/files/' + encodeURIComponent(hit.file.id) }) }));
+            return { hits, references: hits.map(({ id, title, location, downloadUrl, revision }) => ({ id, title: title + ' · ' + location, downloadUrl,
+              ...(revision && { route: 'knowledge-library?' + new URLSearchParams({ entry: id, location }) }) })) };
+          },
+        });
+        if (route.endsWith('/chat') && req.method === 'POST') return send(200, { thread: await wence.chat(await bodyOf(req)) });
+        if (route === '/api/wence' && req.method === 'GET') {
+          const threadId = requestUrl.searchParams.get('threadId');
+          if (threadId) return send(200, { thread: wence.detail(threadId) });
+          const id = requestUrl.searchParams.get('beforeId'), updatedAt = requestUrl.searchParams.get('beforeTime');
+          return send(200, wence.list(id && updatedAt ? { id, updatedAt } : undefined));
+        }
+      }
+      const historyResponse = await handleConversationHistory({
+        route, method: req.method, user, store, params: requestUrl.searchParams,
+        readBody: () => bodyOf(req), chatWorkbench: (input, offered) => chatInWorkbench(token, input, offered),
+        offerMemory: (message, priorMessages) => personalMemory.suggestion(user.id, message, priorMessages),
+        readWorkbenchContext: id => recordOf(store.records(), id, user),
+        referenceReader: () => {
+          const actor = store.session(token);
+          const records = store.records();
+          return id => {
+            const row = recordById(records, id);
+            return Boolean(actor && row && !row.archived && canRead(actor, row, records));
+          };
+        },
+      });
+      if (historyResponse) return send(historyResponse.status, historyResponse.body);
       if (route === '/api/feedback-analysis' && req.method === 'POST') {
         const input = await bodyOf(req);
         const before = store.records();
@@ -942,8 +1025,9 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const canReadAssessment = sourceAccess.canRead(user, snapshot, before);
         return send(200, {
           origin: { customerText, assessment: canReadAssessment ? assessment : null, materials, confirmedAt,
+            confirmedBy: store.accounts().find(account => account.username === username)?.name || username,
             ...(!canReadAssessment && { assessmentRestricted: true }), ...(feedbackSources.length && { feedbackSources }),
-            ...(canReadAssessment && username === user.id && { threadId }) },
+            ...(canReadAssessment && username === user.id && store.thread(username, threadId) && { threadId }) },
         });
       }
       if (route === '/api/weekly-review/department' && req.method === 'GET') {
@@ -989,7 +1073,10 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (!user) fail(401, '请先登录');
           if (inspect().view.basisToken !== view.basisToken) fail(409, '周报的业务依据已更新，请重新核对');
           if (typeof value?.answer !== 'string' || !value.answer.trim()) fail(502, '周报调整未完成，请重试');
-          return send(200, { answer: value.answer.trim(), description: applyWeeklyEdits(draft, value.changes, selection) });
+          const result = { answer: value.answer.trim(), description: applyWeeklyEdits(draft, value.changes, selection) };
+          const runRecord = saveAssistantRun(store, user, 'project-weekly-review', projectId + ':' + view.period.start, '调整周报',
+            { text: question, draft, selection, history, basisToken: view.basisToken }, result, [projectId, ...view.facts.flatMap(fact => fact.references.map(ref => ref.id))]);
+          return send(200, runRecord.result);
         }
         if (weeklyProject[2] === 'organize') {
           if (!view.facts.length) fail(422, '这一周暂无可用于整理的项目记录');
@@ -1017,7 +1104,10 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             return [category, ...lines.slice(0, 5).map(line => line.slice(0, 250)),
               ...(omitted > 0 ? ['另有 ' + omitted + ' 条原始记录可回查。'] : [])].join('\n');
           }).join('\n\n');
-          return send(200, { description });
+          const result = { description };
+          const runRecord = saveAssistantRun(store, user, 'project-weekly-review', projectId + ':' + view.period.start, '整理周报',
+            { text: '根据本周项目事实整理周报', basisToken: view.basisToken }, result, [projectId, ...view.facts.flatMap(fact => fact.references.map(ref => ref.id))]);
+          return send(200, runRecord.result);
         }
         const description = businessText(input.description, '项目周报');
         const result = store.transaction(() => {
@@ -1071,6 +1161,13 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const result = route.endsWith('/draft') ? workReports.update(current, input)
           : route.endsWith('/submit') ? workReports.submit(current, input) : await workReports.organize(current, input);
         if (!store.session(token)) fail(401, '请重新登录');
+        if (route.endsWith('/organize')) {
+          const view = workReports.view(current, input.date);
+          const runRecord = saveAssistantRun(store, current, 'work-report.organize', view.date, '整理工作原文',
+            { text: input.sourceText, version: input.version, preferredWorkId: input.preferredWorkId }, result,
+            view.candidates.map(candidate => candidate.id));
+          return send(200, runRecord.result);
+        }
         return send(200, result);
       }
       const inquiryHistory = /^\/api\/indicator-inquiry\/([a-f0-9-]+)$/.exec(route);
@@ -1191,7 +1288,11 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           review(store.records());
           const current = store.session(token);
           if (current?.role !== 'admin') fail(403, '当前授权已更新，请重新打开治理档案');
-          return send(200, { note });
+          const scope = contextId || (input.catalogKind && input.catalogId ? input.catalogKind + ':' + input.catalogId : 'data');
+          const runRecord = saveAssistantRun(store, current, 'governance.note', scope, '拟订治理说明',
+            { text: revision?.修改意见 || modification, modification, targetId, revision, basisToken: view.reviewToken }, { note },
+            [contextId, targetId, ...view.findings.flatMap(item => item.records.map(record => record.id))]);
+          return send(200, runRecord.result);
         }
         const note = businessText(input.note, '核对说明');
         if (typeof requestId !== 'string' || !/^[a-zA-Z0-9_.:-]{8,160}$/.test(requestId)) fail(400, '请重新打开治理档案');
@@ -1252,7 +1353,12 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             revision: input.revision,
           });
           review(store.records());
-          return send(200, draft);
+          const current = store.session(token);
+          if (!current) fail(401, '请重新登录');
+          const runRecord = saveAssistantRun(store, current, 'application.note', caseId, '拟订申报待办',
+            { text: input.revision?.instruction || '根据申报要求拟订待办', basisToken: input.basisToken, revision: input.revision, sourceIds: basis.sourceIds },
+            draft, [caseId, ...basis.sourceIds]);
+          return send(200, runRecord.result);
         }
         const { requestId, dueOn } = input;
         const title = typeof input.title === 'string' ? input.title.trim() : '';
@@ -1311,8 +1417,13 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           }, { ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...runtimeOptions });
           const description = revision ? revisedText(revision.原文, value.replacements) : typeof value.description === 'string' ? value.description.trim() : '';
           if (!description.trim() || description.length > 6000) fail(502, '报价说明未整理完整，请重新拟订');
-          review(store.records(), store.session(token) || fail(401, '请重新登录'));
-          return send(200, { description });
+          const current = store.session(token) || fail(401, '请重新登录');
+          review(store.records(), current);
+          const runRecord = saveAssistantRun(store, current, 'quote.note', quoteId || opportunityId, '拟订报价说明',
+            { text: revision?.修改意见 || '根据商机、客户需求和技术资料拟订报价说明', revision, basisToken: view.basisToken }, { description },
+            [opportunityId, quoteId, ...view.opportunity.customers.map(item => item.id),
+              ...view.requirements.flatMap(item => [item.id, ...item.evidence.map(proof => proof.id)]), ...view.plans.map(item => item.id)]);
+          return send(200, runRecord.result);
         }
         if (typeof requestId !== 'string' || !/^[a-zA-Z0-9_.:-]{8,160}$/.test(requestId)) fail(400, '请重新打开报价草稿');
         const fingerprint = digest({ action: 'quote.prepare', input });
@@ -1636,6 +1747,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             dataRoot: businessDiscussionRuntimeOptions?.dataRoot ?? (workDatabase ? resolve(dirname(filename), 'coremind') : undefined) }));
         }
         if (input.capabilityId === 'knowledge.search') return send(200, await chatWithKnowledge(input, {
+          personalCommand: (question, requestId) => memoryCommand(user, question, requestId),
           store, currentUser: () => store.session(token) || fail(401, '请重新登录'), canRead, readAttachments: readKnowledgeAttachments,
           run: withModelAudit(user, 'knowledge.search', knowledgeRuntimeOptions?.run),
           dataRoot: knowledgeRuntimeOptions?.dataRoot ?? (workDatabase ? resolve(dirname(filename), 'coremind') : undefined),
@@ -1875,9 +1987,6 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           page: positiveInt('page') || 1, actionLabel: action => auditActionName({ action }, workflowCatalog) }));
       }
       if (route === '/api/workbench' && req.method === 'GET') return send(200, readWorkbench(user).desk);
-      if (route === '/api/workbench/chat' && req.method === 'POST') {
-        return send(200, await chatInWorkbench(token, await bodyOf(req)));
-      }
       if (route === '/api/state' && req.method === 'GET') {
         const all = store.records();
         indexWorkspaceRecords(all);
@@ -1889,6 +1998,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const planningRequirementIds = planning.eligibleRequirementIds(records);
         const inspectionHistory = isManagementRole(user.role) ? new Set(store.workflowContextIds(user.id, inspectionRectificationCapability.id)) : new Set();
         return send(200, { records, user, workDatabase, catalogVersion: catalog.version, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
+          canUseWence: canUseWence(user, administrator),
           dailyTaskIds: dailyTaskIds(user, all, canWrite),
           workReportTaskIds: workReports.taskIds(user, all),
           dailyHistoryIds: [...new Set(store.workflowContextIds(user.id, 'daily.compose'))].filter(id => ids.has(id)),

@@ -6,6 +6,7 @@ import type { WorkReportRow, WorkReportView } from '../server/work-report.ts';
 import { api, newRequestId, shanghaiDate } from './api.js';
 import { readDraft, resolveWorkReportDate, writeDraft } from './report-draft.ts';
 import './WorkReport.css';
+import AssistantRunHistory from './AssistantRunHistory.tsx';
 
 type Props = {
   accountId: string;
@@ -281,6 +282,7 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
         </div>
         <div className="button-row">
           <button type="button" {...assistantPurposeProps('work-report.organize')} disabled={!!busy || !draft.sourceText.trim()} onClick={organize}><Sparkles size={15} />{busy === 'organize' ? '正在整理…' : '整理工作原文'}</button>
+          <AssistantRunHistory capabilityId="work-report.organize" contextId={date} />
         </div>
         {proposal && <section className="work-report-proposal" aria-label="整理结果">
           <h2>整理结果</h2>

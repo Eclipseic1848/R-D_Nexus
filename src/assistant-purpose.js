@@ -2,6 +2,7 @@ import { assistantWorkspaces } from './management.js';
 
 export const assistantPurposes = {
   workbench: '查自己的待办和提醒，也可以聊手头的工作、起草日报或找到办理入口。',
+  wence: '沿研发中心的业务关系查人力、经营和交付，核对依据并比较决策方案。',
   'workbench.task': '结合这项任务的技能要求、人员安排和请假情况，讨论谁有时间承接。',
   'workbench.own': '对照本人的任务安排和已填日报，核对本周投入及漏报事项。',
   'workbench.resource': '询问这项资源在指定时段的占用、校准情况和可预约时间。',

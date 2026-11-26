@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, FileText, Layers, Upload } from 'lucide-react';
 import { api, dateText } from './api';
 
-export function RecordAttachments({ record }) {
+export function RecordAttachments({ record, removeFile }) {
   const picker = useRef(null);
   const [files, setFiles] = useState(null);
   const [attempt, setAttempt] = useState(0);
@@ -49,6 +49,17 @@ export function RecordAttachments({ record }) {
     }
   }
 
+  async function remove(file) {
+    if (uploading) return;
+    setUploadError(''); setMessage(''); setUploading(true);
+    try {
+      await removeFile(file.id);
+      setFiles(current => current?.filter(item => item.id !== file.id) ?? null);
+      setMessage('附件已移除');
+    } catch (error) { setUploadError(error.message); }
+    finally { setUploading(false); }
+  }
+
   return <>
     <div className="panel-title">
       <div><h2>证据与文件</h2></div>
@@ -70,6 +81,7 @@ export function RecordAttachments({ record }) {
       <a className="button" href={'/api/files/' + encodeURIComponent(file.id)} download aria-label={'下载 ' + file.name}>
         <ArrowDownToLine size={15} aria-hidden="true" />下载
       </a>
+      {removeFile && <button type="button" disabled={uploading} onClick={() => remove(file)} aria-label={'移除 ' + file.name}>移除</button>}
     </div>)}</div>}
   </>;
 }

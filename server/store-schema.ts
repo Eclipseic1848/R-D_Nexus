@@ -18,6 +18,12 @@ const migrations = [
     if (!columns.has('managementOrgId')) db.exec('ALTER TABLE users ADD COLUMN managementOrgId TEXT');
     db.exec('CREATE INDEX IF NOT EXISTS files_record_id ON files(recordId)');
   },
+  (db: DatabaseSync) => {
+    db.exec(`CREATE TABLE personal_memories(
+      id TEXT PRIMARY KEY, username TEXT NOT NULL REFERENCES users(username), text TEXT NOT NULL,
+      matchKey TEXT NOT NULL, updatedAt TEXT NOT NULL, UNIQUE(username, matchKey)
+    );`);
+  },
 ];
 
 export function migrateStoreSchema(db: DatabaseSync) {

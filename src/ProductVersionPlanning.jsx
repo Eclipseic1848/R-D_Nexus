@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, ClipboardList, LoaderCircle, SendHorizontal, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api';
+import ConversationHistory from './ConversationHistory.tsx';
 import './project-planning.css';
 
 const coverage = { supported: '已支持', partial: '部分支持', gap: '存在缺口', unknown: '待核实' };
@@ -35,6 +36,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
   const url = `/product-version-planning/${encodeURIComponent(requirementId)}`;
   const [context, setContext] = useState(null);
   const [thread, setThread] = useState(null);
+  const [threads, setThreads] = useState([]);
   const [selection, setSelection] = useState(blankSelection);
   const [savedPlan, setSavedPlan] = useState(null);
   const [edits, setEdits] = useState({});
@@ -48,6 +50,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
       if (!alive) return;
       setContext(result);
       setThread(result.thread || null);
+      setThreads(result.threads || []);
       setSavedPlan(result.latestPlan || null);
       setSelection(result.thread?.selection || {
         ...blankSelection,
@@ -56,6 +59,14 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
     }).catch(err => { if (alive) setError(err.message); });
     return () => { alive = false; };
   }, [url]);
+
+  function chooseConversation(id) {
+    const next = threads.find(item => item.id === id) || null;
+    setThread(next);
+    if (next) setSelection(next.selection);
+    setEdits({});
+    setMessage('');
+  }
 
   const product = context?.products.find(item => item.id === selection.productId);
   const versions = product?.versions || [];
@@ -73,6 +84,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
     try {
       const { thread: next } = await api(`${url}/chat`, { ...selection, message: content, ...(matchesReview && { threadId: thread.id }) });
       setThread(next);
+      setThreads(current => [next, ...current.filter(item => item.id !== next.id)]);
       if (!matchesReview) setEdits({});
       setMessage('');
     } catch (err) { setError(err.message); }
@@ -86,6 +98,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
     try {
       const result = await api(`${url}/confirm`, { threadId: thread.id, updatedAt: thread.updatedAt, targetVersionId: target.id, items });
       setThread(result.thread);
+      setThreads(current => [result.thread, ...current.filter(item => item.id !== result.thread.id)]);
       setSavedPlan({ id: result.receipt.recordId, targetVersionId: target.id, title: '版本范围规划' });
       setEdits({});
       await onSaved?.();
@@ -142,6 +155,11 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
       </section>
       <div className="pplan-layout">
         <section className="pplan-card" aria-label="能力核对对话">
+          {threads.length > 0 && <ConversationHistory threads={threads} activeId={thread?.id} disabled={Boolean(busy)}
+            onChoose={chooseConversation} onDeleted={id => {
+              setThreads(current => current.filter(item => item.id !== id));
+              chooseConversation('');
+            }} />}
           <h2><Sparkles size={18} />能力核对</h2>
           {matchesReview && !!thread.messages?.length && <ol className="pplan-messages" aria-live="polite">
             {thread.messages.map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>

@@ -137,6 +137,28 @@ test('HTTP确认需求、重试、回看依据和原对话，并保护权限与�
   });
   assert.equal(conflict.status, 409);
   assert.equal((await manager(recordUrl)).data.record.data.nameZh, '需求详情二次修改');
+
+  const extraId = randomUUID();
+  const extra = { id: extraId, name: '尚未采纳的聊天附件.txt', excerpts: [] };
+  const oldThread = app.store.thread('manager', thread.id);
+  app.store.saveThread('manager', { ...oldThread, materials: [...oldThread.materials, extra] });
+  app.store.saveAnalysisMaterial(thread.id, extraId, Buffer.from('未采纳的后续材料', 'utf8'));
+  const extraUrl = returnUrl + '/materials/' + extraId;
+  assert.equal((await manager(extraUrl)).status, 200);
+  const remove = '/api/assistant/history/' + thread.id;
+  assert.equal((await admin(remove, 'DELETE')).status, 404);
+  assert.equal((await manager(remove, 'DELETE')).status, 200);
+  assert.equal((await manager(returnUrl)).status, 404);
+  assert.equal((await manager(original)).status, 404);
+  assert.equal((await manager(extraUrl)).status, 404);
+  assert.equal((await manager(confirmUrl, 'POST', input)).status, 404);
+  const retained = (await manager(recordUrl + '/analysis-origin')).data.origin;
+  assert.equal(Object.hasOwn(retained, 'threadId'), false);
+  assert.equal(retained.confirmedBy, '研发经理');
+  assert.equal(retained.confirmedAt, editedOrigin.confirmedAt);
+  assert.equal(retained.assessment.evidence[0].quote, rawFile.toString('utf8'));
+  assert.equal(retained.materials.some(item => item.id === extraId), false);
+  assert.equal((await manager(retained.materials[0].downloadUrl)).status, 200);
 });
 
 test('客户反馈能带原件确认新需求，多条反馈也能幂等归入已有需求并保持读取范围', async t => {

@@ -1,0 +1,7 @@
+.memory-settings { max-width: 880px; }
+.memory-settings h2, .memory-settings .text-button { display: inline-flex; align-items: center; gap: 6px; }
+.memory-entry { padding-block: 12px; border-block-start: 1px solid var(--border); }
+.memory-entry-row { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 20px; }
+.memory-entry-row p { margin: 0 0 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.memory-entry-row time { color: var(--muted); font-size: 0.875rem; }
+.memory-entry .text-button { min-height: 32px; }

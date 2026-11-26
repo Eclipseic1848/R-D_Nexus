@@ -24,10 +24,13 @@ function confirmedView(thread) {
 export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepareCreate, commit, digest, getVersionPlan, canReadOrigin = () => true, generate = generateProjectPlan }) {
   const busy = new Set();
   const canConfirm = user => (user.role === 'admin' || isManagementRole(user.role));
-  function usableThread(user, requirementId, { source, revisionOnly }) {
-    const thread = store.projectPlanningThread(user.id, requirementId);
-    if (source.project && thread?.basisIds?.some(id => !source.records.some(item => item.id === id))) return null;
-    return !revisionOnly || (thread?.revisionOnly === true && thread.basisRevisionId === source.revision.id) ? thread : null;
+  function usableThread(thread, requirementId, { source, revisionOnly }) {
+    if (thread?.kind !== 'project-planning' || thread.requirementId !== requirementId) return null;
+    if (source.project && thread.basisIds?.some(id => !source.records.some(item => item.id === id))) return null;
+    return !revisionOnly || (thread.revisionOnly === true && thread.basisRevisionId === source.revision.id) ? thread : null;
+  }
+  function history(user, requirementId, data) {
+    return store.projectPlanningThreads(user.id, requirementId).filter(thread => usableThread(thread, requirementId, data));
   }
 
   function context(user, requirementId, records) {
@@ -107,15 +110,18 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
     },
     get(user, requirementId) {
       const { fingerprint, ...data } = context(user, requirementId, store.records());
-      return { ...data, thread: confirmedView(usableThread(user, requirementId, data)), canConfirm: canConfirm(user),
+      const threads = history(user, requirementId, data).map(confirmedView);
+      return { ...data, thread: threads[0] || null, threads, canConfirm: canConfirm(user),
         canEditDraft: Boolean(data.source.versionPlan) && user.role !== 'viewer' };
     },
     async chat(user, requirementId, input, currentUser = () => user) {
       const message = typeof input.message === 'string' ? input.message.trim() : '';
       if (!message || message.length > 16_000) fail(400, '请输入计划问题或补充的交付条件');
       const { source, fingerprint, revisionOnly, people } = context(user, requirementId, store.records());
-      const previous = usableThread(user, requirementId, { source, revisionOnly });
-      const thread = (source.project && input.newPlan === true && previous?.receipt ? null : previous) || {
+      const data = { source, revisionOnly };
+      const previous = input.threadId ? usableThread(store.thread(user.id, input.threadId), requirementId, data)
+        : input.newPlan === true ? null : history(user, requirementId, data)[0];
+      const thread = previous || {
         id: randomUUID(), kind: 'project-planning', requirementId, messages: [], createdAt: time(),
       };
       if (input.threadId && input.threadId !== thread.id) fail(404, '找不到这次项目计划会话');
@@ -154,7 +160,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       if (busy.has(`${user.id}:${requirementId}`)) fail(409, '请等本轮拟订结束再确认');
       const before = store.records();
       const { source, fingerprint, projects, people, planningHold, revisionOnly } = context(user, requirementId, before);
-      const thread = usableThread(user, requirementId, { source, revisionOnly });
+      const thread = typeof input.threadId === 'string' && usableThread(store.thread(user.id, input.threadId), requirementId, { source, revisionOnly });
       if (!thread || thread.id !== input.threadId) fail(404, '找不到这次项目计划会话');
       const confirmation = digest({ plan: input.plan, projectId: input.projectId, newProjectTitle: input.newProjectTitle, updatedAt: input.updatedAt });
       if (thread.receipt) {
