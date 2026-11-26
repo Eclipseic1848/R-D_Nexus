@@ -105,7 +105,6 @@ function Login({ onLogin, notice }) {
           <h1 id="login-title">研枢</h1>
           <p className="login-platform-name">研发中心管理平台</p>
           <p className="login-purpose">协同办理研发需求、项目、测试与交付。</p>
-          <p className="login-guidance">账号由管理员开通；登录后可在左侧导航修改密码，忘记密码请联系中心管理员重置。</p>
         </header>
         {notice && <p className="form-intro" role="status">{notice}</p>}
         <form onSubmit={submit}>

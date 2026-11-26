@@ -29,7 +29,7 @@
 
 用户验收以正式站页面为准。改动验证通过后按 [handoff.md](handoff.md) 的流程直接发布到正式站，发布后从实际入口核对。需要本机开发或隔离复验时，自行启动相应服务和浏览器。
 
-登录页保留华苏企业标志、研枢名称、研发中心管理平台全称和简洁用途说明，突出必要的登录操作和反馈。
+登录页仅展示华苏企业标志、研枢名称、研发中心管理平台全称、简洁用途说明和必要的登录操作与反馈。
 
 Before making substantial visual changes, use the Product Design plugin's `get-context` skill when the visual source is unclear or no longer matches the current goal. When the user gives durable prototype-specific design feedback, preferences, or decisions, record them in `AGENTS.md`.
 

@@ -95,12 +95,6 @@
   color: var(--muted);
   font-size: 14px;
 }
-.login-guidance {
-  margin-top: 10px;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.8;
-}
 .online-dot.offline { background: #d5907c; }
 .login-form .form-intro { margin: -9px 0 18px; }
 .login-form .field {
