@@ -18,9 +18,15 @@ const seed = () => [
   row('employment3', 'Employment', { assignmentAgent: 'other', employmentUnit: 'outside', effectiveFrom: '2026-01-01' }),
   row('employment4', 'Employment', { assignmentAgent: 'li', employmentUnit: 'center', effectiveFrom: '2025-01-01', effectiveTo: '2026-10-01' }),
   row('confirmed', 'ControlledConcept', { nameZh: '已确认' }),
+  row('contract-active', 'ControlledConcept', { nameZh: '已生效' }),
+  row('contract-draft', 'ControlledConcept', { nameZh: '草稿' }),
   row('project', 'Project', { nameZh: '客户项目', ownedBy: 'employee' }),
   row('outside-prj', 'Project', { nameZh: '外部项目', ownedBy: 'other' }),
-  row('order', 'Contract', { ownedBy: 'employee' }),
+  row('signed-customer', 'Customer', { nameZh: '已签客户' }),
+  row('draft-customer', 'Customer', { nameZh: '拟签客户' }),
+  row('order', 'Contract', { ownedBy: 'employee', hasCustomer: 'signed-customer', currentStatus: 'contract-active' }),
+  row('draft-order', 'Contract', { ownedBy: 'employee', hasCustomer: 'draft-customer', currentStatus: 'contract-draft' }),
+  row('pay', 'CompensationRecord', { amountFor: 'employee', amount: 13500, currency: 'CNY', currentStatus: 'confirmed' }),
   row('pending-release', 'ProductVersion', { ownedBy: 'employee', description: '仍在等待回归' }),
   row('test-blocker', 'TestRequest', { targetsVersion: 'pending-release' }),
   row('in', 'FinancialRecord', { amountFor: 'project', amountKind: '已确认收入', amount: 1000000, currency: 'CNY', currentStatus: 'confirmed', confirmedDate: '2026-11-15' }),
@@ -41,7 +47,17 @@ test('问策面向两个指定账号，统计按研发中心范围计算，历�
     wenceRuntimeOptions: { run: async ({input, tools}) => {
       calls.push(input);
       const tool = name => tools.find(item => item.name === name);
+      if (input.问题.includes('薪酬')) {
+        const pay = await tool('read_individual_compensation').execute({ personId: 'employee' }, { callId: 'pay' });
+        if (input.问题.includes('内组员工')) assert.equal(pay.results[0].amount, 13500);
+        else assert.equal(pay.found, false);
+        return {value: {message: '已按提问范围核对薪酬。', referenceIds: ['pay']}};
+      }
       assert.equal(tool('read_individual_compensation'), undefined);
+      if (input.问题.includes('已签约')) {
+        assert.deepEqual(input.当前签约范围.map(item => item.id), ['signed-customer']);
+        return {value: {message: '仅找到一名已签客户。', referenceIds: ['order']}};
+      }
       if (input.问题.includes('盈亏')) {
         const facts = await tool('read_center_finance').execute({ from: '2026-01-01', through: '2026-12-31' }, { callId: 'f' });
         assert.equal(facts.totals[0].recordedCenterBalance, '100000.00');
@@ -95,4 +111,10 @@ test('问策面向两个指定账号，统计按研发中心范围计算，历�
   assert.equal(calls.length, 2);
   await request('/assistant/history/' + thread.id, reopened, {}, 200, 'DELETE');
   await request('/wence?threadId=' + thread.id, reopened, undefined, 404);
+  const signed = await request('/wence/chat', admin, { message: '只看已签约的客户', requestId: randomUUID() });
+  assert.equal(signed.result.thread.messages.at(-1).references[0].id, 'order');
+  const grouped = await request('/wence/chat', admin, { message: '查中心薪酬汇总', requestId: randomUUID() });
+  assert.equal(grouped.result.thread.messages.at(-1).references.length, 0);
+  const detail = await request('/wence/chat', admin, { message: '查内组员工的个人薪酬', requestId: randomUUID() });
+  assert.equal(detail.result.thread.messages.at(-1).references[0].id, 'pay');
 });

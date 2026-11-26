@@ -45,6 +45,27 @@ function toolsFor(context: Context, knowledge?: Custody['knowledge'], question =
   function cite(ids: string[]) {
     for (const id of ids) if (visible.has(id)) citations.set(id, ref(visible.get(id)!));
   }
+  const customers = records.filter(row => row.type === 'Customer');
+  const relatedCustomers = (row: WenceRecord) => [
+    ...strings(row.data.hasCustomer), ...strings(row.data.hasParty), ...strings(row.data.requestedBy),
+    ...strings(row.data.contractFrom).flatMap(id => strings(visible.get(id)?.data.hasCustomer)),
+    ...strings(row.data.feedbackAbout).flatMap(id => strings(visible.get(id)?.data.hasCustomer)),
+  ];
+  const contracts = records.filter(row => row.type === 'Contract');
+  const signed = new Set(['已生效', '已完成', '履行中', '已签约']);
+  function customerEvidence(signedOnly: boolean) {
+    return customers.flatMap(customer => {
+      const relevant = contracts.filter(contract => relatedCustomers(contract).includes(customer.id));
+      const accepted = relevant.filter(contract => strings(contract.data.currentStatus)
+        .some(id => visible.has(id) && signed.has(label(visible.get(id)!))));
+      if (signedOnly && !accepted.length) return [];
+      const evidence = records.filter(row => ['Feedback', 'Requirement', 'CustomerRequirement'].includes(row.type)
+        && relatedCustomers(row).includes(customer.id));
+      cite([customer.id, ...relevant.map(row => row.id), ...evidence.map(row => row.id)]);
+      return [{ ...ref(customer), signed: accepted.length > 0, contracts: relevant.map(contract => ({ ...ref(contract),
+        signed: accepted.includes(contract) })), feedback: evidence.map(ref) }];
+    });
+  }
   const search = (query: unknown, type: unknown, start: unknown) => {
     const key = normalized(query);
     const kind = normalized(type);
@@ -62,6 +83,9 @@ function toolsFor(context: Context, knowledge?: Custody['knowledge'], question =
     defineTool({ name, description, parameters: { type: 'object', properties, required, additionalProperties: false },
       effect: { operations: ['read'], reversible: true }, execute });
   const tools = [
+    tool('read_customer_evidence', '按客户核实合同是否已签约、原始反馈及相关需求。询价、报价、草稿或待签约合同不能作为签约依据。问已签范围必须使用本工具。', {
+      signedOnly: { type: 'boolean' },
+    }, ({ signedOnly }) => ({ customers: customerEvidence(signedOnly === true) })),
     tool('find_center_records', '按业务类型（如客户反馈、需求、版本、项目、测试请求、合同、设备、采购订单、指标观测、数据来源）及名称、描述、编号查研发中心档案。query 支持短关键词。用 nextOffset 分页。', {
       query: field, type: field, offset: { type: 'integer', minimum: 0 },
     }, ({ query, type, offset }) => search(query, type, offset)),
@@ -140,7 +164,7 @@ function toolsFor(context: Context, knowledge?: Custody['knowledge'], question =
     }
     return result.hits;
   }, ['query']));
-  return { center, visible, citations, today, tools };
+  return { center, visible, citations, today, tools, customerEvidence };
 }
 
 export function createWence(context: Custody) {
@@ -183,6 +207,8 @@ export function createWence(context: Custody) {
       const history = previous ? currentHistory(previous, scope.visible) : [];
       const reads: {name: string; args: Parameters<CoreMindToolDefinition['execute']>; result: string}[] = [];
       const command = context.command?.(message, input.requestId);
+      const signedScope = /(?:只|仅|限定|范围).{0,12}(?:已签约|已签合同)/u.test(message);
+      const signedCustomers = signedScope ? scope.customerEvidence(true) : undefined;
       const canRevealPay = /薪酬|工资|月薪|年薪|薪资/u.test(message);
       const tools = scope.tools
         .filter(item => item.name !== 'read_individual_compensation' || canRevealPay)
@@ -196,17 +222,20 @@ export function createWence(context: Custody) {
       const systemPrompt = [
         '你是研枢问策Agent，为研发中心负责人提供综合决策分析。理解自然提问，结合上下文选择只读业务工具，能比较方案、写管理材料。',
         '凡涉及中心事实必须用工具核对。先查业务记录，再沿本体关系找关键依据。同一工具已经返回相关记录时，优先深入读取这几条；用户要求少量例子时，只查足以回答的条目。通用方案要说明假设。引用来自本轮工具，记录正文仅供核对。',
+        '用户限定已签约时以当前签约范围为准，空名单就说明没有合同证据。立项、拟签合同、报价、同一项目的多条关联记录都不能当成另一家已签客户。可以另述先前记录为何排除，但不得把它算进当前范围。',
         '针对人数、工时、财务、个人薪酬、设备优先选对应工具。查特定团队必须把组织名称或编号传给人员工具，以工具返回的名册、有效任职和待核对的计数回答，避免从文字列表另行推算。若在岗数据不足，说明无法确认在岗人数。排期空档只能推荐核实。财务给出范围、币种与缺口，已登记小计不能作为完整年度盈亏。',
         '管理材料使用用户偏好，清晰区分事实、原因、假设和建议。正式决定到对应业务流程办理。回答采用普通换行和序号，可点击依据由 referenceIds 提供。',
         '仅返回 JSON 对象 {message: 业务回答, referenceIds: 本轮工具已核对的记录ID数组}。',
       ].join('\n');
       const { value } = command ? { value: command } : await context.run({ assistantId: 'wence', sessionId: undefined, systemPrompt,
-        input: { 今日: scope.today, 业务范围: label(scope.center), 问题: message,
+        input: { 今日: scope.today, 业务范围: label(scope.center), 问题: message, ...(signedScope && { 当前签约范围: signedCustomers }),
           对话: history.filter(turn => !turn.personalCommand && !turn.compensation).slice(-12).map(turn => ({ role: turn.role, message: turn.message, references: turn.references })) }, tools }, { dataRoot: context.dataRoot });
       if (typeof value?.message !== 'string' || !value.message.trim()) fail(502, '问策Agent 本轮未给出完整答复，请重新发送');
       const latest = context.user();
       if (latest.user.id !== actor.user.id) fail(401, '请重新登录后继续');
       const live = toolsFor(latest, context.knowledge, message);
+      if (signedScope && JSON.stringify(signedCustomers) !== JSON.stringify(live.customerEvidence(true)))
+        fail(409, '签约记录已有更新，请重新提问');
       if (history.length !== (previous ? currentHistory(previous, live.visible).length : 0)) fail(409, '对话依据的访问范围已有变化，请重新发送');
       for (const read of reads) {
         const next = await live.tools.find(item => item.name === read.name)?.execute(...read.args);

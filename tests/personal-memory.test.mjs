@@ -45,7 +45,7 @@ test('个人记忆服从明确指令，跨登录沿用，账号隔离，可纠�
   assert.deepEqual(await read(other), []);
   await request('/personal-memory', other, { action: 'remove', id: memory.id }, 404);
   const { payload: centerDraft } = await request('/workbench/chat', me, {
-    message: '以后研发中心所有项目周报，都要先讲风险。',
+    message: '项目周报先讲风险，这是全中心的项目汇报要求。',
     requestId: 'memory-center-draft-1',
   });
   assert.match(centerDraft.message, /已起草/u);

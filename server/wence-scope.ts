@@ -66,7 +66,7 @@ export function wenceScope(user: WenceUser, all: WenceRecord[], canRead: (row: W
     }
   }
   const supports = new Set(readable.filter(row => scope.has(row.id)).flatMap(row => [
-    ...strings(row.data.hasCustomer), ...strings(row.data.hasParty), ...strings(row.data.metricDefinition),
+    ...strings(row.data.hasCustomer), ...strings(row.data.hasParty), ...strings(row.data.requestedBy), ...strings(row.data.metricDefinition),
     ...strings(row.data.supportedBy), ...strings(row.data.sourcedFrom),
     ...strings(row.data.currentStatus), ...strings(row.data.inPeriod),
   ]));

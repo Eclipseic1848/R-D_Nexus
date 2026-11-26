@@ -12,7 +12,7 @@ const memoryLink = { id: 'personal-memory', label: '我的记忆', route: 'perso
 const key = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]+/gu, '');
 const tidy = (value: string) => value.trim().replace(/^[“「『"']+|[”」』"'。！!]+$/gu, '').trim();
 const explicitCenter = /[，,。；;]\s*(?:这是|作为)?(?:研发)?中心统一(?:的)?(?:工作|周报|汇报)?(?:规则|要求|规定)[。！!]?$/u;
-const fullCenter = /[，,。；;]\s*(?:这是|作为)?(?:全中心|整个研发中心)(?:的)?(?:统一)?(?:工作|周报|汇报)?(?:规则|要求|规定)[。！!]?$/u;
+const fullCenter = /[，,。；;]\s*(?:这是|作为)?(?:全中心|整个研发中心)(?:的)?[^，,。；;？?]{0,12}?(?:规则|要求|规定)[。！!]?$/u;
 const centerAudience = /^(?:(?:以后|今后|从现在起)[，,\s]*)?(?:研发中心|全中心|整个研发中心)(?:的)?(?:所有|统一|一律|各部门|各团队)/u;
 const question = /[？?]|怎么|什么|多少|哪些|能不能|是否|如何|为什么|(?:吗|么)$/u;
 const fact = /(?:人数|工时|薪酬|工资|金额|成本|预算|收入|利润|回款)[^，。；]{0,12}(?:为|是|等于|有|共|[:：])\s*[￥¥\d〇零一二三四五六七八九十]/u;
