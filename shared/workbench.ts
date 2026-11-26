@@ -24,6 +24,7 @@ export type WorkBenchData = {
 export type WorkBenchTurn = {
   role: 'user' | 'assistant';
   message: string;
+  reportSupplement?: string;
   itemIds?: string[];
   linkIds?: string[];
 };
@@ -32,6 +33,7 @@ export type WorkBenchLink = { id: string; label: string; route: string; reportDr
 
 export type WorkBenchReply = {
   message: string;
+  reportSupplement?: string;
   itemIds: string[];
   items: WorkBenchItem[];
   links: WorkBenchLink[];

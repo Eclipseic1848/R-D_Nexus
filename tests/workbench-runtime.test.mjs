@@ -119,14 +119,16 @@ test('从本人实际工时修复漏字段的日报答复，只在已核对的�
       return { value: { message: text + '进入填报页后点击带入。', linkIds: result.linkIds } };
     }
     assert.equal(input.本轮已核对的日报入口.length, 2);
-    return { value: { message: text + '点下方按钮带入当天草稿。', reportIntent: 'draft', reportDate: today, reportDraft: text,
+    return { value: { message: text + '请进入 work-report/workbench?date=' + today + '，在日报页点击「带入」。', reportIntent: 'draft', reportDate: today, reportDraft: text,
       linkIds: ['work-report/workbench?date=' + earlier] } };
   } });
   assert.equal(turns, 2);
+  assert.equal(reply.message, text);
   assert.deepEqual(reply.links.map(link => link.reportDraft), [undefined, { date: today, text }]);
   assert.equal(reply.links.at(-1).label, '带入 ' + today + ' 日报草稿');
   const consultation = await answerWorkbench({ message: '现有草稿怎样打开？' }, { ...context, today, visibleIds: new Set() }, {
     run: async () => ({ value: { message: '打开当天日报。', reportIntent: 'consult', linkIds: ['work-report/workbench?date=' + today] } }),
   });
   assert.equal(consultation.links[0].reportDraft, undefined);
+  assert.equal(consultation.message, '打开当天日报。');
 });

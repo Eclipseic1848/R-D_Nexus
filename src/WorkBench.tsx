@@ -92,13 +92,13 @@ export default function WorkBench({ openItem, openInbox, openLink, conversation,
     setChatError('');
     if (focusEditor) editor.current?.focus();
     try {
-      const history = messages.slice(-workbenchHistoryLimit).map(({ role, message: prior, items, links }) => ({
-        role, message: prior, itemIds: items?.map(item => item.id), linkIds: links?.map(link => link.id),
+      const history = messages.slice(-workbenchHistoryLimit).map(({ role, message: prior, reportSupplement, items, links }) => ({
+        role, message: prior, reportSupplement, itemIds: items?.map(item => item.id), linkIds: links?.map(link => link.id),
       }));
       const answer: WorkBenchReply = await api('/workbench/chat', { message, history, contextId: context?.id });
       if (!active.current) return;
       const next: WorkBenchMessage[] = [...messages, { role: 'user', message },
-        { role: 'assistant', message: answer.message, items: answer.items, links: answer.links }];
+        { ...answer, role: 'assistant' }];
       if (context) (conversation.byRecord ??= new Map()).set(context.id, next);
       else conversation.current = next;
       setMessages(next);
@@ -146,6 +146,7 @@ export default function WorkBench({ openItem, openInbox, openLink, conversation,
         {messages.map((entry, index) => <article key={index} className={`workbench-message workbench-${entry.role}`}>
           <span className="workbench-speaker">{entry.role === 'assistant' ? '工作助手' : '你'}</span>
           <p>{entry.message}</p>
+          {entry.reportSupplement && <p>{entry.reportSupplement}</p>}
           {!!entry.items?.length && <ItemRows items={entry.items} {...itemProps} />}
           {!!entry.links?.length && <div className="workbench-links">{entry.links.map(link =>
             <button type="button" key={link.id} className="text-button" onClick={() => openLink(link)}>
