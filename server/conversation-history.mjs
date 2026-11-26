@@ -1,0 +1,137 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { workbenchHistoryLimit } from '../shared/workbench.ts';
+
+const workbenchKind = 'workbench';
+const runKind = 'assistant-run';
+
+function fail(status, message) {
+  throw Object.assign(new Error(message), { status });
+}
+
+export function saveAssistantRun(store, user, capabilityId, contextId, title, input, result, sourceIds = []) {
+  const scope = [...new Set(sourceIds.filter(Boolean))].sort();
+  const output = Array.isArray(result.rows) ? { ...result, rows: result.rows.map(({ id: _id, ...row }) => row) } : result;
+  const fingerprint = createHash('sha256').update(JSON.stringify([input, scope, output])).digest('hex');
+  const prior = store.threads(user.id, runKind, contextId, capabilityId).find(item => item.fingerprint === fingerprint);
+  if (prior) return prior;
+  const thread = {
+    id: randomUUID(), kind: runKind, capabilityId, contextId, title, input, result,
+    sourceIds: scope, fingerprint, updatedAt: new Date().toISOString(),
+  };
+  store.saveThread(user.id, thread);
+  return thread;
+}
+
+function publicWorkbenchThread(thread, canReadReference, includeCommands = true) {
+  let restricted = false;
+  const messages = thread.messages.filter(turn => includeCommands || !turn.personalCommand).map(({ sourceIds, request, personalCommand, ...message }) => {
+    if (sourceIds?.some(id => !canReadReference(id))) {
+      restricted = true;
+      return { role: message.role, message: '这条答复引用的资料已变更权限。' };
+    }
+    return message;
+  });
+  return { id: thread.id, title: restricted ? '访问范围已变更的对话' : thread.title, contextId: thread.contextId, updatedAt: thread.updatedAt, messages };
+}
+
+export async function handleConversationHistory({
+  route, method, user, store, params, readBody, chatWorkbench, readWorkbenchContext, referenceReader, offerMemory,
+}) {
+  const match = /^\/api\/assistant\/history\/([a-f0-9-]+)$/u.exec(route);
+  if (method === 'DELETE' && match) {
+    if (!store.deleteThread(user.id, match[1])) fail(404, '找不到这段对话');
+    return { status: 200, body: { deleted: true } };
+  }
+  if (method === 'GET' && route === '/api/assistant/run-history') {
+    const contextId = params.get('contextId'), capabilityId = params.get('capabilityId');
+    if (!contextId || !capabilityId) fail(400, '请从对应业务页面查看记录');
+    if (capabilityId === 'governance.note' && user.role !== 'admin') fail(403, '请由治理负责人打开记录');
+    const canReadReference = referenceReader();
+    const beforeAt = params.get('beforeAt'), beforeId = params.get('beforeId');
+    if ((beforeAt || beforeId) && (!beforeId || !Number.isFinite(Date.parse(beforeAt)))) fail(400, '请重新读取助手历史');
+    const page = store.threads(user.id, runKind, contextId, capabilityId, {
+      limit: 31, before: beforeAt ? { id: beforeId, updatedAt: beforeAt } : undefined,
+    });
+    const threads = page.slice(0, 30)
+      .filter(thread => thread.sourceIds.every(canReadReference))
+      .map(({ id, title, updatedAt, result, input: { text, history } }) => ({
+        id, title, updatedAt, result, input: text,
+        ...(Array.isArray(history) && result.answer && { previousTurns: [...history, { question: text, answer: result.answer }] }),
+      }));
+    const last = page[29];
+    return { status: 200, body: { threads, nextCursor: page.length > 30 ? { id: last.id, updatedAt: last.updatedAt } : null } };
+  }
+  if (method === 'GET' && route === '/api/workbench/history') {
+    const contextId = params.get('contextId');
+    const beforeAt = params.get('beforeAt'), beforeId = params.get('beforeId');
+    if ((beforeAt || beforeId) && (!beforeId || !Number.isFinite(Date.parse(beforeAt)))) fail(400, '请重新读取历史对话');
+    if (contextId) readWorkbenchContext(contextId);
+    const canReadReference = referenceReader();
+    const page = store.threads(user.id, workbenchKind, contextId ?? '', null, {
+      limit: 31, before: beforeAt ? { id: beforeId, updatedAt: beforeAt } : undefined,
+    });
+    const last = page[29];
+    return { status: 200, body: { threads: page.slice(0, 30).map(thread => publicWorkbenchThread(thread, canReadReference)),
+      nextCursor: page.length > 30 ? { id: last.id, updatedAt: last.updatedAt } : null } };
+  }
+  if (method !== 'POST' || route !== '/api/workbench/chat') return null;
+  const input = await readBody();
+  if (input.contextId != null && typeof input.contextId !== 'string') fail(400, '请重新选择业务记录');
+  const contextId = input.contextId || null;
+  if (contextId) readWorkbenchContext(contextId);
+  if (input.threadId != null && typeof input.threadId !== 'string') fail(400, '请重新选择对话');
+  if (input.requestId != null && (typeof input.requestId !== 'string' || input.requestId.length > 100)) fail(400, '请重新发送这条问题');
+  const previous = input.threadId ? store.thread(user.id, input.threadId) : null;
+  if (input.threadId && (previous?.kind !== workbenchKind || previous.contextId !== contextId)) fail(404, '找不到这段工作台对话');
+  const requestId = input.requestId || randomUUID();
+  const message = typeof input.message === 'string' ? input.message.trim() : '';
+  let canReadReference = referenceReader();
+  function replay(known) {
+    if (!known) return null;
+    const at = known.messages.findIndex(turn => turn.request === requestId);
+    if (at < 0) return null;
+    if (known.messages[at - 1].message !== message) fail(409, '问题已修改，请重新发送');
+    const thread = publicWorkbenchThread(known, canReadReference);
+    return { status: 200, body: { ...thread.messages[at], thread } };
+  }
+  const newConversationAttempt = () => store.threads(user.id, workbenchKind, contextId ?? '')
+    .find(thread => thread.messages.some(turn => turn.request === requestId));
+  const priorResponse = replay(previous || newConversationAttempt());
+  if (priorResponse) return priorResponse;
+  const previousSources = previous?.messages.filter(turn => !turn.personalCommand).slice(-workbenchHistoryLimit)
+    .flatMap(turn => turn.sourceIds?.every(canReadReference) ? turn.sourceIds : []) || [];
+  const history = previous
+    ? publicWorkbenchThread(previous, canReadReference, false).messages.slice(-workbenchHistoryLimit)
+      .map(({ role, message: prior, reportSupplement, items, links }) => ({
+        role, message: prior, reportSupplement, itemIds: items?.map(item => item.id), linkIds: links?.map(link => link.id),
+      }))
+    : input.history;
+  const last = previous?.messages.at(-1);
+  const offered = last?.sourceIds?.every(canReadReference) ? last.memorySuggestion : undefined;
+  const { historySourceIds = [], personalCommand, ...answer } = await chatWorkbench({ ...input, history, requestId }, offered);
+  canReadReference = referenceReader();
+  if (previousSources.some(id => !canReadReference(id))) fail(409, '对话依据的访问权限已更新，请重新提问');
+  if (previous) {
+    const current = store.thread(user.id, previous.id);
+    const duplicate = replay(current);
+    if (duplicate) return duplicate;
+    if (!current || current.messages.length !== previous.messages.length) fail(409, '这段对话有更新，请重新打开后再发送');
+  } else {
+    const duplicate = replay(newConversationAttempt());
+    if (duplicate) return duplicate;
+  }
+  const sourceIds = [...new Set([...historySourceIds, ...previousSources, ...(answer.itemIds || [])])];
+  const updatedAt = new Date().toISOString();
+  return store.transaction(() => {
+    const memorySuggestion = previous && !personalCommand ? offerMemory?.(message,
+      history.filter(turn => turn.role === 'user').map(turn => turn.message)) : undefined;
+    const thread = {
+      id: previous?.id || randomUUID(), kind: workbenchKind, contextId, updatedAt,
+      title: previous?.title || message.split(/\r?\n/u)[0].slice(0, 45),
+      messages: [...(previous?.messages || []), { role: 'user', message, personalCommand },
+        { ...answer, role: 'assistant', request: requestId, sourceIds, personalCommand, memorySuggestion }],
+    };
+    store.saveThread(user.id, thread);
+    return { status: 200, body: { ...answer, thread: publicWorkbenchThread(thread, canReadReference) } };
+  });
+}

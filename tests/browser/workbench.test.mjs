@@ -134,6 +134,17 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   await page.getByRole('button', { name: '返回我的工作台', exact: true }).click();
   await taskButton(followUpAnswer).waitFor();
 
+  await page.reload();
+  await taskButton(followUpAnswer).waitFor();
+  const history = page.getByRole('combobox', { name: '工作助手历史对话' });
+  assert.ok(await history.inputValue());
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: '删除对话', exact: true }).click();
+  await conversation.getByText(reportAnswer, { exact: true }).waitFor({ state: 'hidden' });
+  await page.reload();
+  await history.waitFor();
+  assert.equal(await history.inputValue(), '');
+
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await page.getByRole('button', { name: '打开导航' }).click();

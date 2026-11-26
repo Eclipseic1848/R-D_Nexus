@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api.js';
+import ConversationHistory from './ConversationHistory.tsx';
 
-type Thread = { id: string; formOrderId?: string; messages: { id: string; role: string; content: string; references: { id: string; name: string }[] }[] };
+type Thread = { id: string; formOrderId?: string; title?: string; updatedAt?: string; messages: { id: string; role: string; content: string; references: { id: string; name: string }[] }[] };
 type Props = { title: string; capabilityId: 'procurement.prepare' | 'value.measure'; contextId: string; fields?: { orderId?: string; previewInput?: Record<string, string | number> } };
 
 export default function FormDiscussion({ title, capabilityId, contextId, fields }: Props) {
   const [thread, setThread] = useState<Thread>();
+  const [history, setHistory] = useState<Thread[]>([]);
   const [question, setQuestion] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -16,7 +18,11 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
     const query = new URLSearchParams({ capabilityId, contextId });
     setBusy(true);
     api('/assistant?' + query).then(({ threads }: { threads: Thread[] }) => {
-      if (active) setThread(threads.find(item => item.formOrderId === orderId));
+      if (active) {
+        const applicable = threads.filter(item => item.formOrderId === orderId);
+        setHistory(applicable);
+        setThread(applicable[0]);
+      }
     }).catch((failure: Error) => { if (active) setError(failure.message); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
@@ -29,13 +35,22 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
     try {
       const result = await api('/assistant/chat', { capabilityId, contextId, fields, discuss: true,
         threadId: thread?.id, previousMessageId: thread?.messages.at(-1)?.id, message: question.trim() });
-      setThread(result.thread);
+      const next = result.thread as Thread;
+      setThread(next);
+      setHistory(prior => [next, ...prior.filter(item => item.id !== next.id)]);
       setQuestion('');
     } catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
   }
   return <section className="content-panel" aria-label={title}>
     <h3>{title}</h3>
+    {history.length > 0 && <ConversationHistory threads={history} activeId={thread?.id} disabled={busy} onChoose={id => {
+      setThread(history.find(item => item.id === id));
+      setQuestion('');
+    }} onDeleted={id => {
+      setHistory(prior => prior.filter(item => item.id !== id));
+      setThread(undefined);
+    }} />}
     {thread?.messages.map(message => <article key={message.id}>
       <strong>{message.role === 'user' ? '我的问题' : '助手答复'}</strong><p className="aw-message-content">{message.content}</p>
       {message.references.map(item => <a key={item.id} className="text-button" href={'#' + encodeURIComponent('record/' + item.id)} target="_blank" rel="noreferrer">{item.name}</a>)}

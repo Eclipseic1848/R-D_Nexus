@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import test from 'node:test';
+import { chromium } from 'playwright';
+import { createApp } from '../../server/index.mjs';
+import { seedRecords } from '../../server/seed.mjs';
+
+test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000 }, async t => {
+  const password = randomBytes(18).toString('base64url');
+  const app = createApp({ filename: ':memory:', initialPassword: password, initialAdmin: { username: 'admin' }, seed: () => [
+    ...seedRecords().map(item => item.id === 'ORG-RD' ? { ...item, data: { ...item.data, nameZh: '研发中心' } } : item),
+    { id: 'WENCE-TEST-PROJECT', type: 'Project', version: 1, data: { nameZh: '巡检项目', belongsToOrg: 'ORG-RD', description: '发布前完成回归核对' } },
+  ], wenceRuntimeOptions: { run: async ({ input, tools }) => {
+    const result = await tools.find(item => item.name === 'read_center_record').execute({ id: 'WENCE-TEST-PROJECT' }, { callId: 'browser-project' });
+    const followUp = input.对话.some(item => item.message.includes('发布前完成回归核对'));
+    return { value: { message: followUp ? '列入周会：发布前完成回归核对。' : result.title + '需要发布前完成回归核对。', referenceIds: ['WENCE-TEST-PROJECT'] } };
+  } } });
+  t.after(() => app.close());
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const origin = 'http://127.0.0.1:' + app.server.address().port;
+  async function login(username) {
+    const page = await browser.newPage();
+    await page.goto(origin);
+    await page.getByLabel('账号', { exact: true }).fill(username);
+    await page.getByLabel('密码', { exact: true }).fill(password);
+    await page.getByRole('button', { name: '登录', exact: true }).click();
+    await page.getByRole('navigation', { name: '主导航' }).waitFor();
+    return page;
+  }
+  const member = await login('member');
+  assert.equal(await member.getByRole('navigation').getByRole('button', { name: '问策Agent', exact: true }).count(), 0);
+  await member.goto(origin + '/#wence');
+  await member.getByText('当前账号无法打开此页面').waitFor();
+  const admin = await login('admin');
+  await admin.getByRole('navigation').getByRole('button', { name: '问策Agent', exact: true }).click();
+  const choices = admin.getByRole('list', { name: '提问示例' });
+  await choices.waitFor();
+  assert.equal(await choices.getByRole('button').count(), 6);
+  const question = admin.getByLabel('向问策Agent 提问', { exact: true });
+  await choices.getByRole('button', { name: /交付与质量/u }).click();
+  assert.match(await question.inputValue(), /协调/u);
+  await question.fill('巡检交付有何风险？');
+  await question.press('Enter');
+  const dialogue = admin.getByRole('log', { name: '对话消息' });
+  await dialogue.getByText('巡检项目需要发布前完成回归核对。').waitFor();
+  await admin.reload();
+  await admin.getByRole('complementary', { name: '历史对话' }).getByRole('button', { name: /巡检交付有何风险/u }).click();
+  await question.fill('把刚才那条列入周会');
+  await question.press('Enter');
+  await dialogue.getByText('列入周会：发布前完成回归核对。').waitFor();
+  await dialogue.getByRole('button', { name: '巡检项目', exact: true }).last().click();
+  await admin.getByRole('heading', { name: '巡检项目', exact: true }).first().waitFor();
+  await admin.setViewportSize({ width: 360, height: 810 });
+  await admin.goto(origin + '/#wence');
+  await choices.waitFor();
+  assert.equal(await choices.evaluate(list => getComputedStyle(list).gridTemplateColumns.split(' ').length), 1);
+});

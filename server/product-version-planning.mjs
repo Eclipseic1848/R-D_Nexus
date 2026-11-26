@@ -139,8 +139,10 @@ function confirmedItems(items, draft) {
 export function createProductVersionPlanningWorkspace({ store, canRead, canWrite, prepareCreate, commit, digest,
   requirementContext, run = runCoreMindJson }) {
   const busy = new Set();
-  const threadRows = store.db.prepare("SELECT json FROM assistant_threads WHERE json_extract(json,'$.kind')=? AND json_extract(json,'$.requirementId')=? AND username=? ORDER BY updatedAt DESC LIMIT 1");
-  const plans = store.db.prepare("SELECT json FROM assistant_threads WHERE json_extract(json,'$.kind')=? AND json_extract(json,'$.requirementId')=? AND json_type(json,'$.receipt.recordId')='text' ORDER BY updatedAt DESC");
+  const threadRows = store.db.prepare("SELECT json FROM assistant_threads WHERE json_extract(json,'$.kind')=? AND json_extract(json,'$.requirementId')=? AND username=? ORDER BY updatedAt DESC, id DESC LIMIT 30");
+  const plans = store.db.prepare(`SELECT COALESCE(json_extract(json, '$.confirmedVersionPlan'), json) AS json FROM assistant_threads
+    WHERE (json_extract(json, '$.kind')=? AND json_extract(json, '$.requirementId')=? AND json_type(json, '$.receipt.recordId')='text')
+      OR json_extract(json, '$.confirmedVersionPlan.requirementId')=? ORDER BY updatedAt DESC`);
   const attachedFiles = store.db.prepare('SELECT id,recordId,name,sha256 FROM files WHERE recordId=? ORDER BY createdAt DESC LIMIT 6');
   const fileContent = store.db.prepare('SELECT content FROM files WHERE id=?');
 
@@ -153,7 +155,7 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
     const readable = records.filter(record => active(record) && canRead(user, record, records));
     if (!readable.some(record => record.id === requirementId)) return null;
     const byId = new Map(readable.map(record => [record.id, record]));
-    for (const row of plans.iterate(kind, requirementId)) {
+    for (const row of plans.iterate(kind, requirementId, requirementId)) {
       const thread = readableThread(JSON.parse(row.json), byId, revisionOnly);
       if (!thread) continue;
       const record = byId.get(thread.receipt.recordId);
@@ -218,8 +220,9 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
     get(user, requirementId) {
       const records = store.records();
       const { source, products, canConfirm, byId, revisionOnly } = context(user, requirementId, records);
-      const row = threadRows.get(kind, requirementId, user.id);
-      return { source, products, canConfirm, thread: readableThread(row && JSON.parse(row.json), byId, revisionOnly),
+      const threads = threadRows.all(kind, requirementId, user.id)
+        .map(row => readableThread(JSON.parse(row.json), byId, revisionOnly)).filter(Boolean);
+      return { source, products, canConfirm, thread: threads[0] || null, threads,
         latestPlan: latestPlan(user, requirementId, records, revisionOnly) };
     },
     async chat(user, requirementId, input) {

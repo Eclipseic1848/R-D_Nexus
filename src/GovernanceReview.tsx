@@ -6,6 +6,7 @@ import { api, newRequestId } from './api.js';
 import { GovernanceConversation } from './GovernanceConversation.tsx';
 import type { GovernanceCandidate, GovernanceField, GovernanceReference, GovernanceReview as Review } from '../server/governance-review.ts';
 import './governance-review.css';
+import AssistantRunHistory from './AssistantRunHistory.tsx';
 
 type View = Review & { canSuggest: boolean; canSave: boolean; reviewToken: string; history: {id: string; title: string}[] };
 type Props = {
@@ -123,6 +124,7 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
       </section>}
       {view.canSuggest && <form className="panel content-panel" aria-label="治理核对结论" onSubmit={save}>
         <div className="panel-title"><h2>治理核对结论</h2></div>
+        <AssistantRunHistory capabilityId="governance.note" contextId={contextId || (catalogKind && catalogId ? catalogKind + ':' + catalogId : 'data')} />
         <div className="form-grid">
           {mapping && <label className="field wide-field"><span>拟映射对象</span>
             <select required value={targetId} disabled={!!busy} onChange={event => { setTargetId(event.target.value); setNote(''); setInstruction(''); }}>

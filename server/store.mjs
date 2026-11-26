@@ -194,12 +194,50 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
       SELECT DISTINCT json_extract(json, '$.contextId') AS id FROM assistant_threads
       WHERE username=? AND COALESCE(json_extract(json, '$.kind'), 'workflow')='workflow'
         AND json_extract(json, '$.capabilityId')=?`).all(username, capabilityId).map(row => row.id),
-    thread(username, id) { const row = db.prepare('SELECT json FROM assistant_threads WHERE username=? AND id=?').get(username, id); return row ? JSON.parse(row.json) : null; },
-    projectPlanningThread(username, requirementId) {
-      const row = db.prepare("SELECT json FROM assistant_threads WHERE username=? AND json_extract(json, '$.kind')='project-planning' AND json_extract(json, '$.requirementId')=? ORDER BY updatedAt DESC LIMIT 1").get(username, requirementId);
+    thread(username, id) {
+      const row = db.prepare("SELECT json FROM assistant_threads WHERE username=? AND id=? AND json_extract(json, '$.kind') IS NOT 'deleted-thread'").get(username, id);
       return row ? JSON.parse(row.json) : null;
     },
-    saveThread(username, thread) { db.prepare('INSERT INTO assistant_threads(id,username,json,updatedAt) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json,updatedAt=excluded.updatedAt WHERE assistant_threads.username=excluded.username').run(thread.id, username, JSON.stringify(thread), thread.updatedAt); },
+    projectPlanningThreads: (username, requirementId) => db.prepare(`SELECT json FROM assistant_threads
+      WHERE username=? AND json_extract(json, '$.kind')='project-planning' AND json_extract(json, '$.requirementId')=?
+      ORDER BY updatedAt DESC, id DESC LIMIT 30`).all(username, requirementId).map(row => JSON.parse(row.json)),
+    saveThread(username, thread) {
+      const result = db.prepare(`INSERT INTO assistant_threads(id,username,json,updatedAt) VALUES(?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET json=excluded.json,updatedAt=excluded.updatedAt
+        WHERE assistant_threads.username=excluded.username AND json_extract(assistant_threads.json, '$.kind') IS NOT 'deleted-thread'`)
+        .run(thread.id, username, JSON.stringify(thread), thread.updatedAt);
+      if (!result.changes) throw Object.assign(new Error('这段对话已关闭，请重新选择对话'), { status: 409 });
+    },
+    deleteThread(username, id) {
+      return transaction(() => {
+        const thread = this.thread(username, id);
+        if (!thread) return false;
+        if (thread.feedbackIds?.length) {
+          const ids = new Set(thread.feedbackIds);
+          const messages = thread.messages.filter(message => ids.has(message.feedbackId));
+          const snapshots = db.prepare('SELECT recordId,json FROM analysis_origins WHERE threadId=?').all(id);
+          snapshots.forEach(row => {
+            const snapshot = JSON.parse(row.json);
+            if (snapshot.feedbackSources) return;
+            snapshot.feedbackSources = messages.map(message => ({ id: message.feedbackId, text: message.content }));
+            db.prepare('UPDATE analysis_origins SET json=? WHERE recordId=?').run(JSON.stringify(snapshot), row.recordId);
+          });
+        }
+        db.prepare('DELETE FROM analysis_material_files WHERE threadId=?').run(id);
+        db.prepare("DELETE FROM analysis_learning WHERE threadId=? AND owner=? AND status='draft'").run(id, username);
+        const archived = { kind: 'deleted-thread' };
+        if (thread.kind === 'product-version-planning' && thread.receipt?.recordId) {
+          const { requirementId, requirementVersion, revisionId, revisionVersion, revisionOnly, selection, accessIds, receipt, items } = thread;
+          archived.confirmedVersionPlan = {
+            requirementId, requirementVersion, revisionId, revisionVersion, revisionOnly, selection, accessIds, receipt,
+            items: items.map(({ disposition, title, scope, acceptanceCriteria }) => ({ disposition, title, scope, acceptanceCriteria })),
+          };
+        }
+        // 已确认依据仍需引用这个会话编号，同时阻止正在生成的回复重新写入。
+        db.prepare('UPDATE assistant_threads SET json=? WHERE id=? AND username=?').run(JSON.stringify(archived), id, username);
+        return true;
+      });
+    },
     saveAnalysisMaterial(threadId, materialId, content) {
       db.prepare('INSERT INTO analysis_material_files(id,threadId,content) VALUES(?,?,?)').run(materialId, threadId, content);
     },

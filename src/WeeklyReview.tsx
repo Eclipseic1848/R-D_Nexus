@@ -5,6 +5,7 @@ import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api.js';
 import { readDraft, writeDraft } from './report-draft.ts';
 import './WeeklyReview.css';
+import AssistantRunHistory from './AssistantRunHistory.tsx';
 import type { DepartmentWeeklyView, ProjectWeeklyView } from '../server/weekly-review.ts';
 
 type SharedProps = { back: () => void; open: (id: string) => void };
@@ -127,6 +128,13 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
   }
   return <>
     <h2>{view.project.title} · {periodText(view.period)}</h2>
+    <AssistantRunHistory capabilityId="project-weekly-review" contextId={view.project.id + ':' + view.period.start} onContinue={
+      operation || stale ? undefined : (prior, turns) => {
+        setProposal(prior);
+        setHistory(turns);
+        setSelection('');
+      }
+    } />
     {categories.map(category => {
       const facts = view.facts.filter(item => item.category === category);
       return <section key={category}>

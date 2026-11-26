@@ -1,3 +1,5 @@
+import { knowledgeBodyParts } from '../shared/knowledge-passages.mjs';
+
 const normalize = value => String(value || '').normalize('NFKC').toLowerCase();
 const stopTerms = new Set(['怎么', '如何', '什么', '为何', '哪里', '是否', '可以', '需要', '应该', '请问', '问题',
   '处理', '一下', '这个', '那个', '我们', '以及', '或者', '还是']);
@@ -20,6 +22,9 @@ const sourceFields = [
   ['symptom', '症状'], ['fileLocation', '资料位置'], ['nameZh', '名称'],
 ];
 export function recordPassages(record) {
+  if (record.knowledgeLibrary && typeof record.data.answerText === 'string') {
+    return knowledgeBodyParts(record.data.answerText);
+  }
   return sourceFields.flatMap(([field, location]) => typeof record.data[field] === 'string' && record.data[field].trim()
     ? [{ location, text: record.data[field].trim() }] : []);
 }
@@ -41,6 +46,13 @@ export function searchKnowledgePassages(question, records, attachments) {
   const hits = [];
   for (const item of records) {
     const { nameZh, questionText, answerText, description, fileLocation, symptom, resolution } = item.data;
+    if (item.knowledgeLibrary) {
+      const titleScore = score(nameZh);
+      const best = recordPassages(item).map(part => ({ ...part, rank: titleScore + score(part.text) }))
+        .sort((left, right) => right.rank - left.rank)[0];
+      if (best?.rank) hits.push({ item, rank: best.rank, location: best.location, snippet: best.text.slice(0, 500) });
+      continue;
+    }
     const rank = score([nameZh, questionText, answerText, description, fileLocation, symptom, resolution].filter(value => typeof value === 'string').join('\n'));
     const first = recordPassages(item)[0];
     if (rank && first) hits.push({ item, rank, location: first.location, snippet: first.text.slice(0, 500) });

@@ -5,6 +5,7 @@ import { assistantPurposeProps } from './assistant-purpose.js';
 import type { IndicatorFacts, IndicatorInquiry as Inquiry, IndicatorPeriod, IndicatorReference } from '../server/indicator-inquiry.ts';
 import type { IndicatorTurn } from '../server/indicator-answer.ts';
 import { api, dateText, formatIndicatorValue as valueText } from './api.js';
+import ConversationDelete from './ConversationDelete.tsx';
 import './indicator-inquiry.css';
 
 type HistoryEntry = { id: string; question: string; askedAt: string };
@@ -200,6 +201,10 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
           <button className="text-button" type="button" disabled={unavailable} aria-pressed={reply?.id === item.id}
             onClick={() => readAnswer(item.id)}>{item.question}</button>
           <time dateTime={item.askedAt}>{dateText(item.askedAt)}</time>
+          {reply?.id === item.id && <ConversationDelete key={item.id} threadId={item.id} disabled={unavailable} onDeleted={id => {
+            setView(current => current && { ...current, history: current.history.filter(entry => entry.id !== id) });
+            setReply(null);
+          }} />}
         </li>)}</ul>
       </section>}
     </>}

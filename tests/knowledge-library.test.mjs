@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import test from 'node:test';
+import { createApp } from '../server/index.mjs';
+import { answerFromRetrievedPassage } from './browser/knowledge-model.mjs';
+
+test('知识库按部门审批，生效修订与旧版出处可分别查阅', async t => {
+  const password = randomBytes(18).toString('base64url');
+  const app = createApp({ filename: ':memory:', initialPassword: password,
+    initialAdmin: { username: 'library.admin', name: '管理员' }, knowledgeRuntimeOptions: { run: answerFromRetrievedPassage } });
+  await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
+  t.after(() => app.close());
+  const origin = `http://127.0.0.1:${app.server.address().port}`;
+  function browser() {
+    let cookie = '';
+    return async (path, body, status = 200) => {
+      const response = await fetch(origin + '/api/' + path, body === undefined ? { headers: { cookie } }
+        : { method: 'POST', headers: { cookie, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const result = await response.json();
+      assert.equal(response.status, status, JSON.stringify(result));
+      cookie = response.headers.get('set-cookie')?.split(';')[0] || cookie;
+      return result;
+    };
+  }
+  const admin = browser();
+  await admin('login', { username: 'library.admin', password });
+  const { record: center } = await admin('records', { type: 'OrganizationalUnit', data: { nameZh: '研发中心' } }, 201);
+  const { record: testDept } = await admin('records', { type: 'OrganizationalUnit', data: { nameZh: '测试部', orgUnitOf: center.id } }, 201);
+  const { record: researchDept } = await admin('records', { type: 'OrganizationalUnit', data: { nameZh: '研发部', orgUnitOf: center.id } }, 201);
+  const people = new Map();
+  async function createAccount(username, role, organization) {
+    const { record: person } = await admin('records', { type: 'Person', data: { nameZh: username, belongsToOrg: [organization.id] } }, 201);
+    people.set(username, person.id);
+    await admin('accounts', { username, name: username, role, personId: person.id, password,
+      ...(role === 'manager' && { managementOrgId: organization.id }) }, 201);
+    const request = browser();
+    await request('login', { username, password });
+    return request;
+  }
+  const author = await createAccount('library.writer', 'member', testDept);
+  const reviewer = await createAccount('library.manager', 'manager', testDept);
+  const other = await createAccount('library.other', 'manager', researchDept);
+  const path = 'knowledge-library';
+  const { item: draft } = await author(path, { action: 'save', scope: 'department', organizationId: testDept.id,
+    title: '提测检查清单', body: '提测前校验绿灯。' });
+  assert.equal((await reviewer(path)).items.some(item => item.id === draft.id), false);
+  const { file: attachment } = await author('files', { recordId: draft.id, name: '测试附件.txt', mediaType: 'text/plain',
+    content: Buffer.from('检查规则原件。', 'utf8').toString('base64') }, 201);
+  const { item: submitted } = await author(path, { action: 'submit', id: draft.id, version: draft.version });
+  await other(path, { action: 'publish', id: draft.id, version: submitted.version }, 404);
+  const { item: published } = await reviewer(path, { action: 'publish', id: draft.id, version: submitted.version });
+  assert.equal(published.revision, 1);
+  await other('records/' + published.id, undefined, 404);
+
+  const { item: revision } = await author(path, { action: 'revise', id: published.id, version: published.version });
+  const { files: revisedFiles } = await author('records/' + revision.id + '/files');
+  assert.equal(revisedFiles[0].sha256, attachment.sha256);
+  assert.notEqual(revisedFiles[0].id, attachment.id);
+  const { item: withoutOldFile } = await author(path, {
+    action: 'removeAttachment', id: revision.id, version: revision.version, fileId: revisedFiles[0].id,
+  });
+  assert.equal((await author('records/' + revision.id + '/files')).files.length, 0);
+  assert.equal((await reviewer('records/' + published.id + '/files')).files[0].id, attachment.id);
+  assert.equal((await reviewer(path)).items.find(item => item.id === published.id).active, true);
+  const { item: edited } = await author(path, { action: 'save', id: revision.id, version: withoutOldFile.version,
+    title: '提测检查清单', body: '提测前校验蓝灯。' });
+  const { item: next } = await author(path, { action: 'submit', id: revision.id, version: edited.version });
+  const { item: versionTwo } = await reviewer(path, { action: 'publish', id: revision.id, version: next.version });
+  const { items } = await reviewer(path);
+  assert.equal(items.find(item => item.id === published.id).active, false);
+  assert.equal(items.find(item => item.id === versionTwo.id).active, true);
+  const { thread } = await reviewer('assistant/chat', { capabilityId: 'knowledge.search', message: '提测检查清单' });
+  const citations = thread.messages.at(-1).knowledgeCitations;
+  assert.equal(citations[0].recordId, versionTwo.id);
+  assert.equal(citations[0].revision, 2);
+  const { thread: old } = await reviewer('assistant/chat', { capabilityId: 'knowledge.search', contextId: published.id, message: '提测检查清单' });
+  assert.equal(old.messages.at(-1).knowledgeCitations[0].recordId, published.id);
+
+  await admin('records', { type: 'PermissionPolicy', data: { entityId: 'POLICY-KNOWLEDGE-READ', nameZh: '指定知识查看' } }, 201);
+  const { record: grant } = await admin('records', { type: 'AccessGrant', data: { nameZh: '提测清单跨部门查看',
+    assignmentAgent: people.get('library.other'), assignmentScope: versionTwo.id, policyOfGrant: ['POLICY-KNOWLEDGE-READ'] } }, 201);
+  const { record: approved } = await admin('records/' + grant.id + '/actions/governance.authorize', {
+    version: grant.version, requestId: 'library-grant-read', input: { reason: '需要核对提测清单' },
+  });
+  const { thread: crossDept } = await other('assistant/chat', { capabilityId: 'knowledge.search', message: '提测检查清单' });
+  assert.match(crossDept.messages.at(-1).content, /蓝灯/u);
+  await admin('records/' + grant.id + '/actions/governance.revoke', {
+    version: approved.version, requestId: 'library-grant-revoke', input: { reason: '共享结束' },
+  });
+  const { threads } = await other('assistant?capability=knowledge.search');
+  const recalled = threads.find(item => item.id === crossDept.id);
+  assert.doesNotMatch(JSON.stringify(recalled), /蓝灯|提测检查清单/u);
+  await other('records/' + versionTwo.id + '/files', undefined, 404);
+
+  const centerDraft = await author(path, { action: 'save', scope: 'center', title: '中心会议纪要', body: '先确认交付目标。' });
+  const centerReview = await author(path, { action: 'submit', id: centerDraft.item.id, version: centerDraft.item.version });
+  const { item: centerPublished } = await admin(path, { action: 'publish', id: centerReview.item.id, version: centerReview.item.version });
+  assert.equal(centerPublished.scope, 'center');
+  assert.equal((await other(path)).items.some(item => item.id === centerPublished.id && item.active), true);
+});

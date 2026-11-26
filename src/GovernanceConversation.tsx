@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { ArrowUpRight, SendHorizontal } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api.js';
+import ConversationDelete from './ConversationDelete.tsx';
 import type { GovernanceCandidate, GovernanceFinding } from '../server/governance-review.ts';
 
 type Saved = { id: string; title: string };
@@ -43,7 +44,12 @@ export function GovernanceConversation({ scope, findings, recent }: { scope: Sco
   return <section className="panel content-panel" aria-label="治理问答">
     <div className="panel-title"><h2>治理问答</h2>{history.length > 0 && <select aria-label="选择治理对话" value={thread?.id || ''}
       disabled={busy} onChange={event => { void choose(event.target.value); }}><option value="">新对话</option>
-      {history.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select>}</div>
+      {history.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select>}
+      {thread && <ConversationDelete key={thread.id} threadId={thread.id} disabled={busy} onDeleted={id => {
+        setHistory(prior => prior.filter(item => item.id !== id));
+        void choose('');
+      }} />}
+    </div>
     {thread && <div className="governance-dialogue" role="log" aria-label="问答记录">{thread.messages.map(item => <article key={item.id}>
       <b>{item.role === 'user' ? '你' : '治理助手'}</b><p>{item.content}</p>
       {!!item.references?.length && <div className="governance-pages" aria-label="回答出处">{item.references.map(ref => <a key={ref.id}

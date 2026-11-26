@@ -2,12 +2,15 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { ArrowRight, Bell, ChevronRight, ClipboardList, LoaderCircle, SendHorizontal, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
-import { api, dateText, shanghaiDate } from './api.js';
-import { workbenchHistoryLimit, workbenchMessageLimit } from '../shared/workbench.ts';
-import type { WorkBenchData, WorkBenchItem, WorkBenchLink, WorkBenchReply, WorkBenchTurn } from '../shared/workbench.ts';
+import { api, dateText, newRequestId, shanghaiDate } from './api.js';
+import { workbenchMessageLimit } from '../shared/workbench.ts';
+import type { WorkBenchData, WorkBenchItem, WorkBenchLink, WorkBenchTurn } from '../shared/workbench.ts';
+import ConversationDelete from './ConversationDelete.tsx';
 import './workbench.css';
 
-export type WorkBenchMessage = WorkBenchTurn & { items?: WorkBenchItem[]; links?: WorkBenchLink[] };
+export type WorkBenchMessage = WorkBenchTurn & { items?: WorkBenchItem[]; links?: WorkBenchLink[]; memorySuggestion?: string };
+type WorkBenchThread = { id: string; title: string; updatedAt: string; messages: WorkBenchMessage[] };
+type HistoryPage = { threads: WorkBenchThread[]; nextCursor: { id: string; updatedAt: string } | null };
 
 const questions = ['我今天需要办什么？', '我怎么写工作日报？', '最近有哪些提醒？'];
 
@@ -38,22 +41,30 @@ function ItemRows({ items, today, reminders, openingId, openItem }: {
   })}</ul>;
 }
 
-export default function WorkBench({ openItem, openInbox, openLink, conversation, context, backToRecord }: {
+export default function WorkBench({ openItem, openInbox, openLink, context, backToRecord }: {
   openItem: OpenItem; openInbox: () => void; openLink: (link: WorkBenchLink) => void;
-  conversation: RefObject<WorkBenchMessage[]> & { byRecord?: Map<string, WorkBenchMessage[]> };
+  conversation?: RefObject<WorkBenchMessage[]> & { byRecord?: Map<string, WorkBenchMessage[]> };
   context?: { id: string; title: string; kind: 'resource' | 'staffing' | 'own' }; backToRecord?: () => void;
 }) {
   const [data, setData] = useState<WorkBenchData>();
   const [refresh, setRefresh] = useState(0);
+  const [historyRefresh, setHistoryRefresh] = useState(0);
   const [loadError, setLoadError] = useState('');
-  const [messages, setMessages] = useState(() => context ? conversation.byRecord?.get(context.id) ?? [] : conversation.current);
+  const [threads, setThreads] = useState<WorkBenchThread[]>([]);
+  const [threadId, setThreadId] = useState('');
+  const messages = threads.find(thread => thread.id === threadId)?.messages ?? [];
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState('');
   const [chatError, setChatError] = useState('');
+  const [historyError, setHistoryError] = useState('');
+  const [loadingHistory, setLoadingHistory] = useState(true);
+  const [historyCursor, setHistoryCursor] = useState<HistoryPage['nextCursor']>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [openError, setOpenError] = useState('');
   const [openingId, setOpeningId] = useState('');
   const active = useRef(false);
   const sending = useRef(false);
+  const request = useRef<{ message: string; id: string }>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const promptId = useId();
@@ -76,6 +87,23 @@ export default function WorkBench({ openItem, openInbox, openLink, conversation,
   }, [refresh]);
 
   useEffect(() => {
+    let ignore = false;
+    const query = context ? '?' + new URLSearchParams({ contextId: context.id }) : '';
+    void api('/workbench/history' + query).then(({ threads: latest, nextCursor }: HistoryPage) => {
+      if (!ignore) {
+        setThreads(latest);
+        setThreadId(latest[0]?.id ?? '');
+        setHistoryCursor(nextCursor);
+      }
+    }, (error: Error) => {
+      if (!ignore) setHistoryError(error.message);
+    }).finally(() => {
+      if (!ignore) setLoadingHistory(false);
+    });
+    return () => { ignore = true; };
+  }, [context?.id, historyRefresh]);
+
+  useEffect(() => {
     const panel = log.current;
     if (!panel) return;
     const answer = panel.querySelector('.workbench-assistant:last-child');
@@ -85,24 +113,49 @@ export default function WorkBench({ openItem, openInbox, openLink, conversation,
 
   const busy = Boolean(pending && !chatError);
 
+  function select(id: string) {
+    setThreadId(id);
+    setPending('');
+    setChatError('');
+    setDraft('');
+    request.current = null;
+    editor.current?.focus();
+  }
+
+  async function loadOlder() {
+    if (!historyCursor || loadingOlder) return;
+    setLoadingOlder(true);
+    setHistoryError('');
+    try {
+      const query = new URLSearchParams({ beforeAt: historyCursor.updatedAt, beforeId: historyCursor.id });
+      if (context) query.set('contextId', context.id);
+      const { threads: older, nextCursor }: HistoryPage = await api('/workbench/history?' + query);
+      if (!active.current) return;
+      setThreads(current => [...current, ...older.filter(item => !current.some(known => known.id === item.id))]);
+      setHistoryCursor(nextCursor);
+    } catch (failure) {
+      if (active.current) setHistoryError((failure as Error).message);
+    } finally {
+      if (active.current) setLoadingOlder(false);
+    }
+  }
+
   async function ask(value: string, focusEditor = false) {
     const message = value.trim();
-    if (!message || sending.current) return;
+    if (!message || sending.current || loadingHistory) return;
+    if (request.current?.message !== message) request.current = { message, id: newRequestId() };
     sending.current = true;
     setPending(message);
     setChatError('');
     if (focusEditor) editor.current?.focus();
     try {
-      const history = messages.slice(-workbenchHistoryLimit).map(({ role, message: prior, reportSupplement, items, links }) => ({
-        role, message: prior, reportSupplement, itemIds: items?.map(item => item.id), linkIds: links?.map(link => link.id),
-      }));
-      const answer: WorkBenchReply = await api('/workbench/chat', { message, history, contextId: context?.id });
+      const { thread }: { thread: WorkBenchThread } = await api('/workbench/chat', {
+        message, threadId: threadId || undefined, requestId: request.current.id, contextId: context?.id,
+      });
       if (!active.current) return;
-      const next: WorkBenchMessage[] = [...messages, { role: 'user', message },
-        { ...answer, role: 'assistant' }];
-      if (context) (conversation.byRecord ??= new Map()).set(context.id, next);
-      else conversation.current = next;
-      setMessages(next);
+      setThreads(current => [thread, ...current.filter(item => item.id !== thread.id)]);
+      setThreadId(thread.id);
+      request.current = null;
       setDraft(current => current.trim() === message ? '' : current);
       setPending('');
     } catch (error) {
@@ -142,6 +195,25 @@ export default function WorkBench({ openItem, openInbox, openLink, conversation,
     <section className="workbench-dialogue" aria-labelledby="workbench-assistant-heading">
       <h2 id="workbench-assistant-heading" {...assistantPurposeProps(purpose)}><Sparkles size={18} aria-hidden="true" />工作助手</h2>
       {context && <button type="button" className="text-button" onClick={backToRecord}>{context.title} · 查看详情</button>}
+      <div className="workbench-questions">
+        <select aria-label="工作助手历史对话" disabled={busy || loadingHistory} value={threadId} onChange={event => select(event.target.value)}>
+          <option value="">新对话</option>
+          {threads.map(thread => <option key={thread.id} value={thread.id}>{thread.title} · {dateText(thread.updatedAt).slice(0, 16)}</option>)}
+        </select>
+        {threadId && <button type="button" className="text-button" disabled={busy} onClick={() => select('')}>新对话</button>}
+        {threadId && <ConversationDelete key={threadId} threadId={threadId} disabled={busy} onDeleted={id => {
+          setThreads(current => current.filter(item => item.id !== id));
+          select('');
+        }} />}
+        {historyCursor && <button type="button" className="text-button" disabled={loadingOlder || busy} onClick={() => void loadOlder()}>
+          {loadingOlder ? '正在读取…' : '更早对话'}
+        </button>}
+      </div>
+      {historyError && <p role="alert">{historyError} <button type="button" className="text-button" onClick={() => {
+        setHistoryError('');
+        setLoadingHistory(true);
+        setHistoryRefresh(value => value + 1);
+      }}>重新读取历史</button></p>}
       <div className="workbench-log" role="log" aria-label="工作助手对话" ref={log}>
         {!context && !messages.length && !pending && data && <div className="workbench-intro">
           <p>{`你有 ${data.items.length} 项待办${detail ? `，${detail}` : ''}。`}</p>
@@ -150,6 +222,7 @@ export default function WorkBench({ openItem, openInbox, openLink, conversation,
           <span className="workbench-speaker">{entry.role === 'assistant' ? '工作助手' : '你'}</span>
           <p>{entry.message}</p>
           {entry.reportSupplement && <p>{entry.reportSupplement}</p>}
+          {entry.memorySuggestion && <p>你多次选择「{entry.memorySuggestion}」。以后也这样吗？回复“记住这个偏好”或“不用记住”。</p>}
           {!!entry.items?.length && <ItemRows items={entry.items} {...itemProps} />}
           {!!entry.links?.length && <div className="workbench-links">{entry.links.map(link =>
             <button type="button" key={link.id} className="text-button" {...assistantPurposeProps(link.reportDraft ? 'work-report.transfer' : link.route)} onClick={() => openLink(link)}>
@@ -165,7 +238,7 @@ export default function WorkBench({ openItem, openInbox, openLink, conversation,
           <button type="button" className="text-button" onClick={event => { void ask(pending, event.detail === 0); }}>重试</button>
         </div>}
         <div className="workbench-questions" role="group" aria-label="常用问法">
-          {prompts.map(question => <button key={question} type="button" {...assistantPurposeProps(purpose)} disabled={busy} onClick={event => { void ask(question, event.detail === 0); }}>{question}</button>)}
+          {prompts.map(question => <button key={question} type="button" {...assistantPurposeProps(purpose)} disabled={busy || loadingHistory} onClick={event => { void ask(question, event.detail === 0); }}>{question}</button>)}
         </div>
         <form noValidate onSubmit={event => { event.preventDefault(); void ask(draft); }}>
           <label className="workbench-label" htmlFor={promptId}>向工作助手提问</label>
@@ -177,7 +250,7 @@ export default function WorkBench({ openItem, openInbox, openLink, conversation,
                 void ask(draft);
               }
             }} />
-          <button type="submit" className="primary" {...assistantPurposeProps(purpose)} disabled={busy || !draft.trim()}><SendHorizontal size={16} aria-hidden="true" />发送</button>
+          <button type="submit" className="primary" {...assistantPurposeProps(purpose)} disabled={busy || loadingHistory || !draft.trim()}><SendHorizontal size={16} aria-hidden="true" />发送</button>
         </form>
         <p className="workbench-key-hint" id={hintId}>Enter 发送 · Shift + Enter 换行</p>
       </div>

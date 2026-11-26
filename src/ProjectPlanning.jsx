@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, CalendarDays, ClipboardList, LoaderCircle, Plus, SendHorizontal, Sparkles, Trash2 } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api, newRequestId } from './api';
+import ConversationHistory from './ConversationHistory.tsx';
 import './project-planning.css';
 
 const blankPlan = { tasks: [], milestones: [], openQuestions: [], summary: '' };
@@ -95,6 +96,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
   const url = `/project-planning/${encodeURIComponent(requirementId)}`;
   const [context, setContext] = useState(null);
   const [thread, setThread] = useState(null);
+  const [threads, setThreads] = useState([]);
   const [plan, setPlan] = useState(null);
   const [receipt, setReceipt] = useState(null);
   const [message, setMessage] = useState('');
@@ -113,12 +115,25 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
       if (!alive) return;
       setContext(result);
       setThread(result.thread || null);
+      setThreads(result.threads || []);
       setPlan(result.thread?.plan || null);
       setReceipt(result.thread?.receipt || null);
       if (result.source.project) setProject(result.source.project.id);
     }).catch(err => { if (alive) setError(err.message); });
     return () => { alive = false; };
   }, [url]);
+
+  function chooseConversation(id) {
+    const next = threads.find(item => item.id === id) || null;
+    setThread(next);
+    setPlan(next?.plan || null);
+    setReceipt(next?.receipt || null);
+    setNewPlan(!next);
+    setTargetKey('');
+    setModified(false);
+    setNewSuggestion(false);
+    setMessage('');
+  }
 
   async function chat(input) {
     const content = input.trim();
@@ -130,6 +145,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
         ...(targetKey && { targetKey }) });
       setNewPlan(false);
       setThread(next);
+      setThreads(current => [next, ...current.filter(item => item.id !== next.id)]);
       setReceipt(next.receipt || null);
       if (modified && targetKey) {
         setPlan(current => {
@@ -156,6 +172,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
         ...(project === newProject ? { newProjectTitle: projectTitle.trim() } : { projectId: project }),
       });
       setThread(result.thread);
+      setThreads(current => [result.thread, ...current.filter(item => item.id !== result.thread.id)]);
       setPlan(result.thread.plan);
       setReceipt(result.receipt);
       setModified(false);
@@ -194,6 +211,11 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
     <div className="pplan-layout">
       <section className="pplan-card pplan-conversation" aria-label="计划对话">
         <h2><Sparkles size={18} />计划对话</h2>
+        {threads.length > 0 && <ConversationHistory threads={threads} activeId={thread?.id} disabled={busy}
+          onChoose={chooseConversation} onDeleted={id => {
+            setThreads(current => current.filter(item => item.id !== id));
+            chooseConversation('');
+          }} />}
         {!receipt && !thread?.messages?.length && <div className="pplan-intro">
           <p>按已确认的范围和验收条件拟订计划。交期、人员或外部依赖已明确时，可一并补充。</p>
           <button type="button" className="primary" {...assistantPurposeProps(context.source.project ? 'project-planning.goal' : 'project-planning')} disabled={busy} onClick={() => chat(context.source.project ? '请按当前项目目标和交期拆解任务，并核对已有安排。' : '请按这条需求安排任务和里程碑。')}>拟订计划</button>

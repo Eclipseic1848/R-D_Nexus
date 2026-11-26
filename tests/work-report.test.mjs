@@ -156,11 +156,20 @@ test('整理多条只采原文实际工时，返回可编辑建议，模型等�
     const { owner, task, training } = await setup(running);
     taskId = task.id;
     trainingId = training.id;
-    const organize = await owner.http(workspace + '/organize', 'POST', {
+    const source = {
       date: day, version: 0, sourceText: '给甲项目联调3小时，参加新人培训2个小时，等待账号授权',
-    });
+    };
+    const organize = await owner.http(workspace + '/organize', 'POST', source);
     assert.deepEqual(organize.rows.map(item => [item.workId, item.hours]), [[task.id, 3], [training.id, 2], [null, null], [null, null]]);
     assert.equal((await owner.http(workspace + selectedDay)).draft.version, 0);
+    assert.deepEqual(await owner.http(workspace + '/organize', 'POST', source), organize);
+    const historyUrl = '/api/assistant/run-history?capabilityId=work-report.organize&contextId=' + day;
+    const { threads } = await owner.http(historyUrl);
+    assert.equal(threads.length, 1);
+    assert.equal(threads[0].input, source.sourceText);
+    assert.deepEqual(threads[0].result, organize);
+    assert.deepEqual(await owner.http('/api/assistant/history/' + threads[0].id, 'DELETE'), { deleted: true });
+    assert.deepEqual(await owner.http(historyUrl), { threads: [] });
     const inModel = new Promise(resolve => { entered = resolve; });
     const old = owner.http(workspace + '/organize', 'POST', { date: day, version: 0, sourceText: '正在修改的日报' }, 409);
     await inModel;

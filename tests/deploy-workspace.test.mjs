@@ -22,6 +22,7 @@ test('兼容的回退保留新写入，不兼容的真实迁移先保全工作�
   const attachment = Buffer.from([0, 4, 127, 128, 255]);
   const original = openStore(filename, undefined, password, account);
   try {
+    const candidateVersion = original.db.prepare('PRAGMA user_version').get().user_version + 1;
     const originalRecord = original.records().find(row => row.type === 'Person');
     const file = original.db.prepare('INSERT INTO files VALUES(?,?,?,?,?,?,?,?,?)');
     file.run(fileId, originalRecord.id, '设备照片.bin', 'application/octet-stream', attachment.length, 'hash-1',
@@ -36,8 +37,8 @@ test('兼容的回退保留新写入，不兼容的真实迁移先保全工作�
 
     const migrated = new DatabaseSync(filename);
     try {
-      migrated.exec('BEGIN; CREATE TABLE v2_marker(id TEXT PRIMARY KEY); PRAGMA user_version=2; COMMIT');
-      migrated.prepare('INSERT INTO v2_marker VALUES(?)').run('候选版新增数据');
+      migrated.exec('BEGIN; CREATE TABLE candidate_marker(id TEXT PRIMARY KEY); PRAGMA user_version=' + candidateVersion + '; COMMIT');
+      migrated.prepare('INSERT INTO candidate_marker VALUES(?)').run('候选版新增数据');
     } finally { migrated.close(); }
     assert.throws(() => openStore(filename), /工作库结构版本不受当前服务支持/u);
     await writeFile(resolve(current, 'coremind', 'check.txt'), '候选版内容', 'utf8');
@@ -63,8 +64,8 @@ test('兼容的回退保留新写入，不兼容的真实迁移先保全工作�
       assert.deepEqual(restored.records().find(row => row.id === originalRecord.id), originalRecord);
       assert.deepEqual(Buffer.from(restored.db.prepare('SELECT content FROM files WHERE id=?').get(fileId).content), attachment);
       assert.equal(await readFile(resolve(current, 'coremind', 'check.txt'), 'utf8'), '发布前的会话内容');
-      assert.equal(oldCandidate.prepare('PRAGMA user_version').get().user_version, 2);
-      assert.equal(oldCandidate.prepare('SELECT id FROM v2_marker').get().id, '候选版新增数据');
+      assert.equal(oldCandidate.prepare('PRAGMA user_version').get().user_version, candidateVersion);
+      assert.equal(oldCandidate.prepare('SELECT id FROM candidate_marker').get().id, '候选版新增数据');
       assert.equal(JSON.parse(oldCandidate.prepare('SELECT json FROM records WHERE id=?').get(originalRecord.id).json).data.nameZh, '上线后已更新');
       assert.equal(await readFile(resolve(preserved, 'coremind', 'check.txt'), 'utf8'), '候选版内容');
     } finally { oldCandidate.close(); await restoredApp.close(); }
