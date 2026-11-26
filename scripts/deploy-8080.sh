@@ -8,15 +8,15 @@ work_data=/var/lib/rd-nexus/work
 release_hold=/var/lib/rd-nexus/.release-hold
 
 prepare_dependencies() (
-  local old=$1 release=$2
+  local old=$1 release=$2 venv
   cd "$release"
   if cmp -s "$old/package-lock.json" package-lock.json && [[ -d "$old/node_modules" ]]; then
     cp -al "$old/node_modules" "$release/node_modules"
   else
     npm ci --include=dev
   fi
-  if cmp -s "$old/requirements.txt" requirements.txt && [[ -x "$old/.venv/bin/python" ]]; then
-    ln -s "$old/.venv" "$release/.venv"
+  if cmp -s "$old/requirements.txt" requirements.txt && venv=$(readlink -e "$old/.venv") && [[ -x "$venv/bin/python" ]]; then
+    ln -s "$venv" "$release/.venv"
   else
     python3 -m venv "$release/.venv"
     "$release/.venv/bin/python" -m pip install -r requirements.txt

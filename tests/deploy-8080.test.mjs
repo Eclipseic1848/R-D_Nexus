@@ -65,6 +65,35 @@ test('部署按两份依赖清单分别复用或重装，安装失败退出构�
   }
 });
 
+test('Linux 发布从旧版多层链接复用真实 Python 环境，后续版本仍只经过一层链接', { skip: process.platform !== 'linux' }, t => {
+  const directory = mkdtempSync(join(tmpdir(), 'rd-venv-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const result = shell(String.raw`
+    source "$1"
+    cd "$2"
+    python3 -m venv --without-pip original
+    mkdir old-0
+    ln -s ../original old-0/.venv
+    for number in {1..40}; do
+      mkdir "old-$number"
+      ln -s "../old-$((number - 1))/.venv" "old-$number/.venv"
+    done
+    old="$PWD/old-40"
+    mkdir "$old/node_modules"
+    touch "$old/package-lock.json" "$old/requirements.txt"
+    for number in {1..3}; do
+      release="$PWD/release-$number"
+      mkdir "$release"
+      touch "$release/package-lock.json" "$release/requirements.txt"
+      prepare_dependencies "$old" "$release"
+      [[ "$(readlink "$release/.venv")" == "$PWD/original" ]]
+      "$release/.venv/bin/python" -c 'import sys; assert sys.prefix != sys.base_prefix'
+      old="$release"
+    done
+  `, directory);
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test('切换期间暂停写入，候选失败时按库结构恢复数据和旧版', { skip: !available }, () => {
   for (const [failure, expected] of [
     ['backup', ['暂停业务', '停服', '备份', '重启旧服务', '恢复业务']],
