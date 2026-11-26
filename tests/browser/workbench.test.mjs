@@ -21,6 +21,8 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   const pastDate = '2026-07-01';
   const pastQuestion = '我要补写 ' + pastDate + ' 的日报';
   const reportText = '复核了三条接口验收记录，耗时一小时。';
+  const reviseQuestion = '保留一小时和三条记录，把结果写成完成复核。';
+  const revisedText = '完成三条接口验收记录复核，耗时一小时。';
   const followUp = '那我有哪些逾期任务可以写进日报？';
   const reportAnswer = '打开当天的填报页，把实际完成的工作写入工作原文，再核对工时。';
   const run = async ({ input, tools }) => {
@@ -31,6 +33,10 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
     if (input.问题 === pastQuestion) {
       const report = await tools.find(tool => tool.name === 'read_my_work_report').execute({ date: pastDate });
       return { value: { message: reportText, reportIntent: 'draft', reportDate: report.date, reportDraft: reportText, linkIds: report.linkIds } };
+    }
+    if (input.问题 === reviseQuestion) {
+      assert.equal(input.上轮日报日期, pastDate);
+      return { value: { message: '成稿（30字）：' + revisedText, reportIntent: 'draft', reportDraft: revisedText } };
     }
     assert.equal(input.问题, followUp);
     assert.ok(JSON.stringify(input.对话).includes(reportAnswer));
@@ -84,17 +90,21 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   const question = page.getByRole('textbox', { name: '向工作助手提问' });
   await question.fill(pastQuestion);
   await question.press('Enter');
-  const transfer = conversation.getByRole('button', { name: '带入 ' + pastDate + ' 日报草稿', exact: true });
+  const transfer = conversation.getByRole('button', { name: '带入 ' + pastDate + ' 日报草稿', exact: true }).last();
+  await transfer.waitFor();
+  await question.fill(reviseQuestion);
+  await question.press('Enter');
+  await conversation.getByText(revisedText, { exact: true }).waitFor();
   await transfer.click();
   assert.equal(await page.getByLabel('工作日期', { exact: true }).inputValue(), pastDate);
   const original = page.getByLabel('工作原文', { exact: true });
   await original.waitFor();
-  assert.equal(await original.inputValue(), reportText);
-  await original.fill('已核对计划。\n' + reportText);
+  assert.equal(await original.inputValue(), revisedText);
+  await original.fill('已核对计划。\n' + revisedText);
   await page.getByRole('button', { name: '返回我的工作台', exact: true }).click();
   await transfer.click();
   await original.waitFor();
-  assert.equal(await original.inputValue(), '已核对计划。\n' + reportText);
+  assert.equal(await original.inputValue(), '已核对计划。\n' + revisedText);
   await page.getByRole('button', { name: '返回我的工作台', exact: true }).click();
   await question.fill(followUp);
   await question.press('Enter');
