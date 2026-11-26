@@ -19,9 +19,11 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   };
   const reportQuestion = '我怎么写工作日报？';
   const pastDate = '2026-07-01';
-  const pastQuestion = '我要补写 ' + pastDate + ' 的日报';
+  const pastQuestion = '补写 ' + pastDate + ' 的日报：复核三条接口验收记录用了一小时。怎样带入？平均每条多少分钟？';
   const reportText = '复核了三条接口验收记录，耗时一小时。';
-  const reviseQuestion = '保留一小时和三条记录，把结果写成完成复核。';
+  const supplement = '平均每条用时20分钟。';
+  const wrongDirections = '请打开 work-report/workbench?date=' + pastDate + '，进入日报页后点击「带入」。';
+  const reviseQuestion = '保留一小时和三条记录，把结果写成完成复核，再告诉我有哪些逾期任务待核对。';
   const revisedText = '完成三条接口验收记录复核，耗时一小时。';
   const followUp = '那我有哪些逾期任务可以写进日报？';
   const reportAnswer = '打开当天的填报页，把实际完成的工作写入工作原文，再核对工时。';
@@ -32,14 +34,22 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
     }
     if (input.问题 === pastQuestion) {
       const report = await tools.find(tool => tool.name === 'read_my_work_report').execute({ date: pastDate });
-      return { value: { message: reportText, reportIntent: 'draft', reportDate: report.date, reportDraft: reportText, linkIds: report.linkIds } };
+      return { value: { message: '成稿（30字）：' + reportText + wrongDirections, reportIntent: 'draft', reportDate: report.date,
+        reportDraft: reportText, reportSupplement: supplement, linkIds: report.linkIds } };
     }
     if (input.问题 === reviseQuestion) {
       assert.equal(input.上轮日报日期, pastDate);
-      return { value: { message: '成稿（30字）：' + revisedText, reportIntent: 'draft', reportDraft: revisedText } };
+      assert.equal(input.对话.at(-1).message, reportText);
+      assert.equal(input.对话.at(-1).reportSupplement, supplement);
+      const inbox = await tools.find(tool => tool.name === 'read_my_inbox').execute({ scope: 'overdue' });
+      return { value: { reportIntent: 'draft', reportDraft: revisedText, reportSupplement: '请核对逾期任务「' + inbox.items[0].title + '」。',
+        itemIds: [inbox.items[0].id] } };
     }
     assert.equal(input.问题, followUp);
     assert.ok(JSON.stringify(input.对话).includes(reportAnswer));
+    assert.equal(input.对话.at(-1).message, revisedText);
+    assert.match(input.对话.at(-1).reportSupplement, /修复跨版本证据筛选/u);
+    assert.deepEqual(input.对话.at(-1).itemIds, ['TASK-032']);
     const inbox = await tools.find(tool => tool.name === 'read_my_inbox').execute({ scope: 'overdue' });
     return { value: { message: `先核对「${inbox.items[0].title}」实际完成的部分，再填写今天的投入。`, itemIds: [inbox.items[0].id], linkIds: [] } };
   };
@@ -92,6 +102,9 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   await question.press('Enter');
   const transfer = conversation.getByRole('button', { name: '带入 ' + pastDate + ' 日报草稿', exact: true }).last();
   await transfer.waitFor();
+  await conversation.getByText(reportText, { exact: true }).waitFor();
+  await conversation.getByText(supplement, { exact: true }).waitFor();
+  assert.doesNotMatch(await conversation.innerText(), /work-report\/workbench|进入日报页后|成稿（30字）/u);
   await question.fill(reviseQuestion);
   await question.press('Enter');
   await conversation.getByText(revisedText, { exact: true }).waitFor();
@@ -108,9 +121,10 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   await page.getByRole('button', { name: '返回我的工作台', exact: true }).click();
   await question.fill(followUp);
   await question.press('Enter');
-  await taskButton(conversation).waitFor();
+  const followUpAnswer = conversation.getByRole('article').filter({ hasText: '先核对「' });
+  await taskButton(followUpAnswer).waitFor();
   assert.equal(await conversation.getByText(futureTask, { exact: true }).count(), 0);
-  await taskButton(conversation).click();
+  await taskButton(followUpAnswer).click();
   await page.getByRole('heading', { name: ownTask, exact: true }).waitFor();
   assert.match(decodeURIComponent(new URL(page.url()).hash), /^#record\/TASK-032\?/u);
   const action = page.getByRole('dialog', { name: '提交任务成果验收' });
@@ -118,7 +132,7 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   await page.keyboard.press('Escape');
   await action.waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: '返回我的工作台', exact: true }).click();
-  await taskButton(conversation).waitFor();
+  await taskButton(followUpAnswer).waitFor();
 
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);

@@ -28,6 +28,7 @@
   line-height: 1.6;
 }
 .workbench-message p { white-space: pre-wrap; }
+.workbench-message p + p { margin-top: 8px; }
 .workbench-user { border-color: var(--border); }
 .workbench-speaker { display: block; margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .workbench-assistant .workbench-speaker { color: var(--primary); }
