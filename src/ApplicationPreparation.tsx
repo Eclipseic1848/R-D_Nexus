@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
+import { assistantPurposeProps } from './assistant-purpose.js';
 import type { ApplicationFollowUpInput, ApplicationPreparation as Preparation } from '../server/application-preparation.ts';
 import { api, newRequestId } from './api.js';
 import './application-preparation.css';
@@ -104,7 +105,7 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
       <button className="back-link" type="button" onClick={() => open(caseId)}><ArrowLeft size={15} aria-hidden="true" />返回申报详情</button>
       <h1>核对申报材料</h1>
       {view && <p>{view.application.title} · {view.application.status}</p>}
-    </div>{view && <a className="text-button ap-source" href={`#${encodeURIComponent(`assistant/application-deadlines/${caseId}`)}`}
+    </div>{view && <a className="text-button ap-source" {...assistantPurposeProps('application.progress')} href={`#${encodeURIComponent(`assistant/application-deadlines/${caseId}`)}`}
       target="_blank" rel="noreferrer" aria-label="问申报进度与材料（在新标签打开）"><Sparkles size={15} aria-hidden="true" />问申报进度与材料<ArrowUpRight size={13} aria-hidden="true" /></a>}</header>
     {!view && !error && <p role="status">正在读取申报材料…</p>}
     {error && (!view?.canSave || receipt) && <p className="error" role="alert">{error}</p>}
@@ -207,7 +208,7 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
           </fieldset>
           {error && <p className="error" role="alert">{error}</p>}
           <div className="ap-actions">
-            <button type="button" disabled={!!busy || refreshing} onClick={suggest}><Sparkles size={15} aria-hidden="true" />{busy === 'suggest' ? '正在整理待办…' : instruction.trim() ? '按意见修改待办' : '拟订待办'}</button>
+            <button type="button" {...assistantPurposeProps('application.note')} disabled={!!busy || refreshing} onClick={suggest}><Sparkles size={15} aria-hidden="true" />{busy === 'suggest' ? '正在整理待办…' : instruction.trim() ? '按意见修改待办' : '拟订待办'}</button>
             <button type="submit" className="primary" disabled={!!busy || refreshing}>{busy === 'save' ? '正在保存待办…' : '保存申报待办'}</button>
           </div>
         </form>

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useRef, useState } from 'react';
 import { MessageSquare } from 'lucide-react';
+import { assistantPurposeProps } from './assistant-purpose.js';
 
 const IndicatorInquiry = lazy(() => import('./IndicatorInquiry.tsx'));
 
@@ -16,7 +17,7 @@ export default function OperationsBrief({ brief }: { brief: Brief }) {
   return <section className="aw-brief" aria-label="本月经营简报">
     <p>{brief.overview}</p>
     {brief.rows.length ? <ul>{brief.rows.map(({ text, observationId }, index) => <li key={observationId || index}>
-      <div className="aw-execution-record"><span>{text}</span>{observationId && <button type="button" className="aw-execution-link"
+      <div className="aw-execution-record"><span>{text}</span>{observationId && <button type="button" {...assistantPurposeProps('indicator-inquiry')} className="aw-execution-link"
         aria-label={`问这个指标：${text}`} aria-expanded={selected === observationId} onClick={event => {
           trigger.current = event.currentTarget;
           setSelected(selected === observationId ? null : observationId);

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowUpRight, SendHorizontal } from 'lucide-react';
+import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api.js';
 import type { GovernanceCandidate, GovernanceFinding } from '../server/governance-review.ts';
 
@@ -55,7 +56,7 @@ export function GovernanceConversation({ scope, findings, recent }: { scope: Sco
       </select></label>}
       <label className="field"><span>{thread ? '继续追问' : '治理问题'}</span><textarea value={question} rows={2} maxLength={6000} disabled={busy}
         placeholder="例如，哪两个来源字段发生冲突？" onChange={event => setQuestion(event.target.value)} /></label>
-      <button type="submit" disabled={!question.trim() || busy}><SendHorizontal size={15} aria-hidden="true" />{busy ? '正在核对…' : '发送问题'}</button>
+      <button type="submit" {...assistantPurposeProps('governance.inquire')} disabled={!question.trim() || busy}><SendHorizontal size={15} aria-hidden="true" />{busy ? '正在核对…' : '发送问题'}</button>
       {error && <p className="error" role="alert">{error}</p>}
     </form>
   </section>;

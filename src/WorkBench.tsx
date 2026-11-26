@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { ArrowRight, Bell, ChevronRight, ClipboardList, LoaderCircle, SendHorizontal, Sparkles } from 'lucide-react';
+import { assistantPurposeProps } from './assistant-purpose.js';
 import { api, dateText, shanghaiDate } from './api.js';
 import { workbenchHistoryLimit, workbenchMessageLimit } from '../shared/workbench.ts';
 import type { WorkBenchData, WorkBenchItem, WorkBenchLink, WorkBenchReply, WorkBenchTurn } from '../shared/workbench.ts';
@@ -130,6 +131,8 @@ export default function WorkBench({ openItem, openInbox, openLink, conversation,
   const dueToday = dueDates.filter(due => due === today).length;
   const itemProps = { today, openingId, openItem: openRecord };
   const detail = [overdue ? `${overdue} 项逾期` : '', dueToday ? `${dueToday} 项今天到期` : ''].filter(Boolean).join('，');
+  const purpose = context?.kind === 'resource' ? 'workbench/resource' : context?.kind === 'staffing' ? 'workbench/task'
+    : context?.kind === 'own' ? 'workbench.own' : 'workbench';
   const prompts = context?.kind === 'staffing' ? ['这项任务适合安排谁？为什么？', '安排期间有哪些占用或请假？']
     : context?.kind === 'own' ? ['我这周计划和实际投入分别是多少？', '有哪些安排还没填日报？']
     : context?.kind === 'resource' ? ['这台设备本周有哪些预约和校准安排？'] : questions;
@@ -137,7 +140,7 @@ export default function WorkBench({ openItem, openInbox, openLink, conversation,
   return <div className="workbench">
     {openError && <p className="workbench-open-error" role="alert">{openError}</p>}
     <section className="workbench-dialogue" aria-labelledby="workbench-assistant-heading">
-      <h2 id="workbench-assistant-heading"><Sparkles size={18} aria-hidden="true" />工作助手</h2>
+      <h2 id="workbench-assistant-heading" {...assistantPurposeProps(purpose)}><Sparkles size={18} aria-hidden="true" />工作助手</h2>
       {context && <button type="button" className="text-button" onClick={backToRecord}>{context.title} · 查看详情</button>}
       <div className="workbench-log" role="log" aria-label="工作助手对话" ref={log}>
         {!context && !messages.length && !pending && data && <div className="workbench-intro">
@@ -149,7 +152,7 @@ export default function WorkBench({ openItem, openInbox, openLink, conversation,
           {entry.reportSupplement && <p>{entry.reportSupplement}</p>}
           {!!entry.items?.length && <ItemRows items={entry.items} {...itemProps} />}
           {!!entry.links?.length && <div className="workbench-links">{entry.links.map(link =>
-            <button type="button" key={link.id} className="text-button" onClick={() => openLink(link)}>
+            <button type="button" key={link.id} className="text-button" {...assistantPurposeProps(link.reportDraft ? 'work-report.transfer' : link.route)} onClick={() => openLink(link)}>
               {link.label}<ArrowRight size={15} aria-hidden="true" />
             </button>)}</div>}
         </article>)}
@@ -162,7 +165,7 @@ export default function WorkBench({ openItem, openInbox, openLink, conversation,
           <button type="button" className="text-button" onClick={event => { void ask(pending, event.detail === 0); }}>重试</button>
         </div>}
         <div className="workbench-questions" role="group" aria-label="常用问法">
-          {prompts.map(question => <button key={question} type="button" disabled={busy} onClick={event => { void ask(question, event.detail === 0); }}>{question}</button>)}
+          {prompts.map(question => <button key={question} type="button" {...assistantPurposeProps(purpose)} disabled={busy} onClick={event => { void ask(question, event.detail === 0); }}>{question}</button>)}
         </div>
         <form noValidate onSubmit={event => { event.preventDefault(); void ask(draft); }}>
           <label className="workbench-label" htmlFor={promptId}>向工作助手提问</label>
@@ -174,7 +177,7 @@ export default function WorkBench({ openItem, openInbox, openLink, conversation,
                 void ask(draft);
               }
             }} />
-          <button type="submit" className="primary" disabled={busy || !draft.trim()}><SendHorizontal size={16} aria-hidden="true" />发送</button>
+          <button type="submit" className="primary" {...assistantPurposeProps(purpose)} disabled={busy || !draft.trim()}><SendHorizontal size={16} aria-hidden="true" />发送</button>
         </form>
         <p className="workbench-key-hint" id={hintId}>Enter 发送 · Shift + Enter 换行</p>
       </div>

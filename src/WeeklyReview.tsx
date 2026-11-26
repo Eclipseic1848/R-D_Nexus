@@ -1,6 +1,7 @@
 import { ArrowLeft, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api.js';
 import { readDraft, writeDraft } from './report-draft.ts';
 import './WeeklyReview.css';
@@ -143,7 +144,7 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
         disabled={!!operation} onChange={event => editDescription(event.target.value)}
         onSelect={event => { const area = event.currentTarget; setSelection(area.value.slice(area.selectionStart, area.selectionEnd)); }} /></label>
       <div className="button-row">
-        <button type="submit" value="organize" disabled={!!operation || stale || !view.facts.length}><Sparkles size={15} />
+        <button type="submit" value="organize" {...assistantPurposeProps('project-weekly-review')} disabled={!!operation || stale || !view.facts.length}><Sparkles size={15} />
           {operation === 'organize' ? '正在整理…' : '整理项目周报'}</button>
         <button type="submit" value="save" disabled={!!operation || stale || !description.trim()} className="primary">
           {operation === 'save' ? '正在保存…' : '保存项目周报'}</button>
@@ -154,7 +155,7 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
         <label className="field"><span>周报调整要求</span><textarea rows={2} maxLength={1500} value={question} disabled={!!operation}
           onChange={event => setQuestion(event.target.value)} placeholder="例如，只修改风险段，说明延期对交付的影响" /></label>
         {selection && !proposal && <p>选中原文：{selection}</p>}
-        <button type="submit" value="revise" disabled={!!operation || stale || !question.trim()}><Sparkles size={15} />
+        <button type="submit" value="revise" {...assistantPurposeProps('weekly.revise')} disabled={!!operation || stale || !question.trim()}><Sparkles size={15} />
           {operation === 'revise' ? '正在调整…' : '发送调整要求'}</button>
       </>}
       {notice && <p role="status">{notice}</p>}

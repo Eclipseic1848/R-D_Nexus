@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { ArrowLeft, Plus, Sparkles } from 'lucide-react';
+import { assistantPurposeProps } from './assistant-purpose.js';
 import type { WorkReportRow, WorkReportView } from '../server/work-report.ts';
 import { api, newRequestId, shanghaiDate } from './api.js';
 import { readDraft, resolveWorkReportDate, writeDraft } from './report-draft.ts';
@@ -279,7 +280,7 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
           }} />
         </div>
         <div className="button-row">
-          <button type="button" disabled={!!busy || !draft.sourceText.trim()} onClick={organize}><Sparkles size={15} />{busy === 'organize' ? '正在整理…' : '整理工作原文'}</button>
+          <button type="button" {...assistantPurposeProps('work-report.organize')} disabled={!!busy || !draft.sourceText.trim()} onClick={organize}><Sparkles size={15} />{busy === 'organize' ? '正在整理…' : '整理工作原文'}</button>
         </div>
         {proposal && <section className="work-report-proposal" aria-label="整理结果">
           <h2>整理结果</h2>
