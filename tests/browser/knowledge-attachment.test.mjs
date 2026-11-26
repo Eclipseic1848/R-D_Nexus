@@ -5,12 +5,13 @@ import { basename, resolve } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { createApp } from '../../server/index.mjs';
+import { answerFromRetrievedPassage } from './knowledge-model.mjs';
 
 test('两名获授权的运维人员查询同一份手册，撤回授权后收回原件和历史', { timeout: 60_000 }, async t => {
   const manual = resolve('docs', '研枢服务器部署与协同开发简明手册.docx');
   const password = randomBytes(18).toString('base64url');
   const initialAdmin = { username: 'pilot.admin', name: '试点管理员' };
-  const app = createApp({ filename: ':memory:', initialAdmin, initialPassword: password });
+  const app = createApp({ filename: ':memory:', initialAdmin, initialPassword: password, knowledgeRuntimeOptions: { run: answerFromRetrievedPassage } });
   t.after(() => app.close());
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const origin = `http://127.0.0.1:${app.server.address().port}`;
@@ -57,7 +58,7 @@ test('两名获授权的运维人员查询同一份手册，撤回授权后收�
   const ask = async (page, entry = page.locator('.management-toolbar')) => {
     await entry.getByRole('button', { name: '查研发知识' }).click();
     await page.getByRole('textbox', { name: '检索问题' }).fill('上线前备份在哪里');
-    await page.getByRole('button', { name: '查询', exact: true }).click();
+    await page.getByRole('button', { name: '发送', exact: true }).click();
   };
   const admin = await login(initialAdmin.username);
   await admin.getByRole('button', { name: title, exact: true }).click();
@@ -77,7 +78,7 @@ test('两名获授权的运维人员查询同一份手册，撤回授权后收�
   assert.equal(await original.getAttribute('href'), fileUrl);
   const [received] = await Promise.all([ops.waitForEvent('download'), original.click()]);
   assert.deepEqual(await readFile(await received.path()), await readFile(manual));
-  await response.getByLabel('业务资料引用').getByRole('button', { name: new RegExp(title, 'u') }).click();
+  await response.getByRole('region', { name: '原文出处' }).getByRole('button', { name: new RegExp(title, 'u') }).click();
   await ops.getByRole('tab', { name: '证据附件', exact: true }).click();
   assert.equal(await ops.getByRole('link', { name: downloadName, exact: true }).getAttribute('href'), fileUrl);
   assert.equal(await ops.getByRole('button', { name: '上传文件', exact: true }).count(), 0);

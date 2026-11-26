@@ -24,7 +24,13 @@ test('从客户工单关单日期计算并发布业务指标', { timeout: 60_000
       ticketTask: [task.id], plannedEnd: '2024-11-24' });
     return records;
   };
-  const app = createApp({ filename: ':memory:', seed, initialPassword: password });
+  const inquiryRun = async ({ input, tools }) => {
+    if (!input.对话.length) return { value: { answer: '按时关单率为 ' + input.当前指标.readings.本期 + '。', citations: [input.当前指标.observation.id] } };
+    assert.match(input.对话[0].answer, /50%/);
+    const original = await tools.find(tool => tool.name === 'read_indicator_source').execute({ sourceId: 'UI-TICKET-OPEN' });
+    return { value: { answer: original.source.title + '计划在 ' + original.fields.计划结束 + ' 关单。', citations: [original.source.id] } };
+  };
+  const app = createApp({ filename: ':memory:', seed, initialPassword: password, indicatorInquiryRuntimeOptions: { run: inquiryRun } });
   t.after(() => app.close());
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const origin = 'http://127.0.0.1:' + app.server.address().port;
@@ -88,5 +94,18 @@ test('从客户工单关单日期计算并发布业务指标', { timeout: 60_000
   await page.getByText('已发布', { exact: true }).first().waitFor();
   await button('经营问数').first().click();
   await page.getByRole('region', { name: '本期指标' }).getByText('50%', { exact: true }).waitFor();
+  await page.getByLabel('经营问题').fill('这个月按时关单率是多少？');
+  await button('查看回答').click();
+  const dialogue = page.getByRole('region', { name: '问数对话' });
+  await dialogue.getByText('按时关单率为 50%。').waitFor();
+  await button('新对话').click();
+  await page.getByRole('region', { name: '最近问数' }).getByRole('button', { name: '这个月按时关单率是多少？' }).click();
+  await page.getByLabel('继续追问').fill('刚才那张还没关闭的工单哪天到期？');
+  await button('发送追问').click();
+  await dialogue.getByText('等待回复工单计划在 2024-11-24 关单。').waitFor();
+  const open = page.waitForEvent('popup');
+  await dialogue.getByRole('link', { name: '等待回复工单' }).click();
+  const original = await open;
+  await original.getByRole('heading', { name: '等待回复工单', exact: true }).waitFor();
   assert.deepEqual(errors, []);
 });

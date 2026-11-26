@@ -8,9 +8,9 @@ import { nextCalendarDate } from '../../server/time.mjs';
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 
-async function start(t) {
+async function start(t, options = {}) {
   const password = randomBytes(18).toString('base64url');
-  const app = createApp({ filename: ':memory:', initialPassword: password, seed: seedRecords });
+  const app = createApp({ filename: ':memory:', initialPassword: password, seed: seedRecords, ...options });
   let browser;
   t.after(async () => {
     await browser?.close();
@@ -126,7 +126,15 @@ test('项目风险资料读取中断后原页能重试并选中风险任务', { 
 });
 
 test('390 像素宽时知识检索入口在首屏且查询后可继续追问', { timeout: 45_000 }, async t => {
-  const { login } = await start(t);
+  const run = async ({ input, tools }) => {
+    const { passages } = await tools.find(tool => tool.name === 'search_knowledge').execute({ query: '建模' });
+    const source = passages.find(item => item.recordId === 'K-MODEL-UI');
+    assert.ok(source);
+    if (input.question === '再说得简短些') assert.equal(input.history.at(-1).role, 'assistant');
+    return { value: { status: 'answered', answer: input.history.length ? '先核对建模范围。' : '先核对本次建模范围，再开始整理字段。', sourceIds: [source.id] } };
+  };
+  const { login, app } = await start(t, { knowledgeRuntimeOptions: { run } });
+  app.store.save([{ id: 'K-MODEL-UI', type: 'KnowledgeItem', version: 1, data: { nameZh: '建模方法', answerText: '先核对本次建模范围，再开始整理字段。' } }]);
   const page = await login('viewer');
   await page.setViewportSize({ width: 390, height: 844 });
   await button(page, '打开导航').click();
@@ -134,7 +142,7 @@ test('390 像素宽时知识检索入口在首屏且查询后可继续追问', {
   await page.getByRole('heading', { name: '文档与报告', exact: true }).waitFor();
   await page.locator('.management-toolbar').getByRole('button', { name: '查研发知识' }).click();
   const field = page.getByLabel('检索问题');
-  const query = button(page, '查询');
+  const query = button(page, '发送');
   await field.waitFor();
   const inputBox = await field.boundingBox();
   const buttonBox = await query.boundingBox();
@@ -144,6 +152,12 @@ test('390 像素宽时知识检索入口在首屏且查询后可继续追问', {
   await field.fill('建模');
   await query.click();
   await page.locator('.aw-message-assistant').waitFor();
+  const source = page.getByText('建模方法 · 知识答案', { exact: true });
+  await source.click();
+  await page.getByRole('button', { name: '打开知识记录' }).waitFor();
+  await field.fill('再说得简短些');
+  await query.click();
+  await page.getByText('先核对建模范围。', { exact: true }).waitFor();
   assert.equal(await field.isEnabled(), true);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
 });

@@ -996,10 +996,23 @@ test('经营问数沿已发布快照回查原记录，来源撤权后同步收�
   ];
   let sent = 0;
   const running = await listen(createApp({ filename: ':memory:', seed, initialPassword: fixturePassword,
-    indicatorInquiryRuntimeOptions: { run: async ({ input }) => {
+    indicatorInquiryRuntimeOptions: { run: async ({ input, tools }) => {
       sent++;
-      assert.deepEqual(input.业务记录.map(item => item.id).sort(), ['INQUIRY-COMPLETE', 'INQUIRY-OPEN']);
-      return { value: { focus: 'comparison', sourceIds: ['INQUIRY-OPEN', 'INQUIRY-OTHER'], answer: '本期 99%' } };
+      const facts = input.当前指标;
+      assert.deepEqual(facts.sources.map(item => item.id).sort(), ['INQUIRY-COMPLETE', 'INQUIRY-OPEN']);
+      if (input.问题 === '异常数值') return { value: { answer: '本期 99%', citations: [] } };
+      if (input.问题 === '错误出处') return { value: { answer: '请核对其他工单', citations: ['INQUIRY-OTHER'] } };
+      if (input.对话.length) {
+        assert.match(input.对话[0].answer, /低于目标/);
+        const source = tools.find(tool => tool.name === 'read_indicator_source');
+        const detail = await source.execute({ sourceId: 'INQUIRY-OPEN' });
+        assert.equal(detail.fields.计划结束, '2026-11-22');
+        assert.equal(detail.basis, '统计快照中的原记录');
+        assert.ok((await source.execute({ sourceId: 'INQUIRY-OTHER' })).error);
+        return { value: { answer: '这条任务计划在 ' + detail.fields.计划结束 + ' 结束。', citations: [detail.source.id] } };
+      }
+      return { value: { answer: '本期 ' + facts.readings.本期 + '，本期低于目标 30 个百分点；INQUIRY-OPEN 仍待处理。',
+        citations: [facts.observation.id, 'INQUIRY-OPEN'] } };
     } },
   }));
   try {
@@ -1033,13 +1046,30 @@ test('经营问数沿已发布快照回查原记录，来源撤权后同步收�
     assert.equal((await admin('/api/state')).body.records.length, recordsBefore);
     const history = `${endpoint}/${reply.body.id}`;
     assert.deepEqual((await viewer(history)).body, reply.body);
+    const follow = await viewer(endpoint, 'POST', { threadId: reply.body.id, turnCount: 1, question: '那条没完成的任务具体哪天到期？' });
+    assert.equal(follow.status, 200, JSON.stringify(follow.body));
+    assert.equal(follow.body.id, reply.body.id);
+    assert.deepEqual(follow.body.turns.map(turn => turn.question), ['本期比目标差多少？', '那条没完成的任务具体哪天到期？']);
+    assert.deepEqual(follow.body.citations.map(item => item.id), ['INQUIRY-OPEN']);
+    assert.equal((await viewer(endpoint, 'POST', { threadId: reply.body.id, turnCount: 1, question: '旧标签页追问' })).status, 409);
+    for (const question of ['异常数值', '错误出处']) {
+      assert.equal((await viewer(endpoint, 'POST', { metricId, scopeId, periodId, question })).status, 502);
+    }
+    running.app.store.saveThread('viewer', { id: '11111111-1111-1111-1111-111111111111', kind: 'indicator-inquiry',
+      updatedAt: reply.body.askedAt, referenceIds: [metricId, scopeId, periodId, 'INQUIRY-OPEN'], response: {
+        id: '11111111-1111-1111-1111-111111111111', askedAt: reply.body.askedAt, question: '旧版问数', answer: reply.body.answer, facts: reply.body.facts } });
+    const old = await viewer(endpoint, 'POST', { threadId: '11111111-1111-1111-1111-111111111111', turnCount: 1, question: '续问旧记录的待办日期' });
+    assert.equal(old.status, 200, JSON.stringify(old.body));
+    assert.equal(old.body.turns[0].question, '旧版问数');
     assert.equal((await member(history)).status, 404);
+    assert.equal((await member(endpoint, 'POST', { threadId: reply.body.id, turnCount: 2, question: '接着看看' })).status, 404);
     const original = await admin('/api/records/INQUIRY-OPEN');
     const restricted = await admin('/api/records/INQUIRY-OPEN', 'PUT', { version: original.body.record.version,
       data: { ...original.body.record.data, securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN' } });
     assert.equal(restricted.status, 200, JSON.stringify(restricted.body));
     const snapshotPath = `/api/records/${reply.body.facts.snapshot.id}`;
     for (const lookup of [path, snapshotPath, approvedEvidence, receiptDocument, history]) assert.equal((await viewer(lookup)).status, 404);
+    assert.equal((await viewer(endpoint, 'POST', { threadId: reply.body.id, turnCount: 2, question: '再看看' })).status, 404);
     const remaining = await viewer(`${endpoint}?contextId=INQUIRY-GOAL`);
     assert.deepEqual(remaining.body.history, []);
     assert.equal(remaining.body.facts?.value, null);

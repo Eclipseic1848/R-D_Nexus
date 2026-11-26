@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import { ArrowLeft, Plus, Sparkles } from 'lucide-react';
 import type { WorkReportRow, WorkReportView } from '../server/work-report.ts';
 import { api, newRequestId, shanghaiDate } from './api.js';
@@ -8,6 +9,7 @@ import './WorkReport.css';
 type Props = {
   accountId: string;
   initialDate?: string;
+  incoming?: RefObject<{ date: string; text: string } | null>;
   preferredWorkId?: string;
   initialLogId?: string;
   backLabel: string;
@@ -62,7 +64,7 @@ export default function WorkReportPage(props: Props) {
   </div>;
 }
 
-function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLogId, backLabel, back, open, refresh }: Props & {
+function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLogId, incoming, backLabel, back, open, refresh }: Props & {
   date: string;
   changeDate: (date: string) => void;
 }) {
@@ -86,16 +88,25 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
       const local = readDraft<LocalDraft>(draftKey);
       const { candidates } = loaded;
       const changedVersion = !!local && local.version !== loaded.draft.version;
-      const draft = local ? { ...loaded.draft, ...draftContent(local) } : loaded.draft;
+      let draft = local ? { ...loaded.draft, ...draftContent(local) } : loaded.draft;
       base.current = changedVersion ? local?.base ?? null : draftContent(loaded.draft);
+      if (incoming?.current?.date === date) {
+        const { text } = incoming.current;
+        incoming.current = null;
+        if (draft.sourceText !== text && !draft.sourceText.endsWith('\n' + text)) {
+          draft = { ...draft, sourceText: [draft.sourceText, text].filter(Boolean).join('\n') };
+          writeDraft<LocalDraft>(draftKey, { ...draftContent(draft), base: base.current });
+          if (draft.sourceText.length > 6000) setMessage('合并后的工作原文超过 6000 字，请精简后保存。');
+        }
+      }
       setConflict(changedVersion ? loaded : null);
       const eligible = preferredWorkId && candidates.some(item => item.id === preferredWorkId);
       const prefill = eligible && !draft.rows.some(row => row.workId === preferredWorkId);
       setView({ ...loaded, draft: prefill ? { ...draft, rows: [...draft.rows, emptyRow(preferredWorkId)] } : draft });
-      setDirty(!!local && !same(draft, loaded.draft));
+      setDirty(!same(draft, loaded.draft));
     }).catch((failure: Error) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [url, draftKey, preferredWorkId, loadAttempt]);
+  }, [url, draftKey, preferredWorkId, incoming, loadAttempt]);
 
   const draft = view?.draft;
   const candidates = view?.candidates ?? [];

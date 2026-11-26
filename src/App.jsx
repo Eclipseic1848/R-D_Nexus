@@ -171,6 +171,7 @@ function PasswordForm({ account, username, busy, error, clearError, cancel, save
 export function App() {
   const [passwordNotice, setPasswordNotice] = useState('');
   const [workbenchConversation, setWorkbenchConversation] = useState(() => ({ current: [] }));
+  const workbenchReport = useRef(null);
   const [syncError, setSyncError] = useState('');
   const [existingRecordId, setExistingRecordId] = useState('');
   const [state, setState] = useState(null), [catalog, setCatalog] = useState(null), [loading, setLoading] = useState(true), [fatal, setFatal] = useState('');
@@ -242,6 +243,7 @@ export function App() {
       setSyncError(''); setPasswordNotice('');
       clearRosterPreviews(username);
       setWorkbenchConversation({ current: [] });
+      workbenchReport.current = null;
     }
     setState(workspace && { ...workspace, sessionGeneration: session.current.generation });
   }, []);
@@ -617,7 +619,10 @@ export function App() {
 
   {feedbackSource?.type === 'Feedback' && <FeedbackAnalysis key={route} record={feedbackSource} records={records} catalog={catalog} navigate={navigate} refresh={refresh} />}
   {route === 'workbench' && <Suspense fallback={<p role="status">正在打开工作台…</p>}>
-    <WorkBench conversation={workbenchConversation} openRoute={navigate} openInbox={() => navigate('inbox')}
+    <WorkBench conversation={workbenchConversation} openLink={link => {
+      workbenchReport.current = link.reportDraft || null;
+      navigate(link.route);
+    }} openInbox={() => navigate('inbox')}
       openItem={async item => {
         if (!byId[item.id]) await refresh();
         if (sameSession() && readWorkspaceHash(location.hash).route === 'workbench') open(item.id, undefined, item.actionId);
@@ -641,6 +646,7 @@ export function App() {
   {valueRecordId && <ValueMeasurement key={valueRecordId} recordId={valueRecordId} open={open} refresh={refresh} />}
   {isWorkReport && (canFillWorkReport ? <Suspense fallback={<p role="status">正在打开工作填报…</p>}>
     <WorkReport key={JSON.stringify([route, reportDate])} accountId={state.user.id} initialDate={reportDate}
+      incoming={fromWorkbench ? workbenchReport : undefined}
       preferredWorkId={workReportSource === 'task' ? workReportContextId : workReportLog && !['草稿', '已退回'].includes(status(workReportLog)) ? workReportLog.data.workFor : undefined}
       initialLogId={workReportLog?.id} backLabel={fromWorkbench ? '返回我的工作台' : workReportContextId ? '返回原记录' : '返回日报列表'}
       back={() => workReportContextId ? open(workReportContextId) : navigate(fromWorkbench ? 'workbench' : workReportSource === 'organization' ? 'D01/worklogs' : 'work')}

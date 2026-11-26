@@ -17,6 +17,7 @@ import { analysisSourceAccess } from './analysis-source-access.mjs';
 import { attachFeedback, feedbackSources, prepareFeedbackThread } from './feedback-analysis.mjs';
 import { businessSpreadsheetTemplate, parseBusinessSpreadsheet, parseRosterSpreadsheet } from './analysis-materials.mjs';
 import { knowledgeAttachmentReader } from './knowledge-attachments.ts';
+import { chatWithKnowledge } from './knowledge-agent.mjs';
 import { canReadSharedKnowledge, knowledgeReadGrant } from './knowledge-access.ts';
 import { isSignedPrice, signedPriceOptions } from './signed-price.ts';
 import { previewRoster } from './roster-preview.ts';
@@ -38,7 +39,7 @@ import { applicationReminders } from './application-reminders.ts';
 import { answerWorkbench, workbenchData } from './workbench.ts';
 import { createWorkbenchTools } from './workbench-tools.ts';
 import { quotePreparation, parseQuoteDraft } from './quote-preparation.ts';
-import { indicatorInquiry } from './indicator-inquiry.ts';
+import { indicatorInquiry, indicatorSourceDetails } from './indicator-inquiry.ts';
 import { answerIndicatorInquiry, indicatorInquiryRefs } from './indicator-answer.ts';
 import { governanceEvidenceName, governanceEvidenceNames, governanceReview } from './governance-review.ts';
 import { runCoreMindJson } from './coremind-runtime.mjs';
@@ -534,7 +535,7 @@ export function pruneExpiredAttempts(attempts, now = Date.now()) {
   }
 }
 
-export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, dailyRuntimeOptions, workReportRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions, workbenchRuntimeOptions } = {}) {
+export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, knowledgeRuntimeOptions, dailyRuntimeOptions, workReportRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions, workbenchRuntimeOptions } = {}) {
   const entry = publicOrigin ? URL.parse(publicOrigin) : null;
   if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
     throw new Error('RD_NEXUS_ORIGIN 须填写完整的 HTTP 访问地址，可含端口');
@@ -1033,30 +1034,54 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       }
       if (route === '/api/indicator-inquiry' && ['GET', 'POST'].includes(req.method)) {
         const records = store.records();
-        const read = item => canRead(user, item, records);
         const input = req.method === 'GET' ? Object.fromEntries(requestUrl.searchParams) : await bodyOf(req);
-        const selection = Object.fromEntries(['contextId', 'metricId', 'scopeId', 'periodId', 'keyResultId'].map(key => [key, input[key] || undefined]));
-        const view = indicatorInquiry({ ...selection, records: records.filter(read) });
+        if (input.threadId !== undefined && (typeof input.threadId !== 'string' || !/^[a-f0-9-]{36}$/.test(input.threadId)))
+          fail(400, '请选择有效的问数会话');
+        const previous = input.threadId && store.thread(user.id, input.threadId);
+        if (input.threadId && !inquiryReadable(previous, records, user)) fail(404, '这次问数不可查看，请重新提问');
+        const legacy = previous?.response.facts;
+        const selection = previous?.selection || (legacy ? { metricId: legacy.metric.id, scopeId: legacy.scope.id,
+          periodId: legacy.period.id, keyResultId: legacy.target?.keyResult.id } : Object.fromEntries(
+          ['contextId', 'metricId', 'scopeId', 'periodId', 'keyResultId'].map(key => [key, input[key] || undefined])));
+        const view = indicatorInquiry({ ...selection, records: records.filter(item => canRead(user, item, records)) });
         if (req.method === 'GET') {
           const history = store.threads(user.id, inquiryKind)
             .filter(thread => (!selection.contextId || thread.referenceIds.includes(selection.contextId)) && inquiryReadable(thread, records, user))
-            .map(({ response: { id, question, askedAt } }) => ({ id, question, askedAt }));
+            .map(({ response: { id, question, askedAt, turns } }) => ({ id, question: turns?.[0]?.question || question, askedAt }));
           return send(200, { ...view, history });
         }
         const question = typeof input.question === 'string' ? input.question.trim() : '';
         if (!question || question.length > 400) fail(422, '请填写 400 字以内的经营问题');
         const facts = view.facts;
         if (!facts) fail(422, '请选择指标、统计对象和统计期间');
-        const referenceIds = [...new Set([selection.contextId, ...indicatorInquiryRefs(facts)].filter(Boolean))];
-        const thread = { id: randomUUID(), kind: inquiryKind, referenceIds };
-        const answer = await answerIndicatorInquiry(question, facts, {
+        const turns = previous?.response.turns || (previous ? [{ question: previous.response.question, answer: previous.response.answer, askedAt: previous.response.askedAt }] : []);
+        if (previous && input.turnCount !== turns.length) fail(409, '会话已有新回答，请从最近问数重新打开');
+        const bound = { ...selection, ...view.selected };
+        const readableNow = () => {
+          const actor = store.session(token), all = store.records();
+          if (actor?.id !== user.id) fail(401, '请重新登录后查询');
+          if (previous && !inquiryReadable(previous, all, actor)) fail(403, '统计范围已更新，请重新选择指标和统计对象');
+          return all.filter(item => canRead(actor, item, all));
+        };
+        const result = await answerIndicatorInquiry(question, turns, { view,
+          periods: () => indicatorInquiry({ ...bound, records: readableNow() }).periods,
+          read: (periodId, comparisonPeriodId) => indicatorInquiry({ ...bound, periodId, comparisonPeriodId,
+            keyResultId: periodId === bound.periodId ? bound.keyResultId : undefined, records: readableNow() }),
+          source: (periodFacts, id) => indicatorSourceDetails(periodFacts, id, readableNow()),
+        }, {
           ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...indicatorInquiryRuntimeOptions,
+          run: withModelAudit(user, inquiryKind, indicatorInquiryRuntimeOptions?.run),
         });
+        const referenceIds = [...new Set([selection.contextId, ...(previous?.referenceIds || []),
+          ...indicatorInquiryRefs(facts).map(item => item.id), ...result.referenceIds].filter(Boolean))];
+        const thread = { id: previous?.id || randomUUID(), kind: inquiryKind, referenceIds, selection: bound };
         const currentUser = store.session(token);
         if (!currentUser || currentUser.id !== user.id) fail(401, '请重新登录后查询');
         if (!inquiryReadable(thread, store.records(), currentUser)) fail(403, '统计范围已更新，请重新选择指标和统计对象');
-        const askedAt = date();
-        const response = { id: thread.id, question, askedAt, answer, facts };
+        if (previous && (store.thread(user.id, previous.id)?.response.turns?.length || 1) !== turns.length)
+          fail(409, '会话已有新回答，请从最近问数重新打开');
+        const askedAt = date(), turn = { question, askedAt, answer: result.answer, citations: result.citations };
+        const response = { id: thread.id, ...turn, facts, turns: [...turns, turn], selection: bound };
         store.saveThread(user.id, { ...thread, updatedAt: askedAt, response });
         return send(200, response);
       }
@@ -1515,6 +1540,11 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       }
       if (route === '/api/assistant/chat' && req.method === 'POST') {
         const input = await bodyOf(req);
+        if (input.capabilityId === 'knowledge.search') return send(200, await chatWithKnowledge(input, {
+          store, currentUser: () => store.session(token) || fail(401, '请重新登录'), canRead, readAttachments: readKnowledgeAttachments,
+          run: withModelAudit(user, 'knowledge.search', knowledgeRuntimeOptions?.run),
+          dataRoot: knowledgeRuntimeOptions?.dataRoot ?? (workDatabase ? resolve(dirname(filename), 'coremind') : undefined),
+        }));
         let records = store.records();
         const previous = input.threadId && store.thread(user.id, input.threadId);
         if (input.threadId && (!previous || (previous.kind && previous.kind !== 'workflow'))) fail(404, '对话不存在或无访问权限');
@@ -1539,18 +1569,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const changedRecordContext = previous && [input.capabilityId, previous.capabilityId].some(usesRecordHistory)
           && (previous.capabilityId !== input.capabilityId || (previous.contextId || null) !== (input.contextId || null));
         let thread = previous && !changedRecordContext ? previous : { id: randomUUID(), title: '', messages: [], createdAt: date() };
-        const knowledge = input.capabilityId === 'knowledge.search';
-        let knowledgeAttachments;
-        if (knowledge) {
-          if (input.contextId) recordOf(records, input.contextId, user);
-          const types = assistantCapabilities(user).find(capability => capability.id === input.capabilityId).contextTypes;
-          const sourceIds = records.filter(item => types.includes(item.type) && !item.deleted && !item.archived && canRead(user, item, records)).map(item => item.id);
-          knowledgeAttachments = await readKnowledgeAttachments(sourceIds);
-          user = store.session(token);
-          if (!user) fail(401, '请重新登录后查询');
-          records = store.records();
-        }
-        const args = { records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, knowledgeAttachments, canRead, canWrite };
+        const args = { records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, canRead, canWrite };
         const modelForCapability = options => ({ run: withModelAudit(user, input.capabilityId, options?.run) });
         const daily = input.capabilityId === 'daily.compose' && input.compose === true ? await composeDailyReply(args, modelForCapability(dailyRuntimeOptions)) : null;
         const execution = input.capabilityId === projectExecutionCapability.id ? await reviewProjectExecution(args, modelForCapability(projectExecutionRuntimeOptions)) : null;
@@ -1572,7 +1591,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const reviewLabel = execution ? '核对项目进展与风险' : change ? '核对需求变更影响' : design ? '拟订测试用例'
           : rectification ? '拟订整改与复验' : delivery ? '核对交付验收' : cost ? '核对投入成本' : '';
         const original = reviewLabel || (daily?.originalContent ?? input.message.trim());
-        if ((focused || knowledge || replacing) && thread === previous) thread = store.thread(user.id, previous.id);
+        if ((focused || replacing) && thread === previous) thread = store.thread(user.id, previous.id);
         if (replacing) {
           const source = replacementSource(thread);
           if (source.proposal.replacement) return send(200, { thread: visibleThread(thread, store.records(), user, canRead) });

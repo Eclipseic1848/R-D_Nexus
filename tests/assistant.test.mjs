@@ -17,7 +17,8 @@ async function start(filename = ':memory:', options = {}) {
     return async (path, body, method = 'POST') => {
       const response = await fetch(base + '/api' + path, { method: body === undefined ? 'GET' : method, headers: { ...(cookie ? { Cookie: cookie } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });
       if (response.headers.get('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0];
-      return { status: response.status, headers: response.headers, body: await response.json() };
+      return { status: response.status, headers: response.headers, body: response.headers.get('content-type')?.includes('application/json')
+        ? await response.json() : await response.text() };
     };
   };
   return { app, client };
@@ -27,7 +28,13 @@ const proposalOf = result => result.body.thread.messages.findLast(message => mes
 const draftInput = { capabilityId: 'requirement.draft', contextId: 'PRJ-A', message: '统一记录客户提出的验收条件\n保留评审原文及修订记录', fields: { acceptanceCriteria: '需求有负责人、可定位来源及确定验收条件' } };
 
 test('知识查询可以跨条目找依据，切换来源保留旧会话，撤权后隐藏来源问答', async () => {
-  const { app, client } = await start();
+  const run = async ({ input, tools }) => {
+    const { passages } = await tools.find(tool => tool.name === 'search_knowledge').execute({ query: input.question });
+    const source = passages.find(item => item.recordId === 'K-ANSWER');
+    return { value: source ? { status: 'answered', answer: source.excerpt, sourceIds: [source.id] }
+      : { status: 'not_found', answer: '没有查到相关依据。', sourceIds: [] } };
+  };
+  const { app, client } = await start(':memory:', { knowledgeRuntimeOptions: { run } });
   try {
     const viewer = client(), admin = client();
     await login(viewer, 'viewer');
@@ -59,6 +66,63 @@ test('知识查询可以跨条目找依据，切换来源保留旧会话，撤�
     assert.equal(hidden.contextId, null);
     assert.doesNotMatch(JSON.stringify(hidden), /K-ORIGIN|K-ANSWER|集群自检|xyzunknown/u);
     assert.match(history.find(thread => thread.id === list.body.thread.id).messages.at(-1).content, /集群自检/u);
+  } finally { await app.close(); }
+});
+
+test('知识问答核对文件出处、承接原件追问，拒绝过期会话和中途撤权后的回复', async () => {
+  const fileText = '变更发布前，请生成恢复点。备份目录为 /srv/platform/backups。';
+  let respond;
+  const { app, client } = await start(':memory:', { knowledgeRuntimeOptions: { run: request => respond(request) } });
+  try {
+    const viewer = client(), admin = client();
+    await login(viewer, 'viewer'); await login(admin, 'admin');
+    const id = 'KB-RELEASE';
+    assert.equal((await admin('/records', { type: 'KnowledgeItem', data: { entityId: id, nameZh: '运维知识' } })).status, 201);
+    const uploaded = await admin('/files', { recordId: id, name: '发布规程.txt', content: Buffer.from(fileText, 'utf8').toString('base64') });
+    assert.equal(uploaded.status, 201);
+    const ask = (message, extra) => viewer('/assistant/chat', { capabilityId: 'knowledge.search', message, ...extra });
+    const answer = source => ({ value: { status: 'answered', answer: '备份放在 /srv/platform/backups。', sourceIds: [source.id] } });
+    respond = async ({ input, tools }) => {
+      assert.equal(input.question, '投产之前留的副本放在哪儿？');
+      const { passages } = await tools.find(tool => tool.name === 'search_knowledge').execute({ query: '发布前备份目录' });
+      return answer(passages.find(hit => hit.fileId === uploaded.body.file.id));
+    };
+    const first = await ask('投产之前留的副本放在哪儿？');
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    const reply = first.body.thread.messages.at(-1);
+    const [citation] = reply.knowledgeCitations;
+    assert.equal(citation.excerpt, fileText);
+    assert.match(citation.location, /第 1 行/u);
+    assert.equal((await viewer('/files/' + citation.fileId)).body, fileText);
+    const follow = { threadId: first.body.thread.id, previousMessageId: reply.id };
+    const entered = Promise.withResolvers(), finish = Promise.withResolvers();
+    respond = async ({ input, tools }) => {
+      assert.equal(input.history.at(-1).sources[0].fileId, citation.fileId);
+      const result = await tools.find(tool => tool.name === 'read_knowledge_source').execute(input.history.at(-1).sources[0]);
+      if (input.question === '慢一些返回') { entered.resolve(); await finish.promise; }
+      return answer(result.passages[0]);
+    };
+    const slower = ask('慢一些返回', follow);
+    await entered.promise;
+    const fast = await ask('依据是哪一行？', follow);
+    assert.equal(fast.status, 200);
+    finish.resolve();
+    assert.equal((await slower).status, 409);
+    assert.equal((await ask('另一个旧标签的追问', follow)).status, 409);
+    respond = async ({ tools, input }) => {
+      const { passages } = await tools.find(tool => tool.name === 'read_knowledge_source').execute(input.history.at(-1).sources[0]);
+      const row = (await admin('/records/' + id)).body.record;
+      assert.equal((await admin('/records/' + id, { version: row.version, data: { ...row.data, securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN' } }, 'PUT')).status, 200);
+      return answer(passages[0]);
+    };
+    const revoked = await ask('帮我复述一遍', { threadId: follow.threadId, previousMessageId: fast.body.thread.messages.at(-1).id });
+    assert.equal(revoked.status, 409);
+    assert.equal((await viewer('/files/' + citation.fileId)).status, 404);
+    const history = (await viewer('/assistant?capabilityId=knowledge.search')).body.threads[0];
+    assert.equal(history.messages.length, 4);
+    assert.doesNotMatch(JSON.stringify(history), /srv\/platform|发布规程|KB-RELEASE/u);
+    respond = async () => ({ value: { status: 'answered', answer: '一个虚构出处', sourceIds: ['不存在'] } });
+    assert.equal((await ask('从哪里看？')).status, 502);
   } finally { await app.close(); }
 });
 

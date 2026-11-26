@@ -16,3 +16,9 @@
 .iq-sources,.iq-history{list-style:none;padding:0;margin:8px 0 0}
 .iq-sources li,.iq-history li{padding:8px 0;border-top:1px solid var(--border-soft);display:flex;gap:6px 14px;align-items:baseline;flex-wrap:wrap}
 .iq-facts small,.iq-history time{font-size:11px;color:var(--muted);margin-left:5px}
+.iq-dialogue{margin:18px 0;min-width:0}
+.iq-dialogue-heading,.iq-citations{display:flex;align-items:baseline;justify-content:space-between;gap:8px 16px;flex-wrap:wrap}
+.iq-dialogue article{border-top:1px solid var(--border-soft);padding:14px 0}
+.iq-dialogue h3{font-size:16px;scroll-margin-top:82px;overflow-wrap:anywhere}
+.iq-dialogue .iq-answer{margin-top:5px}
+.iq-citations{justify-content:flex-start;margin-top:8px;font-size:13px;color:var(--muted)}

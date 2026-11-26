@@ -28,7 +28,7 @@ export type WorkBenchTurn = {
   linkIds?: string[];
 };
 
-export type WorkBenchLink = { id: string; label: string; route: string };
+export type WorkBenchLink = { id: string; label: string; route: string; reportDraft?: { date: string; text: string } };
 
 export type WorkBenchReply = {
   message: string;
