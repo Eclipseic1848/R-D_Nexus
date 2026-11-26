@@ -5,9 +5,10 @@
 .relation-picker-option small{display:block;margin-top:3px}
 .management-buttons,.heading-actions{flex-wrap:wrap}
 .heading-actions{flex-shrink:1;justify-content:flex-end}
-.record-assistant-actions{display:flex;flex-wrap:wrap;gap:0 12px;margin-top:5px}
+.record-assistant-actions{display:flex;flex-wrap:wrap;align-items:flex-start;gap:2px 12px;margin-top:5px}
 .record-assistant-actions:empty{display:none}
-.management-table .record-assistant-actions .text-button{font-size:12px;padding:4px 0;white-space:normal;text-align:left}
+.management-table .record-assistant-actions .text-button{justify-content:flex-start;max-width:100%;min-height:24px;font-size:12px;padding:4px 0;white-space:normal;text-align:left}
+.record-assistant-actions .text-button svg{flex:none}
 @media(max-width:600px){.management-buttons{justify-content:flex-start}}
 @media(max-width:700px){
   .record-table.management-table{min-width:0;table-layout:fixed}
@@ -17,9 +18,7 @@
   .management-table :is(th,td).operations-column{width:91px;min-width:0;padding-inline:8px}
   .management-table th:nth-child(2):not(.wide-list-column):not(.operations-column){width:67px}
   .management-table .row-operations{flex-wrap:wrap;gap:2px 6px}
-  .management-table .row-operations button,.management-table .object-name{min-height:32px}
+  .management-table .row-operations button,.management-table .object-name,.management-table .record-assistant-actions .text-button{min-height:32px}
 }
 
 .archive-filter{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
-.record-assistant-actions details>summary{min-height:24px;cursor:pointer;color:var(--primary)}
-.record-assistant-actions details>.text-button{display:flex}
