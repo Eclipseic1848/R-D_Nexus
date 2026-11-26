@@ -18,7 +18,7 @@ test('工作台无待办时也通过 CoreMind 调用日报工具，再按前文�
     for await (const chunk of req) chunks.push(chunk);
     requests.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
     const first = requests.length === 1;
-    const result = requests.length === 2 ? { message: draft, linkIds: [reportRoute] } : { message: revised };
+    const result = requests.length === 2 ? { message: draft, reportIntent: 'consult', linkIds: [reportRoute] } : { message: revised };
     const delta = first ? { role: 'assistant', tool_calls: [{ index: 0, id: 'report-call', type: 'function',
       function: { name: 'read_my_work_report', arguments: '{}' } }] } : { role: 'assistant', content: JSON.stringify(result) };
     const frame = (part, reason) => 'data: ' + JSON.stringify({ id: 'workbench-test', model: 'deepseek-flash',
@@ -60,4 +60,35 @@ test('工作台无待办时也通过 CoreMind 调用日报工具，再按前文�
   assert.equal(second.message, revised);
   assert.match(JSON.stringify(requests[2].messages.at(-1).content), /已复核两份巡检记录，工时待核对/u);
   assert.equal(requests.length, 3);
+});
+
+test('从本人实际工时修复漏字段的日报答复，只在已核对的成稿日期提供带入按钮', async () => {
+  const today = '2026-11-26', earlier = '2026-11-25';
+  const question = '我今天核对了两份巡检工单，用了半小时。只写这句事实，给我一份不超过 32 字、能直接带入的日报；怎么把它放进草稿？';
+  const text = '核对两份巡检工单，用时半小时。';
+  const desk = { today, items: [], reminders: [] };
+  const context = createWorkbenchTools({ desk, records: [], personId: 'member', readReport: date => ({
+    date, person: { id: 'member' }, candidates: [], submitted: [], draft: { sourceText: '', rows: [] },
+  }) });
+  let turns = 0;
+  const reply = await answerWorkbench({ message: question }, { ...context, today, visibleIds: new Set() }, { run: async ({ input, tools }) => {
+    turns++;
+    assert.equal(input.问题, question);
+    if (!input.上次回答) {
+      const tool = tools.find(item => item.name === 'read_my_work_report');
+      await tool.execute({ date: earlier });
+      const result = await tool.execute({ date: today });
+      return { value: { message: text + '进入填报页后点击带入。', linkIds: result.linkIds } };
+    }
+    assert.equal(input.本轮已核对的日报入口.length, 2);
+    return { value: { message: text + '点下方按钮带入当天草稿。', reportIntent: 'draft', reportDate: today, reportDraft: text,
+      linkIds: ['work-report/workbench?date=' + earlier] } };
+  } });
+  assert.equal(turns, 2);
+  assert.deepEqual(reply.links.map(link => link.reportDraft), [undefined, { date: today, text }]);
+  assert.equal(reply.links.at(-1).label, '带入 ' + today + ' 日报草稿');
+  const consultation = await answerWorkbench({ message: '现有草稿怎样打开？' }, { ...context, today, visibleIds: new Set() }, {
+    run: async () => ({ value: { message: '打开当天日报。', reportIntent: 'consult', linkIds: ['work-report/workbench?date=' + today] } }),
+  });
+  assert.equal(consultation.links[0].reportDraft, undefined);
 });

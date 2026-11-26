@@ -37,6 +37,9 @@ test('采购申请保留人工录入，换标的解除旧询价，历史和审�
   await page.getByLabel('密码', { exact: true }).fill(password);
   await button('登录').click();
   await button('资源采购').click();
+  const priceFile = await page.request.post(new URL('/api/files', page.url()).href, { data: { recordId: 'PRICE-PROCUREMENT-CHECK',
+    name: '主控板询价单.txt', content: Buffer.from('主控板含税单价 800 元/块', 'utf8').toString('base64') } });
+  assert.equal(priceFile.status(), 201);
   await page.getByRole('tab', { name: /^采购申请与订单/u }).click();
   await page.locator('.management-toolbar').getByRole('button', { name: '准备采购申请', exact: true }).click();
   await page.getByLabel('申请标题').fill(title);
@@ -62,6 +65,9 @@ test('采购申请保留人工录入，换标的解除旧询价，历史和审�
   for (const [label, value] of Object.entries(values)) assert.equal(await field(1, label).inputValue(), value);
   await line(1).getByRole('button', { name: '采用此询价' }).click();
   assert.equal(await field(1, '预算单价').inputValue(), '800');
+  const original = line(1).getByRole('link', { name: '下载 主控板询价单.txt' });
+  assert.equal((await page.request.get(new URL(await original.getAttribute('href'), page.url()).href)).status(), 200);
+  assert.equal(await line(1).getByText('补充询价原件').count(), 0);
   await field(1, '采购标的').selectOption(nextItemId);
   for (const label of ['预算单价', '计量单位', '币种']) assert.equal(await field(1, label).inputValue(), '');
   assert.equal(await field(2, '预算单价').inputValue(), '1200');

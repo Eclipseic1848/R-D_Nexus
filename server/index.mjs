@@ -1374,7 +1374,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const records = store.records();
         const source = { records, user, canRead, canWrite, orderId: requestUrl.searchParams.get('orderId') ?? undefined };
         if (route.endsWith('/item')) {
-          const basis = procurementEvidence({ ...source, itemId: requestUrl.searchParams.get('itemId') });
+          const basis = procurementEvidence({ ...source, filesForRecord, itemId: requestUrl.searchParams.get('itemId') });
           return send(200, { ...basis, basisToken: digest(basis) });
         }
         const options = procurementOptions(source);
@@ -1422,7 +1422,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             if (old) { editable(old, user, before); seen.add(old.id); }
             let basis = sources.get(line.itemId);
             if (!basis) {
-              basis = procurementEvidence({ ...source, itemId: line.itemId });
+              basis = procurementEvidence({ ...source, filesForRecord, itemId: line.itemId });
               sources.set(line.itemId, basis);
             }
             if (line.basisToken !== digest(basis)) fail(409, `「${basis.item.title}」的规格、库存或询价已更新，请重新核对`);
@@ -1625,7 +1625,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             if (input.capabilityId === 'ops.brief') return readOperationsBrief(actor, records, fields, canRead);
             if (input.capabilityId === 'application.deadlines') return readApplicationDeadlines(actor, records, fields, canRead, canWrite, input.contextId);
             const args = { records, fields, user: actor, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, canRead, canWrite };
-            if (['procurement.prepare', 'value.measure'].includes(input.capabilityId)) return readFormEvidence(input.capabilityId, args, fields);
+            if (['procurement.prepare', 'value.measure'].includes(input.capabilityId)) return readFormEvidence(input.capabilityId, { ...args, filesForRecord }, fields);
             const result = input.capabilityId === 'cost.check' ? reviewCost(costCheckAccess(args))
               : input.capabilityId === 'delivery.check' ? reviewDelivery({ ...args, filesForRecord }) : assistantReply({ ...args, includeCostLedger: true });
             return { content: result.content, references: result.references, ledger: result.costLedger, costCheck: result.costCheck,

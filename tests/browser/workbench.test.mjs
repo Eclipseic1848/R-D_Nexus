@@ -26,11 +26,11 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   const run = async ({ input, tools }) => {
     if (input.问题 === reportQuestion) {
       const report = await tools.find(tool => tool.name === 'read_my_work_report').execute({});
-      return { value: { message: reportAnswer, itemIds: [], linkIds: report.linkIds } };
+      return { value: { message: reportAnswer, itemIds: [], linkIds: report.linkIds, reportIntent: 'consult' } };
     }
     if (input.问题 === pastQuestion) {
       const report = await tools.find(tool => tool.name === 'read_my_work_report').execute({ date: pastDate });
-      return { value: { message: reportText, reportDraft: reportText, linkIds: report.linkIds } };
+      return { value: { message: reportText, reportIntent: 'draft', reportDate: report.date, reportDraft: reportText, linkIds: report.linkIds } };
     }
     assert.equal(input.问题, followUp);
     assert.ok(JSON.stringify(input.对话).includes(reportAnswer));
