@@ -94,7 +94,7 @@ export const assistantRecordTabs = {
 };
 
 export const businessModules = {
-  D01: { label: '组织与人才', tabs: [
+  D01: { label: '组织人才', tabs: [
     tab('people', '人员', ['Person'], 'Person', ['nameZh', 'businessCode', 'belongsToOrg', 'ownedBy', 'contactReference']),
     tab('organizations', '组织与团队', ['Organization', 'OrganizationalUnit', 'Team'], 'OrganizationalUnit', ['nameZh', 'orgUnitOf', 'ownedBy']),
     tab('roles', '岗位与任职', ['Position', 'RoleDefinition', 'RoleAssignment', 'Employment'], 'RoleAssignment', ['nameZh', 'assignmentAgent', 'assignmentRole', 'effectiveFrom']),
@@ -128,7 +128,7 @@ export const businessModules = {
     tab('issues', '问题与缺陷', ['Issue', 'Defect'], 'Issue', ['nameZh', 'affects', 'severityCode', 'ownedBy', 'currentStatus']),
     tab('changes', '变更与决策', ['ChangeRequest', 'Decision'], 'ChangeRequest', ['nameZh', 'affects', 'decisionAbout', 'ownedBy', 'currentStatus']),
   ] },
-  D05: { label: '测试与质量', tabs: [
+  D05: { label: '测试质量', tabs: [
     tab('plans', '测试计划与提测', ['TestPlan', 'TestRequest'], 'TestPlan', ['nameZh', 'targetsVersion', 'plannedEnvironment', 'ownedBy', 'currentStatus']),
     tab('cases', '测试用例', ['TestCase'], 'TestCase', ['nameZh', 'testCaseKey', 'coversRequirement', 'ownedBy']),
     tab('executions', '执行与结果', ['TestExecution', 'TestResult'], 'TestExecution', ['nameZh', 'executionRequest', 'executionPlan', 'resultOfExecution', 'resultCode', 'actualEnd']),
@@ -138,7 +138,7 @@ export const businessModules = {
     tab('meetings', '会议与复盘', ['Meeting', 'Retrospective', 'NotificationRecord'], 'Meeting'),
     tab('processes', '流程定义与执行', ['ProcessDefinition', 'ProcessStep', 'ProcessExecution', 'StageDefinition', 'StageExecution'], 'ProcessDefinition'),
   ] },
-  D06: { label: '资源与采购', tabs: [
+  D06: { label: '资源采购', tabs: [
     tab('resources', '设备与环境', ['Equipment', 'ComputeNode', 'VirtualResource', 'NetworkResource', 'Cluster', 'SoftwareTool', 'Environment', 'Laboratory', 'Seat'], 'Equipment', ['nameZh', 'modelText', 'ownedBy', 'currentStatus']),
     tab('reservations', '资源预约', ['ResourceAllocation'], 'ResourceAllocation', ['nameZh', 'allocatedResource', 'allocatedTo', 'quantity', 'effectiveFrom', 'effectiveTo']),
     tab('procurement', '采购申请与订单', ['ProcurementOrder', 'ProcurementLine'], 'ProcurementOrder', ['nameZh', 'suppliedBy', 'procurementLineOf', 'amount', 'currency', 'currentStatus']),
@@ -146,7 +146,7 @@ export const businessModules = {
     tab('datasets', '数据集', ['Dataset', 'DatasetVersion'], 'Dataset', ['nameZh', 'datasetVersionOf', 'reportedDate', 'ownedBy']),
     tab('assets', '资产与校准', ['AssetRecord', 'CredentialReference', 'CalibrationRecord'], 'AssetRecord', ['nameZh', 'assetRepresents', 'calibrationOf', 'effectiveTo', 'currentStatus']),
   ] },
-  D07: { label: '知识与成果', tabs: [
+  D07: { label: '知识成果', tabs: [
     tab('documents', '文档与报告', ['Document', 'DocumentVersion', 'Report'], 'Document', ['nameZh', 'documentVersionOf', 'versionLabel', 'ownedBy', 'currentStatus']),
     tab('knowledge', '知识与代码', ['KnowledgeItem', 'LessonLearned', 'SourceCodeArtifact'], 'KnowledgeItem'),
     tab('intellectual-property', '知识产权', ['IPRecord', 'PatentRecord', 'SoftwareCopyright', 'ArtworkCopyright', 'TrademarkRecord', 'ResearchPaper'], 'PatentRecord'),
@@ -155,7 +155,7 @@ export const businessModules = {
     tab('certificates', '证书与发表', ['CertificateRecord', 'PublicationRecord'], 'CertificateRecord', ['nameZh', 'certificateNumber', 'issuedOn', 'validThrough', 'currentStatus']),
     tab('reuse', '许可与传播', ['LicenseAgreement', 'ContentItem', 'EngagementRecord'], 'LicenseAgreement'),
   ] },
-  D08: { label: '客户与经营', tabs: [
+  D08: { label: '客户经营', tabs: [
     tab('opportunities', '商机', ['Opportunity'], 'Opportunity', ['nameZh', 'hasCustomer', 'ownedBy', 'currentStatus']),
     tab('quotes', '报价', ['Quote', 'QuoteLine'], 'Quote', ['nameZh', 'quoteLineOf', 'amount', 'currency', 'currentStatus']),
     tab('contracts', '合同与义务', ['Contract', 'ContractObligation'], 'Contract', ['nameZh', 'hasParty', 'obligationOf', 'ownedBy', 'currentStatus']),
@@ -163,7 +163,7 @@ export const businessModules = {
     tab('interactions', '客户活动', ['CustomerInteraction', 'SupportActivity', 'PromotionActivity'], 'CustomerInteraction'),
     tab('funding', '资金与荣誉计划', ['FundingProgram'], 'FundingProgram', ['nameZh', 'programBatch', 'programIssuer', 'programDeadline']),
   ] },
-  D09: { label: '成本与价值', tabs: [
+  D09: { label: '成本价值', tabs: [
     tab('budgets', '预算', ['Budget'], 'Budget', ['nameZh', 'amountFor', 'amount', 'currency', 'inPeriod', 'currentStatus']),
     tab('costs', '实际成本', ['CostRecord'], 'CostRecord', ['nameZh', 'amountFor', 'amount', 'currency', 'inPeriod', 'currentStatus']),
     tab('allocations', '成本分摊', ['CostAllocation'], 'CostAllocation', ['nameZh', 'allocatedFromCost', 'amountFor', 'amount', 'allocationRatio']),
@@ -171,14 +171,14 @@ export const businessModules = {
     tab('prices', '价格与费率', ['PriceRecord'], 'PriceRecord', ['nameZh', 'priceFor', 'unitPrice', 'unitCode', 'currency', 'effectiveTo']),
     tab('payments', '费用与金额记录', ['FinancialRecord', 'FeeObligation'], 'FinancialRecord', ['nameZh', 'amountFor', 'amountKind', 'amount', 'currency', 'currentStatus']),
   ] },
-  D10: { label: '目标与指标', tabs: [
+  D10: { label: '目标指标', tabs: [
     tab('objectives', '目标', ['Objective', 'BusinessGoal'], 'Objective'),
     tab('key-results', '关键结果', ['KeyResult'], 'KeyResult', ['nameZh', 'keyResultOf', 'metricDefinition', 'ownedBy', 'currentStatus']),
     tab('metrics', '指标定义', ['MetricDefinition'], 'MetricDefinition', ['nameZh', 'versionLabel', 'formulaText', 'ownedBy']),
     tab('observations', '指标观测', ['MetricObservation'], 'MetricObservation', ['nameZh', 'metricDefinition', 'observes', 'numericValue', 'unitCode']),
     tab('rules', '判定规则', ['EvaluationRule'], 'EvaluationRule', ['nameZh', 'versionLabel', 'ownedBy', 'currentStatus']),
   ] },
-  D11: { label: '数据与治理', tabs: [
+  D11: { label: '数据治理', tabs: [
     tab('sources', '数据来源', ['DataSource', 'SourceRecord', 'EntityReference'], 'DataSource', ['nameZh', 'sourceNamespace', 'sourceOfRecord', 'mappingStatus']),
     tab('authorizations', '授权依据', ['PermissionPolicy', 'AccessGrant'], 'AccessGrant', ['nameZh', 'assignmentAgent', 'assignmentScope', 'effectiveTo', 'currentStatus']),
     tab('actions', '业务动作', ['ActionDefinition', 'ActionExecution'], 'ActionDefinition', ['nameZh', 'executesAction', 'executionResult', 'reportedDate']),

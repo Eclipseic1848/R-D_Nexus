@@ -288,7 +288,7 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
         {(!candidates.length || rows.some(row => !row.workId || !workNames.has(row.workId))) && (
           <p id="work-report-work-help" className="muted">{candidates.length
             ? '请为待提交条目选择关联工作。暂未确定归属的条目可以保存为草稿。'
-            : '当天没有可关联的工作。可以先保存草稿，请主管在「组织与人才 → 工作安排」中安排这项工作后再提交。'}</p>
+            : '当天没有可关联的工作。可以先保存草稿，请主管在「组织人才 → 工作安排」中安排这项工作后再提交。'}</p>
         )}
         {rows.map((row, index) => {
           const hoursError = row.hours != null && !validHours(row.hours);

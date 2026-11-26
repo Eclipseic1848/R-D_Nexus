@@ -50,7 +50,7 @@ test('两名获授权的运维人员查询同一份手册，撤回授权后收�
     await page.getByLabel('账号', { exact: true }).fill(username);
     await page.getByLabel('密码', { exact: true }).fill(password);
     await page.getByRole('button', { name: '登录', exact: true }).click();
-    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '知识与成果' }).click();
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '知识成果' }).click();
     await page.getByRole('tab', { name: /知识与代码/u }).click();
     return page;
   };

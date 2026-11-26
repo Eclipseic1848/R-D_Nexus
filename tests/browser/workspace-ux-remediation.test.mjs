@@ -144,7 +144,7 @@ test('登录后重读、退出重试、操作审计回查和本体页签可从�
 test('人员编号可逐行填报，同一标签切换账号后清空编辑窗口', { timeout: 40_000 }, () => workspace(async ({ app, page, url, login }) => {
   await page.goto(url);
   await login();
-  await page.getByRole('button', { name: '组织与人才', exact: true }).click();
+  await page.getByRole('button', { name: '组织人才', exact: true }).click();
   await page.getByRole('button', { name: '新建人员', exact: true }).first().click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('姓名').fill('多编号核对人员');

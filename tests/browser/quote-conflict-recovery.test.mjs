@@ -23,10 +23,13 @@ test('报价冲突保留不同字段的填写，并逐项核对相同字段和�
     return records;
   };
   const app = createApp({ filename: ':memory:', seed, initialPassword: password });
-  t.after(() => app.close());
+  let browser;
+  t.after(async () => {
+    await browser?.close();
+    await app.close();
+  });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
-  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
-  t.after(() => browser.close());
+  browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   const context = await browser.newContext();
   const mine = await context.newPage();
   const colleague = await context.newPage();
@@ -56,7 +59,7 @@ test('报价冲突保留不同字段的填写，并逐项核对相同字段和�
   await field(mine, '账号').fill('admin');
   await field(mine, '密码').fill(password);
   await button(mine, '登录').click();
-  await button(mine, '客户与经营').waitFor();
+  await button(mine, '客户经营').waitFor();
   await openDraft(mine);
   await openDraft(colleague);
   await title(mine).fill('巡检及远程支持报价');

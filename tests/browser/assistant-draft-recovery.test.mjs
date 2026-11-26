@@ -175,7 +175,7 @@ test('采购回读最新申请并合并不同字段，同一字段由经办人�
   await second.goto(new URL(first.url()).origin);
   await second.getByRole('navigation', { name: '主导航' }).waitFor();
   const enter = async page => {
-    await button(page, '资源与采购').click();
+    await button(page, '资源采购').click();
     await page.getByRole('tab', { name: /^采购申请与订单/u }).click();
     await page.locator(`[data-record-id="${order.id}"]`).getByRole('button', { name: order.data.nameZh, exact: true }).click();
     await button(page, '准备采购申请').click();

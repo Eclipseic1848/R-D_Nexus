@@ -47,7 +47,7 @@ function readWorkspaceRoute() {
 }
 
 const icons = { D01: Users, D02: FileText, D03: Box, D04: FolderKanban, D05: ShieldCheck, D06: Database, D07: BookOpen, D08: BriefcaseBusiness, D09: Wallet, D10: Flag, D11: Settings2 };
-const names = { D01: '组织与人才', D02: '需求管理', D03: '产品管理', D04: '项目管理', D05: '测试与质量', D06: '资源与采购', D07: '知识与成果', D08: '客户与经营', D09: '成本与价值', D10: '目标与指标', D11: '数据与治理' };
+const names = Object.fromEntries(Object.entries(businessModules).map(([id, module]) => [id, module.label]));
 const detailViews = { summary: '业务信息', trace: '关系追溯', fields: '全部字段', relations: '关联对象', evidence: '证据附件', history: '历史记录', actions: '办理操作', statistics: '统计分析' };
 const detailTabs = Object.values(detailViews);
 const listLabels = { inbox: '我的待办', search: '全局搜索', home: '管理统计', work: '工作填报', recycle: '回收站', audit: '操作审计' };
@@ -646,7 +646,7 @@ export function App() {
       back={() => quotePreparationId ? open(quotePreparationId) : navigate('D08/quotes')} />
   </Suspense>}
   {isIndicatorInquiry && <Suspense fallback={<p role="status">正在打开经营问数…</p>}>
-    <IndicatorInquiry key={route} contextId={inquiryRecordId} backLabel={inquiryRecordId ? '返回业务详情' : inquirySource === 'home' ? '返回管理统计' : '返回目标与指标'}
+    <IndicatorInquiry key={route} contextId={inquiryRecordId} backLabel={inquiryRecordId ? '返回业务详情' : inquirySource === 'home' ? '返回管理统计' : '返回目标指标'}
       back={() => inquiryRecordId ? open(inquiryRecordId) : navigate(inquirySource === 'home' ? 'home' : `D10/${inquirySource || 'objectives'}`)} />
   </Suspense>}
   {isGovernanceReview && <Suspense fallback={<p role="status">正在打开治理核对…</p>}>
@@ -654,7 +654,7 @@ export function App() {
       contextId={governanceEntry === 'record' ? governanceTarget : undefined}
       catalogKind={governanceEntry === 'ontology' ? governanceTarget : undefined}
       catalogId={governanceEntry === 'ontology' ? governanceCatalogId : undefined}
-      backLabel={governanceEntry === 'record' ? '返回业务详情' : governanceEntry === 'ontology' ? '返回本体中心' : governanceEntry === 'data' ? '返回数据管理' : '返回数据与治理'}
+      backLabel={governanceEntry === 'record' ? '返回业务详情' : governanceEntry === 'ontology' ? '返回本体中心' : governanceEntry === 'data' ? '返回数据管理' : '返回数据治理'}
       back={() => governanceEntry === 'record' ? open(governanceTarget) : navigate(governanceEntry === 'ontology' ? `ontology/${governanceTarget}/${governanceCatalogId}` : governanceEntry === 'data' ? 'data' : `D11/${governanceEntry || 'sources'}`)}
       onSaved={async (id, message) => { await refresh(); open(id); setToast(message); }} />
   </Suspense>}

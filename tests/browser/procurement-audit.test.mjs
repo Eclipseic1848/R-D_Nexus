@@ -36,7 +36,7 @@ test('采购申请保留人工录入，换标的解除旧询价，历史和审�
   await page.getByLabel('账号', { exact: true }).fill('admin');
   await page.getByLabel('密码', { exact: true }).fill(password);
   await button('登录').click();
-  await button('资源与采购').click();
+  await button('资源采购').click();
   await page.getByRole('tab', { name: /^采购申请与订单/u }).click();
   await page.locator('.management-toolbar').getByRole('button', { name: '准备采购申请', exact: true }).click();
   await page.getByLabel('申请标题').fill(title);

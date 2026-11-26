@@ -34,7 +34,7 @@ test('只读员工从知识列表和详情检索，刷新后返回原列表或�
   await page.getByLabel('账号', { exact: true }).fill('viewer');
   await page.getByLabel('密码', { exact: true }).fill(password);
   await button('登录').click();
-  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '知识与成果' }).click();
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '知识成果' }).click();
   await page.getByRole('heading', { name: '文档与报告', exact: true }).waitFor();
   await listAction.click({ timeout: 5_000 });
   await search.fill('本体关系建模规范');

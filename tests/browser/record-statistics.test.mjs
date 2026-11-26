@@ -27,7 +27,7 @@ test('从预算详情的统计查看同项目、同期间的所有成本组成�
     await page.getByLabel('密码', { exact: true }).fill(password);
     await page.getByRole('button', { name: '登录', exact: true }).click();
     await page.getByRole('button', { name: '打开导航' }).click();
-    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '成本与价值', exact: true }).click();
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '成本价值', exact: true }).click();
     await page.getByRole('button', { name: '协同平台升级项目预算', exact: true }).click();
     await page.getByRole('tab', { name: '统计分析' }).click();
     const totals = page.getByRole('tabpanel', { name: '统计分析' });
