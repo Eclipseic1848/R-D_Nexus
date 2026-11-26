@@ -169,7 +169,7 @@ test('整理多条只采原文实际工时，返回可编辑建议，模型等�
     assert.equal(threads[0].input, source.sourceText);
     assert.deepEqual(threads[0].result, organize);
     assert.deepEqual(await owner.http('/api/assistant/history/' + threads[0].id, 'DELETE'), { deleted: true });
-    assert.deepEqual(await owner.http(historyUrl), { threads: [] });
+    assert.deepEqual(await owner.http(historyUrl), { threads: [], nextCursor: null });
     const inModel = new Promise(resolve => { entered = resolve; });
     const old = owner.http(workspace + '/organize', 'POST', { date: day, version: 0, sourceText: '正在修改的日报' }, 409);
     await inModel;
