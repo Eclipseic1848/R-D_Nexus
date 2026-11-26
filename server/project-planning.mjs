@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { shanghaiDate } from './time.mjs';
 
 const maxTasks = 20;
 const maxMilestones = 12;
@@ -66,7 +67,22 @@ function checkedEvidence(references, documents) {
   });
 }
 
-function generatedPlan(draft, documents, previous) {
+function scheduleDates(quote, source) {
+  const years = [...new Set([...source.matchAll(/(\d{4})(?:年|-\d{2}-\d{2})/gu)].map(match => match[1]))];
+  const year = years.length === 1 ? years[0] : years.length ? '' : shanghaiDate().slice(0, 4);
+  const dates = [];
+  const normalize = (y, m, d) => [y, m.padStart(2, '0'), d.padStart(2, '0')].join('-');
+  for (const match of quote.matchAll(/(\d{4}-\d{2}-\d{2})|(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]?(?:\s*(?:至|到|—|~|～|-)\s*(\d{1,2})[日号](?!月))?/gu)) {
+    if (match[1]) dates.push(match[1]);
+    else {
+      dates.push(normalize(match[2] || year, match[3], match[4]));
+      if (match[5]) dates.push(normalize(match[2] || year, match[3], match[5]));
+    }
+  }
+  return dates.filter(genuineDate);
+}
+
+function generatedPlan(draft, documents, previous, people) {
   const used = new Set();
   const normalize = (property, limit, type) => {
     const old = new Map(list(previous?.[property]).map(item => [item.title, item.key]));
@@ -77,21 +93,56 @@ function generatedPlan(draft, documents, previous) {
       if (!identifier.test(key) || used.has(key)) key = `${type}-${randomUUID()}`;
       used.add(key);
       const evidence = checkedEvidence(item.evidence, documents);
-      const dated = value => genuineDate(value) && evidence.some(item => item.quote.includes(value)) ? value : '';
-      const plannedStart = dated(item.plannedStart);
-      let plannedEnd = dated(item.plannedEnd);
+      let clause = '', source, ownerId = '';
+      if (people) {
+        const others = list(draft[property]).filter(row => row !== item && typeof row?.title === 'string' && row.title);
+        for (const doc of [...documents.values()].reverse()) {
+          if (doc.locator !== '计划对话') continue;
+          const match = doc.text.split(/[。；;\n]/u).find(line => line.includes(title) && !others.some(row => line.includes(row.title)));
+          if (match) { clause = match.trim(); source = doc; break; }
+        }
+        if (source && !evidence.some(proof => proof.sourceId === source.id && proof.quote === clause))
+          evidence.push({ sourceId: source.id, sourceName: source.sourceName, locator: source.locator, quote: clause });
+        const named = people.filter(person => !/(?:不要|不再|取消|待定|暂不)/u.test(clause)
+          && (clause.includes('交给' + person.title) || clause.includes('由' + person.title + '负责')
+            || clause.includes('负责人：' + person.title) || clause.includes('负责人为' + person.title)
+            || item.ownerName === person.title && evidence.some(proof => proof.locator === '计划对话' && proof.quote.includes(person.title))));
+        if (named.length === 1) ownerId = named[0].id;
+        else if (!named.length && source) {
+          const shared = /(?:[两二三四五六七八九十\d]+项任务|这些任务|全部任务|所有任务)[，、\s]*(?:都|均|统一)?(?:交给|由)([\p{Script=Han}]{2,8}?)(?:负责|[：:，,。；;])/u.exec(source.text);
+          const common = people.filter(person => person.title === shared?.[1]);
+          if (common.length === 1) {
+            ownerId = common[0].id;
+            if (!evidence.some(proof => proof.quote.includes(shared[0]))) evidence.push({ sourceId: source.id, sourceName: source.sourceName, locator: source.locator, quote: shared[0] });
+          }
+        }
+        if (!ownerId && !item.ownerName && previous?.tasks?.some(row => row.key === key && row.ownerId === item.ownerId)
+          && people.some(person => person.id === item.ownerId)) ownerId = item.ownerId;
+      }
+      const dates = source ? scheduleDates(clause, source.text) : [];
+      const range = dates.length === 2 && /至|到|—|～|~/u.test(clause);
+      const dated = value => genuineDate(value) && evidence.some(proof => people
+        ? scheduleDates(proof.quote, documents.get(proof.sourceId).text).includes(value) : proof.quote.includes(value)) ? value : '';
+      const plannedStart = dated(item.plannedStart) || (range ? dates[0] : '');
+      let plannedEnd = dated(item.plannedEnd) || (range ? dates[1] : '');
       if (plannedStart && plannedEnd < plannedStart) plannedEnd = '';
+      const hoursIn = proof => [...proof.matchAll(/(?<![0-9.])([0-9]+(?:\.[0-9]+)?)\s*(?:人时|小时)/gu)].map(([, hours]) => Number(hours));
       const numericHours = typeof item.hours === 'number' && Number.isFinite(item.hours) && item.hours >= 0;
-      const hourEvidence = numericHours && evidence.some(proof =>
-        [...proof.quote.matchAll(/(?<![0-9.])([0-9]+(?:\.[0-9]+)?)\s*(?:人时|小时)/gu)].some(([, hours]) => Number(hours) === item.hours));
-      return [{
+      const explicitHours = hoursIn(clause);
+      const hours = numericHours && evidence.some(proof => hoursIn(proof.quote).includes(item.hours)) ? item.hours
+        : explicitHours.length === 1 ? explicitHours[0] : null;
+      const row = {
         key, title, description: text(item.description), acceptanceCriteria: text(item.acceptanceCriteria),
         plannedEnd, evidence,
         ...(property === 'tasks' && {
-          plannedStart, hours: hourEvidence ? item.hours : null, ownerSuggestion: text(item.ownerSuggestion, 120), ownerId: '',
+          plannedStart, hours, ownerSuggestion: text(item.ownerSuggestion, 120), ownerId,
           dependsOn: [...new Set(list(item.dependsOn).filter(id => typeof id === 'string' && id !== key))],
         }),
-      }];
+      };
+      for (const field of ['plannedStart', 'plannedEnd', 'hours', 'ownerId']) {
+        if (field in row && list(item.clearFields).includes(field)) row[field] = field === 'hours' ? null : '';
+      }
+      return [row];
     });
   };
   const tasks = normalize('tasks', maxTasks, 'task');
@@ -114,7 +165,7 @@ reply 直接回答项目经理的问题，说明本轮更新的安排或眼下�
 {"reply":"可先分为交付准备和验收，交付日期何时确认？","plan":{"summary":"形成任务初稿，交期待确认。","openQuestions":["预期交付日期"],"tasks":[{"key":"task-1","title":"整理验收资料","description":"按需求逐项整理交付资料","acceptanceCriteria":"可逐条核验","dependsOn":[],"ownerSuggestion":"测试负责人","plannedStart":"","plannedEnd":"","hours":null,"evidence":[{"sourceId":"来源编号","quote":"逐字引文"}]}],"milestones":[{"key":"milestone-1","title":"完成验收准备","description":"提交待评审资料","acceptanceCriteria":"验收条件均有对应材料","plannedEnd":"","evidence":[]}]}}
 `.trim();
 
-export async function generateProjectPlan({ source, thread, sessionId, targetKey }, { run } = {}) {
+export async function generateProjectPlan({ source, thread, sessionId, targetKey, people = [] }, { run } = {}) {
   const { defineTool } = await import('coremind-ai');
   const execute = run ?? (await import('./coremind-runtime.mjs')).runCoreMindJson;
   const documents = sourceDocuments(source, thread.messages);
@@ -132,10 +183,12 @@ export async function generateProjectPlan({ source, thread, sessionId, targetKey
   });
   const { value, runtime } = await execute({
     assistantId: 'project-planning', sessionId, systemPrompt: (source.project ? instructions.replaceAll('read_requirement_source', 'read_project_source')
-      + '\n本次由项目发起。以项目目标、交期和经理补充为准，查阅现有安排避免重复建任务。' : instructions)
-      + '\n追问只调整部分工作时，保留稳定 key，返回本轮改动的 changedKeys 数组及调整后条目；其余草稿原样保留。指定 targetKey 时只调整该项。',
+      .replace('角色建议仅写岗位，不指定真实人员。', '用户明确指名时填写 ownerName 和对应的逐字引文，没有指名时仅建议岗位。')
+      + '\n本次由项目发起。以项目目标、交期和经办人的原话为准。用户给的任务日期、人时和负责人直接填在任务字段里，中文日期转换为 YYYY-MM-DD，用该回合真实 id 和逐字原句作为 evidence。' : instructions)
+      + '\n追问只调整部分工作时，保留稳定 key，返回本轮改动的 changedKeys 数组及改变的字段；其余草稿原样保留。指定 targetKey 时只调整该项。仅用户要求清空具体字段时，在该条目 clearFields 中列出字段名。',
     input: {
       projectId: source.project?.id, requirementId: source.requirement?.id, versionLabels: list(source.versions).map(item => item.title), targetKey,
+      ...(source.project && { today: shanghaiDate(), namedPeople: people.filter(person => thread.messages.some(turn => turn.role === 'user' && turn.content.includes(person.title))).map(person => person.title) }),
       turns: list(thread.messages).slice(-20).map(item => ({ id: item.id, role: item.role, content: text(item.content, 4000) })),
       previousPlan: thread.plan,
     },
@@ -151,12 +204,20 @@ export async function generateProjectPlan({ source, thread, sessionId, targetKey
   if (partial) {
     const rows = key => {
       const patch = value.plan[key].filter(item => changed.includes(item.key));
-      return [...thread.plan[key].map(item => ({ ...item, ...patch.find(update => update.key === item.key) })),
+      return [...thread.plan[key].map(item => {
+        const update = patch.find(row => row.key === item.key);
+        if (!update) return item;
+        const row = { ...item, ...update, evidence: [...list(update.evidence), ...list(item.evidence)] };
+        for (const field of ['plannedStart', 'plannedEnd', 'hours', 'ownerId']) {
+          if (row[field] === '' || row[field] == null) row[field] = item[field];
+        }
+        return row;
+      }),
         ...patch.filter(item => !thread.plan[key].some(old => old.key === item.key))];
     };
     proposed = { ...proposed, tasks: rows('tasks'), milestones: rows('milestones') };
   }
-  let plan = generatedPlan(proposed, new Map(documents.map(item => [item.id, item])), thread.plan);
+  let plan = generatedPlan(proposed, new Map(documents.map(item => [item.id, item])), thread.plan, source.project ? people : undefined);
   if (partial) {
     const selected = new Set(changed);
     const merge = key => {

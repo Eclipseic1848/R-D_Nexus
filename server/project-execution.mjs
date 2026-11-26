@@ -66,19 +66,21 @@ export async function reviewProjectExecution(args, { run } = {}) {
   const logs = [...byId.values()].filter(log => isA(log.type, 'WorkLog') && log.data.workFor === risk.id)
     .sort((left, right) => (right.data.reportedDate || '').localeCompare(left.data.reportedDate || ''))
     .map(log => ({ ...summaryOf(log), status: statusOf(log), reportedDate: log.data.reportedDate || '', description: log.data.description || '' }));
+  const issues = [...byId.values()].filter(item => item.type === 'Issue' && list(item.data.affects).includes(risk.id))
+    .map(item => ({ ...summaryOf(item), status: statusOf(item), description: (item.data.description || '').slice(0, 2000) }));
   const reply = {
     id: randomUUID(), role: 'assistant', steps: [],
     content: `已核对「${risk.title}」的进展和风险。`,
   };
-  const evidenceIds = new Set([project.id, risk.id, ...logs.map(log => log.id), ...milestones.map(item => item.id)]);
+  const evidenceIds = new Set([project.id, risk.id, ...logs.map(log => log.id), ...milestones.map(item => item.id), ...issues.slice(0, 5).map(item => item.id)]);
   const execute = run ?? (await import('./coremind-runtime.mjs')).runCoreMindJson;
   const deliveries = [...byId.values()].filter(item => item.type === 'Deliverable'
     && list(item.data.deliverableOf).includes(project.id)).map(item => ({ ...summaryOf(item), status: statusOf(item), plannedEnd: item.data.plannedEnd }));
   const linked = milestones.filter(item => risk.milestoneIds.includes(item.id));
-  const readProgress = defineTool({ name: 'read_project_progress', description: '查看所选任务的日报、关联里程碑，或核对同项目交付情况。', effect: { operations: ['read'], reversible: true },
-    parameters: { type: 'object', properties: { category: { type: 'string', enum: ['logs', 'milestones', 'deliveries'] }, offset: { type: 'integer', minimum: 0 } }, required: ['category'], additionalProperties: false },
+  const readProgress = defineTool({ name: 'read_project_progress', description: '查看所选任务登记的阻塞问题及原因、日报、关联里程碑，或核对同项目交付情况。', effect: { operations: ['read'], reversible: true },
+    parameters: { type: 'object', properties: { category: { type: 'string', enum: ['issues', 'logs', 'milestones', 'deliveries'] }, offset: { type: 'integer', minimum: 0 } }, required: ['category'], additionalProperties: false },
     execute: ({ category, offset = 0 }) => {
-      const entries = { logs, milestones: linked, deliveries }[category] || [];
+      const entries = { issues, logs, milestones: linked, deliveries }[category] || [];
       const start = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
       const rows = entries.slice(start, start + 12).map(item => ({ ...item, ...(item.description && { description: item.description.slice(0, 2000) }) }));
       args.checkSources?.([project.id, risk.id, ...rows.map(item => item.id)]);
@@ -94,6 +96,7 @@ export async function reviewProjectExecution(args, { run } = {}) {
       asOf, project: summaryOf(project),
       task: {
         id: risk.id, title: risk.title, status: risk.status, plannedEnd: risk.plannedEnd, delayed: risk.delayed, blocked: risk.blocked,
+        issues: issues.slice(0, 5),
         logs: logs.slice(0, 5).map(({ description, ...log }) => ({ ...log, description: description.slice(0, 1200) })),
         milestones: milestones.filter(milestone => risk.milestoneIds.includes(milestone.id)),
       },
@@ -105,7 +108,7 @@ export async function reviewProjectExecution(args, { run } = {}) {
   reply.content = typeof value.answer === 'string' && value.answer.trim() ? value.answer.trim() : assessment;
   reply.references = [...evidenceIds].map(id => ({ id, name: titleOf(byId.get(id)), type: byId.get(id).type }));
   reply.execution = { asOf, project: summaryOf(project), owners, milestones,
-    risks: [{ ...risk, logs, assessment: assessment.slice(0, 1200), suggestion: suggestion.slice(0, 1200) }] };
+    risks: [{ ...risk, logs, issueIds: issues.filter(item => evidenceIds.has(item.id)).map(item => item.id), assessment: assessment.slice(0, 1200), suggestion: suggestion.slice(0, 1200) }] };
   reply.runtime = runtime;
   reply.proposal = {
     id: randomUUID(), kind: projectExecutionCapability.id, status: 'pending', summary: '项目风险跟进任务', operations: [],
@@ -127,6 +130,7 @@ export function prepareProjectFollowUp(args, reviewed, followUp) {
   if (!title || title.length > 160) fail(400, '请填写 1 至 160 字的跟进任务名称');
   if (!description || description.length > 2000) fail(400, '请填写 1 至 2000 字的跟进措施');
   const supportedBy = [
+    ...(selected.issueIds || []).filter(id => byId.get(id)?.type === 'Issue' && list(byId.get(id).data.affects).includes(selected.id)),
     ...selected.logs.slice(0, 5).filter(log => byId.get(log.id)?.data.workFor === selected.id).map(log => log.id),
     ...selected.milestoneIds.filter(id => current.milestoneIds.includes(id)),
   ];

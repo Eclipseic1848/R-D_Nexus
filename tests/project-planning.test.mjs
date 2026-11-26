@@ -82,6 +82,28 @@ const source = {
 };
 const thread = { id: 'plan-1', messages: [{ id: 'm-1', role: 'user', content: '交付日期为 2026-12-01。' }] };
 
+test('项目经办人按任务给出的中文交期、人时和共同负责人进入草稿，单项更名保留已核对字段', async () => {
+  const source = { project: { id: 'P', title: '周报核对' }, records: [] };
+  const people = [{ id: 'LEAD', title: '李鹏博' }];
+  const messages = [{ id: 'm', role: 'user', content: '请拆成两项任务，交给李鹏博：第一项“盘点回执”计划11月23日至24日，2人时；第二项“核对口径”11月27日至30日，3人时。日期均为2026年。' }];
+  const task = (key, title) => ({ key, title, plannedStart: '', plannedEnd: '', hours: null, evidence: [] });
+  const run = async ({ input }) => {
+    assert.deepEqual(input.namedPeople, ['李鹏博']);
+    return { value: { reply: '请核对安排。', plan: { tasks: input.targetKey ? [task('b', '核对回执口径')]
+      : [task('a', '盘点回执'), { ...task('b', '核对口径'), dependsOn: ['a'] }, { ...task('unknown', '检查其他材料'), plannedEnd: '2027-01-01', hours: 9, ownerName: '李鹏博' }], milestones: [] } } };
+  };
+  const first = await generateProjectPlan({ source, people, thread: { messages } }, { run });
+  assert.deepEqual(first.plan.tasks.map(x => [x.plannedStart, x.plannedEnd, x.hours, x.ownerId]), [
+    ['2026-11-23', '2026-11-24', 2, 'LEAD'], ['2026-11-27', '2026-11-30', 3, 'LEAD'], ['', '', null, ''],
+  ]);
+  const renamed = await generateProjectPlan({ source, people, targetKey: 'b', thread: { plan: first.plan, messages: [...messages,
+    { id: 'edit', role: 'user', content: '只把第二项更名为“核对回执口径”。' }] } }, { run });
+  assert.deepEqual(renamed.plan.tasks[0], first.plan.tasks[0]);
+  const second = renamed.plan.tasks[1];
+  assert.deepEqual([second.title, second.plannedStart, second.plannedEnd, second.hours, second.ownerId, second.dependsOn],
+    ['核对回执口径', '2026-11-27', '2026-11-30', 3, 'LEAD', ['a']]);
+});
+
 test('项目计划通过受控工具读取交接资料，并只采纳可核验的引文、日期与人时', async () => {
   const output = await generateProjectPlan({ source, thread, sessionId: 'manager:plan-1' }, {
     run: async ({ assistantId, sessionId, tools, input }) => {

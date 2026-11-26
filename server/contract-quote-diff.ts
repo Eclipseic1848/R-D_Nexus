@@ -155,6 +155,9 @@ export function compareContractQuote(context: BusinessRecord, visible: BusinessR
     }
   }
   const sections = [header];
+  if (!signed && [...lines, ...obligations].some(item => item.data.clauseText)) {
+    sections.push('条款中的金额仅供比对单据文字。签约差额需在报价获批、合同签约生效后，从合同义务的「登记签约价格」关联报价行和签约原件，按登记的币种和税口径计算。');
+  }
   if (differences.length) sections.push(`发现 ${differences.length} 项差异：\n` + differences.join('\n'));
   if (pending.length) sections.push('待核对：\n' + pending.join('\n'));
   if (equalPrices.length) sections.push('价格一致：\n' + equalPrices.join('\n'));

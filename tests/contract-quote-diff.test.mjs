@@ -101,6 +101,7 @@ test('状态按可见的实际档案显示，完整明细一致时才给出一�
   const reply = ask('K-1', undefined, scoped, { counterpartId: 'Q-1' });
   assert.match(reply.content, /一期报价」（草稿）[\s\S]*一期合同」（已生效）/u);
   assert.match(reply.content, /数量、单位、服务期限、条款[\s\S]*一致/u);
+  assert.match(reply.content, /条款中的金额仅供比对单据文字[\s\S]*「登记签约价格」关联报价行和签约原件/u);
   assert.doesNotMatch(reply.content, /已批准/u);
   assert.ok(reply.references.some(item => item.id === 'OB-24'));
   const history = visibleThread({ capabilityId: 'contract.quote-diff', contextId: 'K-1', messages: [reply] }, scoped, user, (_, item) => item.id !== 'OB-24');

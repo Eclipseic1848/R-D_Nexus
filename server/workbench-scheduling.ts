@@ -49,7 +49,9 @@ export function schedulingTools(read: SchedulingQueries, personId: string, today
   }, [], args => {
     const { period, person, leave } = read.week(text(args.personId) || personId, text(args.date) || today);
     const { entries, missing, ...summary } = person;
-    return { period, person: summary, entries: page(entries, args.offset), missing: page(missing, args.offset), leave: page(leave, args.offset) };
+    const ends = new Map(entries.map(entry => [entry.id, entry.to]));
+    return { period, person: summary, entries: page(entries, args.offset), missing: page(missing.map(item => ({ ...item,
+      status: (ends.get(item.id) || '') < today ? '安排期已结束，未见已提交日报' : '安排尚未结束，未见已提交日报' })), args.offset), leave: page(leave, args.offset) };
   })];
   if (read.tasks && read.match) {
     const { tasks, match } = read;

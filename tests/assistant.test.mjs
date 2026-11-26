@@ -386,6 +386,8 @@ test('项目经理核对延期、阻塞与进展，确认后跟进任务进入�
     const records = seedRecords();
     const task = records.find(record => record.id === 'TASK-031');
     const milestone = records.find(record => record.type === 'Milestone');
+    const issue = records.find(record => record.type === 'Issue');
+    Object.assign(issue.data, { affects: [task.id], description: '原始回执缺少登记日期。', ownedBy: 'PERSON-CHEN' });
     for (const item of records.filter(record => record.type === 'Task')) item.data.plannedEnd = '2026-11-30';
     Object.assign(task.data, { currentStatus: 'STATUS-BLOCKED', plannedEnd: '2026-11-19', aboutEntity: [milestoneId] });
     for (const [id, title, currentStatus, projectId, plannedEnd] of [
@@ -410,6 +412,7 @@ test('项目经理核对延期、阻塞与进展，确认后跟进任务进入�
       return { value: { assessment: '历史修订回归验证受阻。', suggestion: '核对跨版本筛选缺陷。' } };
     }
     assert.equal(input.task.id, 'TASK-031');
+    assert.ok(input.task.issues.some(issue => issue.description === '原始回执缺少登记日期。'));
     assert.equal(input.task.delayed, true);
     assert.equal(input.task.logs.find(log => log.id === 'LOG-CHEN-1110').status, '待评审');
     assert.ok(!input.task.logs.some(log => log.id === 'LOG-LI-1110'));
@@ -468,6 +471,7 @@ test('项目经理核对延期、阻塞与进展，确认后跟进任务进入�
     assert.deepEqual(record.data.aboutEntity, ['TASK-031']);
     assert.ok(record.data.supportedBy.includes('LOG-CHEN-1110'));
     assert.ok(record.data.supportedBy.includes(milestoneId));
+    assert.ok(record.data.supportedBy.includes(running.app.store.records().find(row => row.type === 'Issue' && row.data.description === '原始回执缺少登记日期。').id));
     assert.ok(!record.data.supportedBy.includes(unrelatedMilestoneId));
     assert.equal(record.data.ownedBy, followUp.ownerId);
     assert.equal(record.data.description, followUp.description);
@@ -621,8 +625,12 @@ test('测试经办人从已确认修订核对原文、编辑用例并保持适�
     calls++;
     if (assistantId === 'test-design-review') {
       const sourceIds = [input.facts.revision.id];
-      if (input.question === '补充新的用例') return { value: { answer: '已补充重复提交用例。', sourceIds,
-        changes: [{ title: '重复提交后核对', quote, steps: '连续两次提交同一修订', expected: '保留同一修订编号' }] } };
+      if (input.question === '补充新的用例') {
+        if (!input.verifiedRevision) return { value: { answer: '我再核对一下本次引用的记录。', sourceIds, changes: [] } };
+        assert.equal(input.verifiedRevision.acceptanceCriteria, input.facts.revision.acceptanceCriteria);
+        return { value: { answer: '已补充重复提交用例。', sourceIds,
+          changes: [{ title: '重复提交后核对', quote, steps: '连续两次提交同一修订', expected: '保留同一修订编号' }] } };
+      }
       if (input.question === '引用其他资料') return { value: { answer: '其他记录', sourceIds: ['陌生记录'], changes: [] } };
       assert.ok(input.history.some(item => item.content === '补充新的用例'));
       return { value: { answer: '已调整该条预期。', sourceIds, changes: [{ id: input.facts.cases.at(-1).id, expected: '两次返回相同修订编号' }] } };
@@ -664,6 +672,7 @@ test('测试经办人从已确认修订核对原文、编辑用例并保持适�
     const added = await review(old, '补充新的用例', { cases: manual, included: [manual[0].id] });
     assert.equal(added.status, 200, JSON.stringify(added.body));
     const addedEntry = added.body.thread.messages.at(-1);
+    assert.ok(!added.body.thread.messages.some(item => item.content.includes('我再核对一下本次引用的记录')));
     assert.deepEqual(addedEntry.testDesign.cases.slice(0, 2), manual);
     assert.deepEqual(addedEntry.testDesign.included, [manual[0].id, addedEntry.testDesign.cases.at(-1).id]);
     assert.equal((await review(old, '补充新的用例')).status, 409);

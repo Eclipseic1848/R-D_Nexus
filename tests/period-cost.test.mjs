@@ -28,6 +28,7 @@ test('按期间汇总已确认成本和分摊，并与已确认预算比对', ()
   assert.deepEqual(reply.costPeriod, { periodStart: '2026-11-01', periodEnd: '2026-11-30' });
   assert.match(reply.content, /2026-11-01 至 2026-11-30/u);
   assert.match(reply.content, /已确认成本 550\.00，预算 1000\.00，差额 -450\.00/u);
+  assert.ok(reply.content.includes('550.00 − 1000.00 = -450.00'));
   assert.match(reply.content, /成本记录 2 条、分摊 1 条、已确认预算 1 条/u);
   assert.doesNotMatch(reply.content, /预算按相交统计期间的全额列示/u);
   assert.deepEqual(new Set(reply.references.map(item => item.id)), new Set(['PRJ-1', 'TP-NOV', 'BUDGET-1', 'COST-1', 'COST-2', 'ALLOC-1']));
