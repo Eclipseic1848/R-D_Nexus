@@ -168,8 +168,14 @@ export function governanceReview({ records, contextId, catalogKind, catalogId, c
   function mappingFinding(group: ReviewRecord[], incomingData?: Record<string, unknown>) {
     const data = incomingData ?? group[0].data;
     const idsToCheck = [...new Set([data.mapsToEntity, ...group.map(row => row.data.mapsToEntity)])];
-    if (idsToCheck.length < 2) return;
     const targets = refs(idsToCheck);
+    if (idsToCheck.length < 2) {
+      if (context?.type === 'EntityReference' && group.length > 1 && group.some(row => row.id === context.id)) {
+        for (const row of group) addImpact(row.type, mappingFields, reference(row));
+        for (const target of targets) addImpact(target.type, [], target);
+      }
+      return;
+    }
     if (context?.type === 'EntityReference') for (const target of targets) targetIds.add(target.id);
     addFinding({ id: `identity:${mappingKey(data)}`, kind: 'identity', title: '同一来源编号映射到不同对象',
       detail: `来源「${word(data.sourceNamespace).trim()}」的编号「${word(data.sourceKey).trim()}」存在多个目标，请根据原始来源确定映射对象。`,

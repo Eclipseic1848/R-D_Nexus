@@ -17,7 +17,10 @@ test('测算预览复用正式口径，保留历史单价并按实际版本使�
   const rule = records.find(record => record.type === 'EvaluationRule');
   const period = records.find(record => record.type === 'TimePeriod');
   const version = records.find(record => record.type === 'ProductVersion');
-  const baseRate = { priceFor: scopeId, scopeKey: '视觉联调每框', currency: 'CNY', unitCode: 'box', taxBasis: '不含税' };
+  const baseRate = { priceFor: scopeId, scopeKey: '视觉联调每框', currency: 'CNY', unitCode: 'box', taxBasis: '不含税',
+    effectiveFrom: '2026-11-01', effectiveTo: '2026-12-01' };
+  period.data.periodStart = '2026-11-01';
+  period.data.periodEnd = '2026-12-01';
   add('FEE-BASE', 'PriceRecord', { ...baseRate, unitPrice: 0.20, revisionId: 'R1' });
   add('FEE-USED', 'PriceRecord', { ...baseRate, unitPrice: 0.15, revisionId: 'R2' });
   add('USED-IN-PROJECT', 'VersionUsageRecord', { usageFor: scopeId, usedVersion: version.id, reportedDate: '2026-11-12' });
@@ -41,6 +44,12 @@ test('测算预览复用正式口径，保留历史单价并按实际版本使�
   const preview = previewValueMeasurement({ ...args(), actionId: 'value.calculate', input });
   const explanation = readFormEvidence('value.measure', args(), { previewInput: input });
   assert.deepEqual(explanation.evidence.preview, preview);
+  for (const price of [explanation.evidence.baselinePrice, explanation.evidence.actualPrice]) {
+    assert.equal(price.有效截止日, '2026-11-30');
+    assert.ok(!Object.hasOwn(price, 'effectiveTo'));
+  }
+  assert.equal(explanation.evidence.period.期间截止日, '2026-11-30');
+  assert.ok(!Object.hasOwn(explanation.evidence.period, 'end'));
   assert.ok(explanation.references.some(item => item.id === 'FEE-USED'));
   assert.deepEqual(records, beforePreview);
   assert.equal(preview.calculation.calculatedSaving, 460);

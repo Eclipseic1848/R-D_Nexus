@@ -18,6 +18,7 @@ type ProcurementSource = {
   user: ProcurementUser;
   canRead: ProcurementAccess;
   canWrite: ProcurementAccess;
+  filesForRecord?: (id: string) => { id: string; name: string }[];
   orderId?: string;
 };
 
@@ -150,7 +151,8 @@ export function procurementEvidence(args: ProcurementSource & { itemId: string }
       : string(effectiveFrom) > today ? '尚未生效' : replaced.has(record.id) ? '已有替代修订' : '询价资料不完整';
     return { ...reference(record), supplier: supplierRef, unitPrice: price, unitCode: string(unitCode), currency: string(currency),
       taxBasis: string(taxBasis), start: string(effectiveFrom), end: string(effectiveTo), revision: string(revisionId), scopeKey: string(scopeKey),
-      validThrough, availability, description: string(record.data.description), usable, evidence: evidenceFor(record) };
+      validThrough, availability, description: string(record.data.description), usable, evidence: evidenceFor(record),
+      attachments: (args.filesForRecord?.(record.id) ?? []).map(({ id, name }) => ({ id, name })) };
   }).sort((a, b) => Number(b.usable) - Number(a.usable) || b.start.localeCompare(a.start) || byTitle(a, b));
   const conditions = [];
   const model = string(item.data.modelText);

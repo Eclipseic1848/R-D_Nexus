@@ -22,6 +22,20 @@ test('导入行问答只查本行涉及的资料，切换行或本体字段会�
     governanceScope({ catalogKind: 'attributes', catalogId: 'sourceKey' }, JSON.stringify));
 });
 
+test('两条映射归一后从各自入口都能核对两个原始字段和同一目标', () => {
+  const mapping = { sourceNamespace: '巡检台账', sourceKey: 'XJ-PZ-187', mapsToEntity: 'REQ-1', mappingStatus: 'Proposed' };
+  const records = [row('Requirement', 'REQ-1'), row('EntityReference', 'MAP-A', mapping), row('EntityReference', 'MAP-B', mapping),
+    row('EntityReference', 'MAP-C', { ...mapping, sourceKey: '另一个编号' })];
+  for (const contextId of ['MAP-A', 'MAP-B']) {
+    const view = governanceFacts(records, { contextId }, {});
+    assert.deepEqual(view.核对发现, []);
+    assert.deepEqual(view.references.map(item => item.id).sort(), ['MAP-A', 'MAP-B', 'REQ-1']);
+    for (const recordId of ['MAP-A', 'MAP-B']) {
+      assert.equal(governanceFacts(records, { contextId }, { recordId }).原始字段[0].字段.mapsToEntity, 'REQ-1');
+    }
+  }
+});
+
 test('同分类内识别同名术语，保留正常修订并定位实际使用记录', () => {
   const records = [
     row('ControlledConcept', 'TERM-OLD', { nameZh: ' 已核查 ' }),

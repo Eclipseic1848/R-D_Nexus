@@ -124,10 +124,12 @@ function Sources({ evidence, priceId, choose }: { evidence: Evidence; priceId: s
         {(price.start || price.validThrough) && <span>{[price.start, price.validThrough].filter(Boolean).join(' 至 ')}</span>}
         {price.supplier && <RecordLink item={price.supplier} />}
         {price.evidence.map(doc => <RecordLink key={doc.id} item={doc} />)}
+        {price.attachments.map(file => <a key={file.id} className="text-button" href={'/api/files/' + encodeURIComponent(file.id)}
+          download aria-label={'下载 ' + file.name}>{file.name}</a>)}
         {price.id === priceId ? <span className={`badge ${price.usable ? 'green' : 'amber'}`}>{price.usable ? '已采用' : '所选询价已失效'}</span> : price.usable
           ? <button className="text-button" type="button" onClick={() => choose(price)}>采用此询价</button>
           : <span className="muted">当前不可采用</span>}
-        {price.id === priceId && !price.evidence.length && <span>补充询价原件</span>}
+        {price.id === priceId && !price.evidence.length && !price.attachments.length && <span>补充询价原件</span>}
       </li>)}</ul>
     </section>}
     {conditions.length > 0 && <div className="pp-conditions">

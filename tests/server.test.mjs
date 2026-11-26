@@ -83,7 +83,7 @@ test('工作台每轮调用模型，用授权工具查日报、待办和业务�
   respond = async request => {
     const result = await tool(request, 'read_my_work_report', {});
     assert.deepEqual(result.linkIds, ['work-report/workbench?date=' + result.date]);
-    return answer('打开工作填报，按实际完成的事项和工时填写。', [], [...result.linkIds, 'invalid-url']);
+    return { value: { ...answer('打开工作填报，按实际完成的事项和工时填写。', [], [...result.linkIds, 'invalid-url']).value, reportIntent: 'consult' } };
   };
   const report = await ask('我怎么写工作日报？');
   assert.equal(report.status, 200, JSON.stringify(report.body));

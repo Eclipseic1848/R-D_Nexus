@@ -3,6 +3,7 @@ import { defineTool } from 'coremind-ai';
 import { visibleThread } from './assistant.mjs';
 import { procurementEvidence } from './procurement-preparation.ts';
 import { valueMeasurement, previewValueMeasurement } from './value-measurement.ts';
+import { validCalendarDate } from './time.mjs';
 
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const text = value => typeof value === 'string' ? value.trim() : '';
@@ -12,10 +13,22 @@ export function readFormEvidence(capabilityId, scope, fields) {
     ? procurementEvidence({ ...scope, itemId: scope.contextId, orderId: fields.orderId })
     : valueMeasurement(scope);
   if (capabilityId === 'procurement.prepare') {
-    evidence.prices = evidence.prices.map(({ end, validThrough, ...price }) => ({ ...price, 有效期最后一天: validThrough }));
+    evidence.prices = evidence.prices.map(({ end, validThrough, attachments, ...price }) => ({
+      ...price, 有效期最后一天: validThrough, 询价记录附件: attachments.map(file => file.name),
+    }));
   }
-  if (capabilityId === 'value.measure' && fields.previewInput) {
-    evidence.preview = previewValueMeasurement({ ...scope, input: fields.previewInput, actionId: 'value.calculate' });
+  if (capabilityId === 'value.measure') {
+    const lastDay = end => validCalendarDate(end) ? new Date(Date.parse(end) - 86_400_000).toISOString().slice(0, 10) : '';
+    for (const key of ['baselinePrice', 'actualPrice']) {
+      if (!evidence[key]) continue;
+      const { effectiveTo, ...price } = evidence[key];
+      evidence[key] = { ...price, 有效截止日: lastDay(effectiveTo) };
+    }
+    if (evidence.period) {
+      const { end, ...period } = evidence.period;
+      evidence.period = { ...period, 期间截止日: lastDay(end) };
+    }
+    if (fields.previewInput) evidence.preview = previewValueMeasurement({ ...scope, input: fields.previewInput, actionId: 'value.calculate' });
   }
   const references = new Map();
   function collect(value) {

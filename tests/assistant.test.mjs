@@ -629,7 +629,7 @@ test('测试经办人从已确认修订核对原文、编辑用例并保持适�
         if (!input.verifiedRevision) return { value: { answer: '我再核对一下本次引用的记录。', sourceIds, changes: [] } };
         assert.equal(input.verifiedRevision.acceptanceCriteria, input.facts.revision.acceptanceCriteria);
         return { value: { answer: '已补充重复提交用例。', sourceIds,
-          changes: [{ title: '重复提交后核对', quote, steps: '连续两次提交同一修订', expected: '保留同一修订编号' }] } };
+          changes: [{ action: 'add', title: '重复提交后核对', quote, steps: '连续两次提交同一修订', expected: '保留同一修订编号' }] } };
       }
       if (input.question === '引用其他资料') return { value: { answer: '其他记录', sourceIds: ['陌生记录'], changes: [] } };
       assert.ok(input.history.some(item => item.content === '补充新的用例'));

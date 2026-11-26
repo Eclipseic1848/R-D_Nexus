@@ -143,7 +143,7 @@ export function testDesignRevision(args, source, fields = {}) {
   return {
     previous: { testDesign: { ...design, cases, included: selected }, operations: caseOperations(cases, relations) },
     facts: { revision: design.revision, requirement: design.requirement, scenarios: design.scenarios, cases },
-    format: '按问题答复。如需修订用例，changes 是数组。新增用例给出 title、quote、steps、expected、coverage，quote 必须是验收条件的连续原文。边界情况只把修订已有的行为写为预期；修订未约定的处理方式如实写待确认。需要核对原句时，在本轮调用 read_review_record 再完成改稿。修改既有用例给出 id 及仅需改动的 title、steps、expected 或 coverage。只改预期时不能重写步骤或新增用例。纯追问返回空数组。',
+    format: '按问题答复。如需修订用例，changes 是数组。新增用例给出 title、quote、steps、expected、coverage，quote 必须是验收条件的连续原文。边界情况只把修订已有的行为写为预期；修订未约定的处理方式如实写待确认。需要核对原句时，在本轮调用 read_review_record 再完成改稿。修改既有用例给出 id 及仅需改动的 title、steps、expected 或 coverage。可用 action 标明 add 或 update。只说明本次具体变动，已保留的用例由清单展示。只改预期时不能重写步骤或新增用例。纯追问返回空数组。',
     apply(changes) {
       if (!Array.isArray(changes)) fail(502, '用例修改内容不完整，请重试');
       if (!changes.length) return null;
@@ -151,7 +151,8 @@ export function testDesignRevision(args, source, fields = {}) {
       for (const patch of changes) {
         const existing = patch?.id ? cases.find(item => item.id === patch.id) : null;
         if (!patch || typeof patch !== 'object' || Array.isArray(patch)
-          || Object.keys(patch).some(key => !['id', 'title', 'quote', 'steps', 'expected', 'coverage'].includes(key))
+          || Object.keys(patch).some(key => !['action', 'id', 'title', 'quote', 'steps', 'expected', 'coverage'].includes(key))
+          || (patch.action !== undefined && patch.action !== (patch.id ? 'update' : 'add'))
           || (patch.id && (!existing || seen.has(patch.id) || (patch.quote && patch.quote !== existing.quote)))) fail(502, '未能定位要修改的用例，请重试');
         if (existing) seen.add(existing.id);
         const updated = editableFields({ ...existing, ...patch });
