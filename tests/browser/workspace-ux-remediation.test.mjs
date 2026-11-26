@@ -56,7 +56,7 @@ test('查找需求、关表单、手机办理和归档回查保持完整流程',
   await page.evaluate(() => window.history.back());
   await dialog.getByRole('button', { name: '继续填写' }).click();
   assert.equal(await name.inputValue(), '后退前输入的需求');
-  assert.equal(await name.evaluate(el => document.activeElement === el), true);
+  await page.waitForFunction(() => document.activeElement?.id === 'field-nameZh');
   await page.evaluate(() => window.history.back());
   await dialog.getByRole('button', { name: '放弃修改' }).click();
   await page.getByRole('heading', { name: '管理统计', exact: true }).waitFor();
