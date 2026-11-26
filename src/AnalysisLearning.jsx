@@ -70,11 +70,11 @@ function LearningDialog({ thread, onClose }) {
     };
   }, [thread.id]);
 
-  async function generate() {
+  async function generate(base) {
     setError('');
     setBusy('正在整理知识和办理方法');
     try {
-      const result = await api(`${path}/draft`, { threadId: thread.id, recordId });
+      const result = await api(`${path}/draft`, { threadId: thread.id, recordId: base?.recordId || recordId, basedOnId: base?.id });
       editDraft(result.draft);
     } catch (err) {
       setError(err.message);
@@ -162,7 +162,7 @@ function LearningDialog({ thread, onClose }) {
               {saved.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
             </select>
           </label>
-          <button type="button" disabled={!recordId || !!busy} onClick={generate}>{draft ? '重新提炼' : '生成草稿'}</button>
+          <button type="button" disabled={!recordId || !!busy} onClick={() => generate()}>{draft ? '重新提炼' : '生成草稿'}</button>
         </div>
         {busy && <p className="muted" role="status">{busy}…</p>}
         {error && <p className="rna-input-error" role="alert">{error}</p>}
@@ -205,6 +205,7 @@ function LearningDialog({ thread, onClose }) {
             <div><Sparkles size={15} /><strong>{entry.skill.name}</strong><span>办理方法 v{entry.skill.version}</span></div>
             <p>{entry.knowledge.scope}</p>
             <small>适用关键词 · {entry.keywords.join('、')}</small>
+            <button type="button" disabled={!!busy} onClick={() => generate(entry)}>基于此版修改</button>
             <details className="aln-evidence"><summary>查看发布依据</summary>{citations(entry.id, entry.knowledge.evidence)}</details>
           </article>)}
         </section>}

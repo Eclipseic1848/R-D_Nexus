@@ -145,11 +145,13 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
       return canPublishRecord(user, entry.recordId) && canReadSources(user, entry)
         && canReadSources(user, store.analysisOrigin(entry.recordId)) ? entry : null;
     },
-    async draft(user, { threadId, recordId }, currentUser = () => user, model = run) {
+    async draft(user, { threadId, recordId, basedOnId }, currentUser = () => user, model = run) {
       const { origin, thread } = findOrigin(user, threadId, recordId);
-      const sources = snapshotSources(origin);
+      const sources = snapshotSources(origin, Boolean(basedOnId));
       const id = randomUUID();
-      const { value, runtime } = await model({
+      const base = basedOnId && published(user, { threadId }).find(item => item.recordId === recordId && item.id === basedOnId);
+      if (basedOnId && !base) fail(409, '已有更新的发布版本，请重新查看');
+      const { value, runtime } = base ? { value: base } : await model({
         assistantId: 'analysis-learning', sessionId: id, systemPrompt: instructions,
         input: {
           analysis: origin.assessment,
@@ -159,6 +161,7 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
       });
       const content = contentOf(value, 502);
       const evidence = evidenceOf(value?.knowledge?.evidence, sources);
+      if (base && evidence.length !== base.knowledge.evidence.length) fail(409, '原版依据已更新，请根据最新需求重新提炼');
       if (!evidence.length) fail(502, '本次没有提炼出能核对原文的知识草稿，请重试');
       const live = findOrigin(currentUser(), threadId, recordId).origin;
       if ((live.fingerprint || live.confirmedAt) !== (origin.fingerprint || origin.confirmedAt)) fail(409, '需求确认结果已有更新，请重新提炼');
@@ -167,6 +170,7 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
         originStamp: origin.fingerprint || origin.confirmedAt,
         ...(origin.knowledgeDependencies?.length && { knowledgeDependencies: origin.knowledgeDependencies }),
         requirementTitle: origin.assessment.title,
+        ...(base && { basedOnVersion: base.version }),
         ...content,
         knowledge: { ...content.knowledge, evidence },
         runId: runtime?.runId,
@@ -252,6 +256,7 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
         }
         if ((origin.fingerprint || origin.confirmedAt) !== draft.originStamp) fail(409, '需求确认结果已有更新，请根据最新结果重新提炼');
         const { version } = db.prepare("SELECT COALESCE(MAX(version),0)+1 AS version FROM analysis_learning WHERE recordId=? AND status='published'").get(draft.recordId);
+        if (draft.basedOnVersion && version !== draft.basedOnVersion + 1) fail(409, '已有更新的发布版本，请基于最新版修改');
         const skillId = `demand-${createHash('sha256').update(draft.recordId).digest('hex').slice(0, 16)}-v${version}`;
         const publishedAt = new Date().toISOString();
         const entry = {

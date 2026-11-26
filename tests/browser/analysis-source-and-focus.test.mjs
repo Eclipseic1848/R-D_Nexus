@@ -12,7 +12,9 @@ test('需求分析原件在会话内可下载，关闭知识弹窗回到触发�
   const run = async request => request.assistantId === 'analysis-learning' ? { value: {
     knowledge: { title: '确认巡检范围', body: '按客户定稿核对', scope: '巡检需求', evidence },
     skill: { name: '巡检材料核实', description: '核实设备需求时使用', body: '1. 核对范围\n2. 阅读验收条件' }, keywords: ['巡检材料'],
-  } } : { value: { answer: '已按客户定稿修改第二步。', changes: [{ field: 'skill.body', original: '阅读验收条件', replacement: '对照定稿核实验收条件' }], evidence } };
+  } } : { value: { answer: '已按客户定稿修改第二步。', changes: [request.input.instruction.includes('修订版')
+    ? { field: 'skill.body', original: '对照定稿核实验收条件', replacement: '按修订版核验客户定稿' }
+    : { field: 'skill.body', original: '阅读验收条件', replacement: '对照定稿核实验收条件' }], evidence } };
   const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password, analysisLearningRuntimeOptions: { run } });
   let browser;
   t.after(async () => {
@@ -76,6 +78,16 @@ test('需求分析原件在会话内可下载，关闭知识弹窗回到触发�
   await dialog.getByText('查看发布依据').click();
   await dialog.getByRole('button', { name: '客户需求原件.txt · 第 1 行' }).click();
   await source.getByText('原始需求定稿', { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: '基于此版修改' }).click();
+  await knowledge.waitFor();
+  assert.equal(await knowledge.inputValue(), '经办人已逐项核对');
+  assert.equal(await steps.inputValue(), '1. 核对范围\n2. 对照定稿核实验收条件');
+  await dialog.getByLabel('修改意见或问题').fill('第二步改为按修订版核验客户定稿');
+  await dialog.getByRole('button', { name: '发送意见' }).click();
+  await dialog.getByRole('status').getByText('已按客户定稿修改第二步。', { exact: true }).waitFor();
+  assert.equal(await steps.inputValue(), '1. 核对范围\n2. 按修订版核验客户定稿');
+  await dialog.getByRole('button', { name: '确认发布' }).click();
+  await dialog.getByText('知识 v2', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(await trigger.evaluate(element => element === document.activeElement), true);

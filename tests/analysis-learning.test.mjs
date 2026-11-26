@@ -93,11 +93,14 @@ test('草稿经确认才可复用，经办保留原文和版本记录', async t 
   assert.equal(service.retrieve(reviewer, query).knowledge[0].sourceName, '视频标注批次抽检');
   assert.equal(service.retrieve(reviewer, query).skills[0].body, result().skill.body);
 
-  const later = await service.draft(owner, originRef);
+  const later = await service.draft(owner, { ...originRef, basedOnId: published.id });
+  assert.equal(later.knowledge.title, published.knowledge.title);
+  assert.equal(later.basedOnVersion, 1);
   const updated = service.publish(owner, { ...result(), draftId: later.id });
   assert.equal(updated.version, 2);
   assert.equal(service.retrieve(reviewer, query).skills[0].version, 2);
   assert.equal(service.published(reviewer, originRef).length, 1);
+  await assert.rejects(service.draft(owner, { ...originRef, basedOnId: published.id }), { status: 409 });
 });
 
 test('拒绝无原文依据、来源版本过期和越权沉淀', async t => {
