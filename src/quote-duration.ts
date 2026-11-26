@@ -17,3 +17,18 @@ export function parseQuoteDuration(value: string) {
   const date = parts.slice(0, 3).join(''), time = parts.slice(3).join('');
   return `P${date}${time ? `T${time}` : ''}`;
 }
+
+export function formatTrackingInterval(value: string) {
+  const sign = value.startsWith('-') ? '-' : '';
+  return sign + formatQuoteDuration(value.slice(sign.length));
+}
+
+export function parseTrackingInterval(value: string) {
+  const text = value.replace(/\s+/gu, '');
+  const sign = text.startsWith('-') ? '-' : '';
+  const magnitude = text.slice(sign.length);
+  const weeks = /^(\d+)周$/u.exec(magnitude);
+  const parsed = weeks ? `P${BigInt(weeks[1]) * 7n}D` : parseQuoteDuration(magnitude);
+  if (!parsed) return text ? null : '';
+  return sign + parsed;
+}

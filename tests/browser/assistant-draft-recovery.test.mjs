@@ -82,6 +82,72 @@ test('需求草稿改稿可以放弃或接续，重试成功才替换原稿', { 
   assert.equal(await page.getByText('设备报修回执须可追溯', { exact: true }).count(), 2);
 });
 
+test('从产品版本查回较早的发布检查，并继续查看同版本的下一页历史', { timeout: 45_000 }, async t => {
+  const { app, login } = await start(t);
+  const writeThread = (id, contextId, updatedAt) => app.store.saveThread('manager', {
+    id, title: id, capabilityId: 'version.check', contextId, updatedAt, messages: [],
+  });
+  for (let i = 1; i <= 30; i++) writeThread('另一个版本检查 ' + i, 'VER-OTHER', '2026-11-24T00:00:00Z');
+  const oldTitle = '原版本初次核对';
+  writeThread(oldTitle, 'VER-012', '2026-11-20T00:00:00Z');
+  const page = await login('manager');
+  await button(page, '产品管理').click();
+  await page.getByRole('tab', { name: /产品版本/u }).click();
+  await page.locator('tr[data-record-id="VER-012"]').getByRole('button', { name: '检查发布准备' }).click();
+  const old = page.locator('.aw-thread-list').getByRole('button', { name: new RegExp(oldTitle, 'u') });
+  await old.waitFor();
+  assert.equal(await page.locator('.aw-thread-list>button').count(), 1);
+  for (let i = 1; i <= 30; i++) writeThread('同版本后续检查 ' + i, 'VER-012', '2026-11-24T00:00:00Z');
+  await button(page, '刷新历史对话').click();
+  const older = button(page, '加载更早对话');
+  await older.waitFor();
+  assert.equal(await old.count(), 0);
+  await older.click();
+  await old.waitFor();
+  assert.equal(await page.locator('.aw-thread-list>button').count(), 31);
+  assert.equal(await page.getByText(/另一个版本检查/u).count(), 0);
+});
+
+test('项目风险资料读取中断后原页能重试并选中风险任务', { timeout: 45_000 }, async t => {
+  const { login } = await start(t);
+  const page = await login('manager');
+  await failFirstRead(page, '**/api/assistant/project-execution/PRJ-A');
+  await button(page, '项目管理').click();
+  await page.locator('tr[data-record-id="PRJ-A"]').getByRole('button', { name: '核对项目风险' }).click();
+  const retry = button(page, '重新读取资料');
+  await retry.waitFor();
+  const run = button(page, '核对项目进展');
+  assert.equal(await run.isDisabled(), true);
+  await retry.click();
+  const tasks = page.getByLabel('风险任务');
+  await tasks.selectOption('TASK-033');
+  assert.equal(await run.isEnabled(), true);
+  assert.equal(await retry.count(), 0);
+});
+
+test('390 像素宽时知识检索入口在首屏且查询后可继续追问', { timeout: 45_000 }, async t => {
+  const { login } = await start(t);
+  const page = await login('viewer');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button(page, '打开导航').click();
+  await button(page, '知识成果').click();
+  await page.getByRole('heading', { name: '文档与报告', exact: true }).waitFor();
+  await page.locator('.management-toolbar').getByRole('button', { name: '查研发知识' }).click();
+  const field = page.getByLabel('检索问题');
+  const query = button(page, '查询');
+  await field.waitFor();
+  const inputBox = await field.boundingBox();
+  const buttonBox = await query.boundingBox();
+  const historyBox = await page.locator('.aw-history').boundingBox();
+  assert.ok(inputBox.y >= 0 && buttonBox.y + buttonBox.height < 844);
+  assert.ok(buttonBox.y + buttonBox.height < historyBox.y);
+  await field.fill('建模');
+  await query.click();
+  await page.locator('.aw-message-assistant').waitFor();
+  assert.equal(await field.isEnabled(), true);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+});
+
 test('需求池开始新分析，两个客户的待发原话与附件分别保留', { timeout: 45_000 }, async t => {
   const { app, login } = await start(t);
   const thread = {
@@ -228,7 +294,7 @@ test('采购回读最新申请并合并不同字段，同一字段由经办人�
 });
 
 test('项目周报读取失败可在原项目重试', { timeout: 45_000 }, async t => {
-  const { login } = await start(t);
+  const { app, login } = await start(t);
   const page = await login('manager');
   await failFirstRead(page, '**/api/weekly-review/project/PRJ-A*');
   await button(page, '项目管理').click();
@@ -238,6 +304,20 @@ test('项目周报读取失败可在原项目重试', { timeout: 45_000 }, async
   await button(page, '重新读取').click();
   await page.getByRole('button', { name: '返回项目详情', exact: true }).waitFor();
   await page.getByRole('heading', { name: /项目周报/u }).waitFor();
+
+  const description = page.getByRole('textbox', { name: /^周报正文/u });
+  await description.fill('本周已核对交付资料，下一步补充验收记录。');
+  const project = app.store.records().find(item => item.id === 'PRJ-A');
+  app.store.save([{ ...project, version: project.version + 1, data: { ...project.data, nameZh: '研发协同升级与验收' } }]);
+  await button(page, '保存项目周报').click();
+  await page.getByRole('alert').filter({ hasText: '周报依据已更新' }).waitFor();
+  assert.equal(await button(page, '保存项目周报').isEnabled(), false);
+  await button(page, '重新核对依据').click();
+  await page.getByRole('heading', { name: /研发协同升级与验收/u }).waitFor();
+  await page.getByRole('status').filter({ hasText: /项目信息.*有更新/u }).waitFor();
+  assert.equal(await description.inputValue(), '本周已核对交付资料，下一步补充验收记录。');
+  await button(page, '保存项目周报').click();
+  await page.getByRole('status').filter({ hasText: '项目周报已保存' }).waitFor();
 });
 
 test('两个窗口草稿不同步时，可以刷新并合并日报正文和条目', { timeout: 45_000 }, async t => {

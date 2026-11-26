@@ -13,13 +13,15 @@ function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
 
-function view(thread) {
+function view(store, thread) {
+  const available = new Set(store.availableAnalysisMaterials(thread.id, thread.materials.filter(material => !material.feedbackId).map(material => material.id)));
   return {
     ...thread,
     materials: thread.materials.map(material => ({
       id: material.id,
       name: material.name,
       ...(material.feedbackId && { feedbackId: material.feedbackId, originalOnly: material.originalOnly }),
+      ...(available.has(material.id) && { downloadUrl: `/api/requirement-analysis/${thread.id}/materials/${material.id}` }),
       truncated: material.truncated,
       excerpts: material.excerpts.map(({ id, location }) => ({ id, location })),
     })),
@@ -33,12 +35,20 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
     if (thread?.kind !== kind) fail(404, '找不到这次需求分析，请重新选择会话');
     return thread;
   }
+  function readableThread(user, id) {
+    const thread = findThread(user.id, id);
+    if (!canReadSources(user, thread)) fail(404, '找不到这次需求分析');
+    return thread;
+  }
   return {
-    threads: (username, user) => store.threads(username, kind).filter(thread => canReadSources(user, thread)).map(view),
-    thread: (username, id, user) => {
-      const thread = findThread(username, id);
-      if (!canReadSources(user, thread)) fail(404, '找不到这次需求分析');
-      return view(thread);
+    threads: (username, user) => store.threads(username, kind).filter(thread => canReadSources(user, thread)).map(thread => view(store, thread)),
+    thread: (user, id) => view(store, readableThread(user, id)),
+    material(user, threadId, materialId) {
+      const thread = readableThread(user, threadId);
+      const material = thread.materials.find(item => item.id === materialId && !item.feedbackId);
+      const content = material && store.analysisMaterial(thread.id, material.id);
+      if (!content) fail(404, '附件不存在');
+      return { name: material.name, content };
     },
     forConfirmation(username, id, user) {
       if (busyUsers.has(username)) fail(409, '等本轮分析完成后再确认结果');
@@ -133,7 +143,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
             updated.id, material.id, Buffer.from(files[index].content, 'base64'),
           ));
         });
-        return view(updated);
+        return view(store, updated);
       } finally {
         busyUsers.delete(username);
       }

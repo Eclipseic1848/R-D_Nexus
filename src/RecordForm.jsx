@@ -2,33 +2,68 @@ import { useEffect, useRef, useState } from 'react';
 import { formatMappingStatus, isA, newRequestId, shanghaiDateTime, shanghaiInstant, titleOf } from './api';
 import { formProfiles } from './management';
 import { testRequestMaterials } from '../shared/test-request.ts';
+import { formatTrackingInterval, parseTrackingInterval } from './quote-duration.ts';
 
 const hidden = new Set(['entityId', 'isSynthetic', 'currentStatus']);
 const kindOf = spec => (Array.isArray(spec?.type) ? spec.type.find(t => t !== 'null') : spec?.type) || 'string';
 const longFields = new Set(['description', 'acceptanceCriteria', 'testScope', 'entryCriteria', 'exitCriteria', 'formulaText', 'populationDefinition', 'questionText', 'answerText', 'inputBindings', 'certificateScope']);
 const hasValue = value => value !== undefined && value !== null && value !== '' && (!Array.isArray(value) || value.length > 0);
+const effortUnitNames = { 'person-hour': '人时', hour: '小时', 'person-day': '人日' };
 
-export function Field({ name, spec = {}, definition, relation, value, onChange, records, catalog, required, disabled, help }) {
+export function Field({ name, spec = {}, definition, relation, value, onChange, records, catalog, required, disabled, help, workLogUnit }) {
   const [query, setQuery] = useState('');
+  const [focusedOption, setFocusedOption] = useState('');
+  const searchInput = useRef(null), candidates = useRef(null);
   const label = definition?.name || name, kind = kindOf(spec), id = `field-${name}`;
   const options = relation ? records.filter(r => !r.deleted && !r.archived && relation.to.some(t => isA(catalog, r.type, t))) : [];
   const multiple = relation && kind === 'array';
   const selected = multiple && Array.isArray(value) ? value : [];
   const matched = options.filter(item => `${titleOf(item)} ${item.id}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const tabOption = matched.some(item => item.id === focusedOption) ? focusedOption : matched[0]?.id;
   const Container = multiple ? 'div' : 'label';
-  const hint = help || (name === 'effectiveTo' ? '填写结束边界日期，适用期间不含该日。' : name === 'currency' ? '使用三位币种代码，例如 CNY。' : name === 'effortUnit' ? '例如 person-hour（人时）或 person-day（人日）。' : '');
+  const hint = help || (name === 'effectiveTo' ? '填写结束边界日期，适用期间不含该日。' : name === 'currency' ? '使用三位币种代码，例如 CNY。' : name === 'effortUnit' && !workLogUnit ? '例如 person-hour（人时）或 person-day（人日）。' : '');
   const inputProps = { id, name, required, disabled, ...(hint ? { 'aria-describedby': `${id}-help` } : {}) };
+  useEffect(() => {
+    searchInput.current?.setCustomValidity(required && selected.length === 0 ? `请至少选择一项${label}。` : '');
+  }, [label, required, selected.length]);
+  const focusCandidate = (event, index) => {
+    const input = candidates.current?.querySelectorAll('input[type=checkbox]')[index];
+    if (input) { event.preventDefault(); input.focus(); }
+  };
+  const moveCandidate = (event, index) => {
+    if (event.key === 'ArrowDown') focusCandidate(event, Math.min(index + 1, matched.length - 1));
+    else if (event.key === 'ArrowUp') focusCandidate(event, Math.max(index - 1, 0));
+    else if (event.key === 'Home') focusCandidate(event, 0);
+    else if (event.key === 'End') focusCandidate(event, matched.length - 1);
+  };
   return <Container className={`field ${kind === 'array' || longFields.has(name) ? 'wide-field' : ''}`}>
     <span id={`${id}-label`}>{label}{required && <b className="required"> *</b>}</span>
     {multiple ? <div className="relation-picker" id={id} role="group" aria-labelledby={`${id}-label`} aria-required={required || undefined} aria-describedby={hint ? `${id}-help` : undefined}>
-      <input className="relation-picker-search" type="search" aria-label={`搜索${label}`} placeholder="搜索名称或编号" value={query} onChange={e => setQuery(e.target.value)} disabled={disabled} />
-      <div className="relation-picker-count">已选 {selected.length} 项</div>
+      <input ref={searchInput} className="relation-picker-search" type="search" aria-label={`搜索${label}`} placeholder="搜索名称或编号" value={query} onChange={e => setQuery(e.target.value)} disabled={disabled}
+        onKeyDown={event => { if (event.key === 'ArrowDown') focusCandidate(event, 0); }} />
+      <div className="relation-picker-count" aria-live="polite">已选 {selected.length} 项</div>
       {selected.length > 0 && <div className="relation-picker-selected">{selected.map(selectedId => <button type="button" key={selectedId} disabled={disabled} aria-label={`移除${titleOf(records.find(item => item.id === selectedId) || { id: selectedId })}`} onClick={() => onChange(selected.filter(item => item !== selectedId))}>{titleOf(records.find(item => item.id === selectedId) || { id: selectedId })}<span aria-hidden="true"> ×</span></button>)}</div>}
-      <div className="relation-picker-options">{matched.map((item, index) => <label className="relation-picker-option" key={item.id}><input type="checkbox" id={`${id}-${item.id}`} name={name} value={item.id} checked={selected.includes(item.id)} required={required && selected.length === 0 && index === 0} disabled={disabled} onChange={e => onChange(e.target.checked ? [...selected, item.id] : selected.filter(selectedId => selectedId !== item.id))} /><span>{titleOf(item)}<small>{item.id}</small></span></label>)}{matched.length === 0 && <div className="relation-picker-empty">{query ? '没有匹配的记录' : '暂无可选记录'}</div>}</div>
+      <div className="relation-picker-options" ref={candidates} role="group" aria-label={`可选${label}，方向键浏览，空格勾选`}>
+        {matched.map((item, index) => <label className="relation-picker-option" key={item.id}><input
+          type="checkbox" id={`${id}-${item.id}`} name={name} value={item.id}
+          checked={selected.includes(item.id)} disabled={disabled} tabIndex={item.id === tabOption ? 0 : -1}
+          onFocus={() => setFocusedOption(item.id)} onKeyDown={event => moveCandidate(event, index)}
+          onChange={e => onChange(e.target.checked ? [...selected, item.id] : selected.filter(selectedId => selectedId !== item.id))}
+        /><span>{titleOf(item)}<small>{item.id}</small></span></label>)}
+        {matched.length === 0 && <div className="relation-picker-empty">{query ? '没有匹配的记录' : '暂无可选记录'}</div>}
+      </div>
     </div> : relation ? <select {...inputProps} value={value ?? ''} onChange={e => onChange(e.target.value)}>
       <option value="">请选择{label}</option>
       {options.map(r => <option key={r.id} value={r.id}>{titleOf(r)} · {r.id}</option>)}
-    </select> : kind === 'boolean' ? <select {...inputProps} value={value == null ? '' : String(value)} onChange={e => onChange(e.target.value === '' ? undefined : e.target.value === 'true')}><option value="">未填写</option><option value="true">是</option><option value="false">否</option></select>
+    </select> : workLogUnit ? <select {...inputProps} value={value ?? ''} onChange={event => onChange(event.target.value)}>
+      <option value="">请选择单位</option>
+      {Object.entries(effortUnitNames).map(([unit, display]) => <option key={unit} value={unit}>{display}</option>)}
+      {value && !Object.hasOwn(effortUnitNames, value) && <option value={value}>{value}</option>}
+    </select> : name === 'trackingInterval' ? <input {...inputProps} value={formatTrackingInterval(value || '')} onChange={event => {
+      const input = event.target;
+      input.setCustomValidity(parseTrackingInterval(formatTrackingInterval(input.value)) === null ? '请输入数字和周期单位，例如 7天。' : '');
+      onChange(input.value);
+    }} /> : kind === 'boolean' ? <select {...inputProps} value={value == null ? '' : String(value)} onChange={e => onChange(e.target.value === '' ? undefined : e.target.value === 'true')}><option value="">未填写</option><option value="true">是</option><option value="false">否</option></select>
       : kind === 'array' ? <textarea {...inputProps} rows={3} value={(value || []).join('\n')} placeholder="每行填写一项" onChange={e => onChange(e.target.value.split('\n'))} />
       : longFields.has(name) ? <textarea {...inputProps} rows={3} value={value ?? ''} onChange={e => onChange(e.target.value)} />
       : spec.format === 'date-time' ? <input {...inputProps} type="datetime-local" step="any" value={value ? shanghaiDateTime(value) : ''} onChange={e => onChange(e.target.value ? shanghaiInstant(e.target.value) : '')} />
@@ -81,12 +116,13 @@ export function RecordForm({ catalog, records, record, latest, onResolve, initia
   const changeType = value => { setType(value); setShowAll(false); setData({ ...formProfiles[value]?.defaults, nameZh: data.nameZh || '', description: data.description || '' }); };
   const renderField = key => {
     const mappingStatus = type === 'EntityReference' && key === 'mappingStatus';
-    return <Field key={key} name={key} spec={schema.properties[key]} definition={{ ...(catalog.relations[key] || catalog.attributes[key]), name: profile.labels?.[key] || (catalog.relations[key] || catalog.attributes[key])?.name }} relation={catalog.relations[key]} value={mappingStatus ? formatMappingStatus(data[key]) : data[key]} onChange={value => setData(d => ({ ...d, [key]: value }))} records={records} catalog={catalog} required={required.has(key)} disabled={mappingStatus} help={profile.help?.[key]} />;
+    return <Field key={key} name={key} spec={schema.properties[key]} definition={{ ...(catalog.relations[key] || catalog.attributes[key]), name: profile.labels?.[key] || (catalog.relations[key] || catalog.attributes[key])?.name }} relation={catalog.relations[key]} value={mappingStatus ? formatMappingStatus(data[key]) : data[key]} onChange={value => setData(d => ({ ...d, [key]: value }))} records={records} catalog={catalog} required={required.has(key)} disabled={mappingStatus} help={profile.help?.[key]} workLogUnit={type === 'WorkLog' && key === 'effortUnit'} />;
   };
   function submit(event) {
     event.preventDefault();
     if (busy || conflict) return;
-    const entries = Object.entries(data).filter(([, value]) => value !== '' && value !== undefined);
+    const entries = Object.entries(data).map(([key, value]) => [key, key === 'trackingInterval' && typeof value === 'string' ? parseTrackingInterval(formatTrackingInterval(value)) ?? value : value])
+      .filter(([, value]) => value !== '' && value !== undefined);
     save(type, Object.fromEntries(entries.map(([key, value]) => [
       key,
       !catalog.relations[key] && Array.isArray(value) ? value.filter(item => typeof item !== 'string' || item.trim()) : value,

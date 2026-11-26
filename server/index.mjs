@@ -763,9 +763,14 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         if (action === 'chat' && req.method === 'POST') return send(200, { thread: await planning.chat(user, requirementId, await bodyOf(req)) });
         if (action === 'confirm' && req.method === 'POST') return send(200, planning.confirm(user, requirementId, await bodyOf(req)));
       }
-      const analysisRoute = /^\/api\/requirement-analysis\/([a-f0-9-]+)$/.exec(route);
+      const analysisRoute = /^\/api\/requirement-analysis\/([a-f0-9-]+)(?:\/materials\/([a-f0-9-]+))?$/.exec(route);
       if (analysisRoute && req.method === 'GET') {
-        return send(200, { thread: analysisWorkspace.thread(user.id, analysisRoute[1], user) });
+        const [, threadId, materialId] = analysisRoute;
+        if (!materialId) return send(200, { thread: analysisWorkspace.thread(user, threadId) });
+        const file = analysisWorkspace.material(user, threadId, materialId);
+        store.audit(user.id, 'file.download', threadId, '成功', `下载分析附件：${file.name}`);
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.content.length, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
+        return res.end(Buffer.from(file.content));
       }
       if (route === '/api/requirement-analysis/confirm' && req.method === 'POST') {
         if (user.role === 'viewer') fail(403, '请由需求经办人确认保存');
@@ -777,7 +782,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const before = store.records();
         const target = previous && recordOf(before, previous.recordId, user);
         if (target && previous.fingerprint === fingerprint && !target.deleted && !target.archived) {
-          return send(200, { recordId: target.id, thread: analysisWorkspace.thread(user.id, thread.id, user) });
+          return send(200, { recordId: target.id, thread: analysisWorkspace.thread(user, thread.id) });
         }
         const { recordInput, snapshot } = prepareAnalysisConfirmation(thread, input, user.id);
         const knowledgeDependencies = sourceAccess.dependencies(thread);
@@ -817,7 +822,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             },
           });
         });
-        return send(target ? 200 : 201, { recordId: next.id, thread: analysisWorkspace.thread(user.id, thread.id, user) });
+        return send(target ? 200 : 201, { recordId: next.id, thread: analysisWorkspace.thread(user, thread.id) });
       }
       const originRoute = /^\/api\/records\/([^/]+)\/analysis-origin$/.exec(route);
       if (originRoute && req.method === 'GET') {
@@ -912,9 +917,23 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const records = store.records();
         const contextId = requestUrl.searchParams.get('contextId');
         const capabilityId = requestUrl.searchParams.get('capabilityId');
+        const contextType = requestUrl.searchParams.get('contextType');
+        const beforeAt = requestUrl.searchParams.get('beforeAt');
+        const beforeId = requestUrl.searchParams.get('beforeId');
         if (contextId) recordOf(records, contextId, user);
-        const threads = store.threads(user.id, 'workflow', contextId, capabilityId).map(thread => visibleThread(thread, records, user, canRead));
-        return send(200, { mode: 'workflow', capabilities: assistantCapabilities(user), dailyTaskIds: dailyTaskIds(user, records, canWrite), threads });
+        if (contextType && !['Quote', 'Contract'].includes(contextType)) fail(400, '请从合同或报价打开历史对话');
+        if ((beforeAt || beforeId) && (!beforeId || !Number.isFinite(Date.parse(beforeAt)))) fail(400, '请刷新历史对话后重试');
+        const contextIds = contextType ? records.filter(item => item.type === contextType && !item.deleted && !item.archived && canRead(user, item, records)).map(item => item.id) : undefined;
+        const results = store.threads(user.id, 'workflow', contextId, capabilityId, {
+          before: beforeAt ? { updatedAt: beforeAt, id: beforeId } : undefined, limit: 31, contextIds,
+        });
+        const page = results.slice(0, 30);
+        const last = results.length > page.length ? page.at(-1) : null;
+        return send(200, {
+          mode: 'workflow', capabilities: assistantCapabilities(user), dailyTaskIds: dailyTaskIds(user, records, canWrite),
+          threads: page.map(thread => visibleThread(thread, records, user, canRead)),
+          nextCursor: last ? { updatedAt: last.updatedAt, id: last.id } : null,
+        });
       }
       if (route === '/api/work-reports' && req.method === 'GET') {
         return send(200, workReports.view(user, requestUrl.searchParams.get('date')));

@@ -63,6 +63,13 @@ test('HTTP确认需求、重试、回看依据和原对话，并保护权限与�
   const [manager, viewer, admin] = await Promise.all(['manager', 'viewer', 'admin'].map(username => login(base, username)));
   const thread = seedThread(app.store, 'manager');
   const viewerThread = seedThread(app.store, 'viewer');
+  const beforeConfirmation = (await manager('/api/requirement-analysis/' + thread.id)).data.thread;
+  const original = beforeConfirmation.materials[0].downloadUrl;
+  assert.deepEqual(await manager(original), { status: 200, data: rawFile });
+  assert.equal((await viewer(original)).status, 404);
+  assert.equal((await admin(original)).status, 404);
+  assert.equal((await manager(original.replace(thread.id, viewerThread.id))).status, 404);
+  assert.equal(Object.hasOwn(beforeConfirmation.materials[1], 'downloadUrl'), false);
   const fields = { title: '自动导出每日数据', scope: '每日导出新增记录', hours: '6 人时', estimateBasis: '另计 1 人时完成定时任务验证' };
   const input = { threadId: thread.id, itemId: 'export-daily', updatedAt: thread.updatedAt, fields };
   const confirmUrl = '/api/requirement-analysis/confirm';

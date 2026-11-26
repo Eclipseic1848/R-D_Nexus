@@ -34,6 +34,11 @@ function LearningDialog({ thread, onClose }) {
   const [busy, setBusy] = useState('正在查看已发布知识');
   const [error, setError] = useState('');
 
+  function close() {
+    dialog.current.close();
+    onClose();
+  }
+
   function editDraft(next) {
     setDraft(next);
     setEdits(next ? editOf(next) : null);
@@ -98,11 +103,11 @@ function LearningDialog({ thread, onClose }) {
 
   return <dialog ref={dialog} className="dialog aln-dialog" aria-labelledby="aln-title" onCancel={event => {
     event.preventDefault();
-    if (!busy) onClose();
+    if (!busy) close();
   }}>
     <header>
       <h2 id="aln-title">整理知识与办理方法</h2>
-      <button type="button" className="icon-button" aria-label="关闭" disabled={!!busy} onClick={onClose}><X size={19} /></button>
+      <button type="button" className="icon-button" aria-label="关闭" disabled={!!busy} onClick={close}><X size={19} /></button>
     </header>
     <form onSubmit={publish}>
       <div className="dialog-content aln-content">
@@ -158,7 +163,7 @@ function LearningDialog({ thread, onClose }) {
       </div>
       <footer className="form-footer aln-footer">
         {edits && <p className="muted">发布范围为有权查看来源需求的同事。</p>}
-        <button type="button" disabled={!!busy} onClick={onClose}>完成</button>
+        <button type="button" disabled={!!busy} onClick={close}>完成</button>
         {edits && <button type="submit" className="primary" disabled={!!busy}>确认发布</button>}
       </footer>
     </form>
@@ -167,6 +172,7 @@ function LearningDialog({ thread, onClose }) {
 
 export function AnalysisLearning({ thread, user, openRecord }) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef(null);
   const knowledge = thread?.reuse?.knowledge || [];
   const skills = thread?.reuse?.skills || [];
   const canLearn = user?.role !== 'viewer' && Object.keys(thread?.savedItems || {}).length > 0;
@@ -183,7 +189,10 @@ export function AnalysisLearning({ thread, user, openRecord }) {
         {skills.map(item => <li key={item.id}><Sparkles size={14} /><span>办理方法 v{item.version}</span><strong>{item.name}</strong></li>)}
       </ul>
     </details>}
-    {canLearn && <button type="button" className="aln-open" onClick={() => setOpen(true)}><BookOpen size={16} />整理知识与办理方法</button>}
-    {open && canLearn && <LearningDialog key={thread.id} thread={thread} onClose={() => setOpen(false)} />}
+    {canLearn && <button ref={trigger} type="button" className="aln-open" onClick={() => setOpen(true)}><BookOpen size={16} />整理知识与办理方法</button>}
+    {open && canLearn && <LearningDialog key={thread.id} thread={thread} onClose={() => {
+      setOpen(false);
+      trigger.current?.focus();
+    }} />}
   </section>;
 }
