@@ -22,14 +22,15 @@ const ask = (contextId, source = records, canRead = () => true) => assistantRepl
 });
 
 test('从全局期限追问本案，读取已登记回执、待补材料及通知期限', () => {
-  const source = [record('AWARD', 'FundingProgram', { programDeadline: offset(4) }),
+  const source = [record('AWARD', 'FundingProgram', { programDeadline: offset(4), programIssuer: ['OFFICE'] }),
+    record('OFFICE', 'Organization', { nameZh: '内部项目受理组' }),
     record('PENDING', 'ControlledConcept', { nameZh: '待答复' }),
     record('CASE', 'ApplicationCase', { applicationSubject: 'AWARD', governedBy: ['RULE'] }),
     record('SECRET', 'ApplicationCase', { applicationSubject: 'AWARD' }),
     record('RULE', 'EvaluationRule', { description: '随申请附盖章说明。' }),
     record('RECEIPT', 'FilingSubmission', { submissionFor: 'CASE', submittedAt: offset(-1), receiptNumber: '受理2686' }),
     record('ROUND', 'ExaminationRound', { examinationCase: 'CASE', currentStatus: 'PENDING', replyDueOn: offset(2), noticeVersion: 'NOTICE' }),
-    record('NOTICE', 'DocumentVersion', { nameZh: '补正原件' })];
+    record('NOTICE', 'DocumentVersion', { nameZh: '补正原件', versionLabel: '1.0', description: '补交带日期的材料清单。' })];
   const read = (fields, id) => readApplicationDeadlines(user, source, fields, (_, item) => item.id !== 'SECRET', () => true, id);
   assert.deepEqual(read({}).在办申报.map(item => item.id), ['CASE']);
   const facts = read({ caseId: 'CASE' });
@@ -37,6 +38,10 @@ test('从全局期限追问本案，读取已登记回执、待补材料及通�
   assert.match(facts.办理提醒, /受理2686/u);
   assert.deepEqual(facts.本案已登记回执.map(item => item.编号), ['受理2686']);
   assert.equal(facts.审查轮次[0].replyDueOn, offset(2));
+  assert.equal(facts.审查轮次[0].notice.通知修订号, '1.0');
+  assert.equal(facts.审查轮次[0].notice.版本内容与变更说明, '补交带日期的材料清单。');
+  assert.equal(facts.计划发布机构[0].title, '内部项目受理组');
+  assert.ok(facts.申报办理流程.some(action => action.操作 === '登记资金入选与核定'));
   assert.equal(facts.申报要求[0].description, '随申请附盖章说明。');
   assert.ok(facts.待核对.includes('关联本案拟使用的材料修订'));
   for (const id of ['ROUND', 'NOTICE', 'RECEIPT', 'RULE']) assert.ok(facts.references.some(ref => ref.id === id));
