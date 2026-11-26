@@ -47,7 +47,7 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
   await login.fill('viewer');
   await page.getByLabel('密码', { exact: true }).fill(password);
   await button('登录').click();
-  await button('成本与价值').click();
+  await button('成本价值').click();
   await page.getByRole('tab', { name: /^预算/u }).click();
   const search = page.getByPlaceholder('搜索预算名称、编号');
   await search.fill('计算平台');
@@ -82,7 +82,7 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
   await button('返回记录详情').click();
   await page.getByRole('heading', { name: '本期计算平台预算', exact: true }).waitFor();
 
-  await button('目标与指标').click();
+  await button('目标指标').click();
   await page.getByRole('tab', { name: /指标观测/u }).click();
   await toolbar.getByRole('button', { name: '查看本月经营简报' }).click();
   await button('查看本月经营简报').click();

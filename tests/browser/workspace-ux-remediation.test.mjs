@@ -49,6 +49,27 @@ test('查找需求、关表单、手机办理和归档回查保持完整流程',
   await dialog.getByRole('button', { name: '取消', exact: true }).click();
   await dialog.getByRole('button', { name: '放弃修改' }).click();
   await dialog.waitFor({ state: 'hidden' });
+  await nav.getByRole('button', { name: '管理统计', exact: true }).click();
+  await nav.getByRole('button', { name: '需求管理', exact: true }).click();
+  await page.getByRole('button', { name: '新建需求', exact: true }).first().click();
+  await name.fill('后退前输入的需求');
+  await page.evaluate(() => window.history.back());
+  await dialog.getByRole('button', { name: '继续填写' }).click();
+  assert.equal(await name.inputValue(), '后退前输入的需求');
+  await page.waitForFunction(() => document.activeElement?.id === 'field-nameZh');
+  await page.evaluate(() => window.history.back());
+  await dialog.getByRole('button', { name: '放弃修改' }).click();
+  await page.getByRole('heading', { name: '管理统计', exact: true }).waitFor();
+  await page.goto(url + '/#record/REQ-017');
+  await page.getByRole('button', { name: '申请需求变更', exact: true }).first().click();
+  const reason = dialog.locator('textarea').first();
+  await reason.fill('变更需要补充验收范围');
+  await page.keyboard.press('Escape');
+  await dialog.getByRole('button', { name: '继续填写' }).click();
+  assert.equal(await reason.inputValue(), '变更需要补充验收范围');
+  await page.keyboard.press('Escape');
+  await dialog.getByRole('button', { name: '放弃修改' }).click();
+  await dialog.waitFor({ state: 'hidden' });
   await page.goto(url + '/#record/REQ-UX-71?view=history');
   await page.getByText('共同办理', { exact: true }).waitFor();
   assert.equal(await page.getByText('提及 REQ-UX-71', { exact: true }).count(), 0);
@@ -123,7 +144,7 @@ test('登录后重读、退出重试、操作审计回查和本体页签可从�
 test('人员编号可逐行填报，同一标签切换账号后清空编辑窗口', { timeout: 40_000 }, () => workspace(async ({ app, page, url, login }) => {
   await page.goto(url);
   await login();
-  await page.getByRole('button', { name: '组织与人才', exact: true }).click();
+  await page.getByRole('button', { name: '组织人才', exact: true }).click();
   await page.getByRole('button', { name: '新建人员', exact: true }).first().click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('姓名').fill('多编号核对人员');

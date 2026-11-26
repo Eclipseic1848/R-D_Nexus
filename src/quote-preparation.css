@@ -30,4 +30,9 @@
 .qp-totals dl div{display:flex;justify-content:space-between;gap:12px;margin:5px 0;font-size:12px}
 .qp-totals dd{font-weight:600;margin:0}
 .qp-actions{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.qp-conflicts h2{margin:0 0 12px}
+.qp-conflicts fieldset{margin:0 0 12px;padding:0 12px 8px;border:1px solid var(--border);border-radius:6px;min-width:0}
+.qp-conflicts legend{padding-inline:5px;color:var(--ink);font-weight:600}
+.qp-conflicts label{display:flex;align-items:baseline;gap:8px;padding:6px 0;white-space:pre-wrap}
+.qp-conflicts input{flex:none}
 @media(max-width:1120px){.qp-layout{grid-template-columns:minmax(0,1fr);gap:0}}

@@ -6,6 +6,7 @@ import { api, download, dateText, shanghaiDate, shanghaiDateTime, shanghaiInstan
 import { rosterPreviewKey } from './roster-preview-storage.js';
 import { auditActionName } from './audit-action.js';
 import { WorkspaceTabs } from './WorkspaceTabs';
+import { businessModules } from './management';
 import './platform.css';
 
 const GovernanceReview = lazy(() => import('./GovernanceReview'));
@@ -69,11 +70,11 @@ function OntologyPage({ route, catalog, state, records, open, create, navigate }
     <section className="panel content-panel">
       <div className="panel-title"><div><h2>研发本体模型</h2><p>模型版本 {catalog.sourceVersion} · {catalog.groups.length} 个业务领域</p></div><Network size={22} /></div>
       <WorkspaceTabs className="detail-tabs" label="本体内容" tabs={tabs.map(([id, label]) => ({ id, label }))} active={tab} select={id => { setTab(id); setQuery(''); }}>
-      <div className="filterbar"><label className="search-input"><Search size={16} /><input aria-label="搜索本体模型" placeholder="搜索名称、标识或定义" value={query} onChange={event => setQuery(event.target.value)} /></label>{tab === 'classes' && <select aria-label="筛选本体领域" value={group} onChange={event => setGroup(event.target.value)}><option value="">全部业务领域</option><option value="Core">基础对象</option>{catalog.groups.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>}<span className="muted">{filtered.length} 项</span></div>
+      <div className="filterbar"><label className="search-input"><Search size={16} /><input aria-label="搜索本体模型" placeholder="搜索名称、标识或定义" value={query} onChange={event => setQuery(event.target.value)} /></label>{tab === 'classes' && <select aria-label="筛选本体领域" value={group} onChange={event => setGroup(event.target.value)}><option value="">全部业务领域</option><option value="Core">基础对象</option>{catalog.groups.map(item => <option key={item.id} value={item.id}>{businessModules[item.id]?.label || item.name}</option>)}</select>}<span className="muted">{filtered.length} 项</span></div>
       {tab === 'classes' && <div className="model-layout">
         <div className="class-list" aria-label="业务对象类型">{filtered.map(item => <button type="button" className={item.id === selected?.id ? 'selected' : ''} key={item.id} onClick={() => { setSelectedId(item.id); setInstancePage(1); }}><b>{item.name}</b><small>{item.id}</small></button>)}{!filtered.length && <Empty />}</div>
         {selected && <div className="class-detail">
-          <div className="panel-title"><div><h2>{selected.name}</h2><p>{selected.id} · {selected.group === 'Core' ? '基础对象' : selected.group}</p></div><div className="heading-actions">{review(selected.id)}{state.createTypes?.includes(selected.id) && <button type="button" className="primary" onClick={() => create(selected.id)}><Plus size={15} />新增{selected.name}</button>}</div></div>
+          <div className="panel-title"><div><h2>{selected.name}</h2><p>{selected.id} · {selected.group === 'Core' ? '基础对象' : businessModules[catalog.groups.find(item => item.id === selected.group || item.name === selected.group)?.id]?.label || selected.group}</p></div><div className="heading-actions">{review(selected.id)}{state.createTypes?.includes(selected.id) && <button type="button" className="primary" onClick={() => create(selected.id)}><Plus size={15} />新增{selected.name}</button>}</div></div>
           <p>{selected.definition}</p>
           <div className="inline-links"><span className="muted">继承路径</span>{ancestors.map(item => <span key={item.id}><button type="button" className="text-button" onClick={() => selectType(item.id)}>{item.name}</button> / </span>)}<b>{selected.name}</b></div>
           <h3>属性、关系与约束</h3>

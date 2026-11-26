@@ -47,7 +47,7 @@ function readWorkspaceRoute() {
 }
 
 const icons = { D01: Users, D02: FileText, D03: Box, D04: FolderKanban, D05: ShieldCheck, D06: Database, D07: BookOpen, D08: BriefcaseBusiness, D09: Wallet, D10: Flag, D11: Settings2 };
-const names = { D01: '组织与人才', D02: '需求管理', D03: '产品管理', D04: '项目管理', D05: '测试与质量', D06: '资源与采购', D07: '知识与成果', D08: '客户与经营', D09: '成本与价值', D10: '目标与指标', D11: '数据与治理' };
+const names = Object.fromEntries(Object.entries(businessModules).map(([id, module]) => [id, module.label]));
 const detailViews = { summary: '业务信息', trace: '关系追溯', fields: '全部字段', relations: '关联对象', evidence: '证据附件', history: '历史记录', actions: '办理操作', statistics: '统计分析' };
 const detailTabs = Object.values(detailViews);
 const listLabels = { inbox: '我的待办', search: '全局搜索', home: '管理统计', work: '工作填报', recycle: '回收站', audit: '操作审计' };
@@ -66,10 +66,10 @@ const order = ['D02', 'D04', 'D03', 'D05', 'D01', 'D06', 'D07', 'D08', 'D09', 'D
 const preferred = { D01: 'WorkLog', D02: 'Requirement', D03: 'ProductVersion', D04: 'Project', D05: 'TestPlan', D06: 'ResourceAllocation', D07: 'ApplicationCase', D08: 'Opportunity', D09: 'CostRecord', D10: 'Objective', D11: 'SourceRecord' };
 export { Badge };
 export function Empty({ text = '没有符合条件的记录' }) { return <div className="empty"><Layers size={32} /><b>{text}</b></div>; }
-function Modal({ title, children, close, wide, busy }) {
+function Modal({ title, children, close, wide, busy, onFocusCapture }) {
   const ref = useRef();
   useEffect(() => { const el = ref.current; el.showModal(); return () => el.close(); }, []);
-  return <dialog ref={ref} aria-label={title} className={`dialog ${wide ? 'wide-dialog' : ''}`} onCancel={e => { e.preventDefault(); if (!busy) close(); }}><header><h2>{title}</h2><button className="icon-button" aria-label="关闭弹窗" disabled={busy} onClick={close}><X size={20} /></button></header><div className="dialog-content">{children}</div></dialog>;
+  return <dialog ref={ref} aria-label={title} className={`dialog ${wide ? 'wide-dialog' : ''}`} onFocusCapture={onFocusCapture} onCancel={e => { e.preventDefault(); if (!busy) close(); }}><header><h2>{title}</h2><button className="icon-button" aria-label="关闭弹窗" disabled={busy} onClick={close}><X size={20} /></button></header><div className="dialog-content">{children}</div></dialog>;
 }
 function WorkspaceTitle({ title }) {
   useEffect(() => {
@@ -173,6 +173,10 @@ export function App() {
   const [logoutState, setLogoutState] = useState('');
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const recordDirty = useRef(false);
+  const workspaceHistory = useRef(null);
+  const pendingExit = useRef(null);
+  const restoringLocation = useRef(false);
+  const lastFormField = useRef(null);
   const markRecordDirty = useCallback(value => { recordDirty.current = value; }, []);
   const [{ route, params }, setLocation] = useState(() => readWorkspaceHash(location.hash));
   const { query, type: typeFilter, stage: statusFilter, owner: ownerFilter, page } = listState(params);
@@ -227,6 +231,7 @@ export function App() {
     if (session.current.username !== username) {
       session.current = { username, generation: session.current.generation + 1 };
       recordDirty.current = false;
+      pendingExit.current = null;
       setModal(null); setConfirmDiscard(false); setExistingRecordId(''); setError(''); setBusy(false);
       setToastText(''); setNavOpen(false); setLogoutState(''); setLoadedActions(null); setActionLoad('loading');
       setSyncError(''); setPasswordNotice('');
@@ -248,7 +253,55 @@ export function App() {
     }
   }, [applyWorkspace]);
   useEffect(() => { refresh(true).catch(err => setFatal(err.message)).finally(() => setLoading(false)); }, [refresh]);
-  useEffect(() => { const changed = () => { setLocation(readWorkspaceHash(location.hash)); setNavOpen(false); setModal(null); setError(''); }; addEventListener('hashchange', changed); return () => removeEventListener('hashchange', changed); }, []);
+  useEffect(() => {
+    const index = window.history.state?.workspaceIndex ?? 0;
+    window.history.replaceState({ ...window.history.state, workspaceIndex: index }, '');
+    workspaceHistory.current = { index, hash: window.location.hash };
+    const changed = () => {
+      const hash = window.location.hash;
+      const current = workspaceHistory.current;
+      const nextIndex = window.history.state?.workspaceIndex;
+      if (current.hash === hash && current.index === nextIndex) {
+        if (restoringLocation.current) setConfirmDiscard(true);
+        restoringLocation.current = false;
+        return;
+      }
+      if (recordDirty.current) {
+        if (Number.isInteger(nextIndex) && nextIndex !== current.index) {
+          pendingExit.current = nextIndex - current.index;
+          restoringLocation.current = true;
+          window.history.go(-pendingExit.current);
+        } else {
+          window.history.replaceState({ ...window.history.state, workspaceIndex: current.index + 1 }, '');
+          window.history.pushState({ workspaceIndex: current.index + 2 }, '', current.hash || window.location.pathname + window.location.search);
+          workspaceHistory.current = { index: current.index + 2, hash: current.hash };
+          pendingExit.current = -1;
+          setConfirmDiscard(true);
+        }
+        return;
+      }
+      const resolvedIndex = nextIndex ?? current.index + 1;
+      if (nextIndex == null) window.history.replaceState({ ...window.history.state, workspaceIndex: resolvedIndex }, '');
+      workspaceHistory.current = { index: resolvedIndex, hash };
+      pendingExit.current = null;
+      setLocation(readWorkspaceHash(hash));
+      setNavOpen(false);
+      setModal(null);
+      setError('');
+    };
+    const beforeUnload = event => {
+      if (recordDirty.current) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+    window.addEventListener('hashchange', changed);
+    window.addEventListener('beforeunload', beforeUnload);
+    return () => {
+      window.removeEventListener('hashchange', changed);
+      window.removeEventListener('beforeunload', beforeUnload);
+    };
+  }, []);
   const username = state?.user?.id;
   useEffect(() => {
     if (!username) return;
@@ -292,6 +345,7 @@ export function App() {
     const hash = '#' + encodeURIComponent(workspaceRoute(route, next));
     if (location.hash === hash) return;
     window.history.replaceState(window.history.state, '', hash);
+    workspaceHistory.current = { ...workspaceHistory.current, hash };
     setLocation({ route, params: next });
   }
   const setFilter = (name, value) => updateParams({ [name]: value, page: null });
@@ -375,11 +429,26 @@ export function App() {
   };
   const closeRecordModal = () => {
     if (busy) return;
-    if (modal?.kind === 'edit' && recordDirty.current) setConfirmDiscard(true);
+    if (recordDirty.current) setConfirmDiscard(true);
     else setModal(null);
+  };
+  const continueForm = () => {
+    pendingExit.current = null;
+    setConfirmDiscard(false);
+    requestAnimationFrame(() => lastFormField.current?.focus());
+  };
+  const discardForm = () => {
+    const destination = pendingExit.current;
+    pendingExit.current = null;
+    recordDirty.current = false;
+    setConfirmDiscard(false);
+    setModal(null);
+    if (destination) window.history.go(destination);
   };
   const openModal = value => {
     if (!sameSession()) return;
+    lastFormField.current = null;
+    pendingExit.current = null;
     setConfirmDiscard(false);
     setError(''); setExistingRecordId('');
     setModal(value.kind === 'edit' && !value.record ? { ...value, requestId: newRequestId() } : value);
@@ -577,7 +646,7 @@ export function App() {
       back={() => quotePreparationId ? open(quotePreparationId) : navigate('D08/quotes')} />
   </Suspense>}
   {isIndicatorInquiry && <Suspense fallback={<p role="status">正在打开经营问数…</p>}>
-    <IndicatorInquiry key={route} contextId={inquiryRecordId} backLabel={inquiryRecordId ? '返回业务详情' : inquirySource === 'home' ? '返回管理统计' : '返回目标与指标'}
+    <IndicatorInquiry key={route} contextId={inquiryRecordId} backLabel={inquiryRecordId ? '返回业务详情' : inquirySource === 'home' ? '返回管理统计' : '返回目标指标'}
       back={() => inquiryRecordId ? open(inquiryRecordId) : navigate(inquirySource === 'home' ? 'home' : `D10/${inquirySource || 'objectives'}`)} />
   </Suspense>}
   {isGovernanceReview && <Suspense fallback={<p role="status">正在打开治理核对…</p>}>
@@ -585,7 +654,7 @@ export function App() {
       contextId={governanceEntry === 'record' ? governanceTarget : undefined}
       catalogKind={governanceEntry === 'ontology' ? governanceTarget : undefined}
       catalogId={governanceEntry === 'ontology' ? governanceCatalogId : undefined}
-      backLabel={governanceEntry === 'record' ? '返回业务详情' : governanceEntry === 'ontology' ? '返回本体中心' : governanceEntry === 'data' ? '返回数据管理' : '返回数据与治理'}
+      backLabel={governanceEntry === 'record' ? '返回业务详情' : governanceEntry === 'ontology' ? '返回本体中心' : governanceEntry === 'data' ? '返回数据管理' : '返回数据治理'}
       back={() => governanceEntry === 'record' ? open(governanceTarget) : navigate(governanceEntry === 'ontology' ? `ontology/${governanceTarget}/${governanceCatalogId}` : governanceEntry === 'data' ? 'data' : `D11/${governanceEntry || 'sources'}`)}
       onSaved={async (id, message) => { await refresh(); open(id); setToast(message); }} />
   </Suspense>}
@@ -633,7 +702,7 @@ export function App() {
       }
     }} />
   </Modal>}
-  {modal && modal.kind !== 'password' && <Modal title={modal.kind === 'edit' ? modal.record ? `编辑${businessName(modal.record.type)}` : `${modal.initialType === 'WorkLog' ? '填写' : '新建'}${businessName(modal.initialType)}` : modal.kind === 'action' ? modal.action.label : modal.kind === 'impact' ? '多层关联' : modal.kind === 'delete' ? '删除记录' : modal.kind === 'restore' ? '恢复记录' : '确认归档'} close={closeRecordModal} busy={busy} wide={['edit', 'impact'].includes(modal.kind)}>{confirmDiscard && modal.kind === 'edit' && <section className="form-intro" aria-label="离开已填写的表单"><p>这份表单还有未保存的填写。</p><div className="button-row"><button type="button" autoFocus onClick={() => setConfirmDiscard(false)}>继续填写</button><button type="button" onClick={() => { setConfirmDiscard(false); setModal(null); }}>放弃修改</button></div></section>}{error && <div className="error" role="alert">{error}{existingRecordId && <button type="button" className="text-button" onClick={() => { setModal(null); open(existingRecordId); }}>打开已提交的记录</button>}</div>}{modal.kind === 'edit' && <RecordForm catalog={catalog} records={records} record={modal.record} initialType={modal.initialType} initialData={modal.initialData} lockType workDatabase={state.workDatabase} latest={modal.latest} onResolve={() => setError('')} save={saveRecord} busy={busy} cancel={closeRecordModal} onDirtyChange={markRecordDirty} />}{modal.kind === 'action' && <ActionForm action={modal.action} catalog={catalog} record={modal.record} records={records} initialInput={modal.initialInput} busy={busy} save={(input, requestId) => executeAction(modal.record, modal.action, input, requestId)} />}{modal.kind === 'impact' && <><p className="form-intro">{titleOf(record)}的三层以内关联</p><div className="table-wrap"><table><thead><tr><th>关联对象</th><th>关系路径</th><th>距离</th></tr></thead><tbody>{impactOf(record.id, edges).map(item => <tr key={item.id}><td>{recordLink(item.id)}</td><td>{item.path.join(' / ')}</td><td>{item.depth} 层</td></tr>)}</tbody></table></div></>}{['delete', 'restore'].includes(modal.kind) && <><p>{modal.kind === 'delete' ? '将以下记录移入回收站。' : '将以下记录恢复到原业务列表。'}</p><p className="delete-record-name"><b>{titleOf(modal.record)}</b> · {businessName(modal.record.type)}</p><div className="form-footer"><button onClick={() => setModal(null)} disabled={busy}>取消</button><button className={modal.kind === 'delete' ? 'danger-button' : 'primary'} disabled={busy} onClick={() => perform(async () => { const result = modal.kind === 'delete' ? await api(`/records/${encodeURIComponent(modal.record.id)}`, { version: modal.record.version }, 'DELETE') : await api(`/records/${encodeURIComponent(modal.record.id)}/restore`, { version: modal.record.version }); if (record?.id === modal.record.id) navigate(homeRouteFor(modal.record.type, catalog)); return result; }, modal.kind === 'restore' ? () => open(modal.record.id) : undefined)}>{busy ? '正在处理…' : modal.kind === 'delete' ? '确认删除' : '确认恢复'}</button></div></>}{modal.kind === 'archive' && <><p>将归档“<b>{titleOf(modal.record)}</b>”（{modal.record.id}）。</p><div className="form-footer"><button onClick={() => setModal(null)}>取消</button><button className="danger-button" disabled={busy} onClick={() => perform(() => api(`/records/${encodeURIComponent(modal.record.id)}/archive`, { version: modal.record.version }), () => open(modal.record.id, undefined, undefined, 'history'))}>确认归档</button></div></>}</Modal>}
+  {modal && modal.kind !== 'password' && <Modal title={modal.kind === 'edit' ? modal.record ? `编辑${businessName(modal.record.type)}` : `${modal.initialType === 'WorkLog' ? '填写' : '新建'}${businessName(modal.initialType)}` : modal.kind === 'action' ? modal.action.label : modal.kind === 'impact' ? '多层关联' : modal.kind === 'delete' ? '删除记录' : modal.kind === 'restore' ? '恢复记录' : '确认归档'} close={closeRecordModal} busy={busy} wide={['edit', 'impact'].includes(modal.kind)} onFocusCapture={event => { if (event.target.matches('form input, form select, form textarea')) lastFormField.current = event.target; }}>{confirmDiscard && <section className="form-intro" aria-label="离开已填写的表单"><p>这份表单还有未保存的填写。</p><div className="button-row"><button type="button" autoFocus onClick={continueForm}>继续填写</button><button type="button" onClick={discardForm}>放弃修改</button></div></section>}{error && <div className="error" role="alert">{error}{existingRecordId && <button type="button" className="text-button" onClick={() => { setModal(null); open(existingRecordId); }}>打开已提交的记录</button>}</div>}{modal.kind === 'edit' && <RecordForm catalog={catalog} records={records} record={modal.record} initialType={modal.initialType} initialData={modal.initialData} lockType workDatabase={state.workDatabase} latest={modal.latest} onResolve={() => setError('')} save={saveRecord} busy={busy} cancel={closeRecordModal} onDirtyChange={markRecordDirty} />}{modal.kind === 'action' && <ActionForm action={modal.action} catalog={catalog} record={modal.record} records={records} initialInput={modal.initialInput} onDirtyChange={markRecordDirty} busy={busy} save={(input, requestId) => executeAction(modal.record, modal.action, input, requestId)} />}{modal.kind === 'impact' && <><p className="form-intro">{titleOf(record)}的三层以内关联</p><div className="table-wrap"><table><thead><tr><th>关联对象</th><th>关系路径</th><th>距离</th></tr></thead><tbody>{impactOf(record.id, edges).map(item => <tr key={item.id}><td>{recordLink(item.id)}</td><td>{item.path.join(' / ')}</td><td>{item.depth} 层</td></tr>)}</tbody></table></div></>}{['delete', 'restore'].includes(modal.kind) && <><p>{modal.kind === 'delete' ? '将以下记录移入回收站。' : '将以下记录恢复到原业务列表。'}</p><p className="delete-record-name"><b>{titleOf(modal.record)}</b> · {businessName(modal.record.type)}</p><div className="form-footer"><button onClick={() => setModal(null)} disabled={busy}>取消</button><button className={modal.kind === 'delete' ? 'danger-button' : 'primary'} disabled={busy} onClick={() => perform(async () => { const result = modal.kind === 'delete' ? await api(`/records/${encodeURIComponent(modal.record.id)}`, { version: modal.record.version }, 'DELETE') : await api(`/records/${encodeURIComponent(modal.record.id)}/restore`, { version: modal.record.version }); if (record?.id === modal.record.id) navigate(homeRouteFor(modal.record.type, catalog)); return result; }, modal.kind === 'restore' ? () => open(modal.record.id) : undefined)}>{busy ? '正在处理…' : modal.kind === 'delete' ? '确认删除' : '确认恢复'}</button></div></>}{modal.kind === 'archive' && <><p>将归档“<b>{titleOf(modal.record)}</b>”（{modal.record.id}）。</p><div className="form-footer"><button onClick={() => setModal(null)}>取消</button><button className="danger-button" disabled={busy} onClick={() => perform(() => api(`/records/${encodeURIComponent(modal.record.id)}/archive`, { version: modal.record.version }), () => open(modal.record.id, undefined, undefined, 'history'))}>确认归档</button></div></>}</Modal>}
   {toast && <div className="toast" role="status"><CheckCircle2 size={18} />{toast}<button aria-label="关闭提示" onClick={() => setToast('')}><X size={15} /></button></div>}</div>;
 }
 function RecordAuditHistory({ recordId, workflows }) {

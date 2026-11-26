@@ -31,7 +31,7 @@ test('测试经办人从已批准修订发现遗漏情形、补写用例并回�
   await page.getByLabel('账号', { exact: true }).fill('member');
   await page.getByLabel('密码', { exact: true }).fill(password);
   await button('登录').click();
-  await button('测试与质量').click();
+  await button('测试质量').click();
   await page.getByRole('tab', { name: /^用例拟订/u }).click();
   await page.locator('[data-record-id="REV-017-2"]').getByRole('button', { name: '拟订测试用例', exact: true }).click();
   await button('拟订测试用例').click();

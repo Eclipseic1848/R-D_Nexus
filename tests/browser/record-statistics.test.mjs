@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import test from 'node:test';
+import { chromium } from 'playwright';
+import { createApp } from '../../server/index.mjs';
+import { seedRecords } from '../../server/seed.mjs';
+
+test('从预算详情的统计查看同项目、同期间的所有成本组成记录', { timeout: 40_000 }, async () => {
+  const password = randomBytes(18).toString('base64url');
+  const app = createApp({ filename: ':memory:', initialPassword: password, seed: seedRecords });
+  let browser;
+  try {
+    const cost = app.store.records().find(record => record.id === 'REC-COST-RECORD-001');
+    const otherProject = app.store.records().find(record => record.type === 'POCProject');
+    const add = (id, nameZh, changes) => ({ ...cost, id, data: { ...cost.data, entityId: id, nameZh, ...changes } });
+    app.store.save([
+      add('COST-STAT-01', '同期间验证成本', { amount: 200 }),
+      add('COST-STAT-02', '其他归属验证成本', { amountFor: otherProject.id, currency: 'USD', amount: 700 }),
+      add('COST-STAT-03', '旧期间验证成本', { inPeriod: null, amount: 800 }),
+    ]);
+    await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+    browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    page.setDefaultTimeout(10_000);
+    await page.goto('http://127.0.0.1:' + app.server.address().port);
+    await page.getByLabel('账号', { exact: true }).fill('admin');
+    await page.getByLabel('密码', { exact: true }).fill(password);
+    await page.getByRole('button', { name: '登录', exact: true }).click();
+    await page.getByRole('button', { name: '打开导航' }).click();
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '成本价值', exact: true }).click();
+    await page.getByRole('button', { name: '协同平台升级项目预算', exact: true }).click();
+    await page.getByRole('tab', { name: '统计分析' }).click();
+    const totals = page.getByRole('tabpanel', { name: '统计分析' });
+    await totals.getByText('研发协同平台升级项目 · 2026年11月', { exact: true }).first().waitFor();
+    assert.equal(await totals.getByText(/700\.00|800\.00/).count(), 0);
+    await totals.getByText('不含税 · 权责 · 2 条组成记录', { exact: true }).click();
+    await totals.getByRole('button', { name: '需求追溯能力研发人工成本', exact: true }).waitFor();
+    await totals.getByRole('button', { name: '同期间验证成本', exact: true }).click();
+    await page.getByRole('heading', { name: '同期间验证成本', exact: true }).waitFor();
+  } finally {
+    await browser?.close();
+    await app.close();
+  }
+});

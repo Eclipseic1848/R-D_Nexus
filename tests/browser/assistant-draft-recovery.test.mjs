@@ -48,6 +48,40 @@ async function failFirstRead(page, url) {
   }), { times: 1 });
 }
 
+test('需求草稿改稿可以放弃或接续，重试成功才替换原稿', { timeout: 45_000 }, async t => {
+  const { login } = await start(t);
+  const page = await login('manager');
+  await button(page, '整理需求草稿').click();
+  const text = page.getByLabel('需求描述');
+  await text.fill('设备报修回执要求');
+  await page.getByLabel('验收条件').fill('记录提交时间及回复');
+  const submit = button(page, '整理草稿');
+  await submit.click();
+  const adjust = button(page, '调整内容');
+  await adjust.click();
+  const save = button(page, '保存草稿');
+  await save.waitFor();
+  await text.fill('暂时不采用这版');
+  await button(page, '放弃本次修改').click();
+  await save.waitFor();
+  assert.equal(await text.inputValue(), '');
+  await adjust.click();
+  await text.fill('设备报修回执须可追溯');
+  await page.reload();
+  await page.locator('.aw-thread-list').getByRole('button', {name: '设备报修回执要求'}).click();
+  assert.equal(await text.inputValue(), '设备报修回执须可追溯');
+  await failFirstRead(page, '**/api/assistant/chat');
+  await submit.click();
+  await page.getByRole('alert').filter({ hasText: '业务数据暂时无法读取' }).waitFor();
+  await save.waitFor();
+  assert.equal(await text.inputValue(), '设备报修回执须可追溯');
+  await submit.click();
+  await page.getByText('已替换', { exact: true }).waitFor();
+  assert.equal(await save.count(), 1);
+  await page.getByText('已整理「设备报修回执要求」的需求内容和验收条件。', { exact: true }).first().waitFor();
+  assert.equal(await page.getByText('设备报修回执须可追溯', { exact: true }).count(), 2);
+});
+
 test('需求池开始新分析，两个客户的待发原话与附件分别保留', { timeout: 45_000 }, async t => {
   const { app, login } = await start(t);
   const thread = {
@@ -141,7 +175,7 @@ test('采购回读最新申请并合并不同字段，同一字段由经办人�
   await second.goto(new URL(first.url()).origin);
   await second.getByRole('navigation', { name: '主导航' }).waitFor();
   const enter = async page => {
-    await button(page, '资源与采购').click();
+    await button(page, '资源采购').click();
     await page.getByRole('tab', { name: /^采购申请与订单/u }).click();
     await page.locator(`[data-record-id="${order.id}"]`).getByRole('button', { name: order.data.nameZh, exact: true }).click();
     await button(page, '准备采购申请').click();

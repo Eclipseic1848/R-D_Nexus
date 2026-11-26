@@ -169,6 +169,27 @@ test('项目任务与日报提案写入真实合法对象，查询只返回授�
   } finally { await running.app.close(); }
 });
 
+test('调整提案只在新稿生成后替换，失败及重复送达保留一致的历史', async () => {
+  const { app, client } = await start();
+  try {
+    const manager = client(); await login(manager, 'manager');
+    const original = await manager('/assistant/chat', draftInput);
+    const proposal = proposalOf(original), threadId = original.body.thread.id;
+    const adjustment = { ...draftInput, threadId, replacesProposalId: proposal.id, message: '补充跨部门验收内容' };
+    assert.equal((await manager('/assistant/chat', { ...adjustment, fields: {} })).status, 400);
+    assert.equal(app.store.thread('manager', threadId).messages[1].proposal.status, 'pending');
+    const replies = await Promise.all([manager('/assistant/chat', adjustment), manager('/assistant/chat', adjustment)]);
+    replies.forEach(reply => assert.equal(reply.status, 200, JSON.stringify(reply.body)));
+    const replacements = replies.map(proposalOf);
+    assert.equal(replacements[0].id, replacements[1].id);
+    assert.equal(replies[0].body.thread.messages.length, 4);
+    assert.equal(replies[0].body.thread.messages[1].proposal.replacement.proposalId, replacements[0].id);
+    assert.equal((await manager('/assistant/chat', { ...adjustment, message: '从旧版本另写一稿' })).status, 409);
+    assert.equal((await manager(`/assistant/proposals/${proposal.id}/confirm`, { threadId })).status, 409);
+    assert.equal((await manager(`/assistant/proposals/${replacements[0].id}/confirm`, { threadId })).status, 200);
+  } finally { await app.close(); }
+});
+
 test('版本检查保留审批结论并隐藏无权查看的阻塞记录', async () => {
   const hidden = new Set(['CASE-017-2', 'DEFECT-017']);
   const seed = () => {

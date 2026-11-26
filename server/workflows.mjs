@@ -848,7 +848,7 @@ define('value.confirm', '复核归因并确认研发价值', 'ValueCalculation',
   transition(context.records, claim, '已确认', context.user); claim.frozen = true; data.calculationUsage = [usage.id]; data.calculationStatus = '复核通过'; context.record.frozen = true;
 });
 
-define('knowledge.publish', '审核知识与成果归档', 'KnowledgeItem,LessonLearned,DocumentVersion,SourceCodeArtifact,DatasetVersion,ContentItem', '草稿|待审核', '已归档', [ref('licenseId', '适用许可', 'LicenseAgreement'), note], 'R01,R19', context => {
+define('knowledge.publish', '审核知识成果归档', 'KnowledgeItem,LessonLearned,DocumentVersion,SourceCodeArtifact,DatasetVersion,ContentItem', '草稿|待审核', '已归档', [ref('licenseId', '适用许可', 'LicenseAgreement'), note], 'R01,R19', context => {
   const license = requireRecord(context.records, context.input.licenseId, 'LicenseAgreement');
   checkLicense(context.records, license);
   assert(list(context.record.data.aboutEntity).length, '请先明确成果适用的产品、项目或版本范围');

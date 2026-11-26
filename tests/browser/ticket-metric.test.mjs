@@ -42,7 +42,7 @@ test('从客户工单关单日期计算并发布业务指标', { timeout: 60_000
   await page.getByLabel('账号', { exact: true }).fill('manager');
   await page.getByLabel('密码', { exact: true }).fill(password);
   await button('登录').click();
-  await button('客户与经营').click();
+  await button('客户经营').click();
   await page.getByRole('tab', { name: /客户工单/u }).click();
   await button('凭证复核工单').click();
   await button('登记客户确认并关闭工单').first().click();
@@ -79,7 +79,7 @@ test('从客户工单关单日期计算并发布业务指标', { timeout: 60_000
   assert.equal(attempts[1].result.replayed, true);
   assert.equal(app.store.records().filter(item => item.type === 'MetricObservation' && item.data.metricDefinition === 'UI-TICKET-METRIC').length, 1);
   await page.unroute(path);
-  await button('目标与指标').click();
+  await button('目标指标').click();
   await page.getByRole('tab', { name: /指标观测/u }).click();
   await button('巡检按时关单率 · 核对月').click();
   await button('复核发布指标快照').first().click();

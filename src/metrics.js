@@ -16,13 +16,38 @@ export function qualitySummary(records, planId) {
   return { plan, rows, total: cases.length, passed, failed, blocked, notRun, executed, coverage: cases.length ? executed / cases.length : null, passRate: executed ? passed / executed : null };
 }
 
-export function financialGroups(records) {
+const financialTypes = new Set(['Budget', 'CostRecord', 'FinancialRecord', 'CostAllocation', 'FeeObligation', 'ValueClaim']);
+const live = record => !record.archived && !record.deleted;
+const financial = record => live(record) && financialTypes.has(record.type);
+
+export function financialGroups(records, context) {
+  const byId = new Map(records.map(record => [record.id, record]));
+  const periodOf = record => {
+    const source = byId.get(record.data.allocatedFromCost);
+    return record.data.inPeriod || (record.type === 'CostAllocation' && source?.type === 'CostRecord' && live(source) ? source.data.inPeriod : '') || '';
+  };
+  const owner = context?.data.amountFor;
+  const period = context && periodOf(context);
   const groups = new Map();
-  for (const record of records.filter(r => ['Budget', 'CostRecord', 'FinancialRecord', 'CostAllocation'].includes(r.type) && !r.archived)) {
+  for (const record of records.filter(financial)) {
     const d = record.data;
-    const key = [record.type, d.currency || '未填币种', d.taxBasis || '未填税口径', d.inPeriod || '', d.accountingBasis || '', d.amountFor || ''].join('|');
-    if (!groups.has(key)) groups.set(key, { key, type: record.type, currency: d.currency || '未填币种', tax: d.taxBasis || '未填税口径', records: [], amount: 0 });
+    const recordPeriod = periodOf(record);
+    if (context && record.id !== context.id && (!owner || !period || d.amountFor !== owner || recordPeriod !== period)) continue;
+    const currency = d.currency || '未填币种';
+    const tax = d.taxBasis || '未填税口径';
+    const basis = d.accountingBasis || '';
+    const key = JSON.stringify([record.type, currency, tax, recordPeriod, basis, d.amountFor || '']);
+    if (!groups.has(key)) groups.set(key, { key, type: record.type, currency, tax, basis, owner: d.amountFor, period: recordPeriod, records: [], amount: 0 });
     const group = groups.get(key); group.records.push(record); if (Number.isFinite(d.amount)) group.amount = Math.round((group.amount + d.amount) * 100) / 100;
   }
   return [...groups.values()];
+}
+
+export function applicationCasesFor(records, context) {
+  const cases = records.filter(record => live(record) && record.type === 'ApplicationCase');
+  if (!context) return cases;
+  const { submissionFor, examinationCase, feeCase, certificateCase, certificateFor } = context.data;
+  const applicationIds = [context.id, submissionFor, examinationCase, feeCase, certificateCase, ...array(certificateFor)];
+  return cases.filter(record => applicationIds.includes(record.id)
+    || record.data.applicationSubject === context.id || array(record.data.supportedBy).includes(context.id));
 }
