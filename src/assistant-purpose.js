@@ -10,6 +10,7 @@ export const assistantPurposes = {
   'analysis.learn': '从需求对话和原始资料中提炼可复用的知识和办理方法。',
   'analysis.learn.revise': '按你的意见调整指定的知识段落或办理步骤，并与原稿核对。',
   'feedback-analysis': '带上反馈原话和附件分析新需求，也可以关联已有需求。',
+  'feedback.transfer': '把选中反馈的原话和附件带入新的需求分析对话。',
   'requirement.draft': '将客户诉求和验收条件整理成需求草稿，供你核对后保存。',
   'requirement.impact': '从需求或修订查到相关的项目、任务和测试记录。',
   'requirement.change-impact': '比较变更前后的需求，找出受影响的任务、用例和交付事项。',
