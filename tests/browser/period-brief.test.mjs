@@ -137,6 +137,9 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
   await button('经营问数').click();
   const actual = page.getByRole('region', { name: '本期指标' }).getByText('93%', { exact: true });
   await actual.waitFor();
+  await page.getByLabel('经营问题').waitFor();
+  assert.equal(await page.getByRole('region', { name: '问数对话' }).count(), 0);
+  await page.getByRole('button', { name: '删除对话 · 这个指标本月是多少？', exact: true }).waitFor();
   await page.goBack();
   await page.getByRole('heading', { name: '交付及时率月报', exact: true }).waitFor();
   await page.goBack();

@@ -146,6 +146,10 @@ test('合同经办人登记原件价格，只读员工核对报价差额并从�
   await button('返回报价').click();
   await page.locator('tr[data-record-id="REC-QUOTE-001"]').getByRole('button', { name: '设备报价', exact: true }).click();
   await button('核对合同与报价').click();
+  const savedComparison = page.locator('.aw-thread-open').filter({ hasText: /设备报价 · 二期合同/u });
+  await savedComparison.waitFor();
+  assert.equal(await answer.count(), 0);
+  await savedComparison.click();
   await answer.getByText(/金额差额 -1000\.00 CNY/u).first().waitFor();
   assert.equal(await partner.inputValue(), 'CONTRACT-SECOND');
   assert.equal(await page.getByRole('combobox', { name: '报价', exact: true }).count(), 0);
