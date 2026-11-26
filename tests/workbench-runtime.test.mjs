@@ -19,7 +19,7 @@ test('工作台无待办时也通过 CoreMind 调用日报工具，再按前文�
     requests.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
     const first = requests.length === 1;
     const result = requests.length === 2 ? { message: draft, reportIntent: 'consult', linkIds: [reportRoute] }
-      : { message: revised, reportIntent: 'draft', reportDraft: revised, reportDate: null };
+      : { message: revised, reportIntent: 'draft', reportDraft: revised, reportDate: null, reportSupplement: null };
     const delta = first ? { role: 'assistant', tool_calls: [{ index: 0, id: 'report-call', type: 'function',
       function: { name: 'read_my_work_report', arguments: '{}' } }] } : { role: 'assistant', content: JSON.stringify(result) };
     const frame = (part, reason) => 'data: ' + JSON.stringify({ id: 'workbench-test', model: 'deepseek-flash',
@@ -81,7 +81,7 @@ test('修改日报从本人重新核对历史日期，改写到其他日期时�
       { role: 'assistant', message: '参加工作填报流程培训并实操半小时。', linkIds: [route + historyDate] },
     ] }, { ...tools, today, visibleIds: new Set() }, { run: async ({ input }) => ({ value: input.上次回答
       ? { reportIntent: 'consult', message: '请从本人工作填报查看可用日期。', linkIds: [] }
-      : { reportIntent: 'draft', reportDate, reportDraft: text, message: '成稿（30字）：' + text } }) });
+      : { reportIntent: 'draft', reportDate, reportDraft: text, reportSupplement: null, message: '成稿（30字）：' + text } }) });
     return { reads, reply };
   };
   const result = await ask();
@@ -119,7 +119,7 @@ test('从本人实际工时修复漏字段的日报答复，只在已核对的�
       return { value: { message: text + '进入填报页后点击带入。', linkIds: result.linkIds } };
     }
     assert.equal(input.本轮已核对的日报入口.length, 2);
-    return { value: { message: text + '请进入 work-report/workbench?date=' + today + '，在日报页点击「带入」。', reportIntent: 'draft', reportDate: today, reportDraft: text,
+    return { value: { message: text + '请进入 work-report/workbench?date=' + today + '，在日报页点击「带入」。', reportIntent: 'draft', reportDate: today, reportDraft: text, reportSupplement: null,
       linkIds: ['work-report/workbench?date=' + earlier] } };
   } });
   assert.equal(turns, 2);
@@ -131,4 +131,40 @@ test('从本人实际工时修复漏字段的日报答复，只在已核对的�
   });
   assert.equal(consultation.links[0].reportDraft, undefined);
   assert.equal(consultation.message, '打开当天日报。');
+});
+
+test('首次同时起草日报和核对培训工时时，漏答的统计按本人已提交记录补齐', async () => {
+  const today = '2026-11-26';
+  const message = '我今天参加了工作填报流程培训，完成一次实操，用了半小时。请写成不超过32字的一句日报，怎样带到今天草稿？另外，帮我查一下今天已提交了几笔培训工时、合计多少？';
+  const text = '参加工作填报流程培训并完成一次实操，用时半小时。';
+  const logs = [
+    { id: 'training', name: '填报培训', description: '培训实操', hours: 0.5, owner: 'me' },
+    { id: 'meeting', name: '项目周会', description: '项目周会', hours: 1, owner: 'me' },
+    { id: 'other', name: '填报培训', description: '另一人参加培训', hours: 2, owner: 'colleague' },
+  ];
+  const records = logs.map(log => ({ id: log.id, type: 'WorkLog', data: { nameZh: log.name, workAssignee: log.owner } }));
+  const tools = createWorkbenchTools({ desk: { today, items: [], reminders: [] }, records, personId: 'me',
+    readReport: date => ({ date, person: { id: 'me' }, candidates: [], submitted: logs, draft: { sourceText: '', rows: [] } }) });
+  let calls = 0;
+  const reply = await answerWorkbench({ message }, { ...tools, today, visibleIds: new Set(records.map(record => record.id)) }, {
+    run: async ({ input, tools }) => {
+      calls++;
+      assert.equal(input.问题, message);
+      if (calls === 1) {
+        const report = await tools.find(tool => tool.name === 'read_my_work_report').execute({});
+        return { value: { reportIntent: 'draft', reportDate: today, reportDraft: text, itemIds: ['training'], linkIds: report.linkIds } };
+      }
+      assert.equal(input.已确定的日报成稿, text);
+      assert.deepEqual(input.本人日报.submitted.map(row => row.id), ['training', 'meeting']);
+      const training = input.本人日报.submitted.filter(row => row.name.includes('培训'));
+      const hours = training.reduce((sum, row) => sum + row.hours, 0);
+      return { value: { reportDraft: '另起草的一句话', message: '进入日报页后点击带入。',
+        reportSupplement: '已提交' + training.length + '笔培训工时，合计' + hours + '人时。', itemIds: ['training', 'other'] } };
+    },
+  });
+  assert.equal(calls, 2);
+  assert.equal(reply.message, text);
+  assert.equal(reply.reportSupplement, '已提交1笔培训工时，合计0.5人时。');
+  assert.deepEqual(reply.links[0].reportDraft, { date: today, text });
+  assert.deepEqual(reply.itemIds, ['training']);
 });
