@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, ClipboardList, LoaderCircle, SendHorizontal, Sparkles } from 'lucide-react';
+import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api';
 import './project-planning.css';
 
@@ -119,8 +120,8 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
       <div className="pplan-source-title">
         <button type="button" className="primary" onClick={() => openRecord(savedPlan.id)}>查看版本范围规划<ArrowUpRight size={15} /></button>
         {savedVersion && <button type="button" className="text-button" onClick={() => openRecord(savedVersion.id)}>查看拟纳入版本<ArrowUpRight size={14} /></button>}
-        {openProjectPlanning && <button type="button" className="text-button" onClick={openProjectPlanning}>拟订项目计划<ArrowUpRight size={14} /></button>}
-        {receipt && context.canConfirm && <button type="button" className="text-button" disabled={!!busy} onClick={() => { setThread(null); setEdits({}); }}>另拟方案</button>}
+        {openProjectPlanning && <button type="button" className="text-button" {...assistantPurposeProps('project-planning')} onClick={openProjectPlanning}>拟订项目计划<ArrowUpRight size={14} /></button>}
+        {receipt && context.canConfirm && <button type="button" className="text-button" {...assistantPurposeProps('product-version-planning')} disabled={!!busy} onClick={() => { setThread(null); setEdits({}); }}>另拟方案</button>}
       </div>
     </section>}
     {!receipt && context.canConfirm && <>
@@ -154,7 +155,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
           }}>
             <textarea aria-label="补充核对资料" placeholder="可补充版本说明、测试记录或已核实的差异" rows={3} maxLength={12000}
               value={message} onChange={event => setMessage(event.target.value)} disabled={!!busy} />
-            <button type="submit" className="primary" disabled={!canCheck || !!busy || (matchesReview && !message.trim())}><SendHorizontal size={15} />{matchesReview ? '发送补充' : '核对已有能力'}</button>
+            <button type="submit" className="primary" {...assistantPurposeProps('product-version-planning')} disabled={!canCheck || !!busy || (matchesReview && !message.trim())}><SendHorizontal size={15} />{matchesReview ? '发送补充' : '核对已有能力'}</button>
           </form>
         </section>
         <section className="pplan-card" aria-label="核对版本范围">

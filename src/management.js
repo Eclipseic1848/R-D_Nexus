@@ -33,22 +33,22 @@ export const assistantWorkspaces = [
   { path: 'assistant/delivery-check/', capability: 'delivery.check', title: '交付验收与合同义务助手', back: '返回交付批次', module: 'D04', label: '核对交付验收', available: r => r.type === 'DeliveryBatch' },
   { path: 'assistant/cost-check/', capability: 'cost.check', title: '投入成本核对助手', back: '返回业务详情', module: 'D09', label: '核对投入成本', contextId: r => r.type === 'Budget' ? r.data.amountFor : r.id,
     available: (r, s) => s.costCheckContextIds?.includes(r.type === 'Budget' ? r.data.amountFor : r.id) },
-  { path: 'assistant/daily/', capability: 'daily.compose', title: '日报整理记录', back: '返回任务详情', module: 'work', label: '查看日报整理记录', available: (r, s) => s.dailyHistoryIds?.includes(r.id) },
+  { path: 'assistant/daily/', capability: 'daily.compose', purpose: 'daily.history', title: '日报整理记录', back: '返回任务详情', module: 'work', label: '查看日报整理记录', available: (r, s) => s.dailyHistoryIds?.includes(r.id) },
 ];
 
 const recordAssistantWorkspaces = [
   { path: 'feedback-analysis/', label: '从反馈整理需求', available: r => r.type === 'Feedback' && r.canEdit && !r.frozen },
   { path: 'project-weekly-review/', label: '整理项目周报', available: (r, s, c) => r.canEdit && isManagementRole(s.user.role) && isA(c, r.type, 'Project') },
-  { path: 'product-version-planning/', label: '规划产品版本', readLabel: '查看版本范围', available: (r, s) => s.versionPlanningRequirementIds?.includes(r.id) },
+  { path: 'product-version-planning/', label: '规划产品版本', readLabel: '查看版本范围', readPurpose: 'version.scope.view', available: (r, s) => s.versionPlanningRequirementIds?.includes(r.id) },
   { path: 'project-planning/', label: '拟订项目计划', available: (r, s) => s.projectPlanningRequirementIds?.includes(r.id) },
-  { path: 'project-planning/', label: '按目标拆解任务', available: (r, s, c) => r.canEdit && !r.frozen && (s.user.role === 'admin' || isManagementRole(s.user.role)) && isA(c, r.type, 'Project') },
+  { path: 'project-planning/', label: '按目标拆解任务', purpose: 'project-planning.goal', available: (r, s, c) => r.canEdit && !r.frozen && (s.user.role === 'admin' || isManagementRole(s.user.role)) && isA(c, r.type, 'Project') },
   { path: 'work-report/task/', label: '帮我填日报', available: (r, s) => s.user.role !== 'viewer' && s.workReportTaskIds?.includes(r.id) },
   { path: 'work-report/log/', label: '补写当天日报', available: (r, s) => r.type === 'WorkLog' && s.user.role !== 'viewer'
     && r.data.workAssignee === s.user.personId && s.createTypes?.includes('WorkLog') },
   ...assistantWorkspaces,
-  { path: 'assistant/inspection-rectification/', label: '查看整改记录', available: (r, s) => !s.inspectionRectificationFindingIds?.includes(r.id) && s.inspectionRectificationHistoryIds?.includes(r.id) },
+  { path: 'assistant/inspection-rectification/', label: '查看整改记录', purpose: 'inspection.history', available: (r, s) => !s.inspectionRectificationFindingIds?.includes(r.id) && s.inspectionRectificationHistoryIds?.includes(r.id) },
   { path: 'staffing-match/task/', label: '匹配人员与排期', available: (r, s) => s.staffingTaskIds?.includes(r.id) },
-  { path: 'workbench/task/', label: '询问任务排期', available: (r, s) => s.staffingTaskIds?.includes(r.id) || s.workReportTaskIds?.includes(r.id) },
+  { path: 'workbench/task/', label: '询问任务排期', purpose: (r, s) => s.staffingTaskIds?.includes(r.id) ? 'workbench.task' : 'workbench.own', available: (r, s) => s.staffingTaskIds?.includes(r.id) || s.workReportTaskIds?.includes(r.id) },
   { path: 'workbench/resource/', label: '询问预约时段', available: (r, s) => r.type !== 'ResourceAllocation' && s.resourceSchedulingIds?.includes(r.id) },
   { path: 'resource-scheduling/resource/', label: '核对可用时段', available: (r, s) => r.type !== 'ResourceAllocation' && s.resourceSchedulingIds?.includes(r.id) },
   { path: 'resource-scheduling/allocation/', label: '核对可用时段', available: (r, s) => r.type === 'ResourceAllocation' && s.resourceSchedulingIds?.includes(r.id) },
@@ -58,7 +58,7 @@ const recordAssistantWorkspaces = [
   { path: 'quote-preparation/quote/', label: '调整报价草稿', available: (r, s) => r.type === 'Quote' && s.quotePreparationQuoteIds?.includes(r.id) },
   { path: 'indicator-inquiry/record/', label: '经营问数', available: (r, s) => s.indicatorInquiryIds?.includes(r.id) },
   { path: 'governance-review/record/', label: '核对治理影响', available: (r, s) => s.governanceReviewIds?.includes(r.id) },
-  { path: 'value-measurement/', label: '测算研发价值', frozenLabel: '查看测算结果', available: (r, s) => s.valueMeasurementIds?.includes(r.id) },
+  { path: 'value-measurement/', label: '测算研发价值', frozenLabel: '查看测算结果', frozenPurpose: 'value.measure.view', available: (r, s) => s.valueMeasurementIds?.includes(r.id) },
 ];
 
 export function recordAssistantEntries(record, state, catalog) {
@@ -66,6 +66,8 @@ export function recordAssistantEntries(record, state, catalog) {
   const canPlanVersion = record.canEdit && (state.user.role === 'admin' || isManagementRole(state.user.role));
   return recordAssistantWorkspaces.filter(item => item.available?.(record, state, catalog)).map(item => ({
     label: (record.frozen && item.frozenLabel) || (!canPlanVersion && item.readLabel) || item.label,
+    purpose: (record.frozen && item.frozenPurpose) || (!canPlanVersion && item.readPurpose)
+      || (typeof item.purpose === 'function' ? item.purpose(record, state) : item.purpose) || item.capability || item.path,
     route: item.path + (item.contextId ? item.contextId(record, state, catalog) : record.id),
   }));
 }

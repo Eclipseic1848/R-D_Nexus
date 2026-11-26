@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
+import { assistantPurposeProps } from './assistant-purpose.js';
 import { api, newRequestId } from './api.js';
 import { GovernanceConversation } from './GovernanceConversation.tsx';
 import type { GovernanceCandidate, GovernanceField, GovernanceReference, GovernanceReview as Review } from '../server/governance-review.ts';
@@ -137,7 +138,7 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
           </label>
           {note.trim() && <label className="field wide-field"><span>说明修改意见</span><textarea rows={2} maxLength={6000} value={instruction}
             disabled={!!busy} placeholder="例如，只修改关于来源编号的结论" onChange={event => setInstruction(event.target.value)} /></label>}
-          <div className="wide-field"><button type="button" disabled={!canPrepare || !!busy} onClick={suggest}>
+          <div className="wide-field"><button type="button" {...assistantPurposeProps('governance.note')} disabled={!canPrepare || !!busy} onClick={suggest}>
             <Sparkles size={15} aria-hidden="true" />{busy === 'suggest' ? '正在整理核对说明…' : note.trim() && instruction.trim() ? '按意见修改核对说明' : '拟订核对说明'}
           </button></div>
         </div>

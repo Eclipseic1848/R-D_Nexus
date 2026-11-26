@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, CalendarDays, ClipboardList, LoaderCircle, Plus, SendHorizontal, Sparkles, Trash2 } from 'lucide-react';
+import { assistantPurposeProps } from './assistant-purpose.js';
 import { api, newRequestId } from './api';
 import './project-planning.css';
 
@@ -195,7 +196,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
         <h2><Sparkles size={18} />计划对话</h2>
         {!receipt && !thread?.messages?.length && <div className="pplan-intro">
           <p>按已确认的范围和验收条件拟订计划。交期、人员或外部依赖已明确时，可一并补充。</p>
-          <button type="button" className="primary" disabled={busy} onClick={() => chat(context.source.project ? '请按当前项目目标和交期拆解任务，并核对已有安排。' : '请按这条需求安排任务和里程碑。')}>拟订计划</button>
+          <button type="button" className="primary" {...assistantPurposeProps(context.source.project ? 'project-planning.goal' : 'project-planning')} disabled={busy} onClick={() => chat(context.source.project ? '请按当前项目目标和交期拆解任务，并核对已有安排。' : '请按这条需求安排任务和里程碑。')}>拟订计划</button>
         </div>}
         <ol className="pplan-messages" aria-live="polite">
           {(thread?.messages || []).map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>
@@ -210,10 +211,10 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
           </select></label>}
           <textarea aria-label="给项目计划助手的消息" placeholder="补充交期、人员可用性或任务依赖" rows={3}
             value={message} maxLength={12000} onChange={event => setMessage(event.target.value)} disabled={busy} />
-          <button type="submit" className="primary" disabled={!message.trim() || busy}><SendHorizontal size={15} />发送</button>
+          <button type="submit" className="primary" {...assistantPurposeProps(context.source.project ? 'project-planning.goal' : 'project-planning')} disabled={!message.trim() || busy}><SendHorizontal size={15} />发送</button>
         </form>}
         {receipt && <p>计划已保存。交期或依赖变更请在承接项目办理。</p>}
-        {receipt && context.source.project && <button type="button" onClick={() => { setReceipt(null); setPlan(null); setThread(null); setTargetKey(''); setModified(false); setNewPlan(true); }}>拟订下一份计划</button>}
+        {receipt && context.source.project && <button type="button" {...assistantPurposeProps('project-planning.goal')} onClick={() => { setReceipt(null); setPlan(null); setThread(null); setTargetKey(''); setModified(false); setNewPlan(true); }}>拟订下一份计划</button>}
       </section>
 
       <section className="pplan-card pplan-draft" aria-label={receipt ? '已确认项目计划' : '项目计划草稿'}>

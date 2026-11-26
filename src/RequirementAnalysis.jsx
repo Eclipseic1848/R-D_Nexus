@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronRight, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, Plus, SendHorizontal, Sparkles, X } from 'lucide-react';
+import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api';
 import { AnalysisLearning } from './AnalysisLearning';
 import './requirement-analysis.css';
@@ -292,11 +293,11 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
       <header className="rna-panel-header">
         <h2><Sparkles size={17} />对话</h2>
         <div className="rna-thread-actions">
-          {threads.length > 0 && <select aria-label="继续历史对话" value={activeId} disabled={loading || submitting || !!loadError} onChange={event => chooseThread(event.target.value)}>
+          {threads.length > 0 && <select {...assistantPurposeProps('analysis.resume')} aria-label="继续历史对话" value={activeId} disabled={loading || submitting || !!loadError} onChange={event => chooseThread(event.target.value)}>
             <option value="">选择历史对话</option>
             {threads.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
           </select>}
-          <button type="button" disabled={loading || submitting || !!loadError || !activeId} onClick={() => chooseThread('')}><Plus size={15} />新对话</button>
+          <button type="button" {...assistantPurposeProps('analysis')} disabled={loading || submitting || !!loadError || !activeId} onClick={() => chooseThread('')}><Plus size={15} />新对话</button>
         </div>
       </header>
       <div className="rna-messages" role="log" aria-label="对话消息" ref={messageList}>
@@ -344,7 +345,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
         <div className="rna-composer-actions">
           <input type="file" ref={fileInput} hidden multiple accept=".txt,.md,.csv,.pdf,.docx,.xlsx,.pptx" onChange={addMaterials} />
           <button type="button" disabled={loading || submitting} onClick={() => fileInput.current.click()}><Paperclip size={16} />上传资料</button>
-          <button type="submit" className="primary" disabled={!canSend}><SendHorizontal size={16} />发送</button>
+          <button type="submit" className="primary" {...assistantPurposeProps('analysis')} disabled={!canSend}><SendHorizontal size={16} />发送</button>
         </div>
       </form>
     </section>

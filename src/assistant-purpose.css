@@ -1,0 +1,13 @@
+.assistant-purpose-tip {
+  position: fixed;
+  z-index: 100;
+  width: max-content;
+  max-width: min(22rem, calc(100vw - 16px));
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--sidebar);
+  color: white;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}

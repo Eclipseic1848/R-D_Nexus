@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
+import { assistantPurposeProps } from './assistant-purpose.js';
 import type { IndicatorFacts, IndicatorInquiry as Inquiry, IndicatorPeriod, IndicatorReference } from '../server/indicator-inquiry.ts';
 import type { IndicatorTurn } from '../server/indicator-answer.ts';
 import { api, dateText, formatIndicatorValue as valueText } from './api.js';
@@ -187,7 +188,7 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
           <textarea rows={3} maxLength={400} required value={question} disabled={unavailable} onChange={event => { setQuestion(event.target.value); setError(''); }}
             placeholder={reply ? '例如，哪几条原始记录能说明原因？' : '例如，本期进度离目标还有多少差距？'} />
         </label>
-        <button className="primary" type="submit" disabled={unavailable || !view.facts || !question.trim()}>
+        <button className="primary" type="submit" {...assistantPurposeProps('indicator-inquiry')} disabled={unavailable || !view.facts || !question.trim()}>
           <Sparkles size={16} aria-hidden="true" />{busy ? '正在核对指标…' : reply ? '发送追问' : '查看回答'}
         </button>
       </form> : <section className="panel content-panel">暂无关联指标</section>}

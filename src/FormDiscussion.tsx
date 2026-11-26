@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
+import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api.js';
 
 type Thread = { id: string; formOrderId?: string; messages: { id: string; role: string; content: string; references: { id: string; name: string }[] }[] };
-type Props = { title: string; capabilityId: string; contextId: string; fields?: { orderId?: string; previewInput?: Record<string, string | number> } };
+type Props = { title: string; capabilityId: 'procurement.prepare' | 'value.measure'; contextId: string; fields?: { orderId?: string; previewInput?: Record<string, string | number> } };
 
 export default function FormDiscussion({ title, capabilityId, contextId, fields }: Props) {
   const [thread, setThread] = useState<Thread>();
@@ -41,6 +42,6 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
     </article>)}
     <label className="field"><span>{thread ? '继续追问' : title}</span><textarea rows={2} maxLength={6000} value={question} onChange={event => setQuestion(event.target.value)} /></label>
     {error && <p role="alert">{error}</p>}
-    <button type="button" disabled={busy || !question.trim()} onClick={ask}>{busy ? '正在读取依据…' : '发送问题'}</button>
+    <button type="button" {...assistantPurposeProps(capabilityId === 'procurement.prepare' ? 'procurement.inquire' : 'value.inquire')} disabled={busy || !question.trim()} onClick={ask}>{busy ? '正在读取依据…' : '发送问题'}</button>
   </section>;
 }

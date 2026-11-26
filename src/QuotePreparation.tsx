@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, Plus, Sparkles, X } from 'lucide-react';
+import { assistantPurposeProps } from './assistant-purpose.js';
 import type { QuoteDraftLine, QuotePreparation as Preparation } from '../server/quote-preparation.ts';
 import { amountInCents, quoteLineAmount } from '../server/money.ts';
 import { api, newRequestId, shanghaiDate } from './api.js';
@@ -347,7 +348,7 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
             {fields.description.trim() && <label className="field wide-field"><span>修改意见</span><textarea rows={2} maxLength={6000} value={instruction}
               placeholder="例如，只改第二段的维保范围" onChange={event => setInstruction(event.target.value)} /></label>}
           </div>
-          <button type="button" onClick={suggest}><Sparkles size={16} aria-hidden="true" />{busy === 'suggest' ? '正在整理报价说明…' : fields.description.trim() && instruction.trim() ? '按意见修改报价说明' : '拟订报价说明'}</button>
+          <button type="button" {...assistantPurposeProps('quote.note')} onClick={suggest}><Sparkles size={16} aria-hidden="true" />{busy === 'suggest' ? '正在整理报价说明…' : fields.description.trim() && instruction.trim() ? '按意见修改报价说明' : '拟订报价说明'}</button>
         </fieldset>
         <h2>报价明细</h2>
         {fields.lines.map((line, index) => {

@@ -70,11 +70,16 @@ const workbenchPrompt = [
   '安排人员时用 read_staffing_match 查询当前任务的技能、排期和请假。追问周投入用 read_person_week 核对已提交、已确认、跨周和缺报。核对设备优先用 read_resource_schedule 查询日期和校准；容量、数量、单位或使用方缺失时先说明查到的占用，再询问缺项。用户改时间需要重新查证。人员分派和预约交给相应入口确认。',
   '可帮助生成待确认的文稿。实际提交、修改和审批由用户在相应业务入口操作，不得声称已执行。以清晰段落和换行组织正文。正文不写系统编号、网址或技术字段，相关入口通过返回字段提供。',
   '返回 JSON，itemIds 和 linkIds 只引用本轮查到的记录和入口。只咨询日报填报时 reportIntent 为 consult，其他话题为 none，直接以 message 回答。缺少拟稿事实或本人不能填报时也用 consult，告诉用户需要补充什么。',
-  '要求起草、修改或带入日报时 reportIntent 为 draft。调用 read_my_work_report 核对本人可填报的日期，以 reportDate 返回该日期，以 reportDraft 返回可直接填写的成稿原文。若用户同时询问工时、数量、进度或其他业务问题，以可选的 reportSupplement 单独回答该问题。带入入口由页面按钮提供。',
+  '要求起草、修改或带入日报时 reportIntent 为 draft。调用 read_my_work_report 核对本人可填报的日期，以 reportDate 返回该日期，以 reportDraft 返回可直接填写的成稿原文。',
+  '拟稿时必须返回 reportSupplement。用户同时查询的数量、合计、进度等业务问题逐项在这里给出查证后的结论，附上相应记录。带入由本轮按钮办理。除成稿和带入外没有其他问题，reportSupplement 才填 null。',
 ].join('\n');
 
-function resolveReferences<T>(ids: unknown, available: ReadonlyMap<string, T>): T[] {
-  if (!validIds(ids)) workbenchError(502, '本轮回答未完成，请重试');
+function resolveReferences<T>(available: ReadonlyMap<string, T>, ...groups: unknown[]): T[] {
+  const ids = groups.flatMap(group => {
+    if (group == null) return [];
+    if (!validIds(group)) workbenchError(502, '本轮回答未完成，请重试');
+    return group;
+  });
   return [...new Set(ids)].flatMap(id => {
     const reference = available.get(id);
     return reference === undefined ? [] : [reference];
@@ -129,16 +134,30 @@ export async function answerWorkbench(input: unknown, context: WorkbenchContext,
   }
   const message = target ? value.reportDraft : value?.message;
   if (typeof message !== 'string' || !message.trim()) workbenchError(502, '本轮回答未完成，请重试');
-  const reportSupplement = target && typeof value.reportSupplement === 'string' ? value.reportSupplement.trim() : '';
-  const items = resolveReferences(value.itemIds ?? [], context.items);
-  const selected = resolveReferences(value.linkIds ?? [], context.links);
+  const date = target?.route.slice(reportPrefix.length);
+  const completeSupplement = (answer: unknown) => answer === null || (typeof answer === 'string' && Boolean(answer.trim()));
+  let supplement = value.reportSupplement;
+  let extraItems, extraLinks;
+  if (date && !completeSupplement(supplement)) {
+    const reportTool = context.tools.find(tool => tool.name === 'read_my_work_report');
+    const report = await reportTool?.execute({ date }, { callId: 'verify-report-supplement' });
+    const correction = await run({ ...prompt, systemPrompt: workbenchPrompt +
+      '\n成稿已确定。根据用户原问题和本人业务资料，仅返回 JSON 字段 reportSupplement、itemIds、linkIds。资料不足时用工具查证。',
+      input: { ...prompt.input, 已确定的日报成稿: message, 本人日报: report } }, { dataRoot });
+    supplement = correction.value?.reportSupplement;
+    if (!completeSupplement(supplement)) workbenchError(502, '日报的补充回答未完成，请重试');
+    extraItems = correction.value.itemIds;
+    extraLinks = correction.value.linkIds;
+  }
+  const reportSupplement = target && typeof supplement === 'string' ? supplement.trim() : '';
+  const items = resolveReferences(context.items, value.itemIds, extraItems);
+  const selected = resolveReferences(context.links, value.linkIds, extraLinks);
   for (const prefix of ['staffing-match/task/', 'resource-scheduling/resource/']) {
     if (selected.some(link => link.route.startsWith(prefix))) continue;
     const latest = [...context.links.values()].filter(link => link.route.startsWith(prefix)).at(-1);
     if (latest) selected.push(latest);
   }
   if (target && !selected.some(link => link.id === target.id)) selected.push(target);
-  const date = target?.route.slice(reportPrefix.length);
   const links = selected.map(link => link.id === target?.id
     && date ? { ...link, label: '带入 ' + date + ' 日报草稿', reportDraft: { date, text: message } } : link);
   return { message: target ? message : message.trim(), ...(reportSupplement && { reportSupplement }), itemIds: items.map(item => item.id), items, links };
