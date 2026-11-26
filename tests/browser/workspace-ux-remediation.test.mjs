@@ -26,6 +26,40 @@ async function workspace(run) {
   }
 }
 
+test('商机关联候选可用方向键勾选，按一次 Tab 继续填写下一个字段', { timeout: 40_000 }, () => workspace(async ({ app, page, url, login }) => {
+  await page.goto(url);
+  await login();
+  await page.getByRole('button', { name: '客户经营', exact: true }).click();
+  await page.getByRole('button', { name: '新建商机', exact: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('商机名称').fill('无障碍键盘路径');
+  const customer = dialog.getByRole('searchbox', { name: '搜索客户', exact: true });
+  const candidates = dialog.getByRole('group', { name: /^可选客户，/u });
+  assert.ok(await candidates.getByRole('checkbox').count() > 2);
+  assert.equal(await candidates.locator('input[tabindex="0"]').count(), 1);
+  await customer.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  const second = candidates.getByRole('checkbox').nth(1);
+  assert.ok(await second.evaluate(input => input === document.activeElement));
+  await page.keyboard.press('Space');
+  assert.equal(await second.isChecked(), true);
+  await page.keyboard.press('Space');
+  assert.equal(await second.isChecked(), false);
+  await customer.fill('华苏科技');
+  await customer.press('ArrowDown');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Tab');
+  const description = dialog.getByLabel('客户问题与合作机会');
+  assert.ok(await description.evaluate(input => input === document.activeElement));
+  await page.keyboard.insertText('已补录客户沟通事项');
+  const save = dialog.getByRole('button', { name: '保存商机', exact: true });
+  await save.press('Enter');
+  await dialog.waitFor({ state: 'hidden' });
+  const result = app.store.records().find(item => item.type === 'Opportunity' && item.data.nameZh === '无障碍键盘路径');
+  assert.deepEqual(result?.data.hasCustomer, ['ORG-HUASU']);
+  assert.equal(result?.data.description, '已补录客户沟通事项');
+}));
+
 test('查找需求、关表单、手机办理和归档回查保持完整流程', { timeout: 40_000 }, () => workspace(async ({ app, page, url, login }) => {
   const sample = app.store.records().find(item => item.id === 'REQ-017');
   for (const [id, nameZh] of [['REQ-UX-71', '通知模板导出'], ['REQ-UX-710', '客户进度推送']]) {
@@ -126,8 +160,8 @@ test('登录后重读、退出重试、操作审计回查和本体页签可从�
   await page.getByText('2 / 2', { exact: true }).waitFor();
   assert.equal(await query.inputValue(), 'REQ-017');
   await nav.getByRole('button', { name: '本体中心' }).click();
-  const classes = page.getByRole('tab', { name: '业务对象', exact: true });
-  const relations = page.getByRole('tab', { name: '对象关系', exact: true });
+  const classes = page.getByRole('tab', { name: /^业务对象/ });
+  const relations = page.getByRole('tab', { name: /^对象关系/ });
   await classes.focus();
   await classes.press('ArrowRight');
   assert.ok(await relations.evaluate(el => el === document.activeElement));

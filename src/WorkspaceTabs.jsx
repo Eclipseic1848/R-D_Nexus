@@ -1,5 +1,5 @@
 // @ts-check
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 /**
  * @param {{
@@ -10,6 +10,22 @@ import { useId, useState } from 'react';
 export function WorkspaceTabs({ className, label, tabs, active, select, children }) {
   const prefix = useId();
   const [focused, setFocused] = useState('');
+  const strip = useRef(/** @type {HTMLDivElement | null} */ (null));
+  useEffect(() => {
+    const fit = () => {
+      const container = strip.current;
+      const tab = container?.querySelector('[aria-selected="true"]');
+      if (!container || !tab || container.scrollWidth <= container.clientWidth) return;
+      const outer = container.getBoundingClientRect();
+      const inner = tab.getBoundingClientRect();
+      if (inner.left < outer.left) container.scrollLeft += inner.left - outer.left;
+      else if (inner.right > outer.right) container.scrollLeft += inner.right - outer.right;
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    if (strip.current) observer.observe(strip.current);
+    return () => observer.disconnect();
+  }, [active]);
   /** @param {string} part @param {string} id */
   const idFor = (part, id) => prefix + '-' + part + '-' + id;
   /** @param {import('react').KeyboardEvent<HTMLButtonElement>} event @param {number} index */
@@ -24,7 +40,7 @@ export function WorkspaceTabs({ className, label, tabs, active, select, children
     document.getElementById(idFor('tab', tabs[next].id))?.focus();
   }
   return <>
-    <div className={className} role="tablist" aria-label={label}
+    <div ref={strip} className={className} role="tablist" aria-label={label}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(''); }}>
       {tabs.map(({ id, label: text, count }, index) => <button type="button" role="tab" key={id}
         id={idFor('tab', id)} aria-selected={active === id} aria-controls={idFor('panel', id)}

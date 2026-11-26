@@ -3,6 +3,17 @@ import { ArrowRight, CheckCircle2, FileText, Flag } from 'lucide-react';
 import { qualitySummary, financialGroups, applicationCasesFor } from './metrics';
 import { isA, titleOf } from './api';
 
+const qualityPlans = (records, record) => records.filter(plan => plan.type === 'TestPlan' && !plan.archived && !plan.deleted
+  && (!record || plan.id === record.id || (record.type === 'ProductVersion' && [].concat(plan.data.targetsVersion || []).includes(record.id))));
+
+export function hasRecordInsights(route, record, records, catalog) {
+  if (!record) return false;
+  if (route === 'D09') return financialGroups(records, record).length > 0;
+  if (route === 'D07') return applicationCasesFor(records, record).length > 0;
+  if (route === 'D04' && isA(catalog, record.type, 'Project')) return true;
+  return (route === 'D05' || record.type === 'ProductVersion') && qualityPlans(records, record).length > 0;
+}
+
 function FinanceInsights({ record, records, open, catalog }) {
   const groups = financialGroups(records, record);
   if (!groups.length) return null;
@@ -27,8 +38,7 @@ function FinanceInsights({ record, records, open, catalog }) {
 }
 
 export function DomainInsights({ route, record, records, status, open, catalog }) {
-  const plans = records.filter(plan => plan.type === 'TestPlan' && !plan.archived && !plan.deleted
-    && (!record || plan.id === record.id || (record.type === 'ProductVersion' && [].concat(plan.data.targetsVersion || []).includes(record.id))));
+  const plans = qualityPlans(records, record);
   const [planId, setPlanId] = useState('');
   const summary = qualitySummary(records, plans.find(p => p.id === planId)?.id || plans[0]?.id);
   if ((route === 'D05' || record?.type === 'ProductVersion') && summary) return <section className="panel quality-overview"><div className="panel-title"><div><h2>{record?.type === 'TestPlan' ? '测试计划统计' : '版本质量工作台'}</h2><p>按计划用例去重，采用每个用例的最新结果</p></div><select aria-label="质量统计计划" value={summary.plan.id} onChange={e => setPlanId(e.target.value)}>{plans.map(p => <option value={p.id} key={p.id}>{titleOf(p)}</option>)}</select></div><div className="quality-stats">{[['计划用例', summary.total], ['已执行', summary.executed], ['通过', summary.passed], ['失败', summary.failed], ['阻塞', summary.blocked], ['未执行', summary.notRun], ['执行覆盖率', summary.coverage == null ? '不适用' : `${(summary.coverage * 100).toFixed(1)}%`], ['执行通过率', summary.passRate == null ? '不适用' : `${(summary.passRate * 100).toFixed(1)}%`]].map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}</div><div className="quality-cases">{summary.rows.map(row => <button key={row.id} onClick={() => open(row.result?.id || row.id)}><span className={`result-dot ${row.code}`} /><span>{titleOf(records.find(r => r.id === row.id))}</span><b>{{ pass: '通过', fail: '失败', blocked: '阻塞', notrun: '未执行' }[row.code] || '待核对'}</b><ArrowRight size={13} /></button>)}</div></section>;

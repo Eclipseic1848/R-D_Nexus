@@ -54,7 +54,8 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
   const [description, setDescription] = useState(() => readDraft<string>(draftKey) ?? initial.saved?.description ?? '');
   const [proposal, setProposal] = useState<string | null>(null);
   const previewHeading = useRef<HTMLHeadingElement>(null);
-  const [operation, setOperation] = useState<'organize' | 'save' | ''>('');
+  const [operation, setOperation] = useState<'organize' | 'save' | 'reload' | ''>('');
+  const [stale, setStale] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -67,9 +68,31 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
     setDescription(next);
     setNotice('');
   }
+
+  async function reloadBasis() {
+    setOperation('reload');
+    setError('');
+    setNotice('');
+    try {
+      const latest: ProjectWeeklyView = await api(path + queryDate(view.period.start));
+      const changed: string[] = categories.filter(category => JSON.stringify(view.facts.filter(item => item.category === category))
+        !== JSON.stringify(latest.facts.filter(item => item.category === category)));
+      if (view.project.title !== latest.project.title) changed.unshift('项目信息');
+      const savedBefore = view.saved?.description ?? '';
+      const savedNow = latest.saved?.description ?? '';
+      if (description === savedBefore) setDescription(savedNow);
+      if (description !== savedBefore && savedBefore !== savedNow) changed.unshift('已保存周报');
+      setView(latest);
+      setProposal(null);
+      setStale(false);
+      setNotice(changed.length ? `已重新核对，${changed.join('、')}有更新。` : '已重新核对本周依据。');
+    } catch (failure) { setError((failure as Error).message); }
+    finally { setOperation(''); }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (operation) return;
+    if (operation || stale) return;
     const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
     const action = submitter?.value === 'organize' ? 'organize' : 'save';
     setOperation(action); setError(''); setNotice('');
@@ -85,7 +108,11 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
         setNotice('项目周报已保存');
         await refresh();
       }
-    } catch (failure) { setError((failure as Error).message); }
+    } catch (failure) {
+      const issue = failure as Error & { status?: number };
+      setStale(issue.status === 409);
+      setError(issue.status === 409 ? '周报依据已更新，请重新核对后保存。' : issue.message);
+    }
     finally { setOperation(''); }
   }
   return <>
@@ -106,25 +133,29 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
       <label className="field"><span>周报正文</span><textarea value={description} rows={9} maxLength={6000}
         disabled={!!operation} onChange={event => editDescription(event.target.value)} /></label>
       <div className="button-row">
-        <button type="submit" value="organize" disabled={!!operation || !view.facts.length}><Sparkles size={15} />
+        <button type="submit" value="organize" disabled={!!operation || stale || !view.facts.length}><Sparkles size={15} />
           {operation === 'organize' ? '正在整理…' : '整理项目周报'}</button>
-        <button type="submit" value="save" disabled={!!operation || !description.trim()} className="primary">
+        <button type="submit" value="save" disabled={!!operation || stale || !description.trim()} className="primary">
           {operation === 'save' ? '正在保存…' : '保存项目周报'}</button>
         {view.saved && <button type="button" onClick={() => open(view.saved!.id)}>查看已保存周报</button>}
       </div>
+      {notice && <p role="status">{notice}</p>}
+      {error && <p role="alert" className="error">{error}</p>}
+      {stale && <button type="button" disabled={!!operation} onClick={reloadBasis}>
+        {operation === 'reload' ? '正在核对依据…' : '重新核对依据'}
+      </button>}
     </form>
     {proposal !== null && <section className="weekly-proposal" aria-labelledby="weekly-proposal-title">
       <h3 id="weekly-proposal-title" ref={previewHeading} tabIndex={-1}>整理稿预览</h3>
       <p>{proposal}</p>
       <div className="button-row">
-        <button type="button" disabled={!!operation} onClick={() => { editDescription(proposal); setProposal(null); }}>用整理稿替换正文</button>
+        <button type="button" disabled={!!operation || stale} onClick={() => { editDescription(proposal); setProposal(null); }}>用整理稿替换正文</button>
         <button type="button" disabled={!!operation} onClick={() => setProposal(null)}>保留当前正文</button>
       </div>
     </section>}
     {view.saved?.references.length ? <details><summary>已保存周报的依据</summary><div className="button-row">
       {view.saved.references.map(link => <button type="button" key={link.id} onClick={() => open(link.id)}>{link.title}</button>)}
     </div></details> : null}
-    {notice && <p role="status">{notice}</p>}{error && <p role="alert" className="error">{error}</p>}
   </>;
 }
 

@@ -157,10 +157,11 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
         args.push(recordId, recordId);
       }
       const scope = conditions.length ? ' WHERE ' + conditions.join(' AND ') : '';
+      const from = ' FROM audit a LEFT JOIN users operator ON operator.username = a.actor';
       const options = page && !recordId && size === 20
         ? db.prepare('SELECT DISTINCT a.action, a.result FROM audit a' + scope).all(...args) : [];
       if (query) {
-        conditions.push(`(instr(lower(coalesce(a.actor,'') || ' ' || coalesce(a.action,'') || ' ' || coalesce(a.subject,'') || ' ' || coalesce(a.detail,'')), ?) > 0 OR a.action IN (SELECT value FROM json_each(?)))`);
+        conditions.push(`(instr(lower(coalesce(a.actor,'') || ' ' || coalesce(operator.name,'') || ' ' || coalesce(a.action,'') || ' ' || coalesce(a.subject,'') || ' ' || coalesce(a.detail,'')), ?) > 0 OR a.action IN (SELECT value FROM json_each(?)))`);
         args.push(query.toLowerCase(), JSON.stringify(options.filter(row => actionLabel(row.action).toLowerCase().includes(query.toLowerCase())).map(row => row.action)));
       }
       if (action) { conditions.push('a.action = ?'); args.push(action); }
@@ -168,23 +169,27 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
       const where = conditions.length ? ' WHERE ' + conditions.join(' AND ') : '';
       if (recordId) {
         const cursor = before === null && after === null ? '' : ' AND a.id ' + (before === null ? '>' : '<') + ' ?';
-        const rows = db.prepare('SELECT a.* FROM audit a' + where + cursor + ' ORDER BY a.id ' + (after === null ? 'DESC' : 'ASC') + ' LIMIT ?')
+        const rows = db.prepare('SELECT a.*, operator.name AS actorName' + from + where + cursor + ' ORDER BY a.id ' + (after === null ? 'DESC' : 'ASC') + ' LIMIT ?')
           .all(...args, ...(cursor ? [before ?? after] : []), size + 1);
         const more = rows.length > size;
         const items = rows.slice(0, size).map(displayAudit);
         if (after !== null) items.reverse();
         return { items, previous: (before !== null || (after !== null && more)) ? items[0]?.id : null, next: (after !== null || more) ? items.at(-1)?.id : null };
       }
-      const total = db.prepare('SELECT count(*) AS count FROM audit a' + where).get(...args).count;
+      const total = db.prepare('SELECT count(*) AS count' + from + where).get(...args).count;
       const current = Math.min(page, Math.max(1, Math.ceil(total / size)));
-      const items = db.prepare('SELECT a.* FROM audit a' + where + ' ORDER BY a.id DESC LIMIT ? OFFSET ?').all(...args, size, (current - 1) * size).map(displayAudit);
+      const items = db.prepare('SELECT a.*, operator.name AS actorName' + from + where + ' ORDER BY a.id DESC LIMIT ? OFFSET ?').all(...args, size, (current - 1) * size).map(displayAudit);
       return { items, total, page: current, actions: [...new Set(options.map(row => row.action))].filter(Boolean), outcomes: [...new Set(options.map(row => row.result))].filter(Boolean) };
     },
     audits: () => db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 300').all().map(displayAudit),
-    threads: (username, kind = 'workflow', contextId = null, capabilityId = null) => db.prepare(`
+    threads: (username, kind = 'workflow', contextId = null, capabilityId = null, { before, limit = 30, contextIds } = {}) => db.prepare(`
       SELECT json FROM assistant_threads WHERE username=? AND COALESCE(json_extract(json, '$.kind'), 'workflow')=?
-        AND (? IS NULL OR json_extract(json, '$.contextId')=?) AND (? IS NULL OR json_extract(json, '$.capabilityId')=?)
-      ORDER BY updatedAt DESC LIMIT 30`).all(username, kind, contextId, contextId, capabilityId, capabilityId).map(row => JSON.parse(row.json)),
+        AND (? IS NULL OR COALESCE(json_extract(json, '$.contextId'), '')=?) AND (? IS NULL OR json_extract(json, '$.capabilityId')=?)
+        AND (? IS NULL OR json_extract(json, '$.contextId') IN (SELECT value FROM json_each(?)))
+        AND (? IS NULL OR (updatedAt, id) < (?, ?))
+      ORDER BY updatedAt DESC, id DESC LIMIT ?`).all(username, kind, contextId, contextId, capabilityId, capabilityId,
+      contextIds ? JSON.stringify(contextIds) : null, contextIds ? JSON.stringify(contextIds) : null,
+      before?.updatedAt ?? null, before?.updatedAt ?? null, before?.id ?? null, limit).map(row => JSON.parse(row.json)),
     workflowContextIds: (username, capabilityId) => db.prepare(`
       SELECT DISTINCT json_extract(json, '$.contextId') AS id FROM assistant_threads
       WHERE username=? AND COALESCE(json_extract(json, '$.kind'), 'workflow')='workflow'
@@ -198,15 +203,23 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
     saveAnalysisMaterial(threadId, materialId, content) {
       db.prepare('INSERT INTO analysis_material_files(id,threadId,content) VALUES(?,?,?)').run(materialId, threadId, content);
     },
+    availableAnalysisMaterials(threadId, materialIds) {
+      if (!materialIds.length) return [];
+      return db.prepare('SELECT id FROM analysis_material_files WHERE threadId=? AND id IN (SELECT value FROM json_each(?))')
+        .all(threadId, JSON.stringify(materialIds)).map(row => row.id);
+    },
+    analysisMaterial(threadId, materialId) {
+      return db.prepare('SELECT content FROM analysis_material_files WHERE id=? AND threadId=?').get(materialId, threadId)?.content;
+    },
     copyAnalysisMaterial(threadId, material, recordId, username) {
-      const source = db.prepare('SELECT content FROM analysis_material_files WHERE id=? AND threadId=?').get(material.id, threadId);
-      if (!source) return undefined;
-      const sha256 = createHash('sha256').update(source.content).digest('hex');
+      const content = this.analysisMaterial(threadId, material.id);
+      if (!content) return undefined;
+      const sha256 = createHash('sha256').update(content).digest('hex');
       const existing = db.prepare('SELECT id FROM files WHERE recordId=? AND sha256=?').get(recordId, sha256);
       if (existing) return existing.id;
       const id = randomUUID();
       db.prepare('INSERT INTO files VALUES(?,?,?,?,?,?,?,?,?)').run(
-        id, recordId, material.name, 'application/octet-stream', source.content.length, sha256, new Date().toISOString(), username, source.content,
+        id, recordId, material.name, 'application/octet-stream', content.length, sha256, new Date().toISOString(), username, content,
       );
       return id;
     },

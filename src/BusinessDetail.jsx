@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { ArrowRight, ArrowUpRight, FileText, LockKeyhole, Pencil, Plus } from 'lucide-react';
 import { dateText, formatIndicatorValue, formatMappingStatus, isA, previousCalendarDate, showsWorkflowStatus, titleOf } from './api';
 import { testRequestProgress } from '../shared/test-request.ts';
-import { formatQuoteDuration } from './quote-duration.ts';
+import { formatQuoteDuration, formatTrackingInterval } from './quote-duration.ts';
 import { Badge } from './Badge';
 import './business-detail.css';
 
@@ -295,7 +295,8 @@ function AcceptanceFocus({ id }) {
 }
 
 export function BusinessDetail({ record, records, catalog, status, open, create, edit, runAction, actions = [], busy, user, focusId, children }) {
-  if (!available(record)) return <div className="bd-empty">此记录已归档或不再可见。</div>;
+  if (!record || record.deleted || record.deletedAt) return <div className="bd-empty">此记录已移除或不再可见。</div>;
+  if (record.archived) actions = [];
   const model = buildBusinessDetail(record, records, catalog, user);
   const stateOf = item => typeof status === 'function' ? status(item) : model.byId.get(item.data.currentStatus)?.data.nameZh || '草稿';
   const applicationFollowUp = record.type === 'Issue' && record.data.recordBasis === 'ApplicationMaterialFollowUp';
@@ -320,6 +321,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
     if (key === 'effectiveTo' && (['WorkAllocation', 'Quote', 'PriceRecord'].includes(item.type) || schedulingLabels[item.type])) return <span>{previousCalendarDate(raw)}</span>;
     if (key === 'periodEnd' && item.type === 'TimePeriod') return <span>{previousCalendarDate(raw)}</span>;
     if (key === 'numericValue' && item.type === 'MetricObservation') return <span>{formatIndicatorValue(raw, item.data.unitCode)}</span>;
+    if (key === 'trackingInterval' && item.type === 'Risk') return <span>{formatTrackingInterval(raw)}</span>;
     if (key === 'mappingStatus' && item.type === 'EntityReference') return <span>{formatMappingStatus(raw)}</span>;
     if (key === 'effortValue' && item.type === 'WorkAllocation') return <span>{effortText(item.data)}</span>;
     if (key === 'quantity' && ['ResourceAllocation', 'ProcurementLine', 'QuoteLine'].includes(item.type)) return <span>{[effortNumber.format(raw), item.data.unitCode].filter(Boolean).join(' ')}</span>;
