@@ -35,6 +35,7 @@ import { reservableResource, resourceSchedule, resourceSchedulingOptions, schedu
 import { canPrepareProcurement, procurementEvidence, procurementOptions } from './procurement-preparation.ts';
 import { applicationPreparation, applicationFollowUpBasis, draftApplicationFollowUp, applicationFollowUpKind } from './application-preparation.ts';
 import { applicationReminders } from './application-reminders.ts';
+import { replyFromWorkbench, selectWorkbench, workbenchData } from './workbench.ts';
 import { quotePreparation, parseQuoteDraft } from './quote-preparation.ts';
 import { indicatorInquiry } from './indicator-inquiry.ts';
 import { answerIndicatorInquiry, indicatorInquiryRefs } from './indicator-answer.ts';
@@ -356,6 +357,23 @@ function visibleRecords(user, records) {
     return { ...record, data, canEdit: maintain && !record.archived && !record.deleted, canDelete: maintain && !record.deleted, canRestore: maintain && !!record.deleted };
   });
 }
+function inboxNotifications(user, records, all) {
+  const live = all.filter(record => !record.deleted);
+  const filing = user.role !== 'viewer' && user.personId
+    ? applicationReminders(records).filter(item => item.followUp && item.application.data.ownedBy === user.personId) : [];
+  const filedIds = new Set(filing.map(item => item.application.id));
+  const notifications = records.filter(record => !filedIds.has(record.id) && (record.canEdit
+    || (!record.frozen && !record.archived && !record.deleted && directorCanReviewPersonnel(user, record, all))
+    || (record.type === 'TestRequest' && canRunRecordAction(user, record, all, 'test.request.accept'))
+    || (record.frozen && ['ProcurementOrder', 'DeliveryBatch'].includes(record.type)
+    && !record.deleted && !record.archived && canWrite(user, record, all))))
+    .map(record => inboxItem(record, live, user)).filter(Boolean);
+  for (const { application, stage, replyDue } of filing) {
+    notifications.push({ id: application.id, title: application.data.nameZh, status: stage, actionLabel: '跟进主办方办理进度',
+      actionReason: replyDue ? '待答复轮次最近截止日：' + replyDue : '', actionEnabled: true, dueAt: replyDue ?? null });
+  }
+  return notifications;
+}
 function recordOf(records, id, user) {
   const record = records.find(r => r.id === id);
   if (!canRead(user, record, records)) fail(404, '记录不存在或无访问权限');
@@ -515,7 +533,7 @@ export function pruneExpiredAttempts(attempts, now = Date.now()) {
   }
 }
 
-export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, dailyRuntimeOptions, workReportRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions } = {}) {
+export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, dailyRuntimeOptions, workReportRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions, workbenchRuntimeOptions } = {}) {
   const entry = publicOrigin ? URL.parse(publicOrigin) : null;
   if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
     throw new Error('RD_NEXUS_ORIGIN 须填写完整的 HTTP 访问地址，可含端口');
@@ -624,6 +642,26 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     const view = governanceReview({ records: visible, contextId, catalogKind, catalogId, candidate });
     const subject = visible.find(item => item.id === view.context?.id);
     return { ...view, canSuggest: user.role === 'admin', canSave: user.role === 'admin' && !!subject?.canEdit, reviewToken: digest(view) };
+  }
+  function readWorkbench(user) {
+    const all = store.records();
+    indexWorkspaceRecords(all);
+    const active = visibleRecords(user, all).filter(item => !item.deleted && !item.archived);
+    return workbenchData(active, inboxNotifications(user, active, all));
+  }
+  function withModelAudit(user, context, run = runCoreMindJson) {
+    return async (...args) => {
+      const started = performance.now();
+      let result = '失败';
+      try {
+        const reply = await run(...args);
+        result = '成功';
+        return reply;
+      } finally {
+        const elapsed = Math.round(performance.now() - started);
+        store.audit(user.id, 'assistant.model.run', context, result, '模型调用耗时 ' + elapsed + ' 毫秒');
+      }
+    };
   }
   const server = httpServer(async (req, res) => {
     const started = performance.now();
@@ -1474,25 +1512,12 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           records = store.records();
         }
         const args = { records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, knowledgeAttachments, canRead, canWrite };
-        const withModelAudit = ({ run = runCoreMindJson } = {}) => ({
-          run: async request => {
-            const started = performance.now();
-            let result = '失败';
-            try {
-              const reply = await run(request);
-              result = '成功';
-              return reply;
-            } finally {
-              const elapsed = Math.round(performance.now() - started);
-              store.audit(user.id, 'assistant.model.run', input.capabilityId, result, '模型调用耗时 ' + elapsed + ' 毫秒');
-            }
-          },
-        });
-        const daily = input.capabilityId === 'daily.compose' && input.compose === true ? await composeDailyReply(args, withModelAudit(dailyRuntimeOptions)) : null;
-        const execution = input.capabilityId === projectExecutionCapability.id ? await reviewProjectExecution(args, withModelAudit(projectExecutionRuntimeOptions)) : null;
-        const change = input.capabilityId === changeImpactCapability.id ? await reviewRequirementChange(args, withModelAudit(changeImpactRuntimeOptions)) : null;
-        const design = input.capabilityId === testDesignCapability.id ? await generateTestDesign(args, withModelAudit(testDesignRuntimeOptions)) : null;
-        const rectification = input.capabilityId === inspectionRectificationCapability.id ? await reviewInspectionRectification(args, withModelAudit(inspectionRectificationRuntimeOptions)) : null;
+        const modelForCapability = options => ({ run: withModelAudit(user, input.capabilityId, options?.run) });
+        const daily = input.capabilityId === 'daily.compose' && input.compose === true ? await composeDailyReply(args, modelForCapability(dailyRuntimeOptions)) : null;
+        const execution = input.capabilityId === projectExecutionCapability.id ? await reviewProjectExecution(args, modelForCapability(projectExecutionRuntimeOptions)) : null;
+        const change = input.capabilityId === changeImpactCapability.id ? await reviewRequirementChange(args, modelForCapability(changeImpactRuntimeOptions)) : null;
+        const design = input.capabilityId === testDesignCapability.id ? await generateTestDesign(args, modelForCapability(testDesignRuntimeOptions)) : null;
+        const rectification = input.capabilityId === inspectionRectificationCapability.id ? await reviewInspectionRectification(args, modelForCapability(inspectionRectificationRuntimeOptions)) : null;
         const delivery = input.capabilityId === deliveryCheckCapability.id ? reviewDelivery({ ...args, filesForRecord }) : null;
         const cost = input.capabilityId === costCheckCapability.id ? reviewCost(costCheckAccess(args)) : null;
         if (cost?.costCheck.canSave) {
@@ -1663,24 +1688,27 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           query: (params.get('q') || '').trim(), action: params.get('action') || '', outcome: params.get('outcome') || '',
           page: positiveInt('page') || 1, actionLabel: action => auditActionName({ action }, workflowCatalog) }));
       }
+      if (route === '/api/workbench' && req.method === 'GET') return send(200, readWorkbench(user));
+      if (route === '/api/workbench/chat' && req.method === 'POST') {
+        const input = await bodyOf(req);
+        user = store.session(token);
+        if (!user) fail(401, '请重新登录');
+        const desk = readWorkbench(user);
+        const selection = await selectWorkbench(input, desk, {
+          ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...workbenchRuntimeOptions,
+          run: withModelAudit(user, 'workbench', workbenchRuntimeOptions?.run),
+        });
+        if (!selection.model) return send(200, replyFromWorkbench(desk, selection));
+        user = store.session(token);
+        if (!user) fail(401, '请重新登录');
+        return send(200, replyFromWorkbench(readWorkbench(user), selection));
+      }
       if (route === '/api/state' && req.method === 'GET') {
         const all = store.records();
         indexWorkspaceRecords(all);
         const records = visibleRecords(user, all), ids = new Set(records.map(r => r.id));
         const live = all.filter(record => !record.deleted);
-        const filing = user.role !== 'viewer' && user.personId
-          ? applicationReminders(records).filter(item => item.followUp && item.application.data.ownedBy === user.personId) : [];
-        const filedIds = new Set(filing.map(item => item.application.id));
-        const notifications = records.filter(record => !filedIds.has(record.id) && (record.canEdit
-          || (!record.frozen && !record.archived && !record.deleted && directorCanReviewPersonnel(user, record, all))
-          || (record.type === 'TestRequest'
-          && canRunRecordAction(user, record, all, 'test.request.accept')) || (record.frozen && ['ProcurementOrder', 'DeliveryBatch'].includes(record.type)
-          && !record.deleted && !record.archived && canWrite(user, record, all))))
-          .map(record => inboxItem(record, live, user)).filter(Boolean);
-        for (const { application, stage, replyDue } of filing) {
-          notifications.push({ id: application.id, title: application.data.nameZh, status: stage, actionLabel: '跟进主办方办理进度',
-            actionReason: replyDue ? '待答复轮次最近截止日：' + replyDue : '', actionEnabled: true });
-        }
+        const notifications = inboxNotifications(user, records, all);
         const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type)
           && (user.role === 'admin' || (!governanceRecords.has(type) && !isSensitivePersonnelRecord(type) && (!workDatabase || !isOrganizationAuthority(type)))));
         const planningRequirementIds = planning.eligibleRequirementIds(records);

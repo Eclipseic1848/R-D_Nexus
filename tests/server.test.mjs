@@ -46,6 +46,60 @@ async function login(client, username, password = fixturePassword) {
   assert.equal(response.status, 200); assert.match(response.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/); return response.body.user;
 }
 
+test('工作台沿用本人待办，按真实期限和更新排序，对话只引用当前可办记录', async t => {
+  const workbench = '/api/workbench';
+  let prompt;
+  const seed = () => [
+    ...fixture().map(item => item.id === 'TASK-A'
+      ? { ...item, data: { ...item.data, plannedEnd: '2001-01-01', description: '原始任务正文' } } : item),
+    { ...row('Task', 'WB-NEW', { taskInProject: 'PRJ-A', ownedBy: 'PERSON-CHEN', currentStatus: 'STATUS-PENDING',
+      nameZh: '更新验收资料', plannedEnd: '9998-12-31' }), updatedAt: '2026-11-12T09:00:00Z' },
+    { ...row('Task', 'WB-ARCHIVED', { taskInProject: 'PRJ-A', ownedBy: 'PERSON-CHEN', currentStatus: 'STATUS-PENDING' }), archived: true },
+  ];
+  const running = await listen(createApp({ filename: ':memory:', seed, initialPassword: fixturePassword,
+    workbenchRuntimeOptions: { run: async request => {
+      prompt = request;
+      const task = request.input.事项.find(item => item.标题 === '编写验收报告');
+      const first = request.input.对话.at(-1)?.引用事项编号?.[0] || task.编号;
+      return { value: { focus: 'matching', itemIds: [first, first, 10000, 'TASK-B'] } };
+    } } }));
+  t.after(() => running.app.close());
+  const anonymous = running.client(), member = running.client(), viewer = running.client();
+  assert.equal((await anonymous(workbench)).status, 401);
+  await login(member, 'member');
+  await login(viewer, 'viewer');
+  const initial = await member(workbench);
+  assert.equal(initial.status, 200, JSON.stringify(initial.body));
+  assert.deepEqual(initial.body.items.map(item => [item.id, item.dueAt, item.actionId]), [
+    ['TASK-A', '2001-01-01', 'task.start'], ['WB-NEW', '9998-12-31', 'task.start'],
+  ]);
+  assert.deepEqual(initial.body.reminders.map(item => item.id), ['WB-NEW', 'TASK-A']);
+  assert.deepEqual((await viewer(workbench)).body.items, []);
+  const ask = (message, history) => member(workbench + '/chat', 'POST', { message, history });
+  assert.equal((await ask(' ')).status, 400);
+  const overdue = await ask('哪些事项已经逾期？');
+  assert.deepEqual(overdue.body.itemIds, ['TASK-A']);
+  assert.equal(prompt, undefined);
+  const reply = await ask('最初要写的是哪份报告？', [{ role: 'user', message: '我想检查验收资料' }]);
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  assert.equal(prompt.assistantId, 'workbench');
+  assert.deepEqual(prompt.input.对话, [{ role: 'user', message: '我想检查验收资料' }]);
+  assert.ok(!JSON.stringify(prompt.input).includes('原始任务正文'));
+  assert.deepEqual(prompt.input.事项.map(item => item.标题).sort(), ['更新验收资料', '编写验收报告'].sort());
+  assert.deepEqual(reply.body.itemIds, ['TASK-A']);
+  assert.deepEqual(reply.body.items.map(item => item.id), ['TASK-A']);
+  assert.match(reply.body.message, /待处理.*开始任务/u);
+  const recent = await ask('上面第一项怎么处理？', [{ role: 'assistant', message: '下面是最近更新的待办提醒。',
+    itemIds: ['WB-NEW', 'TASK-B', 'TASK-A'] }]);
+  assert.equal(recent.status, 200, JSON.stringify(recent.body));
+  assert.deepEqual(prompt.input.对话[0].引用事项编号, [2, 1]);
+  assert.deepEqual(recent.body.itemIds, ['WB-NEW']);
+  const audits = running.app.store.audits().filter(item => item.action === 'assistant.model.run');
+  assert.equal(audits.length, 2);
+  assert.equal(audits[0].subject, 'workbench');
+  assert.match(audits[0].detail, /模型调用耗时/u);
+});
+
 test('从模拟签约工作簿登记合同义务单价，核对差额及原件权限，重试不重复登记', async t => {
   const initialAdmin = { username: 'contract.pilot', name: '合同试点经办人' };
   const running = await listen(createApp({ filename: ':memory:', initialAdmin, initialPassword: fixturePassword }));
@@ -1167,12 +1221,15 @@ test('资金申报收回执后在负责人待办跟进主办方，补正显示�
   assert.equal(follow.actionLabel, '跟进主办方办理进度');
   assert.equal(follow.actionId, undefined);
   assert.equal(follow.actionReason, '');
+  const workbenchFollowup = async () => (await member('/api/workbench')).body.items.find(item => item.id === caseId);
+  assert.equal((await workbenchFollowup()).dueAt, undefined);
   const managerTasks = await next(manager);
   assert.ok(managerTasks.some(item => item.actionId && item.actionLabel !== follow.actionLabel));
   assert.ok(managerTasks.every(item => item.actionLabel !== follow.actionLabel));
   await act('application.examine', { noticeId: materialId, noticeKind: '补正通知', receivedOn: '2026-11-22',
     replyDueOn: '2026-12-08', internalDueOn: '2026-12-01' });
   assert.match((await next(member))[0].actionReason, /待答复轮次最近截止日：2026-12-08/u);
+  assert.equal((await workbenchFollowup()).dueAt, '2026-12-08');
   await submit('INBOX-RECEIPT-2');
   assert.equal((await next(member)).length, 1);
   await act('funding.approve', { programId, amount: 10000, currency: 'CNY', reason: '主办方已核定金额' });

@@ -1,0 +1,184 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import type { RefObject } from 'react';
+import { ArrowRight, Bell, ChevronRight, ClipboardList, LoaderCircle, SendHorizontal, Sparkles } from 'lucide-react';
+import { api, dateText, shanghaiDate } from './api.js';
+import { workbenchHistoryLimit, workbenchMessageLimit } from '../shared/workbench.ts';
+import type { WorkBenchData, WorkBenchItem, WorkBenchReply, WorkBenchTurn } from '../shared/workbench.ts';
+import './workbench.css';
+
+export type WorkBenchMessage = WorkBenchTurn & { items?: WorkBenchItem[] };
+
+const questions = ['我今天需要办什么？', '哪些事项已经逾期？', '最近有哪些提醒？'];
+
+type OpenItem = (item: WorkBenchItem) => void | Promise<void>;
+
+function ItemRows({ items, today, reminders, openingId, openItem }: {
+  items: WorkBenchItem[]; today: string; reminders?: boolean; openingId: string; openItem: OpenItem;
+}) {
+  const descriptionId = useId();
+  return <ul className="workbench-rows">{items.map((item, index) => {
+    const due = item.dueAt || '';
+    const urgent = Boolean(due && due <= today);
+    const time = reminders ? item.updatedAt : item.dueAt;
+    return <li key={item.id}>
+      <button type="button" aria-label={`${item.title}，${item.actionLabel}`} aria-describedby={`${descriptionId}-${index}`} disabled={Boolean(openingId)} onClick={() => openItem(item)}>
+        <span className="workbench-row-copy">
+          <strong>{item.title}</strong>
+          <span className="workbench-meta" id={`${descriptionId}-${index}`}>
+            <span>{item.typeLabel} · {item.actionLabel}</span>
+            {time && <time dateTime={time} className={urgent && !reminders ? 'workbench-urgent' : undefined}>
+              {reminders ? dateText(time).slice(0, 16) : due < today ? `逾期 · ${due}` : due === today ? '今天到期' : `${due} 到期`}
+            </time>}
+          </span>
+        </span>
+        {openingId === item.id ? <LoaderCircle size={16} className="workbench-spinner" aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+      </button>
+    </li>;
+  })}</ul>;
+}
+
+export default function WorkBench({ openItem, openInbox, conversation }: {
+  openItem: OpenItem; openInbox: () => void; conversation: RefObject<WorkBenchMessage[]>;
+}) {
+  const [data, setData] = useState<WorkBenchData>();
+  const [refresh, setRefresh] = useState(0);
+  const [loadError, setLoadError] = useState('');
+  const [messages, setMessages] = useState(conversation.current);
+  const [draft, setDraft] = useState('');
+  const [pending, setPending] = useState('');
+  const [chatError, setChatError] = useState('');
+  const [openError, setOpenError] = useState('');
+  const [openingId, setOpeningId] = useState('');
+  const active = useRef(false);
+  const sending = useRef(false);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const promptId = useId();
+  const errorId = useId();
+  const hintId = useId();
+
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+
+  useEffect(() => {
+    let ignore = false;
+    void api('/workbench').then((result: WorkBenchData) => {
+      if (!ignore) setData(result);
+    }, (error: Error) => {
+      if (!ignore) setLoadError(error.message);
+    });
+    return () => { ignore = true; };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [messages, pending]);
+
+  const busy = Boolean(pending && !chatError);
+
+  async function ask(value: string, focusEditor = false) {
+    const message = value.trim();
+    if (!message || sending.current) return;
+    sending.current = true;
+    setPending(message);
+    setChatError('');
+    if (focusEditor) editor.current?.focus();
+    try {
+      const history = messages.slice(-workbenchHistoryLimit).map(({ role, message: prior, items }) => ({
+        role, message: prior, ...(role === 'assistant' && items && { itemIds: items.map(item => item.id) }),
+      }));
+      const answer: WorkBenchReply = await api('/workbench/chat', { message, history });
+      if (!active.current) return;
+      const itemsById = new Map(answer.items.map(item => [item.id, item]));
+      const items = answer.itemIds.map(id => itemsById.get(id)).filter(item => item !== undefined);
+      const next: WorkBenchMessage[] = [...messages, { role: 'user', message }, { role: 'assistant', message: answer.message, items }];
+      conversation.current = next;
+      setMessages(next);
+      setDraft(current => current.trim() === message ? '' : current);
+      setPending('');
+    } catch (error) {
+      if (active.current) setChatError(error instanceof Error ? error.message : '工作助手暂时无法回复，请重试。');
+    } finally {
+      sending.current = false;
+    }
+  }
+
+  async function openRecord(item: WorkBenchItem) {
+    if (openingId) return;
+    setOpeningId(item.id);
+    setOpenError('');
+    try {
+      await openItem(item);
+    } catch (error) {
+      if (active.current) setOpenError(error instanceof Error ? error.message : '暂时打不开这条记录，请重试。');
+    } finally {
+      if (active.current) setOpeningId('');
+    }
+  }
+
+  const today = data?.today ?? shanghaiDate();
+  const dueDates = data?.items.map(item => item.dueAt).filter(due => due !== undefined) ?? [];
+  const overdue = dueDates.filter(due => due < today).length;
+  const dueToday = dueDates.filter(due => due === today).length;
+  const itemProps = { today, openingId, openItem: openRecord };
+  const detail = [overdue ? `${overdue} 项逾期` : '', dueToday ? `${dueToday} 项今天到期` : ''].filter(Boolean).join('，');
+
+  return <div className="workbench">
+    {openError && <p className="workbench-open-error" role="alert">{openError}</p>}
+    <section className="workbench-dialogue" aria-labelledby="workbench-assistant-heading">
+      <h2 id="workbench-assistant-heading"><Sparkles size={18} aria-hidden="true" />工作助手</h2>
+      <div className="workbench-log" role="log" aria-label="工作助手对话" ref={log}>
+        {!messages.length && !pending && <div className="workbench-intro">
+          <p>{data ? `你有 ${data.items.length} 项待办${detail ? `，${detail}` : ''}。` : '可以按事项名称、办理动作或截止日期提问。'}</p>
+        </div>}
+        {messages.map((entry, index) => <article key={index} className={`workbench-message workbench-${entry.role}`}>
+          <span className="workbench-speaker">{entry.role === 'assistant' ? '工作助手' : '你'}</span>
+          <p>{entry.message}</p>
+          {!!entry.items?.length && <ItemRows items={entry.items} {...itemProps} />}
+        </article>)}
+        {pending && <article className="workbench-message workbench-user"><span className="workbench-speaker">你</span><p>{pending}</p></article>}
+        {busy && <p className="workbench-progress"><LoaderCircle size={16} className="workbench-spinner" aria-hidden="true" />正在查询待办与提醒…</p>}
+      </div>
+      <div className="workbench-composer">
+        {chatError && <div className="workbench-chat-error">
+          <p id={errorId} role="alert">{chatError}</p>
+          <button type="button" className="text-button" onClick={event => { void ask(pending, event.detail === 0); }}>重试</button>
+        </div>}
+        <div className="workbench-questions" role="group" aria-label="常用问法">
+          {questions.map(question => <button key={question} type="button" disabled={busy} onClick={event => { void ask(question, event.detail === 0); }}>{question}</button>)}
+        </div>
+        <form noValidate onSubmit={event => { event.preventDefault(); void ask(draft); }}>
+          <label className="workbench-label" htmlFor={promptId}>向工作助手提问</label>
+          <textarea id={promptId} ref={editor} className="resize-none" rows={2} placeholder="例如，哪些待办需要我审批？" value={draft} maxLength={workbenchMessageLimit}
+            aria-describedby={chatError ? `${hintId} ${errorId}` : hintId} onChange={event => setDraft(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                event.preventDefault();
+                void ask(draft);
+              }
+            }} />
+          <button type="submit" className="primary" disabled={busy || !draft.trim()}><SendHorizontal size={16} aria-hidden="true" />发送</button>
+        </form>
+        <p className="workbench-key-hint" id={hintId}>Enter 发送 · Shift + Enter 换行</p>
+      </div>
+    </section>
+    <aside className="workbench-agenda" aria-label="待办与提醒">
+      {loadError ? <div className="workbench-agenda-error">
+        <p role="alert">{loadError}</p>
+        <button type="button" className="text-button" onClick={() => { setLoadError(''); setRefresh(refresh + 1); }}>重新加载</button>
+      </div> : !data ? <p className="workbench-progress" role="status"><LoaderCircle size={16} className="workbench-spinner" aria-hidden="true" />正在读取待办与提醒…</p> : <>
+        <section aria-labelledby="workbench-tasks-heading">
+          <header><h2 id="workbench-tasks-heading"><ClipboardList size={17} aria-hidden="true" />待办事项</h2><small>{data.items.length} 项</small></header>
+          {data.items.length ? <ItemRows items={data.items.slice(0, 4)} {...itemProps} /> : <p>目前没有需要办理的事项。</p>}
+          <button type="button" className="text-button workbench-inbox-link" onClick={openInbox}>查看全部待办<ArrowRight size={15} aria-hidden="true" /></button>
+        </section>
+        <section aria-labelledby="workbench-reminders-heading">
+          <header><h2 id="workbench-reminders-heading"><Bell size={17} aria-hidden="true" />近期提醒</h2></header>
+          {data.reminders.length ? <ItemRows items={data.reminders.slice(0, 4)} reminders {...itemProps} /> : <p>近期没有提醒。</p>}
+        </section>
+      </>}
+    </aside>
+  </div>;
+}
