@@ -1,5 +1,6 @@
 .wence-shell { display: grid; gap: 16px; }
 .wence-dialogue, .wence-history { min-width: 0; padding: clamp(16px, 2.4vw, 34px); }
+.wence-history .conversation-history { width: 100%; }
 .wence-description { margin: 0 0 24px; }
 .wence-form { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 12px; }
 .wence-input-label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }

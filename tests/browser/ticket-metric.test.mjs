@@ -102,7 +102,7 @@ test('从客户工单关单日期计算并发布业务指标', { timeout: 60_000
   const dialogue = page.getByRole('region', { name: '问数对话' });
   await dialogue.getByText('按时关单率为 50%。').waitFor();
   await button('新对话').click();
-  await page.getByRole('region', { name: '最近问数' }).getByRole('button', { name: '这个月按时关单率是多少？' }).click();
+  await page.getByRole('region', { name: '最近问数' }).getByRole('button', { name: '这个月按时关单率是多少？', exact: true }).click();
   await page.getByLabel('继续追问').fill('刚才那张还没关闭的工单哪天到期？');
   await button('发送追问').click();
   await dialogue.getByText('等待回复工单计划在 2024-11-24 关单。').waitFor();

@@ -90,12 +90,11 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   assert.equal(await page.locator('main').getByText(otherTask, { exact: true }).count(), 0);
 
   const conversation = page.getByRole('log');
-  const history = page.locator('.conversation-history').filter({ hasText: '历史对话' });
-  const revealHistory = () => history.locator('summary').click();
-  async function resumeReport() {
-    await revealHistory();
-    await history.getByText(reportQuestion, { exact: true }).click();
-  }
+  const history = page.getByRole('region', { name: '工作助手历史对话' }).locator('details[open]');
+  const historyRow = history.locator('.conversation-history-open').filter({ hasText: reportQuestion });
+  const resumeReport = () => history.getByText(reportQuestion, { exact: true }).click();
+  await history.getByText('暂无历史对话', { exact: true }).waitFor();
+  assert.ok((await history.boundingBox()).x > (await conversation.boundingBox()).x);
   await page.getByRole('button', { name: reportQuestion, exact: true }).click();
   await conversation.getByText(reportAnswer, { exact: true }).waitFor();
   await conversation.getByRole('button', { name: /日报/u }).click();
@@ -147,14 +146,14 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   await page.reload();
   await page.getByRole('heading', { name: '我的工作台', exact: true }).waitFor();
   assert.equal(await taskButton(followUpAnswer).count(), 0);
-  await revealHistory();
   await history.getByText(reportQuestion, { exact: true }).waitFor();
+  assert.equal(await history.locator('[aria-current="true"]').count(), 0);
+  assert.equal(await historyRow.evaluate(button => getComputedStyle(button).textAlign), 'start');
   page.once('dialog', dialog => dialog.accept());
   await history.getByRole('button', { name: '删除对话 · ' + reportQuestion, exact: true }).click();
   await history.getByText(reportQuestion, { exact: true }).waitFor({ state: 'hidden' });
   await page.reload();
   await history.waitFor();
-  await revealHistory();
   await history.getByText('暂无历史对话', { exact: true }).waitFor();
 
   await page.setViewportSize({ width: 390, height: 844 });

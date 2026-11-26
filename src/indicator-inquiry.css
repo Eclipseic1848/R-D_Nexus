@@ -11,14 +11,12 @@
 .iq-filters label,.iq-filters select,.iq-filters textarea{min-width:0;width:100%}
 .iq-answer{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;margin:14px 0 0}
 .iq-question{line-height:1.7;margin:0 0 14px;overflow-wrap:anywhere}
-.iq-link,.iq-history button{white-space:normal;text-align:left;padding:0;line-height:1.7;max-width:100%;overflow-wrap:anywhere}
+.iq-link{white-space:normal;text-align:left;padding:0;line-height:1.7;max-width:100%;overflow-wrap:anywhere}
 .iq-link svg{flex:none}
 .iq-sources,.iq-history{list-style:none;padding:0;margin:8px 0 0}
-.iq-sources li,.iq-history li{padding:8px 0;border-top:1px solid var(--border-soft);gap:6px 14px}
-.iq-sources li{display:flex;align-items:baseline;flex-wrap:wrap}
-.iq-history li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center}
-.iq-history li>p{grid-column:1/-1}
-.iq-facts small,.iq-history time{font-size:11px;color:var(--muted);margin-left:5px}
+.iq-sources li{padding:8px 0;border-top:1px solid var(--border-soft);gap:6px 14px;display:flex;align-items:baseline;flex-wrap:wrap}
+.iq-history{max-block-size:19rem;overflow-y:auto;padding:2px;scrollbar-width:thin}
+.iq-facts small{font-size:11px;color:var(--muted);margin-left:5px}
 .iq-dialogue{margin:18px 0;min-width:0}
 .iq-dialogue-heading,.iq-citations{display:flex;align-items:baseline;justify-content:space-between;gap:8px 16px;flex-wrap:wrap}
 .iq-dialogue article{border-top:1px solid var(--border-soft);padding:14px 0}

@@ -69,9 +69,13 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
   await page.reload();
   await page.getByLabel('治理问题').waitFor();
   assert.equal(await log.count(), 0);
-  await page.getByText('选择治理对话', { exact: true }).click();
-  await button('为什么显示映射冲突？').click();
+  const savedConversation = button('为什么显示映射冲突？');
+  await savedConversation.waitFor();
+  assert.equal(await savedConversation.getAttribute('aria-current'), null);
+  await savedConversation.click();
   await log.getByText('第一条映射的原始来源编号是 XM-128').waitFor();
+  assert.equal(await savedConversation.getAttribute('aria-current'), 'true');
+  assert.ok(await savedConversation.isVisible());
   await page.getByLabel('拟映射对象').selectOption('PRJ-B');
   await page.getByLabel('拟修改内容').fill('按原始台账核对来源编号。');
   await page.getByLabel('核对说明', { exact: true }).fill('保留首段。\n请复查编号。');

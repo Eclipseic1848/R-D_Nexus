@@ -199,15 +199,20 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
       {!loading && facts && <InquiryFacts facts={facts} />}
       {(view.history.length > 0 || view.nextCursor) && <section className="panel content-panel iq-facts" aria-label="最近问数">
         <h2>最近问数</h2>
-        <ul className="iq-history">{view.history.map(item => <li key={item.id}>
-          <button className="text-button" type="button" disabled={unavailable} aria-pressed={reply?.id === item.id}
-            onClick={() => readAnswer(item.id)}>{item.question}</button>
-          <time dateTime={item.askedAt}>{dateText(item.askedAt)}</time>
-          <ConversationDelete threadId={item.id} title={item.question} icon disabled={unavailable} onDeleted={id => {
-            setView(current => current && { ...current, history: current.history.filter(entry => entry.id !== id) });
-            setReply(current => current?.id === id ? null : current);
-          }} />
-        </li>)}</ul>
+        <ul className="iq-history">{view.history.map(item => {
+          const time = dateText(item.askedAt).slice(0, 16);
+          return <li key={item.id} className="conversation-history-row">
+            <button className="iq-history-open conversation-history-open" type="button" disabled={unavailable} title={item.question}
+              aria-label={item.question} aria-description={time} aria-pressed={reply?.id === item.id} onClick={() => readAnswer(item.id)}>
+              <span>{item.question}</span>
+              <time dateTime={item.askedAt}>{time}</time>
+            </button>
+            <ConversationDelete threadId={item.id} title={item.question} icon disabled={unavailable} onDeleted={id => {
+              setView(current => current && { ...current, history: current.history.filter(entry => entry.id !== id) });
+              setReply(current => current?.id === id ? null : current);
+            }} />
+          </li>;
+        })}</ul>
         <OlderConversations cursor={view.nextCursor} disabled={unavailable} load={async cursor => {
           const query = new URLSearchParams({ ...conversationQuery(cursor), ...(contextId && { contextId }) });
           const page: View = await api(endpoint + '?' + query);

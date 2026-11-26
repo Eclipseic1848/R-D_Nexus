@@ -52,14 +52,16 @@ test('需求可打开本人原会话并下载原件，删除对话后正式采�
   await page.getByLabel('密码', { exact: true }).fill(password);
   await page.getByRole('button', { name: '登录', exact: true }).click();
   await page.getByRole('button', { name: '开始分析新需求' }).click();
-  const history = page.getByText('继续历史对话', { exact: true });
-  await history.click();
   const older = page.getByRole('button', { name: '更早对话', exact: true });
   await older.waitFor();
+  assert.equal(await page.locator('.conversation-history').evaluate(element => element.open), true);
+  assert.equal(await page.getByText('请核对巡检需求定稿', { exact: true }).count(), 0);
   const previous = page.getByRole('button', { name: /^巡检设备需求原文/u });
   assert.equal(await previous.count(), 0);
   await older.click();
   await previous.click();
+  assert.equal(await previous.getAttribute('aria-current'), 'true');
+  assert.ok(await previous.isVisible());
   await page.getByText('本次资料', { exact: false }).click();
   const original = page.getByRole('link', { name: '客户需求原件.txt' });
   const chatAttachment = await original.getAttribute('href');
@@ -120,7 +122,6 @@ test('需求可打开本人原会话并下载原件，删除对话后正式采�
   await page.getByRole('log', { name: '对话消息' }).getByText('请核对巡检需求定稿', { exact: true }).waitFor();
   page.once('dialog', native => native.accept());
   const deletion = page.waitForResponse(response => response.request().method() === 'DELETE' && response.url().endsWith('/assistant/history/' + threadId));
-  await history.click();
   await page.getByRole('button', { name: '删除对话 · 巡检设备需求原文', exact: true }).click();
   assert.equal((await deletion).status(), 200);
   await page.goto(requirementUrl);

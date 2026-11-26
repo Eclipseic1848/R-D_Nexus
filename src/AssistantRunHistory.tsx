@@ -15,7 +15,7 @@ export default function AssistantRunHistory({ capabilityId, contextId, onContinu
   capabilityId: string; contextId: string;
   onContinue?: (description: string, turns: { question: string; answer: string }[]) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const [runs, setRuns] = useState<Run[]>([]);
   const [activeId, setActiveId] = useState('');
   const [message, setMessage] = useState('');
@@ -54,7 +54,7 @@ export default function AssistantRunHistory({ capabilityId, contextId, onContinu
   }
 
   return <>
-    <ConversationHistory label="助手办理历史" threads={runs} disabled={message === '正在读取历史…'} onChoose={setActiveId}
+    <ConversationHistory label="助手办理历史" threads={runs} activeId={activeId} disabled={message === '正在读取历史…'} onChoose={setActiveId}
       onOpenChange={setOpen} onDeleted={id => {
         setRuns(prior => prior.filter(item => item.id !== id));
         if (id === activeId) setActiveId('');

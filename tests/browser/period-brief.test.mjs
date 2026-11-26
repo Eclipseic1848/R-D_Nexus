@@ -116,7 +116,8 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
   await page.getByLabel('业务问题').waitFor();
   const inquiry = answer.getByRole('button', { name: /问这个指标：本月交付及时率：93%/u });
   await inquiry.click();
-  await answer.getByLabel('经营问题').fill('这个指标本月是多少？');
+  const question = '请核对交付及时率本月的已发布观测，说明本期统计截至日期、统计对象以及能否查看原始记录。';
+  await answer.getByLabel('经营问题').fill(question);
   await button('查看回答').click();
   await answer.getByText('本期交付及时率为 93%。').waitFor();
   await answer.getByLabel('继续追问').fill('依据是哪条记录？');
@@ -139,7 +140,38 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
   await actual.waitFor();
   await page.getByLabel('经营问题').waitFor();
   assert.equal(await page.getByRole('region', { name: '问数对话' }).count(), 0);
-  await page.getByRole('button', { name: '删除对话 · 这个指标本月是多少？', exact: true }).waitFor();
+  const history = page.getByRole('region', { name: '最近问数' });
+  const savedQuestion = history.getByRole('button', { name: question, exact: true });
+  await savedQuestion.waitFor();
+  assert.equal(await savedQuestion.getAttribute('aria-pressed'), 'false');
+  await history.getByRole('button', { name: '删除对话 · ' + question, exact: true }).waitFor();
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await savedQuestion.getAttribute('title'), question);
+  assert.match(await savedQuestion.locator('time').textContent(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u);
+  const layout = await savedQuestion.evaluate(element => {
+    const row = element.closest('li');
+    const title = element.querySelector('span');
+    const remove = row.querySelector('.conversation-delete');
+    const titleBox = title.getBoundingClientRect();
+    const rowBox = row.getBoundingClientRect();
+    const deleteBox = remove.getBoundingClientRect();
+    return {
+      align: getComputedStyle(title).textAlign,
+      truncated: title.scrollWidth > title.clientWidth && getComputedStyle(title).textOverflow === 'ellipsis',
+      columnWidth: deleteBox.width,
+      titleLeft: titleBox.left - rowBox.left,
+      deleteRight: rowBox.right - deleteBox.right,
+      fits: titleBox.right <= deleteBox.left && document.documentElement.scrollWidth <= window.innerWidth,
+    };
+  });
+  assert.ok(['left', 'start'].includes(layout.align));
+  assert.equal(layout.truncated, true);
+  assert.equal(layout.columnWidth, 44);
+  assert.ok(layout.titleLeft >= 0 && layout.titleLeft <= 12);
+  assert.ok(Math.abs(layout.deleteRight) < 1);
+  assert.equal(layout.fits, true);
+  await page.setViewportSize(desktop);
   await page.goBack();
   await page.getByRole('heading', { name: '交付及时率月报', exact: true }).waitFor();
   await page.goBack();

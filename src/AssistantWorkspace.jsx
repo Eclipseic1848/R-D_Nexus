@@ -818,24 +818,30 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
       {!dailyHistoryOnly && canStartRectification && <button {...assistantPurposeProps(capability?.id || focusedCapability)} type="button" className="aw-new-thread" disabled={busy} onClick={startNew}>
         <Plus size={15} />{inspectionOnly ? '新整改草稿' : testOnly ? '新用例设计' : changeOnly ? '新变更核对' : riskOnly ? '新风险核对' : projectTasksOnly ? '新任务编排' : draftOnly ? '新需求草稿' : linksOnly || businessQuery ? '新查询' : '新对话'}
       </button>}
-      <div className="aw-thread-list">
+      <ul className="aw-thread-list">
         {threads.map(item => {
           const title = threadTitle(item);
-          return <div className={item.id === activeThreadId ? 'aw-thread-row active' : 'aw-thread-row'} key={item.id}>
-            <button {...assistantPurposeProps(dailyHistoryOnly ? 'daily.history' : item.capabilityId)} type="button" className="aw-thread-open"
+          const date = item.updatedAt || item.createdAt;
+          const time = dateText(date).slice(0, 16);
+          const pending = item.messages?.some(entry => entry.proposal?.status === 'pending')
+            ? item.capabilityId === costCheckCapability ? '核对结果待保存' : '有待确认草稿'
+            : '';
+          return <li className="aw-thread-row conversation-history-row" key={item.id}>
+            <button {...assistantPurposeProps(dailyHistoryOnly ? 'daily.history' : item.capabilityId)} type="button" className="aw-thread-open conversation-history-open"
+              title={title} aria-label={title} aria-description={[time, pending].filter(Boolean).join('，')}
               aria-pressed={item.id === activeThreadId} disabled={busy} onClick={() => selectThread(item)}>
-              <MessageSquare size={13} /><div><b>{title}</b><span>{dateText(item.updatedAt || item.createdAt)}</span></div>
-              {item.messages?.some(entry => entry.proposal?.status === 'pending') && <i title={item.capabilityId === costCheckCapability ? '核对结果待保存' : '有待确认草稿'} />}
+              <span>{title}</span>
+              <span className="aw-thread-meta"><time dateTime={date}>{time}</time>{pending && <i title={pending} aria-hidden="true" />}</span>
             </button>
             <ConversationDelete threadId={item.id} title={title} icon disabled={busy || olderLoading} onDeleted={id => {
               setThreads(current => current.filter(entry => entry.id !== id));
               writeDraft(adjustmentKey(user?.id, id));
               if (id === activeThreadId) startNew();
             }} />
-          </div>;
+          </li>;
         })}
-        {!threads.length && !loading && <p className="aw-history-empty">暂无历史对话</p>}
-      </div>
+        {!threads.length && !loading && <li className="aw-history-empty">暂无历史对话</li>}
+      </ul>
       {olderError && <p className="aw-inline-error" role="alert">{olderError}</p>}
       {historyCursor && <button type="button" className="aw-older-threads" disabled={busy || olderLoading} onClick={loadOlder}>{olderLoading ? '正在读取更早对话…' : '加载更早对话'}</button>}
     </aside>

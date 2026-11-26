@@ -194,20 +194,6 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
     <section className="workbench-dialogue" aria-labelledby="workbench-assistant-heading">
       <h2 id="workbench-assistant-heading" {...assistantPurposeProps(purpose)}><Sparkles size={18} aria-hidden="true" />工作助手</h2>
       {context && <button type="button" className="text-button" onClick={backToRecord}>{context.title} · 查看详情</button>}
-      <ConversationHistory label="历史对话" threads={threads} activeId={threadId} disabled={busy || loadingHistory} onChoose={select}
-        onDeleted={id => {
-          setThreads(current => current.filter(item => item.id !== id));
-          if (threadId === id) select('');
-        }}>
-        {historyCursor && <button type="button" className="text-button" disabled={loadingOlder || busy} onClick={() => void loadOlder()}>
-          {loadingOlder ? '正在读取…' : '更早对话'}
-        </button>}
-      </ConversationHistory>
-      {historyError && <p role="alert">{historyError} <button type="button" className="text-button" onClick={() => {
-        setHistoryError('');
-        setLoadingHistory(true);
-        setHistoryRefresh(value => value + 1);
-      }}>重新读取历史</button></p>}
       <div className="workbench-log" role="log" aria-label="工作助手对话" ref={log}>
         {!context && !messages.length && !pending && data && <div className="workbench-intro">
           <p>{`你有 ${data.items.length} 项待办${detail ? `，${detail}` : ''}。`}</p>
@@ -249,7 +235,23 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
         <p className="workbench-key-hint" id={hintId}>Enter 发送 · Shift + Enter 换行</p>
       </div>
     </section>
-    <aside className="workbench-agenda" aria-label="待办与提醒">
+    <aside className="workbench-agenda" aria-label="历史对话与待办">
+      <section className="workbench-history" aria-label="工作助手历史对话">
+        <ConversationHistory threads={threads} activeId={threadId} disabled={busy || loadingHistory} onChoose={select}
+          onDeleted={id => {
+            setThreads(current => current.filter(item => item.id !== id));
+            if (threadId === id) select('');
+          }}>
+          {historyCursor && <button type="button" className="text-button" disabled={loadingOlder || busy} onClick={() => void loadOlder()}>
+            {loadingOlder ? '正在读取…' : '更早对话'}
+          </button>}
+        </ConversationHistory>
+        {historyError && <p role="alert">{historyError} <button type="button" className="text-button" onClick={() => {
+          setHistoryError('');
+          setLoadingHistory(true);
+          setHistoryRefresh(value => value + 1);
+        }}>重新读取历史</button></p>}
+      </section>
       {loadError ? <div className="workbench-agenda-error">
         <p role="alert">{loadError}</p>
         <button type="button" className="text-button" onClick={() => { setLoadError(''); setRefresh(refresh + 1); }}>重新加载</button>

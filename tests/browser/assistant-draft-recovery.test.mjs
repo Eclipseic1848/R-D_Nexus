@@ -106,7 +106,7 @@ test('从产品版本查回较早的发布检查，并继续查看同版本的�
     return id;
   };
   for (let i = 1; i <= 30; i++) writeThread('另一个版本检查 ' + i, 'VER-OTHER', '2026-11-24T00:00:00Z');
-  const oldTitle = '原版本初次核对';
+  const oldTitle = '原版本初次核对：发布准备已有测试证据，审批和交付材料仍须逐项复核与确认';
   const oldResult = '首次核对确认了版本原始检查记录。';
   writeThread(oldTitle, 'VER-012', '2026-11-20T00:00:00Z', oldResult);
   const page = await login('manager');
@@ -118,6 +118,34 @@ test('从产品版本查回较早的发布检查，并继续查看同版本的�
   assert.equal(await old.getAttribute('aria-pressed'), 'false');
   assert.equal(await page.getByText(oldResult, { exact: true }).count(), 0);
   assert.equal(await page.locator('.aw-thread-open').count(), 1);
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const oldButton = page.getByRole('button', { name: oldTitle, exact: true });
+  assert.equal(await oldButton.getAttribute('title'), oldTitle);
+  assert.equal(await oldButton.locator('time').textContent(), '2026-11-20 08:00');
+  const layout = await oldButton.evaluate(element => {
+    const row = element.closest('.aw-thread-row');
+    const title = element.querySelector(':scope > span');
+    const remove = row.querySelector('.conversation-delete');
+    const titleBox = title.getBoundingClientRect();
+    const rowBox = row.getBoundingClientRect();
+    const deleteBox = remove.getBoundingClientRect();
+    return {
+      align: getComputedStyle(title).textAlign,
+      truncated: title.scrollWidth > title.clientWidth && getComputedStyle(title).textOverflow === 'ellipsis',
+      columnWidth: deleteBox.width,
+      titleLeft: titleBox.left - rowBox.left,
+      deleteRight: rowBox.right - deleteBox.right,
+      fits: titleBox.right <= deleteBox.left && document.documentElement.scrollWidth <= window.innerWidth,
+    };
+  });
+  assert.ok(['left', 'start'].includes(layout.align));
+  assert.equal(layout.truncated, true);
+  assert.equal(layout.columnWidth, 44);
+  assert.ok(layout.titleLeft >= 0 && layout.titleLeft <= 12);
+  assert.ok(Math.abs(layout.deleteRight) < 1);
+  assert.equal(layout.fits, true);
+  await page.setViewportSize(desktop);
   let otherId;
   for (let i = 1; i <= 30; i++) otherId = writeThread('同版本后续检查 ' + i, 'VER-012', '2026-11-24T00:00:00Z');
   await button(page, '刷新历史对话').click();
@@ -216,8 +244,10 @@ test('项目负责人从目标拆任务，只调整一项并确认到原项目',
   await text.waitFor();
   assert.equal(await page.getByText('按两批安排复核。', { exact: true }).count(), 0);
   assert.equal(await page.getByRole('heading', { name: '已保存项目计划' }).count(), 0);
-  await page.locator('.conversation-history summary').click();
-  await page.getByRole('button', { name: /^月底前完成两批巡检资料复核/u }).click();
+  const savedConversation = page.getByRole('button', { name: /^月底前完成两批巡检资料复核/u });
+  await savedConversation.waitFor();
+  assert.equal(await savedConversation.getAttribute('aria-current'), null);
+  await savedConversation.click();
   await page.getByText('已调整第二项。', { exact: true }).waitFor();
   await page.getByRole('heading', { name: '已保存项目计划' }).waitFor();
   await button(page, '核对第二批巡检资料').click();
@@ -270,18 +300,16 @@ test('需求池开始新分析，两个客户的待发原话与附件分别保�
   app.store.saveThread('member', thread);
   const page = await login('member');
   await button(page, '开始分析新需求').click();
-  const history = page.getByText('继续历史对话', { exact: true });
   const firstCustomer = page.getByRole('button', { name: /^客户甲的报价需求/u });
   const message = page.getByLabel('需求或追问');
   const attach = (name, content) => page.locator('.rna-composer input[type=file]').setInputFiles({
     name, mimeType: 'text/plain', buffer: Buffer.from(content),
   });
-  await history.waitFor();
-  assert.equal(await firstCustomer.count(), 0);
+  await firstCustomer.waitFor();
+  assert.equal(await firstCustomer.getAttribute('aria-current'), null);
   assert.equal(await message.inputValue(), '');
   await message.fill('客户乙希望整理验收清单');
   await attach('验收资料.txt', '客户乙的验收规则');
-  await history.click();
   await firstCustomer.click();
   assert.equal(await message.inputValue(), '');
   assert.equal(await page.getByRole('button', { name: '移除 验收资料.txt' }).count(), 0);
@@ -299,7 +327,6 @@ test('需求池开始新分析，两个客户的待发原话与附件分别保�
     return route.fulfill({ json: { thread: submitted.threadId ? thread : newThread } });
   });
   await button(page, '发送').click();
-  await history.click();
   const secondCustomer = page.getByRole('button', { name: /^客户乙的验收需求/u });
   await secondCustomer.waitFor();
   assert.equal(await secondCustomer.getAttribute('aria-current'), 'true');

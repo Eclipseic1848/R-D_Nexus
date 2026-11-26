@@ -5,16 +5,10 @@
 .aw-history-refresh{border:0;background:none;padding:3px;color:var(--primary);line-height:1}
 .aw-new-thread{padding:9px 10px;justify-content:flex-start;background:var(--primary-tint);border-color:var(--border);color:var(--primary);font-size:14px}
 .aw-new-thread:hover{background:var(--primary-soft);border-color:var(--primary-border)}
-.aw-thread-list{overflow-y:auto;min-height:0;flex:1;padding-top:15px;scrollbar-width:thin;scrollbar-color:var(--border) transparent}
-.aw-thread-row{display:flex;align-items:center;border-radius:5px;margin:2px 0}
-.aw-thread-row:hover{background:var(--primary-tint)}
-.aw-thread-row.active{background:var(--primary-soft)}
-.aw-thread-open{min-width:0;flex:1;align-items:flex-start;justify-content:flex-start;text-align:left;gap:8px;border:0;background:none;padding:11px 8px;color:var(--primary)}
-.aw-thread-open>svg{margin-top:3px}
-.aw-thread-open>div{flex:1;min-width:0}
-.aw-thread-list b{display:block;font-size:14px;font-weight:500;line-height:1.65;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.aw-thread-list span{display:block;font-size:11px;color:var(--muted);margin-top:4px}
-.aw-thread-list i{width:5px;height:5px;border-radius:50%;background:#7093c0;margin-top:7px;flex-shrink:0}
+.aw-thread-list{list-style:none;margin:10px 0 0;padding:2px;overflow-y:auto;min-height:0;min-width:0;flex:1;scrollbar-width:thin;scrollbar-color:var(--border) transparent}
+.aw-thread-open>.aw-thread-meta{display:flex;align-items:center;gap:5px}
+.aw-thread-meta time{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aw-thread-meta i{flex:none;width:5px;height:5px;border-radius:50%;background:#7093c0}
 .aw-history-empty{font-size:12px;color:var(--muted);line-height:1.9;padding:8px}
 .aw-older-threads{justify-self:start;align-self:flex-start;margin-top:8px;padding:7px 9px;color:var(--primary)}
 .aw-candidate-error{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
@@ -170,11 +164,7 @@
 .aw-history-heading{padding:0;justify-content:flex-start;gap:9px}
 .aw-history-heading>span{font-size:12px}
 .aw-new-thread{padding:6px 9px;font-size:14px}
-.aw-thread-list{grid-column:1/-1;display:flex;gap:7px;overflow-x:auto;padding-top:0}
-.aw-thread-row{min-width:160px;max-width:215px}
-.aw-thread-open{padding:7px}
-.aw-thread-list b{font-size:14px}
-.aw-thread-list span{font-size:11px}
+.aw-thread-list{grid-column:1/-1;margin:0;max-block-size:11rem}
 .aw-history-empty{font-size:11px;padding:3px}
 .aw-older-threads,.aw-history>.aw-inline-error{grid-column:1/-1}
 .aw-settings{padding:12px 13px 0;gap:11px}
