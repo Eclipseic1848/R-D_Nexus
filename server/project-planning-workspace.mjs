@@ -121,8 +121,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       if (!message || message.length > 16_000) fail(400, '请输入计划问题或补充的交付条件');
       const { source, fingerprint, revisionOnly, people } = context(user, requirementId, store.records());
       const data = { source, revisionOnly };
-      const previous = input.threadId ? usableThread(store.thread(user.id, input.threadId), requirementId, data)
-        : input.newPlan === true ? null : history(user, requirementId, data).threads[0];
+      const previous = input.threadId ? usableThread(store.thread(user.id, input.threadId), requirementId, data) : null;
       const thread = previous || {
         id: randomUUID(), kind: 'project-planning', requirementId, messages: [], createdAt: time(),
       };

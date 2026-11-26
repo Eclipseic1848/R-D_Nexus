@@ -479,7 +479,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   const [olderError, setOlderError] = useState('');
   const [receiptUploading, setReceiptUploading] = useState(false);
   const [loadError, setLoadError] = useState(''), [inputError, setInputError] = useState(''), [proposalError, setProposalError] = useState({}), [adjustingProposalId, setAdjustingProposalId] = useState('');
-  const inputRef = useRef(), formRef = useRef(), messagesRef = useRef(), restoredReview = useRef(false);
+  const inputRef = useRef(), formRef = useRef(), messagesRef = useRef();
   const activeRecords = useMemo(() => records.filter(active), [records]);
   const byId = useMemo(() => new Map(activeRecords.map(record => [record.id, record])), [activeRecords]);
   const capability = capabilities.find(item => item.id === capabilityId);
@@ -549,7 +549,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   const scrollOnProposal = reviewOnly ? null : proposalBusy;
   const allowedContexts = useMemo(() => assistantContexts(capability, activeRecords, catalog), [capability, activeRecords, catalog]);
   const chooseCapability = (next, preferredContext = selectedContext) => {
-    if (next?.id !== capabilityId && [next?.id, capabilityId].some(id => businessQueries.includes(id))) setActiveThreadId(null);
+    if (next?.id !== capabilityId) setActiveThreadId(null);
     setCapabilityId(next?.id || ''); setMessage(''); setFields({}); setInputError(''); setAdjustingProposalId('');
     setSelectedContext(assistantContexts(next, activeRecords, catalog).some(record => record.id === preferredContext) ? preferredContext : '');
   };
@@ -586,19 +586,14 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
       setThreads(data.threads);
       setHistoryCursor(data.nextCursor);
       if (businessQuery && contextId) setSelectedContext(contextId);
-      if ((reviewOnly || (businessQuery && contextId)) && !restoredReview.current) {
-        restoredReview.current = true;
-        setActiveThreadId(data.threads[0]?.id || null);
-      }
       setCapabilityId(current => available.some(item => item.id === current) ? current : initialAssistantCapability(available, routeContextType && { type: routeContextType }, catalog)?.id || '');
     } catch (error) {
       setLoadError(error.message);
       if (businessQuery && [401, 403, 404].includes(error.status)) {
         setThreads([]); setActiveThreadId(null); setSelectedContext('');
-        restoredReview.current = false;
       }
     } finally { setLoading(false); }
-  }, [catalog, contextId, focusedCapability, historyPath, businessQuery, reviewOnly, routeContextType, testDesignRevisionIds, inspectionRectificationFindingIds, costCheckContextIds]);
+  }, [catalog, contextId, focusedCapability, historyPath, businessQuery, routeContextType, testDesignRevisionIds, inspectionRectificationFindingIds, costCheckContextIds]);
   const loadOlder = async () => {
     setOlderLoading(true); setOlderError('');
     try {
@@ -766,7 +761,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
       <div className="aw-messages" ref={messagesRef} aria-busy={submitting || Boolean(proposalBusy)}>
         {loadError && <div className="aw-load-error" role="alert"><p>{loadError}</p><button type="button" onClick={load} disabled={loading}><RefreshCw size={14} />重试加载</button></div>}
         {loading && <div className="aw-loading" role="status"><LoaderCircle size={19} className="aw-spin" /><span>正在读取对话…</span></div>}
-        {!loading && !loadError && !thread?.messages?.length && <div className="aw-welcome"><span className="aw-welcome-icon"><SlidersHorizontal size={27} /></span><h2>{draftOnly ? '整理需求草稿' : knowledgeOnly ? '想查什么研发知识？' : comparisonOnly ? '选择单据核对差异' : deadlinesOnly ? '申报期限' : briefOnly ? '本月经营简报' : periodOnly ? '项目期间成本' : focusedCapability ? titleOf(context) : '要办理哪项工作？'}</h2>{!focusedCapability && <div className="aw-starters">{capabilities.map(item => <button {...assistantPurposeProps(item.id)} type="button" key={item.id} className={item.id === capabilityId ? 'active' : ''} onClick={() => chooseCapability(item)}><span>{item.readOnly ? <FolderOpen size={16} /> : <ClipboardList size={16} />}</span><div><b>{item.label}</b></div><ArrowRight size={14} /></button>)}</div>}</div>}
+        {!loading && !loadError && !thread?.messages?.length && <div className="aw-welcome"><span className="aw-welcome-icon"><SlidersHorizontal size={27} /></span><h2>{dailyHistoryOnly || !canStartRectification ? '选择一段历史对话' : draftOnly ? '整理需求草稿' : knowledgeOnly ? '想查什么研发知识？' : comparisonOnly ? '选择单据核对差异' : deadlinesOnly ? '申报期限' : briefOnly ? '本月经营简报' : periodOnly ? '项目期间成本' : focusedCapability ? titleOf(context) : '要办理哪项工作？'}</h2>{!focusedCapability && <div className="aw-starters">{capabilities.map(item => <button {...assistantPurposeProps(item.id)} type="button" key={item.id} className={item.id === capabilityId ? 'active' : ''} onClick={() => chooseCapability(item)}><span>{item.readOnly ? <FolderOpen size={16} /> : <ClipboardList size={16} />}</span><div><b>{item.label}</b></div><ArrowRight size={14} /></button>)}</div>}</div>}
         {thread?.messages?.map(entry => <AssistantMessage key={entry.id} message={entry} catalog={catalog} records={records} open={open} user={user} releaseOnly={releaseOnly} canStartRectification={canStartRectification} readOnly={dailyHistoryOnly} proposalBusy={busy} proposalError={proposalError} proposalHandlers={{ confirm: (proposal, input) => proposalAction(proposal, 'confirm', input), cancel: proposal => proposalAction(proposal, 'cancel'), adjust }} />)}
         {submitting && <div className="aw-request-status" role="status"><LoaderCircle size={14} className="aw-spin" />{reviewAction ? `正在${reviewAction}…` : capability?.readOnly ? '正在查询…' : '正在整理草稿…'}</div>}
         {proposalBusy && <div className="aw-request-status" role="status"><LoaderCircle size={14} className="aw-spin" />{cost ? '正在保存核对结果…' : '正在更新草稿…'}</div>}
@@ -818,11 +813,29 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
         <div className="aw-composer-footer"><button {...assistantPurposeProps(!previewReceipt && (capability?.id || focusedCapability))} type="submit" className="aw-send" disabled={busy || !capability || Boolean(loadError) || (execution && !taskId) || (delivery && !deliverySource) || (cost && !budgetId && !discussing) || (comparing && !counterpartId) || (period && !selectedContext)}>{submitting ? <LoaderCircle size={15} className="aw-spin" /> : <SendHorizontal size={15} />}{submitting ? '正在处理' : discussing || (reviewEntry && message.trim()) ? '发送' : previewReceipt ? '确认选用签收原件' : reviewAction || (knowledgeOnly ? '发送' : capability?.readOnly ? '查询' : '整理草稿')}</button></div>
       </form>}
     </div>
-    <aside className="aw-history"><div className="aw-history-heading"><span><MessageSquare size={16} />历史对话</span><button type="button" className="aw-history-refresh" aria-label="刷新历史对话" disabled={busy || olderLoading} onClick={load}><RefreshCw size={13} /></button></div>{!releaseOnly && !deliveryOnly && !costOnly && !dailyHistoryOnly && canStartRectification && <button {...assistantPurposeProps(capability?.id || focusedCapability)} type="button" className="aw-new-thread" disabled={busy} onClick={startNew}><Plus size={15} />{inspectionOnly ? '新整改草稿' : testOnly ? '新用例设计' : changeOnly ? '新变更核对' : riskOnly ? '新风险核对' : projectTasksOnly ? '新任务编排' : draftOnly ? '新需求草稿' : linksOnly || businessQuery ? '新查询' : focusedCapability ? '新日报' : '新任务'}</button>}<div className="aw-thread-list">{threads.map(item => <button {...assistantPurposeProps(dailyHistoryOnly ? 'daily.history' : item.capabilityId)} type="button" key={item.id} className={item.id === activeThreadId ? 'active' : ''} disabled={busy} onClick={() => selectThread(item)}><MessageSquare size={13} /><div><b>{threadTitle(item)}</b><span>{dateText(item.updatedAt || item.createdAt)}</span></div>{item.messages?.some(entry => entry.proposal?.status === 'pending') && <i title={item.capabilityId === costCheckCapability ? '核对结果待保存' : '有待确认草稿'} />}</button>)}{!threads.length && !loading && <p className="aw-history-empty">暂无历史对话</p>}</div>
-      {thread && <ConversationDelete key={thread.id} threadId={thread.id} disabled={busy || olderLoading} onDeleted={id => {
-        setThreads(current => current.filter(item => item.id !== id));
-        startNew();
-      }} />}
+    <aside className="aw-history" aria-label="历史对话">
+      <div className="aw-history-heading"><span><MessageSquare size={16} />历史对话</span><button type="button" className="aw-history-refresh" aria-label="刷新历史对话" disabled={busy || olderLoading} onClick={load}><RefreshCw size={13} /></button></div>
+      {!dailyHistoryOnly && canStartRectification && <button {...assistantPurposeProps(capability?.id || focusedCapability)} type="button" className="aw-new-thread" disabled={busy} onClick={startNew}>
+        <Plus size={15} />{inspectionOnly ? '新整改草稿' : testOnly ? '新用例设计' : changeOnly ? '新变更核对' : riskOnly ? '新风险核对' : projectTasksOnly ? '新任务编排' : draftOnly ? '新需求草稿' : linksOnly || businessQuery ? '新查询' : '新对话'}
+      </button>}
+      <div className="aw-thread-list">
+        {threads.map(item => {
+          const title = threadTitle(item);
+          return <div className={item.id === activeThreadId ? 'aw-thread-row active' : 'aw-thread-row'} key={item.id}>
+            <button {...assistantPurposeProps(dailyHistoryOnly ? 'daily.history' : item.capabilityId)} type="button" className="aw-thread-open"
+              aria-pressed={item.id === activeThreadId} disabled={busy} onClick={() => selectThread(item)}>
+              <MessageSquare size={13} /><div><b>{title}</b><span>{dateText(item.updatedAt || item.createdAt)}</span></div>
+              {item.messages?.some(entry => entry.proposal?.status === 'pending') && <i title={item.capabilityId === costCheckCapability ? '核对结果待保存' : '有待确认草稿'} />}
+            </button>
+            <ConversationDelete threadId={item.id} title={title} icon disabled={busy || olderLoading} onDeleted={id => {
+              setThreads(current => current.filter(entry => entry.id !== id));
+              writeDraft(adjustmentKey(user?.id, id));
+              if (id === activeThreadId) startNew();
+            }} />
+          </div>;
+        })}
+        {!threads.length && !loading && <p className="aw-history-empty">暂无历史对话</p>}
+      </div>
       {olderError && <p className="aw-inline-error" role="alert">{olderError}</p>}
       {historyCursor && <button type="button" className="aw-older-threads" disabled={busy || olderLoading} onClick={loadOlder}>{olderLoading ? '正在读取更早对话…' : '加载更早对话'}</button>}
     </aside>

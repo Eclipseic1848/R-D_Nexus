@@ -60,6 +60,12 @@ test('可用的已批准修订可独立开启项目计划和版本核对', async
   const draft = await projects.chat(user, requirementId, { message: '按独立修订拟订任务' });
   assert.notEqual(draft.id, oldThread.id);
   assert.deepEqual(projects.get(user, requirementId).thread, draft);
+  const another = await projects.chat(user, requirementId, { message: '从当前修订另外安排测试工作' });
+  assert.notEqual(another.id, draft.id);
+  assert.equal(another.messages.length, 2);
+  const continued = await projects.chat(user, requirementId, { threadId: draft.id, message: '原计划再核对交期' });
+  assert.equal(continued.id, draft.id);
+  assert.equal(continued.messages.length, 4);
   const versionDraft = await versions.chat(user, requirementId, { message: '按独立修订核对版本',
     productId, targetVersionId: targetId, referenceVersionId: targetId });
   assert.notEqual(versionDraft.id, oldVersionThread.id);

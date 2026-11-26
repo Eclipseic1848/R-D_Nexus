@@ -45,8 +45,11 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   await question.press('Enter');
   const dialogue = admin.getByRole('log', { name: '对话消息' });
   await dialogue.getByText('巡检项目需要发布前完成回归核对。').waitFor();
-  await admin.reload();
-  await admin.getByRole('complementary', { name: '历史对话' }).getByRole('button', { name: /巡检交付有何风险/u }).click();
+  await admin.getByRole('navigation').getByRole('button', { name: '问策Agent', exact: true }).click();
+  await choices.waitFor();
+  const history = admin.getByRole('complementary', { name: '历史对话' });
+  await history.locator('summary').click();
+  await history.getByRole('button', { name: /^巡检交付有何风险/u }).click();
   await question.fill('把刚才那条列入周会');
   await question.press('Enter');
   await dialogue.getByText('列入周会：发布前完成回归核对。').waitFor();
@@ -59,4 +62,8 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   await admin.goto(origin + '/#wence');
   await choices.waitFor();
   assert.equal(await choices.evaluate(list => getComputedStyle(list).gridTemplateColumns.split(' ').length), 1);
+  await history.locator('summary').click();
+  admin.once('dialog', dialog => dialog.accept());
+  await history.getByRole('button', { name: '删除对话 · 巡检交付有何风险？', exact: true }).click();
+  await history.getByText('暂无历史对话', { exact: true }).waitFor();
 });

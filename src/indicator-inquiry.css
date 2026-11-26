@@ -14,7 +14,10 @@
 .iq-link,.iq-history button{white-space:normal;text-align:left;padding:0;line-height:1.7;max-width:100%;overflow-wrap:anywhere}
 .iq-link svg{flex:none}
 .iq-sources,.iq-history{list-style:none;padding:0;margin:8px 0 0}
-.iq-sources li,.iq-history li{padding:8px 0;border-top:1px solid var(--border-soft);display:flex;gap:6px 14px;align-items:baseline;flex-wrap:wrap}
+.iq-sources li,.iq-history li{padding:8px 0;border-top:1px solid var(--border-soft);gap:6px 14px}
+.iq-sources li{display:flex;align-items:baseline;flex-wrap:wrap}
+.iq-history li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center}
+.iq-history li>p{grid-column:1/-1}
 .iq-facts small,.iq-history time{font-size:11px;color:var(--muted);margin-left:5px}
 .iq-dialogue{margin:18px 0;min-width:0}
 .iq-dialogue-heading,.iq-citations{display:flex;align-items:baseline;justify-content:space-between;gap:8px 16px;flex-wrap:wrap}

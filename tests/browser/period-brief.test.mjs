@@ -95,7 +95,7 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
   await button('查询期间成本').click();
   await answer.getByText(/没有已确认的成本或预算记录/u).first().waitFor();
   await page.reload();
-  await page.locator('.aw-thread-list').getByRole('button', { name: new RegExp(last + ' 至 ' + last, 'u') }).click();
+  await page.locator('.aw-thread-open').filter({ hasText: new RegExp(last + ' 至 ' + last, 'u') }).click();
   assert.equal(await start.inputValue(), last);
   assert.equal(await end.inputValue(), last);
   await answer.getByText(/已确认成本 780\.00/u).first().waitFor();

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, ArrowUpRight, Plus, Send } from 'lucide-react';
-import { api, dateText, newRequestId } from './api.js';
-import ConversationDelete from './ConversationDelete.tsx';
+import { ArrowRight, ArrowUpRight, Send } from 'lucide-react';
+import { api, newRequestId } from './api.js';
+import ConversationHistory from './ConversationHistory.tsx';
 import './wence.css';
 
 const examples = [
@@ -135,15 +135,15 @@ export default function Wence({ open, navigate, threadId, selectConversation }: 
       </ul>}
     </section>
     <aside className="panel wence-history" aria-label="历史对话">
-      <header><h2>历史对话</h2><button type="button" className="text-button" disabled={busy} onClick={startNew}><Plus size={15} aria-hidden="true" />新对话</button></header>
       {historyError && <p role="alert">{historyError} <button className="text-button" onClick={() => void loadHistory()}>重试</button></p>}
-      {history.threads.length > 0 ? <ul>{history.threads.map(item => <li key={item.id} className={item.id === thread?.id ? 'current' : ''}>
-        <button type="button" disabled={busy} onClick={() => void choose(item.id)} aria-current={item.id === thread?.id ? 'true' : undefined}>
-          {item.title}<small>{dateText(item.updatedAt)}</small>
-        </button>
-      </li>)}</ul> : !historyError && <p>暂无历史对话</p>}
-      {history.next && <button type="button" className="text-button" disabled={busy} onClick={() => void loadHistory(history.next)}>更早的对话</button>}
-      {thread && <ConversationDelete threadId={thread.id} disabled={busy} onDeleted={() => { startNew(); void loadHistory(); }} />}
+      <ConversationHistory threads={history.threads} activeId={thread?.id} disabled={busy}
+        onChoose={id => { if (id) void choose(id); else startNew(); }}
+        onDeleted={id => {
+          setHistory(current => ({ ...current, threads: current.threads.filter(item => item.id !== id) }));
+          if (thread?.id === id) startNew();
+        }}>
+        {history.next && <button type="button" className="text-button" disabled={busy} onClick={() => void loadHistory(history.next)}>更早的对话</button>}
+      </ConversationHistory>
     </aside>
   </div>;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { api, dateText } from './api.js';
-import ConversationDelete from './ConversationDelete.tsx';
+import { api } from './api.js';
+import ConversationHistory from './ConversationHistory.tsx';
 
 type Run = {
   id: string; title: string; input?: string; updatedAt: string;
@@ -53,18 +53,15 @@ export default function AssistantRunHistory({ capabilityId, contextId, onContinu
     } catch (failure) { setMessage((failure as Error).message); }
   }
 
-  return <details onToggle={event => {
-    setOpen(event.currentTarget.open);
-    setActiveId('');
-  }}>
-    <summary>助手办理历史</summary>
-    {message ? <p role="status">{message}</p> : runs.length === 0 ? <p>暂无办理记录</p> : <label className="field">
-      <span>选择记录</span><select value={activeId} onChange={event => setActiveId(event.target.value)}>
-        <option value="">请选择</option>
-        {runs.map(item => <option key={item.id} value={item.id}>{item.title} · {dateText(item.updatedAt).slice(0, 16)}</option>)}
-      </select>
-    </label>}
-    {cursor && <button type="button" className="text-button" disabled={message === '正在读取历史…'} onClick={() => void loadOlder()}>更早的办理记录</button>}
+  return <>
+    <ConversationHistory label="助手办理历史" threads={runs} disabled={message === '正在读取历史…'} onChoose={setActiveId}
+      onOpenChange={setOpen} onDeleted={id => {
+        setRuns(prior => prior.filter(item => item.id !== id));
+        if (id === activeId) setActiveId('');
+      }}>
+      {message && <p role="status">{message}</p>}
+      {cursor && <button type="button" className="text-button" disabled={message === '正在读取历史…'} onClick={() => void loadOlder()}>更早的办理记录</button>}
+    </ConversationHistory>
     {current && !message && <section aria-label="办理记录">
       {current.input && <><h3>本次输入</h3><p className="aw-message-content">{current.input}</p></>}
       <h3>整理结果</h3>
@@ -74,10 +71,6 @@ export default function AssistantRunHistory({ capabilityId, contextId, onContinu
         {row.hours != null && `（${row.hours} 人时）`}</li>)}</ul>}
       {onContinue && current.result.description && <button type="button" className="text-button"
         onClick={() => onContinue(current.result.description ?? '', current.previousTurns ?? [])}>从这份结果继续调整</button>}
-      <ConversationDelete key={current.id} threadId={current.id} onDeleted={id => {
-        setRuns(prior => prior.filter(item => item.id !== id));
-        setActiveId('');
-      }} />
     </section>}
-  </details>;
+  </>;
 }

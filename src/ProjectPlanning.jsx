@@ -103,7 +103,6 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
   const [receipt, setReceipt] = useState(null);
   const [message, setMessage] = useState('');
   const [targetKey, setTargetKey] = useState('');
-  const [newPlan, setNewPlan] = useState(false);
   const [project, setProject] = useState('');
   const [projectTitle, setProjectTitle] = useState('');
   const [busy, setBusy] = useState(false);
@@ -116,11 +115,8 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
     api(url).then(result => {
       if (!alive) return;
       setContext(result);
-      setThread(result.thread || null);
       setThreads(result.threads || []);
       setNextCursor(result.nextCursor);
-      setPlan(result.thread?.plan || null);
-      setReceipt(result.thread?.receipt || null);
       if (result.source.project) setProject(result.source.project.id);
     }).catch(err => { if (alive) setError(err.message); });
     return () => { alive = false; };
@@ -131,7 +127,6 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
     setThread(next);
     setPlan(next?.plan || null);
     setReceipt(next?.receipt || null);
-    setNewPlan(!next);
     setTargetKey('');
     setModified(false);
     setNewSuggestion(false);
@@ -144,9 +139,8 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
     setError('');
     setBusy(true);
     try {
-      const { thread: next } = await api(`${url}/chat`, { message: content, ...(newPlan ? { newPlan: true } : thread && { threadId: thread.id }),
+      const { thread: next } = await api(`${url}/chat`, { message: content, ...(thread && { threadId: thread.id }),
         ...(targetKey && { targetKey }) });
-      setNewPlan(false);
       setThread(next);
       setThreads(current => [next, ...current.filter(item => item.id !== next.id)]);
       setReceipt(next.receipt || null);
@@ -214,16 +208,17 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
     <div className="pplan-layout">
       <section className="pplan-card pplan-conversation" aria-label="计划对话">
         <h2><Sparkles size={18} />计划对话</h2>
-        {threads.length > 0 && <ConversationHistory threads={threads} activeId={thread?.id} disabled={busy}
+        <ConversationHistory threads={threads} activeId={thread?.id} disabled={busy}
           onChoose={chooseConversation} onDeleted={id => {
             setThreads(current => current.filter(item => item.id !== id));
-            chooseConversation('');
-          }} />}
-        <OlderConversations cursor={nextCursor} disabled={busy} load={async cursor => {
-          const { threads: older, nextCursor: next } = await api(url + '?' + new URLSearchParams(conversationQuery(cursor)));
-          setThreads(current => mergeConversations(current, older));
-          setNextCursor(next);
-        }} />
+            if (thread?.id === id) chooseConversation('');
+          }}>
+          <OlderConversations cursor={nextCursor} disabled={busy} load={async cursor => {
+            const { threads: older, nextCursor: next } = await api(url + '?' + new URLSearchParams(conversationQuery(cursor)));
+            setThreads(current => mergeConversations(current, older));
+            setNextCursor(next);
+          }} />
+        </ConversationHistory>
         {!receipt && !thread?.messages?.length && <div className="pplan-intro">
           <p>按已确认的范围和验收条件拟订计划。交期、人员或外部依赖已明确时，可一并补充。</p>
           <button type="button" className="primary" {...assistantPurposeProps(context.source.project ? 'project-planning.goal' : 'project-planning')} disabled={busy} onClick={() => chat(context.source.project ? '请按当前项目目标和交期拆解任务，并核对已有安排。' : '请按这条需求安排任务和里程碑。')}>拟订计划</button>
@@ -244,7 +239,6 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
           <button type="submit" className="primary" {...assistantPurposeProps(context.source.project ? 'project-planning.goal' : 'project-planning')} disabled={!message.trim() || busy}><SendHorizontal size={15} />发送</button>
         </form>}
         {receipt && <p>计划已保存。交期或依赖变更请在承接项目办理。</p>}
-        {receipt && context.source.project && <button type="button" {...assistantPurposeProps('project-planning.goal')} onClick={() => { setReceipt(null); setPlan(null); setThread(null); setTargetKey(''); setModified(false); setNewPlan(true); }}>拟订下一份计划</button>}
       </section>
 
       <section className="pplan-card pplan-draft" aria-label={receipt ? '已确认项目计划' : '项目计划草稿'}>

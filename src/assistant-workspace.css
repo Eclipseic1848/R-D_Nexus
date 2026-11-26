@@ -6,11 +6,12 @@
 .aw-new-thread{padding:9px 10px;justify-content:flex-start;background:var(--primary-tint);border-color:var(--border);color:var(--primary);font-size:14px}
 .aw-new-thread:hover{background:var(--primary-soft);border-color:var(--primary-border)}
 .aw-thread-list{overflow-y:auto;min-height:0;flex:1;padding-top:15px;scrollbar-width:thin;scrollbar-color:var(--border) transparent}
-.aw-thread-list>button{width:100%;align-items:flex-start;justify-content:flex-start;text-align:left;gap:8px;border:0;background:none;border-radius:5px;padding:11px 8px;margin:2px 0;color:var(--primary)}
-.aw-thread-list>button:hover{background:var(--primary-tint)}
-.aw-thread-list>button.active{background:var(--primary-soft);color:var(--primary)}
-.aw-thread-list>button>svg{margin-top:3px}
-.aw-thread-list>button>div{flex:1;min-width:0}
+.aw-thread-row{display:flex;align-items:center;border-radius:5px;margin:2px 0}
+.aw-thread-row:hover{background:var(--primary-tint)}
+.aw-thread-row.active{background:var(--primary-soft)}
+.aw-thread-open{min-width:0;flex:1;align-items:flex-start;justify-content:flex-start;text-align:left;gap:8px;border:0;background:none;padding:11px 8px;color:var(--primary)}
+.aw-thread-open>svg{margin-top:3px}
+.aw-thread-open>div{flex:1;min-width:0}
 .aw-thread-list b{display:block;font-size:14px;font-weight:500;line-height:1.65;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .aw-thread-list span{display:block;font-size:11px;color:var(--muted);margin-top:4px}
 .aw-thread-list i{width:5px;height:5px;border-radius:50%;background:#7093c0;margin-top:7px;flex-shrink:0}
@@ -170,7 +171,8 @@
 .aw-history-heading>span{font-size:12px}
 .aw-new-thread{padding:6px 9px;font-size:14px}
 .aw-thread-list{grid-column:1/-1;display:flex;gap:7px;overflow-x:auto;padding-top:0}
-.aw-thread-list>button{min-width:160px;max-width:195px;width:auto;padding:7px}
+.aw-thread-row{min-width:160px;max-width:215px}
+.aw-thread-open{padding:7px}
 .aw-thread-list b{font-size:14px}
 .aw-thread-list span{font-size:11px}
 .aw-history-empty{font-size:11px;padding:3px}

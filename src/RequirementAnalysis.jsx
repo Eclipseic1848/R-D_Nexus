@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, ChevronRight, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, Plus, SendHorizontal, Sparkles, X } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, SendHorizontal, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api';
 import { AnalysisLearning } from './AnalysisLearning';
-import ConversationDelete from './ConversationDelete.tsx';
+import ConversationHistory from './ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
 import './requirement-analysis.css';
 
@@ -300,23 +300,22 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
       <header className="rna-panel-header">
         <h2><Sparkles size={17} />对话</h2>
         <div className="rna-thread-actions">
-          {threads.length > 0 && <select {...assistantPurposeProps('analysis.resume')} aria-label="继续历史对话" value={activeId} disabled={loading || submitting || !!loadError} onChange={event => chooseThread(event.target.value)}>
-            <option value="">选择历史对话</option>
-            {threads.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
-          </select>}
-          <OlderConversations cursor={nextCursor} disabled={loading || submitting || saving} load={async cursor => {
-            const { threads: older, nextCursor: next } = await api('/requirement-analysis?' + new URLSearchParams(conversationQuery(cursor)));
-            setThreads(current => mergeConversations(current, older));
-            setNextCursor(next);
-          }} />
-          <button type="button" {...assistantPurposeProps('analysis')} disabled={loading || submitting || !!loadError || !activeId} onClick={() => chooseThread('')}><Plus size={15} />新对话</button>
-          {thread && <ConversationDelete key={thread.id} threadId={thread.id} disabled={loading || submitting || saving} onDeleted={id => {
-            setThreads(current => current.filter(item => item.id !== id));
-            setComposers(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
-            closeReview();
-            chooseThread('');
-            if (id === threadId) onThreadDeleted?.();
-          }} />}
+          {(threads.length > 0 || nextCursor) && <ConversationHistory label="继续历史对话" threads={threads} activeId={activeId}
+            disabled={loading || submitting || saving || !!loadError} onChoose={chooseThread} onDeleted={id => {
+              setThreads(current => current.filter(item => item.id !== id));
+              setComposers(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
+              if (id === activeId) {
+                closeReview();
+                chooseThread('');
+              }
+              if (id === threadId) onThreadDeleted?.();
+            }}>
+            <OlderConversations cursor={nextCursor} disabled={loading || submitting || saving} load={async cursor => {
+              const { threads: older, nextCursor: next } = await api('/requirement-analysis?' + new URLSearchParams(conversationQuery(cursor)));
+              setThreads(current => mergeConversations(current, older));
+              setNextCursor(next);
+            }} />
+          </ConversationHistory>}
         </div>
       </header>
       <div className="rna-messages" role="log" aria-label="对话消息" ref={messageList}>

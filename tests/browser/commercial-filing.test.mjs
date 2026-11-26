@@ -133,7 +133,7 @@ test('合同经办人登记原件价格，只读员工核对报价差额并从�
   assert.match(comparison, /报价单价 12000 CNY\/台（含税），签约单价 11500 CNY\/台（含税）/u);
   assert.match(comparison, /报价金额 24000\.00，签约金额 23000\.00/u);
   assert.match(comparison, /待核对[\s\S]*3600 CNY\/项（不含税）.*税口径不一致/u);
-  await page.locator('.aw-thread-list').getByRole('button', { name: /设备报价 · 二期合同/u }).waitFor();
+  await page.locator('.aw-thread-open').filter({ hasText: /设备报价 · 二期合同/u }).waitFor();
   assert.doesNotMatch(await answer.innerText(), /一期合同|内部谈判合同/u);
   await answer.getByText(/引用资料 ·/u).click();
   await answer.getByRole('button', { name: /模拟签约清单/u }).click();

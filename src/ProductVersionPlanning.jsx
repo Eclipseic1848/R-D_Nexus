@@ -9,6 +9,7 @@ import './project-planning.css';
 const coverage = { supported: '已支持', partial: '部分支持', gap: '存在缺口', unknown: '待核实' };
 const dispositions = { reuse: '沿用', include: '本版补齐', defer: '暂缓', verify: '待核实' };
 const blankSelection = { productId: '', referenceVersionId: '', targetVersionId: '' };
+const initialSelection = products => ({ ...blankSelection, productId: products.length === 1 ? products[0].id : '' });
 
 function VersionScopeItem({ item, change, openRecord, first }) {
   return <details className="pplan-item" open={first ? true : undefined}>
@@ -51,14 +52,10 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
     api(url).then(result => {
       if (!alive) return;
       setContext(result);
-      setThread(result.thread || null);
       setThreads(result.threads || []);
       setNextCursor(result.nextCursor);
       setSavedPlan(result.latestPlan || null);
-      setSelection(result.thread?.selection || {
-        ...blankSelection,
-        productId: result.products.length === 1 ? result.products[0].id : '',
-      });
+      setSelection(initialSelection(result.products));
     }).catch(err => { if (alive) setError(err.message); });
     return () => { alive = false; };
   }, [url]);
@@ -66,7 +63,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
   function chooseConversation(id) {
     const next = threads.find(item => item.id === id) || null;
     setThread(next);
-    if (next) setSelection(next.selection);
+    setSelection(next?.selection || initialSelection(context.products));
     setEdits({});
     setMessage('');
   }
@@ -116,6 +113,11 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
 
   const { source } = context;
   const savedVersion = context.products.flatMap(item => item.versions).find(item => item.id === savedPlan?.targetVersionId);
+  const conversation = matchesReview && !!thread.messages?.length && <ol className="pplan-messages" aria-live="polite">
+    {thread.messages.map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>
+      <strong>{item.role === 'user' ? '我' : '产品版本规划助手'}</strong><p>{item.content}</p>
+    </li>)}
+  </ol>;
   return <section className="pplan" aria-label="产品能力与版本规划助手">
     <h1>产品能力与版本规划助手</h1>
     <section className="pplan-source" aria-label="已确认需求">
@@ -137,8 +139,25 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
         <button type="button" className="primary" onClick={() => openRecord(savedPlan.id)}>查看版本范围规划<ArrowUpRight size={15} /></button>
         {savedVersion && <button type="button" className="text-button" onClick={() => openRecord(savedVersion.id)}>查看拟纳入版本<ArrowUpRight size={14} /></button>}
         {openProjectPlanning && <button type="button" className="text-button" {...assistantPurposeProps('project-planning')} onClick={openProjectPlanning}>拟订项目计划<ArrowUpRight size={14} /></button>}
-        {receipt && context.canConfirm && <button type="button" className="text-button" {...assistantPurposeProps('product-version-planning')} disabled={!!busy} onClick={() => { setThread(null); setEdits({}); }}>另拟方案</button>}
       </div>
+    </section>}
+    <ConversationHistory threads={threads} activeId={thread?.id} disabled={Boolean(busy)}
+      onChoose={chooseConversation} onDeleted={id => {
+        setThreads(current => current.filter(item => item.id !== id));
+        if (thread?.id === id) chooseConversation('');
+      }}>
+      <OlderConversations cursor={nextCursor} disabled={Boolean(busy)} load={async cursor => {
+        const { threads: older, nextCursor: next } = await api(url + '?' + new URLSearchParams(conversationQuery(cursor)));
+        setThreads(current => mergeConversations(current, older));
+        setNextCursor(next);
+      }} />
+    </ConversationHistory>
+    {(receipt || (!context.canConfirm && conversation)) && <section className="pplan-card" aria-label="版本核对对话">
+      <h2><Sparkles size={18} />版本核对对话</h2>
+      {conversation}
+      {receipt?.recordId && receipt.recordId !== savedPlan?.id && <button type="button" className="text-button" onClick={() => openRecord(receipt.recordId)}>
+        查看这次版本范围规划<ArrowUpRight size={14} />
+      </button>}
     </section>}
     {!receipt && context.canConfirm && <>
       <section className="pplan-card" aria-label="选择产品版本">
@@ -158,22 +177,8 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
       </section>
       <div className="pplan-layout">
         <section className="pplan-card" aria-label="能力核对对话">
-          {threads.length > 0 && <ConversationHistory threads={threads} activeId={thread?.id} disabled={Boolean(busy)}
-            onChoose={chooseConversation} onDeleted={id => {
-              setThreads(current => current.filter(item => item.id !== id));
-              chooseConversation('');
-            }} />}
-          <OlderConversations cursor={nextCursor} disabled={Boolean(busy)} load={async cursor => {
-            const { threads: older, nextCursor: next } = await api(url + '?' + new URLSearchParams(conversationQuery(cursor)));
-            setThreads(current => mergeConversations(current, older));
-            setNextCursor(next);
-          }} />
           <h2><Sparkles size={18} />能力核对</h2>
-          {matchesReview && !!thread.messages?.length && <ol className="pplan-messages" aria-live="polite">
-            {thread.messages.map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>
-              <strong>{item.role === 'user' ? '我' : '产品版本规划助手'}</strong><p>{item.content}</p>
-            </li>)}
-          </ol>}
+          {conversation}
           {busy && <p className="pplan-status" role="status"><LoaderCircle size={15} />{busy === 'check' ? '正在核对版本能力' : '正在保存版本范围规划'}</p>}
           <form className="pplan-prompt" noValidate onSubmit={event => {
             event.preventDefault();

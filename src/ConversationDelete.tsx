@@ -1,19 +1,23 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import { api } from './api.js';
+import './conversation-history.css';
 
-export default function ConversationDelete({ threadId, disabled, onDeleted }: {
-  threadId: string; disabled?: boolean; onDeleted: (threadId: string) => void;
+export default function ConversationDelete({ threadId, title, icon = false, disabled, onDeleted }: {
+  threadId: string; title?: string; icon?: boolean; disabled?: boolean; onDeleted: (threadId: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const latestDelete = useRef(onDeleted);
+  useLayoutEffect(() => { latestDelete.current = onDeleted; }, [onDeleted]);
 
   async function remove() {
-    if (!window.confirm('删除这段对话？已确认的业务记录会保留。')) return;
+    if (!window.confirm(title ? '删除「' + title + '」？' : '删除这段对话？')) return;
     setBusy(true);
     setError('');
     try {
       await api('/assistant/history/' + encodeURIComponent(threadId), {}, 'DELETE');
-      onDeleted(threadId);
+      latestDelete.current(threadId);
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -22,8 +26,10 @@ export default function ConversationDelete({ threadId, disabled, onDeleted }: {
   }
 
   return <>
-    <button type="button" className="text-button" disabled={busy || disabled} onClick={() => void remove()}>
-      {busy ? '正在删除…' : '删除对话'}
+    <button type="button" className={icon ? 'conversation-delete icon-button' : 'text-button'} disabled={busy || disabled}
+      aria-label={busy ? '正在删除' : title ? '删除对话 · ' + title : '删除对话'}
+      title={icon ? '删除对话' : undefined} onClick={() => void remove()}>
+      {icon ? <Trash2 size={16} aria-hidden="true" /> : busy ? '正在删除…' : '删除对话'}
     </button>
     {error && <p role="alert">{error}</p>}
   </>;

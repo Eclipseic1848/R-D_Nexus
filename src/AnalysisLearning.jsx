@@ -30,6 +30,7 @@ function LearningDialog({ thread, onClose }) {
   }));
   const [recordId, setRecordId] = useState(saved[0]?.id || '');
   const [published, setPublished] = useState([]);
+  const [savedDraft, setSavedDraft] = useState(null);
   const [draft, setDraft] = useState(null);
   const [edits, setEdits] = useState(null);
   const [instruction, setInstruction] = useState('');
@@ -59,7 +60,7 @@ function LearningDialog({ thread, onClose }) {
     api(`${path}?threadId=${encodeURIComponent(thread.id)}`).then(result => {
       if (!active) return;
       setPublished(result.published);
-      editDraft(result.draft);
+      setSavedDraft(result.draft);
     }).catch(err => {
       if (active) setError(err.message);
     }).finally(() => {
@@ -76,6 +77,7 @@ function LearningDialog({ thread, onClose }) {
     setBusy('正在整理知识和办理方法');
     try {
       const result = await api(`${path}/draft`, { threadId: thread.id, recordId: base?.recordId || recordId, basedOnId: base?.id });
+      setSavedDraft(result.draft);
       editDraft(result.draft);
     } catch (err) {
       setError(err.message);
@@ -97,6 +99,7 @@ function LearningDialog({ thread, onClose }) {
       });
       const entry = result.publication;
       setPublished(items => [entry, ...items.filter(item => item.recordId !== entry.recordId)]);
+      setSavedDraft(null);
       editDraft(null);
     } catch (err) {
       setError(err.message);
@@ -164,6 +167,7 @@ function LearningDialog({ thread, onClose }) {
             </select>
           </label>
           <button type="button" {...assistantPurposeProps('analysis.learn')} disabled={!recordId || !!busy} onClick={() => generate()}>{draft ? '重新提炼' : '生成草稿'}</button>
+          {!draft && savedDraft && <button type="button" disabled={!!busy} onClick={() => editDraft(savedDraft)}>继续已有草稿</button>}
         </div>
         {busy && <p className="muted" role="status">{busy}…</p>}
         {error && <p className="rna-input-error" role="alert">{error}</p>}

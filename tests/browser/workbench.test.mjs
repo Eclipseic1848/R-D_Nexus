@@ -90,12 +90,19 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   assert.equal(await page.locator('main').getByText(otherTask, { exact: true }).count(), 0);
 
   const conversation = page.getByRole('log');
+  const history = page.locator('.conversation-history').filter({ hasText: '历史对话' });
+  const revealHistory = () => history.locator('summary').click();
+  async function resumeReport() {
+    await revealHistory();
+    await history.getByText(reportQuestion, { exact: true }).click();
+  }
   await page.getByRole('button', { name: reportQuestion, exact: true }).click();
   await conversation.getByText(reportAnswer, { exact: true }).waitFor();
   await conversation.getByRole('button', { name: /日报/u }).click();
   await page.getByRole('heading', { name: '帮我填日报', exact: true }).waitFor();
   await page.getByLabel('工作原文', { exact: true }).waitFor();
   await page.getByRole('button', { name: '返回我的工作台', exact: true }).click();
+  await resumeReport();
   await conversation.getByText(reportAnswer, { exact: true }).waitFor();
   const question = page.getByRole('textbox', { name: '向工作助手提问' });
   await question.fill(pastQuestion);
@@ -115,10 +122,12 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   assert.equal(await original.inputValue(), revisedText);
   await original.fill('已核对计划。\n' + revisedText);
   await page.getByRole('button', { name: '返回我的工作台', exact: true }).click();
+  await resumeReport();
   await transfer.click();
   await original.waitFor();
   assert.equal(await original.inputValue(), '已核对计划。\n' + revisedText);
   await page.getByRole('button', { name: '返回我的工作台', exact: true }).click();
+  await resumeReport();
   await question.fill(followUp);
   await question.press('Enter');
   const followUpAnswer = conversation.getByRole('article').filter({ hasText: '先核对「' });
@@ -132,18 +141,21 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   await page.keyboard.press('Escape');
   await action.waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: '返回我的工作台', exact: true }).click();
+  await resumeReport();
   await taskButton(followUpAnswer).waitFor();
 
   await page.reload();
-  await taskButton(followUpAnswer).waitFor();
-  const history = page.getByRole('combobox', { name: '工作助手历史对话' });
-  assert.ok(await history.inputValue());
+  await page.getByRole('heading', { name: '我的工作台', exact: true }).waitFor();
+  assert.equal(await taskButton(followUpAnswer).count(), 0);
+  await revealHistory();
+  await history.getByText(reportQuestion, { exact: true }).waitFor();
   page.once('dialog', dialog => dialog.accept());
-  await page.getByRole('button', { name: '删除对话', exact: true }).click();
-  await conversation.getByText(reportAnswer, { exact: true }).waitFor({ state: 'hidden' });
+  await history.getByRole('button', { name: '删除对话 · ' + reportQuestion, exact: true }).click();
+  await history.getByText(reportQuestion, { exact: true }).waitFor({ state: 'hidden' });
   await page.reload();
   await history.waitFor();
-  assert.equal(await history.inputValue(), '');
+  await revealHistory();
+  await history.getByText('暂无历史对话', { exact: true }).waitFor();
 
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);

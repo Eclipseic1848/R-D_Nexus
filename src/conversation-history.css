@@ -6,7 +6,15 @@
   margin-block: .5rem;
 }
 
-.conversation-actions select {
-  width: auto;
-  max-width: 100%;
-}
+.conversation-history { min-width: 0; max-width: 100%; }
+.conversation-history[open] { flex: 1 0 100%; }
+.conversation-history summary { display: inline-flex; min-height: 40px; align-items: center; gap: .5rem; cursor: pointer; }
+.conversation-history ul { list-style: none; max-block-size: 19rem; overflow-y: auto; margin: 0; padding: .2rem; }
+.conversation-history-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .35rem; border-bottom: 1px solid var(--line, #d7e2ee); }
+.conversation-history-row .conversation-history-open { display: grid; gap: .25rem; min-width: 0; width: 100%; min-height: 44px; padding: .5rem .6rem; border: 0; background: transparent; color: inherit; text-align: left; }
+.conversation-history-open > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.conversation-history-open[aria-current="true"], .conversation-history-open:hover { background: var(--canvas, #f3f7fb); }
+.conversation-history-row time { font-size: .8rem; color: var(--muted, #526985); }
+.conversation-delete { flex: none; width: 44px; height: 44px; padding: 0; color: var(--muted, #526985); }
+.conversation-delete:hover, .conversation-delete:focus-visible { color: #a32835; }
+.conversation-history-row > [role="alert"] { grid-column: 1 / -1; margin: .2rem .6rem; }

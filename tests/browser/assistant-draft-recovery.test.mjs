@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { createApp } from '../../server/index.mjs';
@@ -68,7 +68,7 @@ test('需求草稿改稿可以放弃或接续，重试成功才替换原稿', { 
   await adjust.click();
   await text.fill('设备报修回执须可追溯');
   await page.reload();
-  await page.locator('.aw-thread-list').getByRole('button', {name: '设备报修回执要求'}).click();
+  await page.locator('.aw-thread-open').filter({ hasText: '设备报修回执要求' }).click();
   assert.equal(await text.inputValue(), '设备报修回执须可追溯');
   await failFirstRead(page, '**/api/assistant/chat');
   await submit.click();
@@ -97,28 +97,47 @@ test('从快速草稿把客户原话和验收要求带入分析对话', { timeou
 
 test('从产品版本查回较早的发布检查，并继续查看同版本的下一页历史', { timeout: 45_000 }, async t => {
   const { app, login } = await start(t);
-  const writeThread = (id, contextId, updatedAt) => app.store.saveThread('manager', {
-    id, title: id, capabilityId: 'version.check', contextId, updatedAt, messages: [],
-  });
+  const writeThread = (title, contextId, updatedAt, message) => {
+    const id = randomUUID();
+    app.store.saveThread('manager', {
+      id, title, capabilityId: 'version.check', contextId, updatedAt,
+      messages: message ? [{ id: randomUUID(), role: 'assistant', content: message, references: [], steps: [] }] : [],
+    });
+    return id;
+  };
   for (let i = 1; i <= 30; i++) writeThread('另一个版本检查 ' + i, 'VER-OTHER', '2026-11-24T00:00:00Z');
   const oldTitle = '原版本初次核对';
-  writeThread(oldTitle, 'VER-012', '2026-11-20T00:00:00Z');
+  const oldResult = '首次核对确认了版本原始检查记录。';
+  writeThread(oldTitle, 'VER-012', '2026-11-20T00:00:00Z', oldResult);
   const page = await login('manager');
   await button(page, '产品管理').click();
   await page.getByRole('tab', { name: /产品版本/u }).click();
   await page.locator('tr[data-record-id="VER-012"]').getByRole('button', { name: '检查发布准备' }).click();
-  const old = page.locator('.aw-thread-list').getByRole('button', { name: new RegExp(oldTitle, 'u') });
+  const old = page.locator('.aw-thread-open').filter({ hasText: oldTitle });
   await old.waitFor();
-  assert.equal(await page.locator('.aw-thread-list>button').count(), 1);
-  for (let i = 1; i <= 30; i++) writeThread('同版本后续检查 ' + i, 'VER-012', '2026-11-24T00:00:00Z');
+  assert.equal(await old.getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.getByText(oldResult, { exact: true }).count(), 0);
+  assert.equal(await page.locator('.aw-thread-open').count(), 1);
+  let otherId;
+  for (let i = 1; i <= 30; i++) otherId = writeThread('同版本后续检查 ' + i, 'VER-012', '2026-11-24T00:00:00Z');
   await button(page, '刷新历史对话').click();
   const older = button(page, '加载更早对话');
   await older.waitFor();
   assert.equal(await old.count(), 0);
   await older.click();
   await old.waitFor();
-  assert.equal(await page.locator('.aw-thread-list>button').count(), 31);
+  assert.equal(await page.locator('.aw-thread-open').count(), 31);
   assert.equal(await page.getByText(/另一个版本检查/u).count(), 0);
+  await old.click();
+  await page.getByText(oldResult, { exact: true }).waitFor();
+  const remove = page.getByRole('button', { name: '删除对话 · 同版本后续检查 30', exact: true });
+  page.once('dialog', box => box.accept());
+  const deletion = page.waitForResponse(response => response.request().method() === 'DELETE' && response.url().endsWith('/assistant/history/' + otherId));
+  await remove.click();
+  assert.equal((await deletion).status(), 200);
+  await remove.waitFor({ state: 'hidden' });
+  assert.equal(await old.getAttribute('aria-pressed'), 'true');
+  assert.ok(await page.getByText(oldResult, { exact: true }).isVisible());
 });
 
 test('项目风险资料读取中断后原页能重试并选中风险任务', { timeout: 45_000 }, async t => {
@@ -192,6 +211,17 @@ test('项目负责人从目标拆任务，只调整一项并确认到原项目',
   assert.deepEqual(rows.find(item => item.data.nameZh === '核对第二批巡检资料').data.dependsOn, [rows.find(item => item.data.nameZh === '复核第一批巡检').id]);
   await button(page, '核对第二批巡检资料').click();
   await page.getByRole('heading', { name: '核对第二批巡检资料', exact: true }).waitFor();
+  await button(page, '项目管理').click();
+  await project.getByRole('button', { name: '按目标拆解任务' }).click();
+  await text.waitFor();
+  assert.equal(await page.getByText('按两批安排复核。', { exact: true }).count(), 0);
+  assert.equal(await page.getByRole('heading', { name: '已保存项目计划' }).count(), 0);
+  await page.locator('.conversation-history summary').click();
+  await page.getByRole('button', { name: /^月底前完成两批巡检资料复核/u }).click();
+  await page.getByText('已调整第二项。', { exact: true }).waitFor();
+  await page.getByRole('heading', { name: '已保存项目计划' }).waitFor();
+  await button(page, '核对第二批巡检资料').click();
+  await page.getByRole('heading', { name: '核对第二批巡检资料', exact: true }).waitFor();
 });
 
 test('390 像素宽时知识检索入口在首屏且查询后可继续追问', { timeout: 45_000 }, async t => {
@@ -240,16 +270,19 @@ test('需求池开始新分析，两个客户的待发原话与附件分别保�
   app.store.saveThread('member', thread);
   const page = await login('member');
   await button(page, '开始分析新需求').click();
-  const history = page.getByLabel('继续历史对话');
+  const history = page.getByText('继续历史对话', { exact: true });
+  const firstCustomer = page.getByRole('button', { name: /^客户甲的报价需求/u });
   const message = page.getByLabel('需求或追问');
   const attach = (name, content) => page.locator('.rna-composer input[type=file]').setInputFiles({
     name, mimeType: 'text/plain', buffer: Buffer.from(content),
   });
   await history.waitFor();
-  assert.equal(await history.inputValue(), '');
+  assert.equal(await firstCustomer.count(), 0);
+  assert.equal(await message.inputValue(), '');
   await message.fill('客户乙希望整理验收清单');
   await attach('验收资料.txt', '客户乙的验收规则');
-  await history.selectOption(thread.id);
+  await history.click();
+  await firstCustomer.click();
   assert.equal(await message.inputValue(), '');
   assert.equal(await page.getByRole('button', { name: '移除 验收资料.txt' }).count(), 0);
   await message.fill('客户甲希望补充报价依据');
@@ -266,8 +299,11 @@ test('需求池开始新分析，两个客户的待发原话与附件分别保�
     return route.fulfill({ json: { thread: submitted.threadId ? thread : newThread } });
   });
   await button(page, '发送').click();
-  await page.waitForFunction(() => document.querySelector('[aria-label="继续历史对话"]')?.selectedOptions[0]?.textContent === '客户乙的验收需求');
-  await history.selectOption(thread.id);
+  await history.click();
+  const secondCustomer = page.getByRole('button', { name: /^客户乙的验收需求/u });
+  await secondCustomer.waitFor();
+  assert.equal(await secondCustomer.getAttribute('aria-current'), 'true');
+  await firstCustomer.click();
   assert.equal(await message.inputValue(), '客户甲希望补充报价依据');
   await page.getByRole('button', { name: '移除 报价依据.txt' }).waitFor();
   await Promise.all([

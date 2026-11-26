@@ -203,10 +203,10 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
           <button className="text-button" type="button" disabled={unavailable} aria-pressed={reply?.id === item.id}
             onClick={() => readAnswer(item.id)}>{item.question}</button>
           <time dateTime={item.askedAt}>{dateText(item.askedAt)}</time>
-          {reply?.id === item.id && <ConversationDelete key={item.id} threadId={item.id} disabled={unavailable} onDeleted={id => {
+          <ConversationDelete threadId={item.id} title={item.question} icon disabled={unavailable} onDeleted={id => {
             setView(current => current && { ...current, history: current.history.filter(entry => entry.id !== id) });
-            setReply(null);
-          }} />}
+            setReply(current => current?.id === id ? null : current);
+          }} />
         </li>)}</ul>
         <OlderConversations cursor={view.nextCursor} disabled={unavailable} load={async cursor => {
           const query = new URLSearchParams({ ...conversationQuery(cursor), ...(contextId && { contextId }) });

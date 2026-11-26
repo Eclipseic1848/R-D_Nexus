@@ -5,7 +5,7 @@ import { assistantPurposeProps } from './assistant-purpose.js';
 import { api, dateText, newRequestId, shanghaiDate } from './api.js';
 import { workbenchMessageLimit } from '../shared/workbench.ts';
 import type { WorkBenchData, WorkBenchItem, WorkBenchLink, WorkBenchTurn } from '../shared/workbench.ts';
-import ConversationDelete from './ConversationDelete.tsx';
+import ConversationHistory from './ConversationHistory.tsx';
 import './workbench.css';
 
 export type WorkBenchMessage = WorkBenchTurn & { items?: WorkBenchItem[]; links?: WorkBenchLink[]; memorySuggestion?: string };
@@ -92,7 +92,6 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
     void api('/workbench/history' + query).then(({ threads: latest, nextCursor }: HistoryPage) => {
       if (!ignore) {
         setThreads(latest);
-        setThreadId(latest[0]?.id ?? '');
         setHistoryCursor(nextCursor);
       }
     }, (error: Error) => {
@@ -195,20 +194,15 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
     <section className="workbench-dialogue" aria-labelledby="workbench-assistant-heading">
       <h2 id="workbench-assistant-heading" {...assistantPurposeProps(purpose)}><Sparkles size={18} aria-hidden="true" />工作助手</h2>
       {context && <button type="button" className="text-button" onClick={backToRecord}>{context.title} · 查看详情</button>}
-      <div className="workbench-questions">
-        <select aria-label="工作助手历史对话" disabled={busy || loadingHistory} value={threadId} onChange={event => select(event.target.value)}>
-          <option value="">新对话</option>
-          {threads.map(thread => <option key={thread.id} value={thread.id}>{thread.title} · {dateText(thread.updatedAt).slice(0, 16)}</option>)}
-        </select>
-        {threadId && <button type="button" className="text-button" disabled={busy} onClick={() => select('')}>新对话</button>}
-        {threadId && <ConversationDelete key={threadId} threadId={threadId} disabled={busy} onDeleted={id => {
+      <ConversationHistory label="历史对话" threads={threads} activeId={threadId} disabled={busy || loadingHistory} onChoose={select}
+        onDeleted={id => {
           setThreads(current => current.filter(item => item.id !== id));
-          select('');
-        }} />}
+          if (threadId === id) select('');
+        }}>
         {historyCursor && <button type="button" className="text-button" disabled={loadingOlder || busy} onClick={() => void loadOlder()}>
           {loadingOlder ? '正在读取…' : '更早对话'}
         </button>}
-      </div>
+      </ConversationHistory>
       {historyError && <p role="alert">{historyError} <button type="button" className="text-button" onClick={() => {
         setHistoryError('');
         setLoadingHistory(true);

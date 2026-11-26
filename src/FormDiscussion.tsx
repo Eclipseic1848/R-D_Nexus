@@ -19,12 +19,16 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
   useEffect(() => {
     let active = true;
     const query = new URLSearchParams({ capabilityId, contextId });
+    setThread(undefined);
+    setHistory([]);
+    setNextCursor(null);
+    setQuestion('');
+    setError('');
     setBusy(true);
     api('/assistant?' + query).then(({ threads, nextCursor: next }: { threads: Thread[]; nextCursor: ConversationCursor | null }) => {
       if (active) {
         const applicable = threads.filter(item => item.formOrderId === orderId);
         setHistory(applicable);
-        setThread(applicable[0]);
         setNextCursor(next);
       }
     }).catch((failure: Error) => { if (active) setError(failure.message); })
@@ -48,19 +52,20 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
   }
   return <section className="content-panel" aria-label={title}>
     <h3>{title}</h3>
-    {history.length > 0 && <ConversationHistory threads={history} activeId={thread?.id} disabled={busy} onChoose={id => {
+    <ConversationHistory threads={history} activeId={thread?.id} disabled={busy} onChoose={id => {
       setThread(history.find(item => item.id === id));
       setQuestion('');
     }} onDeleted={id => {
       setHistory(prior => prior.filter(item => item.id !== id));
-      setThread(undefined);
-    }} />}
-    <OlderConversations cursor={nextCursor} disabled={busy} load={async cursor => {
-      const query = new URLSearchParams({ capabilityId, contextId, ...conversationQuery(cursor) });
-      const page: { threads: Thread[]; nextCursor: ConversationCursor | null } = await api('/assistant?' + query);
-      setHistory(current => mergeConversations(current, page.threads.filter(item => item.formOrderId === orderId)));
-      setNextCursor(page.nextCursor);
-    }} />
+      if (thread?.id === id) { setThread(undefined); setQuestion(''); }
+    }}>
+      <OlderConversations cursor={nextCursor} disabled={busy} load={async cursor => {
+        const query = new URLSearchParams({ capabilityId, contextId, ...conversationQuery(cursor) });
+        const page: { threads: Thread[]; nextCursor: ConversationCursor | null } = await api('/assistant?' + query);
+        setHistory(current => mergeConversations(current, page.threads.filter(item => item.formOrderId === orderId)));
+        setNextCursor(page.nextCursor);
+      }} />
+    </ConversationHistory>
     {thread?.messages.map(message => <article key={message.id}>
       <strong>{message.role === 'user' ? '我的问题' : '助手答复'}</strong><p className="aw-message-content">{message.content}</p>
       {message.references.map(item => <a key={item.id} className="text-button" href={'#' + encodeURIComponent('record/' + item.id)} target="_blank" rel="noreferrer">{item.name}</a>)}

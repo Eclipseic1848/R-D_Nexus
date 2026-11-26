@@ -5,17 +5,15 @@
 .wence-input-label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
 .wence-form textarea { width: 100%; min-height: 96px; resize: vertical; }
 .wence-form button { min-height: 44px; }
-.wence-dialogue ul, .wence-history ul { list-style: none; padding: 0; }
+.wence-dialogue ul { list-style: none; padding: 0; }
 .wence-examples { display: grid; gap: 0 20px; margin: 20px 0 0; }
-.wence-examples li, .wence-history li { border-bottom: 1px solid var(--line, #d7e2ee); }
-.wence-examples button, .wence-history li button { background: transparent; border: 0; color: inherit; text-align: left; padding: 14px 8px; width: 100%; }
+.wence-examples li { border-bottom: 1px solid var(--line, #d7e2ee); }
+.wence-examples button { background: transparent; border: 0; color: inherit; text-align: left; padding: 14px 8px; width: 100%; }
 .wence-examples button { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .wence-examples button svg { flex: none; }
-.wence-examples button span span, .wence-history small { display: block; margin-top: 4px; }
-.wence-examples button:hover, .wence-history li button:hover, .wence-history li.current { background: var(--canvas, #f3f7fb); }
-.wence-history header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.wence-history h2, .wence-turn h2 { margin: 0; font-size: 1rem; }
-.wence-history li button { display: block; overflow-wrap: anywhere; }
+.wence-examples button span span { display: block; margin-top: 4px; }
+.wence-examples button:hover { background: var(--canvas, #f3f7fb); }
+.wence-turn h2 { margin: 0; font-size: 1rem; }
 .wence-messages { max-height: 55vh; overflow-y: auto; margin-bottom: 14px; }
 .wence-turn { padding: 12px 10px; }
 .wence-turn.user { background: var(--canvas, #f3f7fb); }
