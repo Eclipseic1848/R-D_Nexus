@@ -100,6 +100,7 @@
 .workbench-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 3px; color: var(--muted); font-size: 12px; }
 .workbench-urgent { color: var(--ink); font-weight: 650; }
 .workbench .text-button { min-height: 40px; font-size: 13px; }
+.workbench-links { display: flex; flex-wrap: wrap; gap: 0 16px; }
 
 .workbench-chat-error, .workbench-agenda-error { margin-bottom: 7px; }
 .workbench-chat-error p, .workbench-agenda-error p, .workbench-open-error { margin: 0; color: #9f2f28; overflow-wrap: anywhere; }

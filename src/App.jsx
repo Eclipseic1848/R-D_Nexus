@@ -614,7 +614,7 @@ export function App() {
 
   {feedbackSource?.type === 'Feedback' && <FeedbackAnalysis key={route} record={feedbackSource} records={records} catalog={catalog} navigate={navigate} refresh={refresh} />}
   {route === 'workbench' && <Suspense fallback={<p role="status">正在打开工作台…</p>}>
-    <WorkBench conversation={workbenchConversation} openInbox={() => navigate('inbox')}
+    <WorkBench conversation={workbenchConversation} openRoute={navigate} openInbox={() => navigate('inbox')}
       openItem={async item => {
         if (!byId[item.id]) await refresh();
         if (sameSession() && readWorkspaceHash(location.hash).route === 'workbench') open(item.id, undefined, item.actionId);

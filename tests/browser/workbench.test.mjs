@@ -5,7 +5,7 @@ import { chromium } from 'playwright';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
-test('成员从我的工作台询问待办、查看提醒并打开原任务', { timeout: 45_000 }, async t => {
+test('成员从工作台咨询日报、追问自己的任务并打开办理入口', { timeout: 45_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
   const futureTask = '核对后续接口文档';
   const seed = () => {
@@ -17,7 +17,20 @@ test('成员从我的工作台询问待办、查看提醒并打开原任务', { 
     Object.assign(upcoming.data, { nameZh: futureTask, ownedBy: 'PERSON-CHEN', plannedEnd: '2099-01-01' });
     return records;
   };
-  const app = createApp({ filename: ':memory:', initialPassword: password, seed });
+  const reportQuestion = '我怎么写工作日报？';
+  const followUp = '那我有哪些逾期任务可以写进日报？';
+  const reportAnswer = '打开当天的填报页，把实际完成的工作写入工作原文，再核对工时。';
+  const run = async ({ input, tools }) => {
+    if (input.问题 === reportQuestion) {
+      const report = await tools.find(tool => tool.name === 'read_my_work_report').execute({});
+      return { value: { message: reportAnswer, itemIds: [], linkIds: report.linkIds } };
+    }
+    assert.equal(input.问题, followUp);
+    assert.ok(JSON.stringify(input.对话).includes(reportAnswer));
+    const inbox = await tools.find(tool => tool.name === 'read_my_inbox').execute({ scope: 'overdue' });
+    return { value: { message: `先核对「${inbox.items[0].title}」实际完成的部分，再填写今天的投入。`, itemIds: [inbox.items[0].id], linkIds: [] } };
+  };
+  const app = createApp({ filename: ':memory:', initialPassword: password, seed, workbenchRuntimeOptions: { run } });
   let browser;
   t.after(async () => {
     await browser?.close();
@@ -53,10 +66,17 @@ test('成员从我的工作台询问待办、查看提醒并打开原任务', { 
   await page.getByRole('region', { name: '待办事项' }).getByText(futureTask, { exact: true }).waitFor();
   assert.equal(await page.locator('main').getByText(otherTask, { exact: true }).count(), 0);
 
-  const question = page.getByRole('textbox', { name: '向工作助手提问' });
-  await question.fill('哪些事项已经逾期？');
-  await question.press('Enter');
   const conversation = page.getByRole('log');
+  await page.getByRole('button', { name: reportQuestion, exact: true }).click();
+  await conversation.getByText(reportAnswer, { exact: true }).waitFor();
+  await conversation.getByRole('button', { name: /日报/u }).click();
+  await page.getByRole('heading', { name: '帮我填日报', exact: true }).waitFor();
+  await page.getByLabel('工作原文', { exact: true }).waitFor();
+  await workbench.click();
+  await conversation.getByText(reportAnswer, { exact: true }).waitFor();
+  const question = page.getByRole('textbox', { name: '向工作助手提问' });
+  await question.fill(followUp);
+  await question.press('Enter');
   await taskButton(conversation).waitFor();
   assert.equal(await conversation.getByText(futureTask, { exact: true }).count(), 0);
   await taskButton(conversation).click();

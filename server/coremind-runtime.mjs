@@ -73,7 +73,7 @@ function parsedReply(turn, assistantId) {
 }
 
 export async function runCoreMindJson({
-  assistantId, sessionId, systemPrompt, input, skills = [], tools = [],
+  assistantId, sessionId, systemPrompt, input, skills = [], tools = /** @type {import('coremind-ai').CoreMindToolDefinition[]} */ ([]),
 }, { apiKey = process.env.DEEPSEEK_API_KEY, baseUrl, dataRoot = stateRoot() } = {}) {
   if (!apiKey?.trim() && !baseUrl) throw runError(503, '助手服务暂不可用，请联系管理员。', new Error('DeepSeek API 密钥未配置'));
   const id = hash(`${assistantId}\0${sessionId || randomUUID()}`).slice(0, 32);
