@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronRight, ClipboardList, FileText, FolderOpen, LoaderCircle, MessageSquare, Plus, RefreshCw, SendHorizontal, SlidersHorizontal, X } from 'lucide-react';
 import { api, dateText, isA, shanghaiDate, titleOf } from './api';
 import { contractCounterparts } from '../shared/contract-comparison.ts';
@@ -299,6 +299,13 @@ function TestDesignSource({ design, open }) {
 function TestDesignForm({ design, formId, busy, onSubmit }) {
   const [included, setIncluded] = useState(() => new Set(design.included || design.cases.map(item => item.id)));
   const [cases, setCases] = useState(design.cases);
+  const focusAfterAdd = useRef('');
+  useLayoutEffect(() => {
+    if (focusAfterAdd.current) {
+      document.getElementById(formId + '-' + focusAfterAdd.current)?.focus();
+      focusAfterAdd.current = '';
+    }
+  }, [formId, included]);
   const scenarios = design.scenarios || [];
   const selectedCases = cases.filter(item => included.has(item.id));
   const evidenceByScenario = new Map();
@@ -312,9 +319,9 @@ function TestDesignForm({ design, formId, busy, onSubmit }) {
   }
   function supplement(scenario) {
     const id = `scenario-${scenario.id}`;
+    focusAfterAdd.current = id;
     if (!cases.some(item => item.id === id)) setCases([...cases, { id, scenarioId: scenario.id, quote: scenario.quote, title: '', steps: '', expected: '' }]);
     setIncluded(new Set([...included, id]));
-    requestAnimationFrame(() => document.getElementById(formId + '-' + id)?.focus());
   }
   function editCase(id, field, value) {
     setCases(current => current.map(item => item.id === id ? { ...item, [field]: value } : item));

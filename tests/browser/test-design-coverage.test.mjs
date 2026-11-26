@@ -43,8 +43,17 @@ test('测试经办人从已批准修订发现遗漏情形、补写用例并回�
   const gap = form.getByRole('listitem', { name: '编号与工单登记不一致时均退回' });
   await gap.getByText('待补', { exact: true }).waitFor();
   await summary.filter({ hasText: /\b1 项待补/u }).waitFor();
-  await gap.getByRole('button', { name: '补写用例', exact: true }).click();
-  const supplement = form.locator('article').last();
+  const keptFocus = await gap.getByRole('button', { name: '补写用例', exact: true }).evaluate(button => {
+    button.click();
+    return new Promise(resolve => queueMicrotask(() => {
+      const steps = document.querySelector('[data-case-id="scenario-3"] [name="steps"]');
+      if (!steps) { resolve(false); return; }
+      steps.focus();
+      requestAnimationFrame(() => resolve(document.activeElement === steps));
+    }));
+  });
+  assert.ok(keptFocus, '切换到操作步骤后，补写操作不得在下一帧抢回焦点');
+  const supplement = form.locator('[data-case-id="scenario-3"]');
   await supplement.getByLabel('用例名称').fill('设备编号与工单不符');
   await supplement.getByLabel('操作步骤').fill('工单 SB-001 上传带 SB-002 的凭证');
   await supplement.getByLabel('预期结果').fill('退回并显示原因，实际关单日仍为空');
