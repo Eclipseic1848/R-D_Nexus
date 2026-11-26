@@ -42,7 +42,11 @@ export default function Wence({ open, navigate, threadId, selectConversation }: 
   }
   useEffect(() => { void loadHistory(); }, []);
   useEffect(() => {
-    if (!threadId || thread?.id === threadId) return;
+    if (!threadId) {
+      setThread(null);
+      return;
+    }
+    if (thread?.id === threadId) return;
     let live = true;
     void api('/wence?threadId=' + encodeURIComponent(threadId)).then(result => {
       if (live) setThread(result.thread);
