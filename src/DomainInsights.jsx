@@ -1,7 +1,30 @@
 import { useState } from 'react';
 import { ArrowRight, CheckCircle2, FileText, Flag } from 'lucide-react';
-import { qualitySummary, financialGroups } from './metrics';
+import { qualitySummary, financialGroups, applicationCasesFor } from './metrics';
 import { isA, titleOf } from './api';
+
+function FinanceInsights({ record, records, open, catalog }) {
+  const groups = financialGroups(records, record);
+  if (!groups.length) return null;
+  const byId = new Map(records.map(item => [item.id, item]));
+  const amountText = value => value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const scopeLabel = (id, field) => id ? (byId.has(id) ? titleOf(byId.get(id)) : `${field}记录不可查看`) : `${field}未填写`;
+  return <section className="panel">
+    <div className="panel-title"><div><h2>投入与核算口径</h2><p>按归属、统计期间、币种与核算口径分组</p></div></div>
+    <div className="finance-groups">{groups.map(group => <details key={group.key}>
+      <summary>
+        <span>{catalog.classes[group.type]?.name}</span>
+        <b>{amountText(group.amount)} <small>{group.currency}</small></b>
+        <span>{scopeLabel(group.owner, '归属')} · {scopeLabel(group.period, '期间')}</span>
+        <span>{[group.tax, group.basis, `${group.records.length} 条组成记录`].filter(Boolean).join(' · ')}</span>
+      </summary>
+      <ul>{group.records.map(item => <li key={item.id}>
+        <button type="button" className="link" onClick={() => open(item.id)}>{titleOf(item)}</button>
+        <span>{Number.isFinite(item.data.amount) ? `${amountText(item.data.amount)} ${group.currency}` : '金额未填写'}</span>
+      </li>)}</ul>
+    </details>)}</div>
+  </section>;
+}
 
 export function DomainInsights({ route, record, records, status, open, catalog }) {
   const plans = records.filter(plan => plan.type === 'TestPlan' && !plan.archived && !plan.deleted
@@ -15,8 +38,12 @@ export function DomainInsights({ route, record, records, status, open, catalog }
     const columns = [['待安排', ['草稿', '待处理', '待开始', '已安排']], ['进行中', ['进行中', '执行中', '处理中']], ['待处理异常', ['已阻塞', '待返工', '待验收']], ['已完成', ['已完成', '已关闭']]];
     return <section className="panel"><div className="panel-title"><div><h2>项目执行看板</h2></div><Flag size={20} /></div><div className="kanban-board">{columns.map(([name, states]) => <div key={name}><h3>{name}<span>{tasks.filter(t => states.includes(status(t))).length}</span></h3>{tasks.filter(t => states.includes(status(t))).map(t => <button key={t.id} onClick={() => open(t.id)}><small>{t.id}</small><b>{titleOf(t)}</b><span>{t.data.plannedEnd || '期限待安排'}<ArrowRight size={12} /></span></button>)}</div>)}</div></section>;
   }
-  if (route === 'D09') return <section className="panel"><div className="panel-title"><div><h2>投入与核算口径</h2><p>原始成本、分摊、预算分别展示；不同币种和税口径分组</p></div></div><div className="finance-groups">{financialGroups(records).map(g => <button key={g.key} onClick={() => open(g.records[0].id)}><span>{catalog.classes[g.type]?.name}<ArrowRight size={14} /></span><b>{g.amount.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}<small>{g.currency}</small></b><small>{g.tax} · {g.records.length} 条组成记录</small></button>)}</div></section>;
-  if (route === 'D07') return <section className="panel"><div className="panel-title"><div><h2>成果办理进展</h2><p>材料、审查、费用及证书沿同一申报事项追溯</p></div></div><div className="case-overview">{records.filter(r => r.type === 'ApplicationCase').map(r => <button key={r.id} onClick={() => open(r.id)}><FileText size={25} /><div><b>{titleOf(r)}</b><p>{r.data.applicationKind || '成果申报'} · 内部期限 {r.data.internalDueOn || '待安排'}</p></div><span>{status(r)}</span><ArrowRight size={15} /></button>)}</div></section>;
+  if (route === 'D09') return <FinanceInsights record={record} records={records} open={open} catalog={catalog} />;
+  if (route === 'D07') {
+    const cases = applicationCasesFor(records, record);
+    if (!cases.length) return null;
+    return <section className="panel"><div className="panel-title"><div><h2>成果办理进展</h2><p>材料、审查、费用及证书沿同一申报事项追溯</p></div></div><div className="case-overview">{cases.map(r => <button key={r.id} onClick={() => open(r.id)}><FileText size={25} /><div><b>{titleOf(r)}</b><p>{r.data.applicationKind || '成果申报'} · 内部期限 {r.data.internalDueOn || '待安排'}</p></div><span>{status(r)}</span><ArrowRight size={15} /></button>)}</div></section>;
+  }
   if (route === 'work') {
     const logs = records.filter(r => r.type === 'WorkLog');
     const hours = logs.filter(r => ['hour', 'person-hour'].includes(r.data.effortUnit)).reduce((sum, r) => sum + (r.data.effortValue || 0), 0);

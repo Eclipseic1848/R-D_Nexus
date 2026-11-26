@@ -111,8 +111,11 @@ export function RecordForm({ catalog, records, record, latest, onResolve, initia
   </form>;
 }
 
-export function ActionForm({ action, catalog, record, records, initialInput, save, busy }) {
+export function ActionForm({ action, catalog, record, records, initialInput, save, busy, onDirtyChange }) {
   const [input, setInput] = useState(() => ({ ...Object.fromEntries((action.fields || []).filter(field => field.default !== undefined).map(field => [field.key || field.name, field.default])), ...initialInput }));
+  const initialValues = useRef(JSON.stringify(input));
+  const dirty = JSON.stringify(input) !== initialValues.current;
+  useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
   const materials = action.id === 'test.request.submit' && record ? testRequestMaterials(records, record.id, input.planId, input.environmentId) : null;
   const changeField = (key, value) => {
     if (materials && key === 'planId') {

@@ -17,16 +17,33 @@ type Props = {
 type Line = QuoteDraftLine & { key: string };
 type Reference = { id: string; title: string };
 type DraftFields = { title: string; description: string; start: string; end: string; lines: Line[] };
+type Choice = 'mine' | 'latest';
+type Conflict = { key: string; label: string; mine: string; latest: string };
 type Detail = Preparation['requirements'][number];
 type Totals = { currency: string; taxBasis: string; cents: bigint };
 
-const blankLine = (): Line => ({
-  key: newRequestId(), itemId: '', title: '', quantity: '', unitCode: '', currency: '',
+const blankLine = (key = newRequestId()): Line => ({
+  key, itemId: '', title: '', quantity: '', unitCode: '', currency: '',
   taxBasis: '', unitPrice: '', serviceTerm: '', note: '', costIds: [],
 });
 const taxOptions = ['含税', '不含税'];
 const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const endpoint = '/quote-preparation';
+const quoteFields = [
+  ['title', '报价标题'], ['description', '报价说明'], ['start', '生效日期'], ['end', '有效截止日'],
+] as const;
+const lineFields = [
+  ['itemId', '报价标的'], ['title', '明细名称'], ['quantity', '报价数量'], ['unitCode', '计量单位'],
+  ['currency', '币种'], ['taxBasis', '税口径'], ['unitPrice', '报价单价'], ['serviceTerm', '服务期限'],
+  ['note', '金额依据说明'], ['costIds', '费用依据'],
+] as const;
+
+function readQuote(selected: string, quoteId?: string): Promise<Preparation> {
+  const query = new URLSearchParams();
+  if (selected) query.set('opportunityId', selected);
+  if (quoteId) query.set('quoteId', quoteId);
+  return api(`${endpoint}?${query}`);
+}
 
 function RecordLink({ item }: { item: Reference }) {
   return <a className="text-button qp-link" href={`#${encodeURIComponent(`record/${item.id}`)}`} target="_blank" rel="noreferrer">
@@ -79,11 +96,60 @@ function initialFields(view: Preparation): DraftFields {
   return {
     title: draft?.title ?? (opportunity ? `${opportunity.title}报价` : ''),
     description: draft?.description ?? '', start: draft?.start || shanghaiDate(), end: draft?.end ?? '',
-    lines: draft?.lines.length ? draft.lines.map(line => ({
-      ...line, key: line.id ?? newRequestId(), taxBasis: taxOptions.includes(line.taxBasis) ? line.taxBasis : '',
-      serviceTerm: formatQuoteDuration(line.serviceTerm),
-    })) : [blankLine()],
+    lines: draft?.lines.map(({ version: _version, ...line }, index) => ({
+      ...line, key: line.id ?? `existing-${index}`, taxBasis: taxOptions.includes(line.taxBasis) ? line.taxBasis : '',
+      quantity: String(line.quantity), unitPrice: String(line.unitPrice), serviceTerm: formatQuoteDuration(line.serviceTerm),
+      costIds: [...line.costIds].sort(),
+    })) ?? [],
   };
+}
+
+function withLine(fields: DraftFields): DraftFields {
+  return fields.lines.length ? fields : { ...fields, lines: [blankLine('initial-line')] };
+}
+
+function mergeDraft(base: DraftFields, mine: DraftFields, latest: DraftFields, choices: Record<string, Choice>, view: Preparation) {
+  const conflicts: Conflict[] = [];
+  const references = new Map([...view.pricedItems, ...view.costs].map(item => [item.id, item.title]));
+  const display = (value: string | number | string[]) => {
+    const items = Array.isArray(value) ? value : [value];
+    return items.map(item => references.get(String(item)) ?? item).join('、') || '未填写';
+  };
+  const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const compare = <T,>(key: string, label: string, initial: T, local: T, updated: T, format: (value: T) => string) => {
+    if (equal(initial, local)) return updated;
+    if (equal(initial, updated) || equal(local, updated)) return local;
+    conflicts.push({ key, label, mine: format(local), latest: format(updated) });
+    return choices[key] === 'latest' ? updated : local;
+  };
+  const merged = { ...latest };
+  for (const [key, label] of quoteFields) merged[key] = compare(key, label, base[key], mine[key], latest[key], display);
+  const localLines = mine.lines.filter(line => !equal(line, blankLine('initial-line')));
+  const lineSummary = (line?: Line) => line
+    ? lineFields.map(([field, label]) => `${label} ${display(line[field])}`).join(' · ')
+    : '已移除明细';
+  const keys = new Set([...latest.lines, ...localLines, ...base.lines].map(line => line.key));
+  merged.lines = [];
+  for (const key of keys) {
+    const initial = base.lines.find(line => line.key === key);
+    const local = localLines.find(line => line.key === key);
+    const updated = latest.lines.find(line => line.key === key);
+    const name = initial?.title || updated?.title || local?.title || '报价明细';
+    if (!initial || !local || !updated || initial.itemId !== local.itemId || initial.itemId !== updated.itemId) {
+      const line = compare(key, name, initial, local, updated, lineSummary);
+      if (line) merged.lines.push(updated ? line : { ...line, id: undefined });
+      continue;
+    }
+    merged.lines.push({
+      ...updated,
+      ...Object.fromEntries(lineFields.map(([field, label]) => [field, compare(
+        `${key}:${field}`, `${name} · ${label}`, initial[field], local[field], updated[field], display,
+      )])),
+    });
+  }
+  const availableCosts = new Set(view.costs.map(cost => cost.id));
+  merged.lines = merged.lines.map(line => ({ ...line, costIds: line.costIds.filter(id => availableCosts.has(id)) }));
+  return { fields: withLine(merged), conflicts };
 }
 
 function quoteTotals(lines: Line[]) {
@@ -106,34 +172,27 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<'suggest' | 'save' | ''>('');
   const [stale, setStale] = useState(false);
-  const [revision, setRevision] = useState(0);
   const [savedId, setSavedId] = useState('');
+  const [latest, setLatest] = useState<Preparation | null>(null);
+  const [choices, setChoices] = useState<Record<string, Choice>>({});
+  const [notice, setNotice] = useState('');
   const request = useRef<{ body: string; id: string } | null>(null);
-  const loaded = useRef<Preparation | null>(null);
+  const conflictHeading = useRef<HTMLHeadingElement>(null);
+  const review = latest && view && fields
+    ? mergeDraft(initialFields(view), fields, initialFields(latest), choices, latest) : null;
 
   useEffect(() => {
     let active = true;
-    const query = new URLSearchParams();
-    if (selected) query.set('opportunityId', selected);
-    if (quoteId) query.set('quoteId', quoteId);
-    api(`${endpoint}?${query}`).then((next: Preparation) => {
+    readQuote(selected, quoteId).then(next => {
       if (!active) return;
       setView(next);
-      const previous = loaded.current;
-      loaded.current = next;
-      if (next.opportunity) setFields(current => {
-        const before = previous?.draft, draft = next.draft;
-        const sameDraft = before && draft && before.version === draft.version && before.lines.length === draft.lines.length
-          && draft.lines.every((line, index) => line.id === before.lines[index].id && line.version === before.lines[index].version);
-        const sameOpportunity = !next.draft && previous?.opportunity?.id === next.opportunity?.id;
-        if (!current || (!sameDraft && !sameOpportunity)) return initialFields(next);
-        const costIds = new Set(next.costs.map(cost => cost.id));
-        return { ...current, lines: current.lines.map(line => ({ ...line, costIds: line.costIds.filter(id => costIds.has(id)) })) };
-      });
+      setFields(next.opportunity ? withLine(initialFields(next)) : null);
     }).catch((failure: Error) => { if (active) setError(failure.message); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [selected, quoteId, revision]);
+  }, [selected, quoteId]);
+
+  useEffect(() => { if (latest) conflictHeading.current?.focus(); }, [latest]);
 
   function update(changes: Partial<DraftFields>) {
     setFields(current => current && { ...current, ...changes });
@@ -148,19 +207,46 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
   function choose(id: string) {
     setError('');
     setStale(false);
+    setLatest(null);
+    setNotice('');
     setLoading(true);
     setSelected(id);
   }
 
-  function reload() {
-    setError('');
+  function resume(next: Preparation, merged: DraftFields) {
+    setView(next);
+    setFields(merged);
     setStale(false);
+    setLatest(null);
+    setNotice('已合并最新报价资料，可以继续填写和保存。');
+  }
+
+  async function reload() {
+    if (!view || !fields || loading) return;
+    setError('');
+    setNotice('');
     setLoading(true);
-    setRevision(current => current + 1);
+    try {
+      const next = await readQuote(selected, quoteId);
+      if (!next.opportunity) {
+        setError('关联商机已更新。请在报价详情核对商机。');
+        return;
+      }
+      const merged = mergeDraft(initialFields(view), fields, initialFields(next), {}, next);
+      if (merged.conflicts.length) {
+        setChoices({});
+        setLatest(next);
+      } else {
+        resume(next, merged.fields);
+      }
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally { setLoading(false); }
   }
 
   function handleFailure(failure: unknown) {
     const issue = failure as Error & { status?: number };
+    setNotice('');
     setError(issue.message);
     setStale(issue.status === 409);
   }
@@ -233,6 +319,20 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
     {editable && view && <div className="qp-layout">
       <Sources view={view} />
       <form className="panel content-panel qp-editor" onSubmit={save}>
+        {notice && <p className="form-intro" role="status">{notice}</p>}
+        {review && latest && <section className="business-form-section qp-conflicts" aria-labelledby="quote-conflict-title">
+          <h2 id="quote-conflict-title" ref={conflictHeading} tabIndex={-1}>核对同事的更新</h2>
+          {review.conflicts.map(conflict => <fieldset key={conflict.key}>
+            <legend>{conflict.label}</legend>
+            {([['latest', '最新内容'], ['mine', '我的填写']] as const).map(([choice, label]) => <label key={choice}>
+              <input type="radio" name={`quote-${conflict.key}`} checked={choices[conflict.key] === choice}
+                onChange={() => setChoices(current => ({ ...current, [conflict.key]: choice }))} />
+              {label} · {conflict[choice]}
+            </label>)}
+          </fieldset>)}
+          <button type="button" className="primary" disabled={review.conflicts.some(conflict => !choices[conflict.key])}
+            onClick={() => resume(latest, review.fields)}>合并并继续填写</button>
+        </section>}
         <fieldset className="qp-fields" disabled={!!busy || stale}>
           <legend>报价信息</legend>
           <div className="form-grid">
@@ -273,7 +373,7 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
             {view.costs.length > 0 && <fieldset className="qp-costs">
               <legend>费用依据</legend>
               {view.costs.map(cost => <label key={cost.id}><input type="checkbox" value={cost.id} checked={line.costIds.includes(cost.id)} onChange={event => updateLine(line.key, {
-                costIds: event.target.checked ? [...line.costIds, cost.id] : line.costIds.filter(id => id !== cost.id),
+                costIds: event.target.checked ? [...line.costIds, cost.id].sort() : line.costIds.filter(id => id !== cost.id),
               })} />{cost.title}</label>)}
             </fieldset>}
             {amount != null && line.currency && <p className="qp-subtotal">报价小计 <strong>{money.format(amount)} {line.currency}</strong></p>}
@@ -288,7 +388,7 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
         </section>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="qp-actions">
-          {stale && <button type="button" onClick={reload}>重新读取报价资料</button>}
+          {stale && !review && <button type="button" onClick={reload}>重新读取报价资料</button>}
           <button type="button" disabled={!!busy || stale} onClick={() => update({ lines: [...fields.lines, blankLine()] })}><Plus size={15} aria-hidden="true" />添加报价明细</button>
           {removedIds.size > 0 && <button type="button" disabled={!!busy || stale} onClick={() => update({
             lines: [...fields.lines, ...initialFields(view).lines.filter(line => removedIds.has(line.id))],

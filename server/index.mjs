@@ -1422,6 +1422,24 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         let records = store.records();
         const previous = input.threadId && store.thread(user.id, input.threadId);
         if (input.threadId && (!previous || (previous.kind && previous.kind !== 'workflow'))) fail(404, '对话不存在或无访问权限');
+        const replacing = Object.hasOwn(input, 'replacesProposalId');
+        const adjustmentHash = replacing && createHash('sha256').update(JSON.stringify([
+          input.capabilityId, input.contextId || null, input.message, input.fields, input.compose === true,
+        ])).digest('hex');
+        const replacementSource = current => {
+          const source = current?.messages.find(item => item.proposal?.id === input.replacesProposalId);
+          const draftTypes = { 'requirement.draft': 'Requirement', 'project.tasks': 'Task', 'daily.compose': 'WorkLog' };
+          const draftType = draftTypes[input.capabilityId];
+          const proposal = source?.proposal;
+          if (typeof draftType !== 'string' || !proposal?.operations.length || (proposal.kind && proposal.kind !== input.capabilityId)
+            || proposal.operations.some(item => item.type !== draftType)) fail(404, '找不到要调整的草稿，请重新打开对话');
+          if (user.role === 'viewer' || source.proposal.personId !== user.personId) fail(403, '请由原经办人调整草稿');
+          if (source.proposal.status !== 'pending' && source.proposal.replacement?.inputHash !== adjustmentHash)
+            fail(409, '原草稿已办理，请刷新历史对话后继续');
+          return source;
+        };
+        if (replacing && replacementSource(previous).proposal.replacement)
+          return send(200, { thread: visibleThread(previous, records, user, canRead) });
         const changedRecordContext = previous && [input.capabilityId, previous.capabilityId].some(usesRecordHistory)
           && (previous.capabilityId !== input.capabilityId || (previous.contextId || null) !== (input.contextId || null));
         let thread = previous && !changedRecordContext ? previous : { id: randomUUID(), title: '', messages: [], createdAt: date() };
@@ -1471,7 +1489,15 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const reviewLabel = execution ? '核对项目进展与风险' : change ? '核对需求变更影响' : design ? '拟订测试用例'
           : rectification ? '拟订整改与复验' : delivery ? '核对交付验收' : cost ? '核对投入成本' : '';
         const original = reviewLabel || (daily?.originalContent ?? input.message.trim());
-        if ((focused || knowledge) && thread === previous) thread = store.thread(user.id, previous.id);
+        if ((focused || knowledge || replacing) && thread === previous) thread = store.thread(user.id, previous.id);
+        if (replacing) {
+          const source = replacementSource(thread);
+          if (source.proposal.replacement) return send(200, { thread: visibleThread(thread, store.records(), user, canRead) });
+          if (!reply.proposal) fail(409, '未生成新草稿，请重新整理');
+          source.proposal.status = 'cancelled';
+          source.proposal.replacement = { proposalId: reply.proposal.id, inputHash: adjustmentHash };
+          source.steps = source.steps.map(step => step.status === 'pending' ? { label: '已由新草稿替换', status: 'cancelled' } : step);
+        }
         if (!thread.title) thread.title = execution?.execution.risks[0].title || change?.changeImpact.change.title || design?.testDesign.revision.title
           || rectification?.inspectionRectification.finding.title || delivery?.deliveryCheck.batch.title || cost?.costCheck.scope.title
           || (daily ? reply.proposal.operations[0].data.nameZh : original.split(/\r?\n/)[0].slice(0, 48));
@@ -1500,7 +1526,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           }
           return send(200, { thread: visibleThread(thread, records, user, canRead), message: '已取消保存', recordIds: [] });
         }
-        if (proposal.status === 'cancelled') fail(409, '已取消保存，请重新整理草稿');
+        if (proposal.status === 'cancelled') fail(409, proposal.replacement ? '该草稿已替换，请保存新草稿' : '已取消保存，请重新整理草稿');
         if (proposal.status === 'applied') return send(200, { thread: visibleThread(thread, records, user, canRead), message: costCheck ? '核对结果已保存' : '草稿已保存', recordIds: proposal.recordIds.filter(id => canRead(user, records.find(r => r.id === id), records)) });
         if (user.role === 'viewer') fail(403, '请由业务经办人确认保存');
         if (proposal.personId !== user.personId) fail(409, '经办人已变更，请重新整理草稿');
