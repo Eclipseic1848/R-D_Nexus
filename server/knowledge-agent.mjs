@@ -110,12 +110,15 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
     && Array.isArray(value.sourceIds) && value.sourceIds.every(key => citations.has(key))
     && (value.status !== 'answered' || value.sourceIds.length > 0) && (value.status !== 'not_found' || queried);
   let { value, runtime } = await run(request, { dataRoot });
-  if (!supported(value) && citations.size) {
+  if (!supported(value)) {
+    currentScope();
+    checkConversation();
+    if (!queried) await tools[0].execute({ query: question });
     currentScope();
     checkConversation();
     const availablePassages = [...citations].map(([id, { recordName, fileName, location, excerpt }]) => ({ id, recordName, fileName, location, excerpt }));
     const corrected = await run({ ...request, sessionId: randomUUID(), systemPrompt: prompt +
-      '\n上一份答复未通过原文核对。重新检查每个结论，只保留原文能支持的事实，逐字复制 availablePassages 中所用段落的 id。可以继续查找资料。不得用最接近的编号替换没有依据的结论。',
+      '\n重新核对本轮检索结果。availablePassages 列出当前账号在本轮实际查到的原文；可按名称或同义词继续查找。逐字复制支持结论的段落 id。没有可用依据或原件时，直接说明本轮未找到，返回 not_found 和空 sourceIds。',
       input: { ...request.input, previousAnswer: text(value?.answer), previousSourceIds: value?.sourceIds, availablePassages } }, { dataRoot });
     value = corrected.value;
     if (corrected.runtime) runtime = { ...corrected.runtime, sourceRunId: runtime?.runId,
