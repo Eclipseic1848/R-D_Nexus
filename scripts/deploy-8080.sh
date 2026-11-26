@@ -119,6 +119,7 @@ main() {
   [[ $(git -C "$release" rev-parse HEAD) == "$commit" ]]
   [[ -f "$release/scripts/deploy-workspace.mjs" ]]
   prepare_release "$old" "$release"
+  sudo -u rd-nexus bash -c 'cd "$1" && test -s index.html && head -q -c 1 index.html assets/*.js assets/*.css >/dev/null' _ "$release/dist/client"
   switch_release "$old" "$release"
 }
 
