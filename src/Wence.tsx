@@ -18,7 +18,10 @@ type Thread = Entry & { messages: { id: string; role: 'user' | 'assistant'; mess
   references?: {id: string; title: string; downloadUrl?: string; route?: string}[]; links?: { route: string; label: string }[] }[] };
 type History = { threads: Entry[]; next: Cursor };
 
-export default function Wence({ open, navigate }: { open: (recordId: string) => void; navigate: (path: string) => void }) {
+export default function Wence({ open, navigate, threadId, selectConversation }: {
+  open: (recordId: string) => void; navigate: (path: string) => void;
+  threadId: string | null; selectConversation: (id: string | null) => void;
+}) {
   const [thread, setThread] = useState<Thread | null>(null);
   const [history, setHistory] = useState<History>({ threads: [], next: null });
   const [draft, setDraft] = useState('');
@@ -38,6 +41,16 @@ export default function Wence({ open, navigate }: { open: (recordId: string) => 
     }
   }
   useEffect(() => { void loadHistory(); }, []);
+  useEffect(() => {
+    if (!threadId || thread?.id === threadId) return;
+    let live = true;
+    void api('/wence?threadId=' + encodeURIComponent(threadId)).then(result => {
+      if (live) setThread(result.thread);
+    }, (cause: Error) => {
+      if (live) setError(cause.message);
+    });
+    return () => { live = false; };
+  }, [threadId, thread?.id]);
   useEffect(() => { if (thread?.messages.length) end.current?.scrollIntoView({ block: 'nearest' }); }, [thread]);
 
   async function choose(id: string) {
@@ -46,6 +59,7 @@ export default function Wence({ open, navigate }: { open: (recordId: string) => 
     try {
       const result = await api('/wence?threadId=' + encodeURIComponent(id));
       setThread(result.thread);
+      selectConversation(id);
       setDraft('');
       input.current?.focus();
     } catch (cause) {
@@ -56,6 +70,7 @@ export default function Wence({ open, navigate }: { open: (recordId: string) => 
   }
   function startNew() {
     setThread(null);
+    selectConversation(null);
     setDraft('');
     setError('');
     outgoing.current = null;
@@ -72,6 +87,7 @@ export default function Wence({ open, navigate }: { open: (recordId: string) => 
     try {
       const result = await api('/wence/chat', { message: text, threadId, requestId });
       setThread(result.thread);
+      selectConversation(result.thread.id);
       setDraft('');
       outgoing.current = null;
       void loadHistory();

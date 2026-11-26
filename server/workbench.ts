@@ -116,6 +116,9 @@ export async function answerWorkbench(input: unknown, context: WorkbenchContext,
     return context.links.get(route);
   }
   let target = await verifiedDraftLink();
+  const completeReply = () => typeof (target ? value?.reportDraft : value?.message) === 'string'
+    && Boolean((target ? value.reportDraft : value.message).trim())
+    && [value?.itemIds, value?.linkIds].every(ids => ids == null || validIds(ids));
   const completeReport = () => {
     if (value?.reportIntent === 'draft') return !!target && typeof value.reportDraft === 'string'
       && !!value.reportDraft.trim() && value.reportDraft.length <= workbenchMessageLimit;
@@ -124,13 +127,14 @@ export async function answerWorkbench(input: unknown, context: WorkbenchContext,
       && (!validIds(value.linkIds) || !reportLinks().some(link => value.linkIds.includes(link.id)));
     return !reportLinks().length && !value?.reportDraft;
   };
-  if (!completeReport()) {
+  if (!completeReport() || !completeReply()) {
     const corrected = await run({ ...prompt, systemPrompt: workbenchPrompt +
-      '\n请重新核对用户的原话和上一份回答，补齐日报意图、成稿和日期。已查的日期入口可直接使用，其他日期通过本人日报工具核对。给出完整答复和实际可用的按钮。',
+      '\n核对用户的原话并重新给出完整 JSON。普通问答使用非空 message 字符串，itemIds、linkIds 为已核对的字符串数组。要起草日报时补齐成稿和日期。',
     input: { ...prompt.input, 上次回答: value, 本轮已核对的日报入口: reportLinks() } }, { dataRoot });
     value = corrected.value;
     target = await verifiedDraftLink();
     if (!completeReport()) workbenchError(502, '本轮日报内容或填报日期未核对完整，请重试');
+    if (!completeReply()) workbenchError(502, '本轮回答未完成，请重试');
   }
   const message = target ? value.reportDraft : value?.message;
   if (typeof message !== 'string' || !message.trim()) workbenchError(502, '本轮回答未完成，请重试');

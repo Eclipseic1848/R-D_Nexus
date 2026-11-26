@@ -51,8 +51,10 @@ test('问策面向两个指定账号，统计按研发中心范围计算，历�
         assert.ok(!facts.references.includes('outside-cost'));
         return { value: { message: '客户项目结余30万元，已覆盖的中心结余10万元。', referenceIds: ['in', 'out', 'rd-out', 'outside-cost'] } };
       }
-      const people = await tool('read_center_staffing').execute({ asOf: '2026-11-25', from: '2026-11-25', through: '2026-11-25' }, { callId: 'p' });
+      const people = await tool('read_center_staffing').execute({ asOf: '2026-11-25', from: '2026-11-25', through: '2026-11-25',
+        organizationId: 'team' }, { callId: 'p' });
       assert.equal(people.confirmedPeople, 1);
+      assert.equal(people.rosterPeople, 1);
       assert.equal(people.availableHours, null);
       assert.equal(people.staffing[0].totalReservedTimedHours, 4);
       return { value: { message: '当日在岗1人。', referenceIds: ['employee', 'outside-prj'] } };

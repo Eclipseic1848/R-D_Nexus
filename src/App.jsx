@@ -641,7 +641,8 @@ export function App() {
   </Suspense>)}
 
   {route === 'wence' && (state.canUseWence ? <Suspense fallback={<p role="status">正在打开问策Agent…</p>}>
-    <Wence key={state.user.id} open={open} navigate={navigate} />
+    <Wence key={state.user.id} open={open} navigate={navigate} threadId={params.get('conversation')}
+      selectConversation={id => updateParams({ conversation: id })} />
   </Suspense> : <Empty text="当前账号无法打开此页面" />)}
   {route === 'knowledge-library' && <Suspense fallback={<p role="status">正在打开知识库…</p>}>
     <KnowledgeLibrary key={JSON.stringify([state.user.id, params.get('entry')])} entryId={params.get('entry')}

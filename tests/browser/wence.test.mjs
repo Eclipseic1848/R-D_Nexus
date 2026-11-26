@@ -52,6 +52,9 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   await dialogue.getByText('列入周会：发布前完成回归核对。').waitFor();
   await dialogue.getByRole('button', { name: '巡检项目', exact: true }).last().click();
   await admin.getByRole('heading', { name: '巡检项目', exact: true }).first().waitFor();
+  assert.match(admin.url(), /conversation/u);
+  await admin.goBack();
+  await dialogue.getByText('列入周会：发布前完成回归核对。').waitFor();
   await admin.setViewportSize({ width: 360, height: 810 });
   await admin.goto(origin + '/#wence');
   await choices.waitFor();

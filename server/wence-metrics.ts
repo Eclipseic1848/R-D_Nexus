@@ -3,6 +3,7 @@ import { shanghaiDate, validCalendarDate } from './time.mjs';
 import { isA } from './catalog.mjs';
 import { label, strings } from './wence-scope.ts';
 import type { WenceRecord } from './wence-scope.ts';
+import { containsOrganization } from '../shared/account-roles.mjs';
 
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 function dateOnly(value: unknown) {
@@ -24,15 +25,19 @@ function coveredTime(intervals: [number, number][]) {
   return milliseconds / 3_600_000;
 }
 
-export function personnelView(records: WenceRecord[], today: string, start: string, end: string, person?: string) {
+export function personnelView(records: WenceRecord[], today: string, start: string, end: string, person?: string, organization?: string) {
   const byId = new Map(records.map(row => [row.id, row]));
-  const scoped = records.filter(row => row.type === 'Person' && (!person || row.id === person));
+  const scopedOrg = (value: unknown) => !organization || strings(value).some(id => containsOrganization(organization, id, records));
+  const employees = new Set(records.filter(row => row.type === 'Employment' && scopedOrg(row.data.employmentUnit))
+    .flatMap(row => strings(row.data.assignmentAgent)));
+  const scoped = records.filter(row => row.type === 'Person' && (!person || row.id === person)
+    && (employees.has(row.id) || scopedOrg(row.data.belongsToOrg)));
   const roster = new Map(scoped.map(row => [row.id, row]));
   const active = new Map<string, WenceRecord[]>();
   for (const row of records) {
     const date = dateOnly(row.data.effectiveFrom);
     const until = dateOnly(row.data.effectiveTo);
-    if (row.type !== 'Employment' || !date || date > today || (until && today >= until)
+    if (row.type !== 'Employment' || !scopedOrg(row.data.employmentUnit) || !date || date > today || (until && today >= until)
       || /终止|离职|失效|撤销|作废/u.test(status(row, byId))) continue;
     for (const id of strings(row.data.assignmentAgent)) {
       if (!roster.has(id)) continue;
@@ -62,7 +67,7 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
     teams: [...new Set(jobs.flatMap(job => strings(job.data.employmentUnit)))].flatMap(orgId => byId.has(orgId) ? [reference(byId.get(orgId)!)] : []) }));
   const incomplete = scoped.filter(row => !active.has(row.id)
     && !records.some(job => job.type === 'Employment' && strings(job.data.assignmentAgent).includes(row.id)
-      && validCalendarDate(job.data.effectiveFrom))).map(reference);
+      && scopedOrg(job.data.employmentUnit) && validCalendarDate(job.data.effectiveFrom))).map(reference);
   const staffing = staff.map(row => {
     const allocations = workload.filter(item => item.personnel.includes(row.id) && item.type !== 'WorkLog');
     const logs = workload.filter(item => item.personnel.includes(row.id) && item.type === 'WorkLog');
@@ -78,7 +83,9 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
       actualReportedHours: logs.length ? reportedHours : null, actualLogCount: logs.length };
   });
   const refs = [...staff, ...staff.flatMap(row => [...row.employment, ...row.teams]), ...incomplete, ...workload].map(row => row.id);
-  return { snapshot: today, from: start, through: end, confirmedPeople: staff.length, staff, unverified: incomplete, workload,
+  return { snapshot: today, from: start, through: end, rosterPeople: scoped.length,
+    confirmedPeople: !staff.length && incomplete.length ? null : staff.length,
+    unverifiedPeople: incomplete.length, staff, unverified: incomplete, workload,
     staffing, availableHours: null, availability: '人员工作日历和应出勤工时待核对，未登记工作不能算空闲。',
     references: [...new Set(refs)] };
 }
