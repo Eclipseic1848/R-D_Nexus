@@ -89,7 +89,7 @@ print(base64.b64encode(f.getvalue()).decode("ascii"))
   const person = roster.getByRole('button', { name: '陈昱', exact: true });
   await person.click();
   await button(admin, '返回人员名册预览').click();
-  await person.waitFor();
+  await person.and(admin.locator(':focus')).waitFor();
   const rosterFocus = await person.evaluate(element => element === document.activeElement);
 
   await nav('账户管理');
