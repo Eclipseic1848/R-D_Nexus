@@ -28,7 +28,7 @@ test('任务及设备的对话可连续查证并带入原确认表，成员只�
       const match = await read('read_staffing_match', { taskId });
       const candidate = match.candidates.rows.find(item => item.person.id === 'PERSON-CHEN');
       assert.ok(candidate); assert.equal(match.hours, 4);
-      return { value: { message: candidate.person.title + '可供核对，计划四人时。', itemIds: [candidate.person.id], linkIds: match.linkIds } };
+      return { value: { message: candidate.person.title + '可供核对，计划四人时。', itemIds: [candidate.person.id], linkIds: [] } };
     }
     if (input.问题 === '他那周的投入呢？') {
       const personId = input.对话.at(-1).itemIds[0];
@@ -94,7 +94,8 @@ test('任务及设备的对话可连续查证并带入原确认表，成员只�
   await manager.getByRole('row').filter({ hasText: '信号调试仪' }).getByRole('button', { name: '询问预约时段' }).click();
   await ask(manager, '这台设备十号的占用呢？'); await manager.getByText(/十号已有一台预约/).waitFor();
   await ask(manager, '改十一号，修复跨版本证据筛选用一台，容量一台。');
-  await button('核对并预约资源').click();
+  await manager.getByRole('log').getByText('十一号可预约一台。', { exact: true }).waitFor();
+  await manager.locator('.workbench-assistant').last().getByRole('button', { name: '核对并预约资源' }).click();
   assert.equal(await manager.getByLabel('开始日期').inputValue(), next);
   assert.equal(await manager.getByLabel('使用人员或工作').inputValue(), taskId);
   await button('核对可用时段').click(); await manager.getByLabel('确认意见').fill('已核对使用方和校准期');

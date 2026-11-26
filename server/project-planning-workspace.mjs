@@ -113,7 +113,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
     async chat(user, requirementId, input, currentUser = () => user) {
       const message = typeof input.message === 'string' ? input.message.trim() : '';
       if (!message || message.length > 16_000) fail(400, '请输入计划问题或补充的交付条件');
-      const { source, fingerprint, revisionOnly } = context(user, requirementId, store.records());
+      const { source, fingerprint, revisionOnly, people } = context(user, requirementId, store.records());
       const previous = usableThread(user, requirementId, { source, revisionOnly });
       const thread = (source.project && input.newPlan === true && previous?.receipt ? null : previous) || {
         id: randomUUID(), kind: 'project-planning', requirementId, messages: [], createdAt: time(),
@@ -128,7 +128,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
         if (input.targetKey && ![...(thread.plan?.tasks || []), ...(thread.plan?.milestones || [])].some(item => item.key === input.targetKey))
           fail(400, '请选择当前草稿中要调整的安排');
         const { reply, plan, runtime } = await generate({
-          source, thread: { ...thread, messages }, targetKey: input.targetKey, sessionId: `project:${user.id}:${thread.id}`,
+          source, people, thread: { ...thread, messages }, targetKey: input.targetKey, sessionId: `project:${user.id}:${thread.id}`,
         }, user);
         const latestUser = currentUser();
         if (latestUser?.id !== user.id) fail(401, '请重新登录后拟订计划');

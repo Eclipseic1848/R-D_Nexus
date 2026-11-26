@@ -143,7 +143,7 @@ export function testDesignRevision(args, source, fields = {}) {
   return {
     previous: { testDesign: { ...design, cases, included: selected }, operations: caseOperations(cases, relations) },
     facts: { revision: design.revision, requirement: design.requirement, scenarios: design.scenarios, cases },
-    format: '按问题答复。如需修订用例，changes 是数组。新增用例给出 title、quote、steps、expected、coverage，quote 必须是验收条件的连续原文。修改既有用例给出 id 及仅需改动的 title、steps、expected 或 coverage。只改预期时不能重写步骤或新增用例。纯追问返回空数组。',
+    format: '按问题答复。如需修订用例，changes 是数组。新增用例给出 title、quote、steps、expected、coverage，quote 必须是验收条件的连续原文。边界情况只把修订已有的行为写为预期；修订未约定的处理方式如实写待确认。需要核对原句时，在本轮调用 read_review_record 再完成改稿。修改既有用例给出 id 及仅需改动的 title、steps、expected 或 coverage。只改预期时不能重写步骤或新增用例。纯追问返回空数组。',
     apply(changes) {
       if (!Array.isArray(changes)) fail(502, '用例修改内容不完整，请重试');
       if (!changes.length) return null;
