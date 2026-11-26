@@ -35,6 +35,7 @@ test('从全局期限追问本案，读取已登记回执、待补材料及通�
   const facts = read({ caseId: 'CASE' });
   assert.match(facts.办理提醒, /跟进主办方办理进度/u);
   assert.match(facts.办理提醒, /受理2686/u);
+  assert.deepEqual(facts.本案已登记回执.map(item => item.编号), ['受理2686']);
   assert.equal(facts.审查轮次[0].replyDueOn, offset(2));
   assert.equal(facts.申报要求[0].description, '随申请附盖章说明。');
   assert.ok(facts.待核对.includes('关联本案拟使用的材料修订'));
@@ -42,6 +43,25 @@ test('从全局期限追问本案，读取已登记回执、待补材料及通�
   assert.doesNotMatch(JSON.stringify(facts), /SECRET/u);
   assert.deepEqual(read({ caseId: 'SECRET' }, 'CASE').references, []);
   assert.throws(() => read({ caseId: 'SECRET' }), { status: 404 });
+});
+
+test('查询回执入口区分草稿、待提交和本人办理权限，并只读取本案可见的回执', () => {
+  const source = [record('DRAFT', 'ControlledConcept', { nameZh: '草稿' }), record('READY', 'ControlledConcept', { nameZh: '待提交' }),
+    record('CASE', 'ApplicationCase', { currentStatus: 'DRAFT' }), record('OTHER', 'ApplicationCase', { currentStatus: 'READY' }),
+    record('HIDDEN', 'FilingSubmission', { submissionFor: 'CASE', submittedAt: offset(-1), receiptNumber: '隐藏回执' }),
+    record('ANOTHER', 'FilingSubmission', { submissionFor: 'OTHER', submittedAt: offset(-1), receiptNumber: '别案回执' })];
+  const read = writable => readApplicationDeadlines(user, source, {}, (_, item) => item.id !== 'HIDDEN', () => writable, 'CASE');
+  const submit = facts => facts.申报办理流程.find(item => item.操作 === '登记外部提交与接收凭据');
+  const draft = read(true);
+  assert.equal(draft.操作入口, '申报详情 → 办理操作');
+  assert.equal(submit(draft).当前可办理, false);
+  assert.ok(submit(draft).适用状态.includes('待提交'));
+  assert.deepEqual(draft.本案已登记回执, []);
+  assert.doesNotMatch(JSON.stringify(draft), /隐藏回执|别案回执/u);
+  source.find(item => item.id === 'CASE').data.currentStatus = 'READY';
+  assert.equal(submit(read(true)).当前可办理, true);
+  assert.equal(submit(read(false)).当前可办理, false);
+  assert.ok(submit(read(true)).需填写.includes('接收凭据编号'));
 });
 
 test('列出逾期和 30 天内到期的未完成申报', () => {

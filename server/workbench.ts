@@ -69,7 +69,7 @@ const workbenchPrompt = [
   '安排人员时用 read_staffing_match 查询当前任务的技能、排期和请假。追问周投入用 read_person_week 核对已提交、已确认、跨周和缺报。核对设备优先用 read_resource_schedule 查询日期和校准；容量、数量、单位或使用方缺失时先说明查到的占用，再询问缺项。用户改时间需要重新查证。人员分派和预约交给相应入口确认。',
   '可帮助生成待确认的文稿。实际提交、修改和审批由用户在相应业务入口操作，不得声称已执行。以清晰段落和换行组织正文。正文不写系统编号、网址或技术字段，相关入口通过返回字段提供。',
   '只返回一个 JSON 对象，格式为 {"message":"你给用户的完整答复","itemIds":["引用记录的真实 id"],"linkIds":["建议打开的业务入口 id"]}。仅引用本轮工具实际返回的记录或入口，未引用时返回空数组。',
-  '当用户根据实际工作拟写或修改日报成稿时，查询 read_my_work_report 确认日期，把该日填报入口加入 linkIds，并增加 reportDraft 字段，值为可直接带入当天工作原文的成稿字符串。一般操作咨询只返回入口。',
+  '拟写或修改日报时，查询 read_my_work_report 确认日期。成稿只写用户说明或已核实的工作、结果和工时，包括培训内容在内的细节须有依据。将成稿放入 reportDraft，把该日入口加入 linkIds。用户点「带入当天日报草稿」即可把成稿加入工作原文并保留手填条目，无需复制粘贴。一般操作咨询只返回入口。',
 ].join('\n');
 
 function resolveReferences<T>(ids: unknown, available: ReadonlyMap<string, T>): T[] {
@@ -89,7 +89,13 @@ export async function answerWorkbench(input: unknown, context: WorkbenchContext,
   }, { dataRoot });
   if (typeof value?.message !== 'string' || !value.message.trim()) workbenchError(502, '本轮回答未完成，请重试');
   const items = resolveReferences(value.itemIds ?? [], context.items);
-  const links = resolveReferences(value.linkIds ?? [], context.links).map(link => {
+  const selected = resolveReferences(value.linkIds ?? [], context.links);
+  for (const prefix of ['staffing-match/task/', 'resource-scheduling/resource/']) {
+    if (selected.some(link => link.route.startsWith(prefix))) continue;
+    const latest = [...context.links.values()].filter(link => link.route.startsWith(prefix)).at(-1);
+    if (latest) selected.push(latest);
+  }
+  const links = selected.map(link => {
     const date = /^work-report\/workbench\?date=(\d{4}-\d{2}-\d{2})$/.exec(link.route)?.[1];
     const draft = typeof value.reportDraft === 'string' ? value.reportDraft.trim() : '';
     return date && draft && draft.length <= workbenchMessageLimit

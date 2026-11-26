@@ -257,7 +257,8 @@ export function assistantReply({ records, user, capabilityId, contextId, message
       const spent = actual.get(currency) || 0, budget = planned.get(currency) || 0;
       if (pendingCurrencies.has(currency)) return `${currency}：已确认成本 ${spent.toFixed(2)}，已归期预算 ${budget.toFixed(2)}，预算差额待核对`;
       if (!planned.has(currency)) return `${currency}：已确认成本 ${spent.toFixed(2)}，缺少本期同币种预算，无法计算差额`;
-      return `${currency}：已确认成本 ${spent.toFixed(2)}，预算 ${budget.toFixed(2)}，差额 ${(spent - budget).toFixed(2)}`;
+      const variance = (spent - budget).toFixed(2);
+      return `${currency}：已确认成本 ${spent.toFixed(2)}，预算 ${budget.toFixed(2)}，差额 ${variance}（已确认成本减预算：${spent.toFixed(2)} − ${budget.toFixed(2)} = ${variance}）`;
     });
     references.push(...[...budgets, ...costs, ...allocations].map(reference));
     if (includeCostLedger) costLedger = [...budgets, ...costs, ...allocations].map(item => {

@@ -41,13 +41,19 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
     return { value: { answer: '本期读数来自' + facts.observation.title + '。', citations: [facts.observation.id] } };
   };
   const discuss = async ({ input, tools }) => {
+    if (input.修订要求) {
+      assert.equal(tools.length, 0);
+      const facts = input.已查办理依据.find(item => item.观测?.id === 'TEST-OBS');
+      assert.ok(facts);
+      return { value: { answer: `回访率为 ${facts.本期读数}，对应${facts.观测.title}。`, sourceIds: [facts.观测.id] } };
+    }
     const rows = input.本次办理依据.本月指标;
     assert.ok(rows.some(row => row.text.includes('本月回访率：65%')));
     assert.ok(rows.some(row => row.text.includes('本月交付及时率：93%')));
     if (input.当前问题.includes('优先看什么')) return { value: { answer: '先核对本月回访率 65% 和交付及时率 93% 各自的业务依据。', sourceIds: ['TEST-OBS', 'REC-METRIC-OBSERVATION-001'] } };
     assert.ok(input.已有对话.some(item => item.content.includes('各自的业务依据')));
-    const facts = await tools.find(tool => tool.name === 'read_business_check').execute({ observationId: 'TEST-OBS' });
-    return { value: { answer: `回访率为 ${facts.本期读数}，对应${facts.观测.title}。`, sourceIds: [facts.观测.id] } };
+    await tools.find(tool => tool.name === 'read_business_check').execute({ observationId: 'TEST-OBS' });
+    return { value: { answer: '需核对回访观测的依据。', sourceIds: ['本月回访率'] } };
   };
   const app = createApp({ filename: ':memory:', seed, initialPassword: password,
     indicatorInquiryRuntimeOptions: { run: inquiryRun }, businessDiscussionRuntimeOptions: { run: discuss } });
