@@ -21,14 +21,22 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
       assert.match(input.原文, /保留首段。\n请复查编号。/u);
       return { value: { replacements: [{ original: '请复查编号。', replacement: '请对照项目台账核实外部编号。' }] } };
     }
+    if (input.当前问题 === '这两条现在还冲突吗？') {
+      const facts = input.本次办理依据 || input.已查办理依据[0];
+      assert.equal(facts.冲突判定.存在冲突, false);
+      const sourceIds = ['GOV-ONE', 'GOV-TWO'];
+      return input.修订要求
+        ? { value: { hasConflict: false, answer: '两条映射仍在，现已共同指向项目乙，本次没有身份映射冲突。', sourceIds } }
+        : { value: { hasConflict: true, answer: '两个目标虽然一样，仍需撤销一条映射。', sourceIds } };
+    }
     if (input.已有对话.length) {
       assert.match(input.已有对话.at(-1).content, /映射到两个项目/u);
       const data = await tools.find(tool => tool.name === 'read_business_check').execute({ recordId: 'GOV-ONE' });
-      return { value: { answer: '第一条映射的原始来源编号是 ' + data.原始字段[0].字段.sourceKey, sourceIds: ['GOV-ONE'] } };
+      return { value: { hasConflict: true, answer: '第一条映射的原始来源编号是 ' + data.原始字段[0].字段.sourceKey, sourceIds: ['GOV-ONE'] } };
     }
     const conflict = input.本次办理依据.核对发现.find(item => item.问题 === '同一来源编号映射到不同对象');
     assert.ok(conflict.记录.includes('GOV-TWO'));
-    return { value: { answer: '同一个来源编号映射到两个项目。', sourceIds: ['GOV-ONE', 'GOV-TWO'] } };
+    return { value: { hasConflict: true, answer: '同一个来源编号映射到两个项目。', sourceIds: ['GOV-ONE', 'GOV-TWO'] } };
   };
   const app = createApp({ filename: ':memory:', seed, initialPassword: password, governanceReviewRuntimeOptions: { run } });
   t.after(() => app.close());
@@ -76,4 +84,9 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
   const evidence = app.store.records().find(row => row.id === saved.data.supportedBy.at(-1));
   assert.ok(evidence.frozen);
   assert.match(evidence.data.description, /保留首段。\n请对照项目台账核实外部编号。/u);
+  await button('核对治理影响').click();
+  await page.getByLabel('治理问题').fill('这两条现在还冲突吗？');
+  await button('发送问题').click();
+  await log.getByText('两条映射仍在，现已共同指向项目乙，本次没有身份映射冲突。').waitFor();
+  assert.equal(await log.getByText('两个目标虽然一样，仍需撤销一条映射。').count(), 0);
 });
