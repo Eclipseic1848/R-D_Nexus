@@ -101,7 +101,9 @@ export async function runCoreMindJson({
       defaultAgent: assistantId,
       options: { maxTokens: 7000, temperature: 0.2, thinkingLevel: 'off' },
       permissions: { mode: 'ask', workspaceOnly: true, network: 'deny' },
-      runtime: { maxTurns: 6, maxSteps: 10, maxToolCalls: 8, maxRetries: 0, runTimeoutMs: 90_000 },
+      runtime: { ...(assistantId === 'wence'
+        ? { maxTurns: 16, maxSteps: 32, maxToolCalls: 24 }
+        : { maxTurns: 6, maxSteps: 10, maxToolCalls: 8 }), maxRetries: 0, runTimeoutMs: 90_000 },
       session: { enabled: true },
     }).config;
     const runtime = await CoreMindRuntime.create({

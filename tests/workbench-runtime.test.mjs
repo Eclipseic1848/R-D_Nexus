@@ -8,6 +8,38 @@ import { runCoreMindJson } from '../server/coremind-runtime.mjs';
 import { createWorkbenchTools } from '../server/workbench-tools.ts';
 import { answerWorkbench } from '../server/workbench.ts';
 
+test('问策跨模块查询能核对超过八条记录后，再给出业务答复', async t => {
+  let turns = 0;
+  let reads = 0;
+  const provider = createServer(async (req, res) => {
+    for await (const _chunk of req) { /* 等请求体接收完成。 */ }
+    const count = ++turns;
+    const tool = count <= 9;
+    const delta = tool ? { role: 'assistant', tool_calls: [{ index: 0, id: 'record-call-' + count, type: 'function',
+      function: { name: 'read_center_record', arguments: JSON.stringify({ id: count }) } }] }
+      : { role: 'assistant', content: JSON.stringify({ message: '已对照九条记录。', referenceIds: [] }) };
+    const frame = (part, reason) => 'data: ' + JSON.stringify({ id: 'wence-test', model: 'deepseek-flash',
+      choices: [{ index: 0, delta: part, finish_reason: reason }] }) + '\n\n';
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.end(frame(delta, null) + frame({}, tool ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n');
+  });
+  await new Promise(ready => provider.listen(0, '127.0.0.1', ready));
+  const dataRoot = await mkdtemp(join(tmpdir(), 'rd-wence-budget-'));
+  t.after(async () => {
+    provider.closeAllConnections();
+    await new Promise(done => provider.close(done));
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+  const result = await runCoreMindJson({ assistantId: 'wence', sessionId: undefined,
+    systemPrompt: '按要求调用工具，返回完整 JSON 对象。', input: { 问题: '请逐条核对九条记录' },
+    tools: [{ name: 'read_center_record', description: '读取业务记录',
+      parameters: { type: 'object', properties: { id: { type: 'number' } }, required: ['id'] },
+      effect: { operations: ['read'], reversible: true }, execute: ({ id }) => { reads++; return { id }; } }],
+  }, { dataRoot, baseUrl: 'http://127.0.0.1:' + provider.address().port + '/v1', apiKey: '' });
+  assert.equal(reads, 9);
+  assert.equal(result.value.message, '已对照九条记录。');
+});
+
 test('工作台无待办时也通过 CoreMind 调用日报工具，再按前文改写草稿', async t => {
   const requests = [];
   const draft = '已复核两份巡检记录，工时待核对。';
