@@ -131,7 +131,7 @@ export function createWorkbenchTools({ desk, records, personId, readReport, sche
     }, ({ date, offset }) => {
       const day = date === undefined ? desk.today : text(date);
       if (!validCalendarDate(day)) return { error: '请提供有效工作日期 YYYY-MM-DD' };
-      const steps = ['工作填报 → 帮我填日报，选择工作日期', '填写工作原文后点「整理工作原文」，核对后点「加入填报条目」，也可直接添加填报条目',
+      const steps = ['从工作台点击「带入」时，成稿自动追加到所选日期的「工作原文」。从「工作填报 → 帮我填日报」自行进入时，选择日期并填写工作原文', '点「整理工作原文」，核对后点「加入填报条目」，也可直接添加填报条目',
         '每条核对关联工作、工作内容和实际人时，点「提交齐备条目」；尚未确定归属可先保存草稿'];
       if (!readReport || !personId) return { date: day, canReport: false, steps, itemIds: [], linkIds: [] };
       const report = readReport(day);
