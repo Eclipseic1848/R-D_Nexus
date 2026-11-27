@@ -75,7 +75,7 @@ export function createFeedback(store, canReadSource, capabilityLabel) {
     const row = store.thread(username, source) || JSON.parse(db.prepare('SELECT json FROM analysis_learning WHERE owner=? AND id=?').get(username, source)?.json || 'null');
     if (!row) return null;
     const entry = entries(row).find(entry => entry.key === key);
-    if (!entry || !canReadSource(actor, row, entry.target)) return null;
+    if (!entry || !canReadSource(actor, row, entry.target, username)) return null;
     const kind = row.capabilityId || row.kind || 'analysis-learning';
     return { ...entry, assistant: labels[kind] || capabilityLabel(kind) || '业务助手' };
   };
@@ -128,7 +128,7 @@ export function createFeedback(store, canReadSource, capabilityLabel) {
       if (!row) fail(404, '反馈已撤回');
       const entry = entryFor(row.username, id, actor);
       store.audit(actor.id, 'assistant.feedback.view', id, '成功', '查看单条助手反馈');
-      return { reason: row.reason, question: entry?.question || '', answer: entry ? answerText(entry.target) : '' };
+      return { reason: entry || row.assistant !== labels.wence ? row.reason : '', question: entry?.question || '', answer: entry ? answerText(entry.target) : '' };
     },
     resolve(actor, id, input) {
       if (input.status !== 'resolved') fail(400, '请选择有效的处理状态');

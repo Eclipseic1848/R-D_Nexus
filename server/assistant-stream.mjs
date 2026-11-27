@@ -83,7 +83,10 @@ export function serveAssistantStream(res, route, canPreview, handle) {
     },
     finish(status, data) {
       if (!res.headersSent && status >= 400) return false;
-      if (status >= 400) emit('error', { status, message: data.error, ...(data.details && { details: data.details }) });
+      if (status >= 400) {
+        reset();
+        emit('error', { status, message: data.error, ...(data.details && { details: data.details }) });
+      }
       else emit('result', { value: data });
       res.end();
       return true;

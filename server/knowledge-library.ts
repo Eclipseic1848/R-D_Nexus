@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { containsOrganization, effectiveManagementOrganizationId, isManagedOrganization } from '../shared/account-roles.mjs';
 import { canReadSharedKnowledge } from './knowledge-access.ts';
-import { canUseWence } from './wence-scope.ts';
+import { canUseCenterWence } from './wence-scope.ts';
 import { knowledgeSourceTypes } from '../shared/knowledge-passages.mjs';
 import type { DatabaseSync } from 'node:sqlite';
 
@@ -45,8 +45,8 @@ export function knowledgeLibraryAccess(user: Actor, record: Row, records: Row[],
   if (!live(record)) return false;
   if (publication.status === 'draft') return publication.owner === user.id;
   if (publication.status === 'submitted')
-    return publication.owner === user.id || (publication.scope === 'center' ? canUseWence(user, administrator) : departmentReviewer(user, publication, records));
-  return user.role === 'admin' || (publication.scope === 'center' && canUseWence(user, administrator))
+    return publication.owner === user.id || (publication.scope === 'center' ? canUseCenterWence(user, administrator) : departmentReviewer(user, publication, records));
+  return user.role === 'admin' || (publication.scope === 'center' && canUseCenterWence(user, administrator))
     || departmentReviewer(user, publication, records)
     || membership(user, records).some(id => containsOrganization(publication.organizationId, id, records))
     || canReadSharedKnowledge(record, user.personId, records);
@@ -93,7 +93,7 @@ function organizationsOf(user: Actor, records: Row[]) {
 
 function canPublish({ user, administrator }: Context, item: PublicationRow, records: Row[]) {
   return item.knowledgeLibrary.scope === 'center'
-    ? canUseWence(user, administrator ?? defaultAdministrator)
+    ? canUseCenterWence(user, administrator ?? defaultAdministrator)
     : departmentReviewer(user, item.knowledgeLibrary, records);
 }
 

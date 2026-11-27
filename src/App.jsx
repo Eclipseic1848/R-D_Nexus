@@ -703,10 +703,10 @@ export function App() {
   </Suspense>)}
 
   {route === 'wence' && (state.canUseWence ? <Suspense fallback={<p role="status">正在打开问策Agent…</p>}>
-    <Wence key={state.user.id} drafts={conversationDrafts} open={open} navigate={navigate} threadId={params.get('conversation')}
+    <Wence key={state.user.id} drafts={conversationDrafts} open={open} navigate={navigate} threadId={params.get('conversation')} evidenceId={params.get('evidence')}
       selectConversation={id => {
         const current = readWorkspaceHash(location.hash);
-        if (sameSession() && current.route === 'wence' && current.params.get('conversation') === params.get('conversation')) updateParams({ conversation: id });
+        if (sameSession() && current.route === 'wence' && current.params.get('conversation') === params.get('conversation')) updateParams({ conversation: id, evidence: null });
       }} />
   </Suspense> : <Empty text="当前账号无法打开此页面" />)}
   {route === 'knowledge-library' && <Suspense fallback={<p role="status">正在打开知识库…</p>}>

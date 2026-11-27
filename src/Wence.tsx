@@ -1,6 +1,6 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowRight, ArrowUpRight, Send } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Send } from 'lucide-react';
 import { api, newRequestId } from './api.js';
 import ConversationHistory from './ConversationHistory.tsx';
 import { FollowUpInput } from './FollowUpInput.tsx';
@@ -8,33 +8,58 @@ import OlderConversations, { mergeConversations } from './OlderConversations.tsx
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
 import { useConversationDraft, type ConversationDrafts } from './conversation-drafts.ts';
+import { parseWorkspaceRoute, workspaceRoute } from './workspace-route.js';
+import { wenceExamples, type WenceProfile } from '../shared/wence-profiles.ts';
 import './wence.css';
 
-const examples = [
-  ['团队调度', '下个月哪个团队排期最紧？调一个人会影响哪些项目？'],
-  ['客户与产品', '哪些客户反复提了相似需求？值得排进标准版本吗？'],
-  ['交付与质量', '下月承诺的交付，哪几项最需要我出面协调？卡在哪儿？'],
-  ['成本与目标', '今年哪些项目花得比预算多？对应目标完成得怎么样？'],
-  ['资源与采购', '两个项目都在等测试设备，能错峰用吗？还需要采购吗？'],
-  ['复盘与依据', '上次复盘定的措施见效了吗？把当时的决定和指标原始记录找给我。'],
-];
 type Entry = { id: string; title: string; updatedAt: string };
 type Cursor = { id: string; updatedAt: string } | null;
 type Thread = Entry & { messages: { id: string; role: 'user' | 'assistant'; message: string;
   replyMeta?: ReplyMeta; references?: {id: string; title: string; downloadUrl?: string; route?: string}[]; links?: { route: string; label: string }[] }[] };
-type History = { threads: Entry[]; next: Cursor };
+type History = { threads: Entry[]; next: Cursor; profile?: WenceProfile };
+type EvidenceRecord = { id: string; title: string; type: string;
+  fields: Record<string, string | number | boolean | { id: string; title: string }[]> };
 
 const draftScope = (id: string | null) => JSON.stringify(['wence', id]);
 
-export default function Wence({ open, navigate, threadId, selectConversation, drafts }: {
+function WenceEvidence({ id, back }: { id: string; back: () => void }) {
+  const [record, setRecord] = useState<EvidenceRecord | null>(null);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => { heading.current?.focus(); }, []);
+  useEffect(() => {
+    let live = true;
+    void api('/wence?' + new URLSearchParams({ evidenceId: id })).then(({ evidence }) => {
+      if (live) setRecord(evidence);
+    }, (cause: Error) => {
+      if (live) setError(cause.message);
+    });
+    return () => { live = false; };
+  }, [id, attempt]);
+  return <section className="panel wence-dialogue wence-evidence" aria-label="业务依据">
+    <button type="button" className="back-link" onClick={back}><ArrowLeft size={14} aria-hidden="true" />返回对话</button>
+    <h2 ref={heading} tabIndex={-1}>{record?.title || '业务依据'}</h2>
+    {error ? <p role="alert">{error} <button type="button" className="text-button" onClick={() => { setError(''); setAttempt(n => n + 1); }}>重新读取</button></p>
+      : record ? <><p>{record.type}</p><dl className="bd-fields">
+        {Object.entries(record.fields).map(([name, value]) => <div key={name} className="bd-field">
+          <dt>{name}</dt><dd className="bd-description">{Array.isArray(value) ? value.map(item => item.title).join('、')
+            : typeof value === 'boolean' ? (value ? '是' : '否') : value}</dd>
+        </div>)}
+      </dl></> : <p role="status">正在读取依据…</p>}
+  </section>;
+}
+
+export default function Wence({ open, navigate, threadId, evidenceId, selectConversation, drafts }: {
   open: (recordId: string) => void; navigate: (path: string) => void;
-  threadId: string | null; selectConversation: (id: string | null) => void; drafts: ConversationDrafts;
+  threadId: string | null; evidenceId: string | null; selectConversation: (id: string | null) => void; drafts: ConversationDrafts;
 }) {
   const [loadedThread, setThread] = useState<Thread | null>(null);
   const thread = loadedThread?.id === threadId ? loadedThread : null;
   const reading = Boolean(threadId && !thread);
   const [readAttempt, setReadAttempt] = useState(0);
   const [history, setHistory] = useState<History>({ threads: [], next: null });
+  const profile = history.profile;
   const stream = useAssistantStream(threadId ?? '', true);
   const key = draftScope(threadId);
   const [draft, setDraft] = useConversationDraft(drafts, key);
@@ -46,18 +71,25 @@ export default function Wence({ open, navigate, threadId, selectConversation, dr
   const outgoing = useRef<{ id: string; text: string; threadId?: string } | null>(null);
   const view = useRef(0);
   const historyVersion = useRef(0);
+  const viewedEvidence = useRef(false);
   useLayoutEffect(() => {
     setBusy(false);
     setError('');
     outgoing.current = null;
     return () => { view.current++; };
   }, [threadId]);
+  useLayoutEffect(() => {
+    if (!evidenceId && viewedEvidence.current) input.current?.focus();
+    viewedEvidence.current = Boolean(evidenceId);
+  }, [evidenceId]);
   async function loadHistory(cursor: Cursor = null) {
     const version = cursor ? historyVersion.current : ++historyVersion.current;
     setHistoryError('');
     try {
       const next: History = await api('/wence' + (cursor ? '?' + new URLSearchParams({ beforeTime: cursor.updatedAt, beforeId: cursor.id }) : ''));
-      if (version === historyVersion.current) setHistory(previous => cursor ? { ...next, threads: mergeConversations(previous.threads, next.threads) } : next);
+      if (version === historyVersion.current) setHistory(previous => cursor ? {
+        ...next, profile: next.profile ?? previous.profile, threads: mergeConversations(previous.threads, next.threads),
+      } : next);
     } catch (cause) {
       if (cursor) throw cause;
       setHistoryError((cause as Error).message);
@@ -85,6 +117,14 @@ export default function Wence({ open, navigate, threadId, selectConversation, dr
     selectConversation(id || null);
     input.current?.focus();
   }
+  const dialogueRoute = () => workspaceRoute('wence', new URLSearchParams(threadId ? { conversation: threadId } : ''));
+  function openReference(route: string) {
+    const target = parseWorkspaceRoute(route);
+    if (target.route === 'wence' && target.params.has('evidence') && threadId) {
+      target.params.set('conversation', threadId);
+      navigate(workspaceRoute(target.route, target.params));
+    } else navigate(route);
+  }
   async function send() {
     const text = draft.trim();
     if (!text || busy || reading) return;
@@ -99,7 +139,7 @@ export default function Wence({ open, navigate, threadId, selectConversation, dr
       if (drafts.read(key).trim() === text) drafts.write(key, '');
       if (view.current !== origin) return;
       setThread(result.thread);
-      selectConversation(result.thread.id);
+      if (id !== result.thread.id) selectConversation(result.thread.id);
       outgoing.current = null;
       void loadHistory();
     } catch (cause) {
@@ -113,14 +153,15 @@ export default function Wence({ open, navigate, threadId, selectConversation, dr
   }
   const lastTurn = thread?.messages.at(-1);
   return <div className="wence-shell">
-    <section className="panel wence-dialogue" aria-label="问策对话">
+    {evidenceId ? <WenceEvidence key={evidenceId} id={evidenceId} back={() => navigate(dialogueRoute())} />
+    : <section className="panel wence-dialogue" aria-label="问策对话">
       {threadId || stream.status ? <div className="wence-messages" role="log" aria-label="对话消息">
         {thread?.messages.map(message => <article key={message.id} className={'wence-turn ' + message.role}>
           <h2>{message.role === 'user' ? '你' : '问策Agent'}</h2>
           {message.role === 'assistant' ? <AssistantReplyBody text={message.message} /> : <p>{message.message}</p>}
           {message.references?.length ? <ul aria-label="业务依据">
             {message.references.map(reference => <li key={reference.id}>
-              {reference.route ? <button type="button" className="text-button" onClick={() => navigate(reference.route!)}>{reference.title}<ArrowUpRight size={14} aria-hidden="true" /></button>
+              {reference.route ? <button type="button" className="text-button" onClick={() => openReference(reference.route!)}>{reference.title}<ArrowUpRight size={14} aria-hidden="true" /></button>
                 : reference.downloadUrl ? <a href={reference.downloadUrl}>{reference.title}<ArrowUpRight size={14} aria-hidden="true" /></a>
                   : <button type="button" className="text-button" onClick={() => open(reference.id)}>{reference.title}<ArrowUpRight size={14} aria-hidden="true" /></button>}
             </li>)}
@@ -131,25 +172,25 @@ export default function Wence({ open, navigate, threadId, selectConversation, dr
         {stream.status && <article className="wence-turn user"><h2>你</h2><p>{outgoing.current?.text}</p></article>}
         <AssistantStreamFeedback stream={stream} />
         <div ref={end} />
-      </div> : <div className="wence-welcome">
-        <p className="wence-description">从研发中心的业务记录找依据，追问原因，比较下一步怎么做。</p>
+      </div> : profile ? <div className="wence-welcome">
+        <p className="wence-description">{profile.role === 'center' ? '从研发中心的业务记录找依据，追问原因，比较下一步怎么做。' : profile.label}</p>
         <ul className="wence-examples" aria-label="提问示例">
-          {examples.map(([topic, question]) => <li key={topic}><button type="button" disabled={busy} onClick={() => { setDraft(question); input.current?.focus(); }}>
+          {wenceExamples(profile).map(([topic, question]) => <li key={topic}><button type="button" disabled={busy} onClick={() => { setDraft(question); input.current?.focus(); }}>
             <span><strong>{topic}</strong><span>{question}</span></span><ArrowRight aria-hidden="true" size={15} />
           </button></li>)}
         </ul>
-      </div>}
+      </div> : !historyError && <p role="status">正在读取提问示例…</p>}
       {reading && !error && <p role="status">正在读取对话…</p>}
       {error && <p role="alert">{error} {reading && <button type="button" className="text-button" onClick={() => setReadAttempt(n => n + 1)}>重新读取</button>}</p>}
       <form className="wence-form" onSubmit={event => { event.preventDefault(); void send(); }}>
         <label className="wence-input-label" htmlFor="wence-question">向问策Agent 提问</label>
         <FollowUpInput id="wence-question" ref={input} rows={3} maxLength={6000} value={draft} readOnly={busy}
           followUp={!busy && !reading && !error && lastTurn?.role === 'assistant' ? lastTurn.replyMeta : undefined} onAccept={setDraft}
-          placeholder="你想了解研发中心的哪件事？" onChange={event => setDraft(event.target.value)}
+          placeholder={profile?.role === 'center' ? '你想了解研发中心的哪件事？' : '你想了解哪件事？'} onChange={event => setDraft(event.target.value)}
           onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
         <button className="primary" type="submit" disabled={busy || reading || !draft.trim()}><Send size={16} aria-hidden="true" />发送</button>
       </form>
-    </section>
+    </section>}
     <aside className="panel wence-history" aria-label="历史对话">
       {historyError && <p role="alert">{historyError} <button className="text-button" onClick={() => void loadHistory()}>重试</button></p>}
       <ConversationHistory id="personal-chat-history" threads={history.threads} activeId={threadId} disabled={busy}

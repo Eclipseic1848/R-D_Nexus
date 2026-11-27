@@ -1,17 +1,67 @@
 import { containsOrganization, isManagedOrganization } from '../shared/account-roles.mjs';
 import { catalog, isA } from './catalog.mjs';
 import { isSensitivePersonnelRecord } from './organization-access.ts';
+import { shanghaiDate } from './time.mjs';
 
-export type WenceRecord = { id: string; type: string; data: Record<string, unknown>; deleted?: boolean; archived?: boolean; frozen?: boolean; createdAt?: string; updatedAt?: string; version?: number; allocationEndedAt?: number };
-export type WenceUser = { id: string; role: string; personId?: string; managementOrgId?: string | null };
+export type WenceRecord = { id: string; type: string; data: Record<string, unknown>; deleted?: boolean; archived?: boolean; frozen?: boolean; createdAt?: string; updatedAt?: string; version?: number; allocationEndedAt?: number; wenceEvidence?: 'record' | 'limited'; wenceOccupiedWindows?: { from: string; to: string }[] };
+export type WenceUser = { id: string; role: string; personId?: string | null; managementOrgId?: string | null };
+export type WenceRole = 'knowledge' | 'ip' | 'quality' | 'algorithm' | 'product' | 'project';
+export type WenceProfile = { role: 'center' | WenceRole; label: string; organizationId?: string; personId?: string };
+type Account = { id: string; personId?: string | null; active: boolean; expiresAt?: string | null };
 
-export function canUseWence(user: WenceUser | null, administrator: string) {
+export function canUseCenterWence(user: WenceUser | null, administrator: string) {
   return !!user && ((user.id === 'lipengbo' && user.role === 'director')
     || (user.id === administrator && user.role === 'admin'));
 }
 
 export const strings = (value: unknown): string[] => [value].flat().filter((id): id is string => typeof id === 'string' && !!id);
 export const label = (row: WenceRecord) => strings(row.data.nameZh)[0] ?? row.id;
+
+const nominated: Record<string, [WenceRole, department: string, position: string, focus: string]> = {
+  A00007: ['knowledge', '总监办', '首席知识官', '知识维护与复用'],
+  A01665: ['quality', '测试部', '经理', '提测、缺陷与回归'],
+  A02148: ['ip', '知识产权部', '经理', '我负责的申报与办理'],
+  A03983: ['product', '产品部', '产品总监', '我负责的产品'],
+  A06626: ['project', '研发二部', '经理', '本部排期与我负责的项目'],
+  A10851: ['project', '研发一部', '经理', '本部排期与我负责的项目'],
+  A12719: ['algorithm', '算法部', '经理', '算法评测与资源排期'],
+  A09454: ['product', '产品部', '产品总监', '我负责的产品'],
+};
+
+export function wenceCenter(user: WenceUser, active: WenceRecord[]) {
+  const centers = active.filter(row => row.type === 'OrganizationalUnit' && row.data.nameZh === '研发中心');
+  return centers.length === 1 ? centers[0] : centers.find(row => row.id === user.managementOrgId);
+}
+
+export function wenceProfile(user: WenceUser | null, administrator: string, records: WenceRecord[], accounts: Account[]): WenceProfile | null {
+  if (canUseCenterWence(user, administrator)) return { role: 'center', label: '研发中心' };
+  if (!user?.personId || ['viewer', 'admin'].includes(user.role)) return null;
+  const active = records.filter(row => !row.deleted && !row.archived);
+  const person = active.find(row => row.id === user.personId && row.type === 'Person');
+  const codes = [...new Set(strings(person?.data.businessCode).filter(code => Object.hasOwn(nominated, code)))];
+  if (!person || codes.length !== 1) return null;
+  const [code] = codes;
+  if (active.filter(row => row.type === 'Person' && strings(row.data.businessCode).includes(code)).length !== 1) return null;
+  const bound = accounts.filter(account => account.active && account.personId === person.id
+    && (!account.expiresAt || Date.parse(account.expiresAt) > Date.now()));
+  if (bound.length !== 1 || bound[0].id !== user.id) return null;
+  const [role, department, position, focus] = nominated[code];
+  const center = wenceCenter(user, active);
+  const byId = new Map(active.map(row => [row.id, row]));
+  const organizations = strings(person.data.belongsToOrg).filter(id => center && isManagedOrganization(byId.get(id))
+    && byId.get(id)?.data.nameZh === department && containsOrganization(center.id, id, active));
+  if (organizations.length !== 1) return null;
+  const organizationId = organizations[0], today = shanghaiDate();
+  const jobs = active.filter(({ type, data }) => type === 'Employment' && data.assignmentAgent === person.id
+    && data.employmentUnit === organizationId && (!data.effectiveFrom || String(data.effectiveFrom) <= today)
+    && (!data.effectiveTo || today < String(data.effectiveTo))
+    && (!data.currentStatus || ['已确认', '已生效'].includes(String(byId.get(String(data.currentStatus))?.data.nameZh))));
+  const latest = jobs.map(row => String(row.data.effectiveFrom || '')).sort().at(-1);
+  const positions = new Set(jobs.filter(row => String(row.data.effectiveFrom || '') === latest).map(row => row.data.holdsPosition));
+  const current = byId.get(String([...positions][0]));
+  if (positions.size !== 1 || current?.type !== 'Position' || current.data.nameZh !== position) return null;
+  return { role, label: department + ' · ' + focus, organizationId, personId: person.id };
+}
 
 const sourceRelations: Record<string, string[]> = {
   RequirementRevision: ['revisionOfRequirement'], ChangeRequest: ['affects', 'aboutEntity'],
@@ -35,8 +85,7 @@ const exclude = new Set(['AccessGrant', 'PermissionPolicy', 'CredentialReference
 export function wenceScope(user: WenceUser, all: WenceRecord[], canRead: (row: WenceRecord) => boolean) {
   const active = all.filter(row => !row.deleted && !row.archived);
   const byId = new Map(active.map(row => [row.id, row]));
-  const centers = active.filter(row => row.type === 'OrganizationalUnit' && row.data.nameZh === '研发中心');
-  const center = centers.length === 1 ? centers[0] : centers.find(row => row.id === user.managementOrgId);
+  const center = wenceCenter(user, active);
   if (!center) return { records: [], center: undefined };
   const inCenter = (id: string) => containsOrganization(center.id, id, active);
   const organizations = new Set(active.filter(row => isManagedOrganization(row) && inCenter(row.id)).map(row => row.id));

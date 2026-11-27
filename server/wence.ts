@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
 import type { CoreMindToolDefinition } from 'coremind-ai';
 import { catalog, isA } from './catalog.mjs';
@@ -7,13 +7,14 @@ import { isSensitivePersonnelRecord } from './organization-access.ts';
 import { resourceWindow } from './resource-scheduling.ts';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
 import { financeView, personnelView } from './wence-metrics.ts';
-import { label, scopedRecordFields, strings, wenceScope } from './wence-scope.ts';
-import type { WenceRecord, WenceUser } from './wence-scope.ts';
+import { label, scopedRecordFields, strings, wenceCenter, wenceScope } from './wence-scope.ts';
+import type { WenceProfile, WenceRecord, WenceUser } from './wence-scope.ts';
+import { scopeWenceRole } from './wence-role-policy.ts';
 
 type Reference = { id: string; title: string; downloadUrl?: string; route?: string };
-type Turn = { id: string; role: 'user' | 'assistant'; message: string; references?: Reference[]; dependencies?: string[]; personalCommand?: boolean; compensation?: boolean; links?: { route: string; label: string }[] };
+type Turn = { id: string; role: 'user' | 'assistant'; message: string; references?: Reference[]; dependencies?: string[]; access?: string; personalCommand?: boolean; compensation?: boolean; links?: { route: string; label: string }[] };
 type Thread = { id: string; kind: 'wence'; updatedAt: string; title: string; messages: Turn[]; requestId?: string };
-type Context = { user: WenceUser; records: WenceRecord[]; canRead: (row: WenceRecord) => boolean };
+type Context = { user: WenceUser; records: WenceRecord[]; profile: WenceProfile; canRead: (row: WenceRecord) => boolean };
 type Store = {
   threads: (user: string, kind: string, scope: null, capability: null, options: {limit: number; before?: {id: string; updatedAt: string}}) => Thread[];
   thread: (user: string, id: string) => Thread | null;
@@ -34,16 +35,54 @@ const normalized = (v: unknown) => typeof v === 'string' ? v.trim().normalize('N
 const offset = (v: unknown) => Number.isSafeInteger(v) && Number(v) >= 0 ? Number(v) : 0;
 const date = (v: unknown, fallback: string) => v === undefined ? fallback : validCalendarDate(v) ? v as string : fail(400, '请选择有效的业务日期');
 const isId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{8,100}$/u.test(v);
+const projectFinancialTypes = new Set(['Budget', 'CostRecord', 'CostAllocation']);
+
+export function wenceRecords(context: Context) {
+  const { user, records, profile, canRead } = context;
+  if (profile.role === 'center') return wenceScope(user, records, canRead);
+  const active = records.filter(row => !row.deleted && !row.archived);
+  const center = wenceCenter(user, active);
+  return { center, records: center ? scopeWenceRole(profile.role, user, active.filter(canRead), center.id, active, profile.organizationId) : [] };
+}
+
+// 失去记录、字段或关联的使用权后，旧答复和灰字预测不再进入当前会话。
+function accessStamp(profile: WenceProfile, ids: string[], visible: Map<string, WenceRecord>) {
+  if (profile.role === 'center') return undefined;
+  const shape = ids.map(id => {
+    const row = visible.get(id);
+    if (!row) return null;
+    return [row.wenceEvidence, row.wenceOccupiedWindows, Object.keys(row.data).sort().map(key => catalog.relations[key] ? [key, row.data[key]] : key)];
+  });
+  return createHash('sha256').update(JSON.stringify([profile.role, profile.organizationId, profile.personId, shape]), 'utf8').digest('hex');
+}
+
+function visibleTurn(profile: WenceProfile, turn: Turn, visible: Map<string, WenceRecord>) {
+  const ids = turn.dependencies ?? [];
+  return ids.every(id => visible.has(id)) && turn.access === accessStamp(profile, ids, visible);
+}
+
+export function canViewWenceTurn(context: Context, turn: Turn) {
+  return visibleTurn(context.profile, turn, new Map(wenceRecords(context).records.map(row => [row.id, row])));
+}
 
 function toolsFor(context: Context, knowledge?: Custody['knowledge'], question = '') {
-  const { records, center } = wenceScope(context.user, context.records, context.canRead);
+  const { records, center } = wenceRecords(context);
+  const { profile } = context, centerAccess = profile.role === 'center';
   const visible = new Map(records.map(row => [row.id, row]));
   const citations = new Map<string, Reference>();
+  const dependencies = new Set<string>();
   const today = shanghaiDate();
-  const searchRows = records.filter(row => !isSensitivePersonnelRecord(row.type) && !hiddenSearch.has(row.type)
+  const searchRows = records.filter(row => (centerAccess || !projectFinancialTypes.has(row.type))
+    && !isSensitivePersonnelRecord(row.type) && !hiddenSearch.has(row.type)
     && (row.type !== 'KnowledgeItem' || !('knowledgeLibrary' in row) || (row.knowledgeLibrary as {status?: string}).status === 'published'));
   function cite(ids: string[]) {
-    for (const id of ids) if (visible.has(id)) citations.set(id, ref(visible.get(id)!));
+    for (const id of ids) {
+      const record = visible.get(id);
+      if (!record) continue;
+      dependencies.add(id);
+      if (!centerAccess && projectFinancialTypes.has(record.type)) continue;
+      citations.set(id, { ...ref(record), ...(record.wenceEvidence === 'limited' && { route: 'wence?' + new URLSearchParams({ evidence: id }) }) });
+    }
   }
   const customers = records.filter(row => row.type === 'Customer');
   const relatedCustomers = (row: WenceRecord) => [
@@ -71,9 +110,10 @@ function toolsFor(context: Context, knowledge?: Custody['knowledge'], question =
     const kind = normalized(type);
     const typeId = Object.keys(catalog.classes).find(id => [id, catalog.classes[id].name].some(value => normalized(value) === kind));
     const results = searchRows.filter(row => (!kind || (typeId && isA(row.type, typeId)))
-      && (!key || [label(row), row.data.businessCode, row.data.description, row.id].some(value => normalized(value).includes(key))));
+      && (!key || [label(row), ...strings(row.data.businessCode), row.data.description, row.id].some(value => normalized(value).includes(key))));
     const index = offset(start);
     const rows = results.slice(index, index + 15);
+    if (!centerAccess) for (const row of results) dependencies.add(row.id);
     cite(rows.map(row => row.id));
     return { count: results.length, nextOffset: index + rows.length < results.length ? index + rows.length : null,
       records: rows.map(row => ({ ...ref(row), type: catalog.classes[row.type]?.name, status: strings(row.data.currentStatus)
@@ -86,7 +126,7 @@ function toolsFor(context: Context, knowledge?: Custody['knowledge'], question =
     tool('read_customer_evidence', '按客户核实合同是否已签约、原始反馈及相关需求。询价、报价、草稿或待签约合同不能作为签约依据。问已签范围必须使用本工具。', {
       signedOnly: { type: 'boolean' },
     }, ({ signedOnly }) => ({ customers: customerEvidence(signedOnly === true) })),
-    tool('find_center_records', '按业务类型（如客户反馈、需求、版本、项目、测试请求、合同、设备、采购订单、指标观测、数据来源）及名称、描述、编号查研发中心档案。query 支持短关键词。用 nextOffset 分页。', {
+    tool('find_center_records', '按业务类型、名称、描述或编号查当前职责范围内的档案。query 支持短关键词。用 nextOffset 分页。', {
       query: field, type: field, offset: { type: 'integer', minimum: 0 },
     }, ({ query, type, offset }) => search(query, type, offset)),
     tool('read_center_record', '读查询命中的业务详情、字段和范围内的上下游记录。用 relatedOffset 翻阅关系，按名称和业务类型判断关联。', {
@@ -104,6 +144,7 @@ function toolsFor(context: Context, knowledge?: Custody['knowledge'], question =
       const rows = related.slice(start, start + 20);
       const fieldIds = Object.keys(catalog.relations).flatMap(key => strings(record.data[key]))
         .filter(key => visible.has(key) && !isSensitivePersonnelRecord(visible.get(key)!.type));
+      if (!centerAccess) for (const row of related) dependencies.add(row.id);
       cite([record.id, ...fieldIds, ...rows.map(row => row.id)]);
       return { ...ref(record), type: catalog.classes[record.type]?.name, fields: scopedRecordFields(record, visible), related: rows,
         nextOffset: start + rows.length < related.length ? start + rows.length : null };
@@ -117,7 +158,7 @@ function toolsFor(context: Context, knowledge?: Custody['knowledge'], question =
       const org = typeof organizationId === 'string' ? records.find(row => ['OrganizationalUnit', 'Team'].includes(row.type)
         && (row.id === organizationId || label(row) === organizationId)) : undefined;
       if (organizationId && !org) return { error: '请先找到研发中心内的有效组织' };
-      const report = personnelView(records, date(asOf, today), start, end, typeof personId === 'string' ? personId : undefined, org?.id ?? center?.id);
+      const report = personnelView(records, date(asOf, today), start, end, typeof personId === 'string' ? personId : undefined, org?.id ?? profile.organizationId ?? center?.id);
       if (org) cite([org.id]);
       cite(report.references);
       return report;
@@ -148,23 +189,48 @@ function toolsFor(context: Context, knowledge?: Custody['knowledge'], question =
     }, ({ resourceId, from, through }) => {
       if (typeof resourceId !== 'string' || !visible.has(resourceId) || !validCalendarDate(from) || !validCalendarDate(through)
         || String(through) < String(from)) return { error: '请提供可查看的设备及有效日期范围' };
-      const window = resourceWindow({ user: { ...context.user, role: 'director' }, records: context.records.map(row => ({ ...row, version: row.version ?? 1 })),
+      const window = resourceWindow({ user: centerAccess ? { ...context.user, role: 'director' } : context.user,
+        records: (centerAccess ? context.records : records).map(row => ({ ...row, version: row.version ?? 1 })),
         canRead: (_user: unknown, row: WenceRecord) => visible.has(row.id), canWrite: () => false,
         resourceId, start: String(from), end: String(through) });
       cite([resourceId, ...window.bookings.map(row => row.id), ...window.calibrations.map(row => row.id)]);
-      return window;
+      const shared = visible.get(resourceId)?.wenceOccupiedWindows?.filter(interval => interval.from <= String(through) && interval.to >= String(from)) ?? [];
+      return centerAccess ? window : { window: window.window, resource: window.resource, bookings: window.bookings,
+        sharedOccupiedWindows: shared.map(interval => ({ from: interval.from < String(from) ? String(from) : interval.from,
+          to: interval.to > String(through) ? String(through) : interval.to })),
+        calibrations: window.calibrations, resourceUnavailable: window.resourceUnavailable, calibrationConflict: window.calibrationConflict,
+        coverage: '当前职责可见的占用和校准记录。其他团队仅显示有权核对的占用时段。' };
     }, ['resourceId', 'from', 'through']),
   ];
   if (knowledge) tools.push(tool('search_center_knowledge', '按关键词读取研发中心当前适用知识、发布版本及文档原文段落。', {
     query: field,
   }, async ({ query }) => {
-    const result = await knowledge(records, normalized(query));
+    const result = await knowledge(centerAccess ? records : records.filter(row => row.wenceEvidence === 'record'), normalized(query));
     for (const reference of result.references) {
-      if (visible.has(reference.id)) citations.set(reference.id, reference);
+      if (visible.has(reference.id)) { dependencies.add(reference.id); citations.set(reference.id, reference); }
     }
     return result.hits;
   }, ['query']));
-  return { center, visible, citations, today, tools, customerEvidence };
+  const projectFinance = profile.role === 'project' && records.some(row => projectFinancialTypes.has(row.type));
+  if (projectFinance) tools.push(tool('read_managed_project_cost', '核对指定本人负责项目的已确认成本与预算，按币种、日期分列。', {
+    projectId: field, from: dateField, through: dateField,
+  }, ({ projectId, from, through }) => {
+    const project = typeof projectId === 'string' ? visible.get(projectId) : undefined;
+    const ledger = records.filter(row => projectFinancialTypes.has(row.type) && strings(row.data.amountFor).includes(String(projectId)));
+    if (!project || !ledger.length) return { found: false, coverage: '没有当前职责可核对的项目预算或已确认成本。' };
+    const start = date(from, today.slice(0, 4) + '-01-01'), end = date(through, today);
+    if (end < start) return { error: '结束日期早于开始日期' };
+    const report = financeView(records, start, end, project.id);
+    cite([project.id, ...ledger.map(row => row.id)]);
+    return { ...ref(project), from: start, through: end,
+      totals: report.totals.map(({ currency, projects: [item] }) => ({ currency, budget: item.budget, costs: item.costs, difference: item.budgetDifference })),
+      pending: report.unconfirmed.map(row => row.reason), coverage: '当前职责可核对的项目预算及已确认成本，按币种分别统计。' };
+  }, ['projectId']));
+  const restrictedTools = new Set(['read_customer_evidence', 'read_center_finance', 'read_individual_compensation',
+    ...(['knowledge', 'ip'].includes(profile.role) ? ['read_center_staffing', 'read_equipment_window'] : []),
+    ...(profile.role === 'product' || !['manager', 'director'].includes(context.user.role) ? ['read_equipment_window'] : [])]);
+  return { center, visible, citations, dependencies, today, projectFinance, searchRows, customerEvidence,
+    tools: centerAccess ? tools : tools.filter(item => !restrictedTools.has(item.name)) };
 }
 
 export function createWence(context: Custody) {
@@ -173,29 +239,36 @@ export function createWence(context: Custody) {
     if (!item || item.kind !== 'wence') fail(404, '这段对话已删除或不可查看');
     return item;
   }
-  function currentHistory(item: Thread, visible: Map<string, WenceRecord>) {
-    return item.messages.filter(message => (message.dependencies ?? []).every(id => visible.has(id)));
+  function currentHistory(item: Thread, profile: WenceProfile, visible: Map<string, WenceRecord>) {
+    return item.messages.filter(message => visibleTurn(profile, message, visible));
   }
-  function show(item: Thread, visible = toolsFor(context.user()).visible) {
-    const messages = currentHistory(item, visible);
+  function show(item: Thread, actor = context.user(), visible = toolsFor(actor).visible) {
+    const messages = currentHistory(item, actor.profile, visible);
     return { ...item, title: item.messages[0] === messages[0] ? item.title : '问策对话', messages };
   }
   return {
     list(before?: { id: string; updatedAt: string }) {
       const actor = context.user();
-      const visible = toolsFor(actor).visible;
+      const { visible, projectFinance } = toolsFor(actor);
       const rows = context.store.threads(actor.user.id, 'wence', null, null, {limit: 31, before});
       const threads = rows.slice(0, 30).map(row => {
-        const item = show(row, visible);
+        const item = show(row, actor, visible);
         const question = item.messages[0]?.message;
         const title = question && item.title === question.slice(0, 45)
           ? (question.length > 57 ? item.title + '…' + question.slice(-12) : question) : item.title;
         return { id: item.id, title, updatedAt: item.updatedAt };
       });
       const last = threads.at(-1);
-      return { threads, next: rows.length > 30 ? { id: last!.id, updatedAt: last!.updatedAt } : null };
+      return { threads, next: rows.length > 30 ? { id: last!.id, updatedAt: last!.updatedAt } : null,
+        profile: { role: actor.profile.role, label: actor.profile.label, projectFinance } };
     },
     detail: (id: string) => show(thread(id)),
+    evidence(id: string) {
+      const { visible, searchRows } = toolsFor(context.user());
+      const row = searchRows.find(item => item.id === id && item.wenceEvidence === 'limited');
+      if (!row) fail(404, '这条出处已不可查看');
+      return { ...ref(row), type: catalog.classes[row.type]?.name, fields: scopedRecordFields(row, visible) };
+    },
     async chat(input: Record<string, unknown>) {
       if (!input || typeof input.message !== 'string' || !input.message.trim() || input.message.length > 6000
         || !isId(input.requestId) || (input.threadId !== undefined && !isId(input.threadId))) fail(400, '请输入有效的问题');
@@ -207,13 +280,14 @@ export function createWence(context: Custody) {
       if (!previous && context.store.thread(actor.user.id, id)) return show(thread(id));
       const scope = toolsFor(actor, context.knowledge, message);
       if (!scope.center) fail(409, '尚未找到唯一的研发中心档案，请核对组织设置');
-      const history = previous ? currentHistory(previous, scope.visible) : [];
+      const history = previous ? currentHistory(previous, actor.profile, scope.visible) : [];
       const dialogue = history.filter(turn => !turn.personalCommand && !turn.compensation).slice(-12);
       const earlierReferences = new Map(dialogue.flatMap(turn =>
         (turn.references ?? []).filter(reference => scope.visible.has(reference.id)).map(reference => [reference.id, reference] as const)));
       const reads: {name: string; args: Parameters<CoreMindToolDefinition['execute']>; result: string}[] = [];
       const command = context.command?.(message, input.requestId);
-      const signedScope = /(?:只|仅|限定|范围).{0,12}(?:已签约|已签合同)/u.test(message);
+      const centerAccess = actor.profile.role === 'center';
+      const signedScope = centerAccess && /(?:只|仅|限定|范围).{0,12}(?:已签约|已签合同)/u.test(message);
       const signedCustomers = signedScope ? scope.customerEvidence(true) : undefined;
       const unsignedContracts = signedScope ? scope.customerEvidence(false).flatMap(customer =>
         customer.contracts.filter(contract => !contract.signed).map(contract => ({ ...contract, customer: customer.title }))) : undefined;
@@ -222,21 +296,26 @@ export function createWence(context: Custody) {
         .filter(item => item.name !== 'read_individual_compensation' || canRevealPay)
         .map(item => ({ ...item, execute: async (...args: Parameters<CoreMindToolDefinition['execute']>) => {
           const live = toolsFor(context.user(), context.knowledge, message);
-          const result = await live.tools.find(tool => tool.name === item.name)!.execute(...args);
+          const authorized = live.tools.find(tool => tool.name === item.name);
+          if (!authorized) fail(409, '当前职责已有变化，请重新打开问策Agent');
+          const result = await authorized.execute(...args);
           for (const [id, reference] of live.citations) scope.citations.set(id, reference);
+          for (const id of live.dependencies) scope.dependencies.add(id);
           reads.push({ name: item.name, args, result: JSON.stringify(result) });
           return result;
         } }));
       const systemPrompt = [
-        '你是研枢问策Agent，为研发中心负责人提供综合决策分析。理解自然提问，结合上下文选择只读业务工具，能比较方案、写管理材料。',
+        '你是研枢问策Agent。理解自然提问，结合上下文选择只读业务工具，能比较方案、写管理材料。',
+        centerAccess ? '服务对象为研发中心负责人。' : `当前工作范围是「${actor.profile.label}」。使用获准资料和工具回答，区分已核对数据、未覆盖的业务范围和建议。`,
+        ...(actor.profile.role === 'ip' ? ['核对回执、办理进展和补正期限。已有回执的事项跟进办理进度，补正按通知轮次核对答复期限。'] : []),
         '涉及中心事实时，用业务工具核对。整理上文已有结论时，可沿用对话中已经核对的依据。需要补充事实时，先找最相关的业务记录，再查关键关联。通用方案要说明假设。',
         '宽泛问题先核对与问题最相关的少量业务记录，按紧急程度给出结论和覆盖范围。拿到足够支撑结论的依据后就作答，按用户追问再查其他方向。',
-        '用户限定已签约时以当前签约范围为准，空名单只说明未核实已签约客户。须按未计入的合同记录解释哪些资料是拟签或尚未生效。立项、拟签合同、报价或同一项目的多条关联记录都不能当作另一家已签客户。',
-        '针对人数、工时、财务、个人薪酬、设备优先选对应工具。查特定团队必须把组织名称或编号传给人员工具，以工具返回的名册、有效任职和待核对的计数回答，避免从文字列表另行推算。若在岗数据不足，说明无法确认在岗人数。排期空档只能推荐核实。财务给出范围、币种与缺口，已登记小计不能作为完整年度盈亏。',
+        ...(centerAccess ? ['用户限定已签约时以当前签约范围为准，空名单只说明未核实已签约客户。须按未计入的合同记录解释哪些资料是拟签或尚未生效。立项、拟签合同、报价或同一项目的多条关联记录都不能当作另一家已签客户。',
+          '针对人数、工时、财务、个人薪酬、设备优先选对应工具。查特定团队必须把组织名称或编号传给人员工具，以工具返回的名册、有效任职和待核对的计数回答，避免从文字列表另行推算。若在岗数据不足，说明无法确认在岗人数。排期空档只能推荐核实。财务给出范围、币种与缺口，已登记小计不能作为完整年度盈亏。'] : []),
         '管理材料使用用户偏好，清晰区分事实、原因、假设和建议。正式决定到对应业务流程办理。正文用业务名称、业务编号和状态名称。内部记录 ID 和引用统一通过 referenceIds 交给页面展示，正文使用普通换行和列表序号。',
         '仅返回 JSON 对象 {message: 业务回答, referenceIds: 实际引用的记录ID数组}。referenceIds 填入本轮工具返回或前文 references 中实际用到的记录 ID，整理周会材料等承接上文的答复也要填。',
       ].join('\n');
-      const modelInput = { 今日: scope.today, 业务范围: label(scope.center), 问题: message,
+      const modelInput = { 今日: scope.today, 业务范围: centerAccess ? label(scope.center) : actor.profile.label, 问题: message,
         ...(signedScope && { 当前签约范围: signedCustomers, 未计入的合同记录: unsignedContracts }),
         对话: dialogue.map(turn => ({ role: turn.role, message: turn.message, references: turn.references })) };
       const request = { assistantId: 'wence', sessionId: undefined, systemPrompt, input: modelInput, tools };
@@ -258,7 +337,7 @@ export function createWence(context: Custody) {
             customer.contracts.filter(contract => !contract.signed).map(contract => ({ ...contract, customer: customer.title }))));
         if (different) fail(409, '签约记录已有更新，请重新提问');
       }
-      if (history.length !== (previous ? currentHistory(previous, live.visible).length : 0)) fail(409, '对话依据的访问范围已有变化，请重新发送');
+      if (history.length !== (previous ? currentHistory(previous, latest.profile, live.visible).length : 0)) fail(409, '对话依据的访问范围已有变化，请重新发送');
       for (const read of reads) {
         const next = await live.tools.find(item => item.name === read.name)?.execute(...read.args);
         if (JSON.stringify(next) !== read.result) fail(409, '相关业务记录已有更新，请重新提问');
@@ -274,10 +353,13 @@ export function createWence(context: Custody) {
       const references = selected.length ? selected : [...scope.citations.values()].slice(0, 8);
       const unique = [...new Map(references.map(item => [item.id, item])).values()];
       const compensation = reads.some(read => read.name === 'read_individual_compensation');
-      const dependencies = [...new Set([...scope.citations.keys(), ...history.filter(turn => !turn.compensation).flatMap(turn => turn.dependencies ?? [])])];
+      const dependencies = [...new Set([...scope.dependencies, ...history.filter(turn => !turn.compensation).flatMap(turn => turn.dependencies ?? [])])];
+      const access = accessStamp(actor.profile, dependencies, scope.visible);
+      if (access !== accessStamp(latest.profile, dependencies, live.visible) || dependencies.some(id => !live.visible.has(id)))
+        fail(409, '对话依据的访问范围已有变化，请重新发送');
       const item: Thread = { id, kind: 'wence', updatedAt: new Date().toISOString(), title: previous?.title || message.slice(0, 45), requestId: input.requestId,
-        messages: [...(previous?.messages || []), { id: randomUUID(), role: 'user', message, dependencies, compensation, ...(command && {personalCommand: true}) },
-          { id: randomUUID(), role: 'assistant', message: value.message.trim(), references: unique, dependencies, compensation,
+        messages: [...(previous?.messages || []), { id: randomUUID(), role: 'user', message, dependencies, access, compensation, ...(command && {personalCommand: true}) },
+          { id: randomUUID(), role: 'assistant', message: value.message.trim(), references: unique, dependencies, access, compensation,
             ...(command && {links: command.links, personalCommand: true}) }] };
       context.store.saveThread(actor.user.id, item);
       return show(thread(id));

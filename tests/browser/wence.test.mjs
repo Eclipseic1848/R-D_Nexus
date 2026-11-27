@@ -159,7 +159,8 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
     title: '交付进度与历史决策 ' + (index + 1),
     updatedAt: '2026-11-26T09:00:00.000Z',
   }));
-  await admin.route('**/api/wence', route => route.fulfill({ json: { threads, next: null } }));
+  const centerProfile = { role: 'center', label: '研发中心', projectFinance: false };
+  await admin.route('**/api/wence', route => route.fulfill({ json: { threads, next: null, profile: centerProfile } }));
   await admin.setViewportSize({ width: 1366, height: 768 });
   await admin.reload();
   await history.getByText(threads[0].title, { exact: true }).waitFor();
@@ -177,4 +178,71 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   const sendBox = await checkComposer();
   assert.ok(sendBox.y + sendBox.height < (await history.boundingBox()).y);
   assert.equal(await admin.evaluate(() => document.documentElement.scrollWidth), 390);
+
+  await t.test('分岗首页响应服务端视角，示例只填草稿', async () => {
+    let profile = centerProfile;
+    let chats = 0;
+    const uiErrors = [];
+    admin.on('pageerror', error => uiErrors.push(error.message));
+    await admin.route('**/api/wence/chat', route => { chats++; return route.abort(); });
+    await admin.route('**/api/wence', route => route.fulfill({ json: { threads: [], next: null, profile } }));
+    const roles = [
+      ['knowledge', '总监办 · 知识维护', '哪些已发布知识需要复核版本？'],
+      ['ip', '知识产权部 · 申报与补正', '本月哪些申报需要先处理？'],
+      ['quality', '测试部 · 版本质量与回归', '哪些版本的发布还受缺陷阻塞？'],
+      ['algorithm', '算法部 · 评测与交付', '哪项算法交付受评测阻塞？'],
+      ['product', '产品部 · 我负责的产品', '我负责的产品中，哪些需求反复出现？'],
+      ['project', '研发一部 · 我负责的项目', '这个项目还有哪些工时待确认？'],
+      ['project', '研发二部 · 我负责的项目', '当前项目的已确认成本接近预算了吗？', true],
+    ];
+    for (const [role, label, example, projectFinance = false] of roles) {
+      profile = { role, label, projectFinance };
+      await admin.setViewportSize({ width: 1366, height: 768 });
+      await admin.reload();
+      await admin.getByText(label, { exact: true }).waitFor();
+      assert.equal(await choices.getByRole('button').count(), 6);
+      assert.equal(await choices.getByRole('button', { name: /团队调度/u }).count(), 0);
+      assert.equal(await choices.getByRole('button', { name: /项目预算/u }).count(), Number(projectFinance));
+      await checkComposer();
+      await admin.setViewportSize({ width: 360, height: 810 });
+      await checkComposer();
+      assert.equal(await admin.evaluate(() => document.documentElement.scrollWidth), 360);
+      await choices.getByRole('button', { name: new RegExp(example, 'u') }).click();
+      assert.equal(await question.inputValue(), example);
+      assert.ok(await question.evaluate(input => input === document.activeElement));
+      await question.fill('我需要核对实际业务依据。');
+      assert.equal(await question.inputValue(), '我需要核对实际业务依据。');
+    }
+    assert.equal(chats, 0);
+    assert.deepEqual(uiErrors, []);
+  });
+
+  await t.test('查看岗位范围内的证据可返回原对话', async () => {
+    const id = 'wence-browser-evidence';
+    const title = '质量联验记录';
+    const thread = { id: 'evidence-browser-thread', messages: [{ id: 'evidence-turn', role: 'assistant', message: '已核对交付质量。',
+      references: [{ id, title, route: 'wence?evidence=' + id }] }] };
+    await admin.route('**/api/wence?evidenceId=' + id, route => route.fulfill({ json: { evidence: {
+      id, title, type: '测试执行', fields: { 执行结果: '通过', 关联项目: [{ id: 'wence-test-project', title: '巡检项目' }] },
+    } } }));
+    await admin.route('**/api/wence?threadId=' + thread.id, route => route.fulfill({ json: { thread } }));
+    await admin.goto(origin + '/#' + encodeURIComponent('wence?conversation=' + thread.id));
+    await question.fill('我正在准备下一轮追问。');
+    const reference = dialogue.getByRole('button', { name: title });
+    await reference.focus();
+    await reference.press('Enter');
+    const evidence = admin.getByRole('region', { name: '业务依据' });
+    const heading = evidence.getByRole('heading', { name: title });
+    await heading.waitFor();
+    assert.match(decodeURIComponent(new URL(admin.url()).hash), new RegExp('conversation=' + thread.id));
+    assert.ok(await heading.evaluate(element => element === document.activeElement));
+    assert.equal(await evidence.getByText('通过', { exact: true }).count(), 1);
+    assert.equal(await evidence.getByText('巡检项目', { exact: true }).count(), 1);
+    const back = evidence.getByRole('button', { name: '返回对话' });
+    await back.focus();
+    await back.press('Enter');
+    await reference.waitFor();
+    assert.equal(await question.inputValue(), '我正在准备下一轮追问。');
+    assert.ok(await question.evaluate(element => element === document.activeElement));
+  });
 });

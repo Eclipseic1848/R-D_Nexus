@@ -32,6 +32,10 @@
 .wence-turn > p { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .wence-turn > .assistant-reply-body { margin-block: 8px; }
 .wence-turn a, .wence-turn .text-button { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; text-align: left; }
+.wence-evidence { overflow: auto; }
+.wence-evidence .back-link { align-self: start; }
+.wence-evidence h2 { overflow-wrap: anywhere; }
+.wence-evidence .bd-fields { padding-inline: 0; }
 @media (min-width: 800px) {
   .wence-shell { grid-template-columns: minmax(0, 1fr) minmax(225px, 26%); }
 }

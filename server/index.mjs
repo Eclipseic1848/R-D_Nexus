@@ -46,8 +46,8 @@ import { applicationPreparation, applicationFollowUpBasis, draftApplicationFollo
 import { applicationReminders } from './application-reminders.ts';
 import { answerWorkbench, workbenchData } from './workbench.ts';
 import { createWorkbenchTools } from './workbench-tools.ts';
-import { createWence } from './wence.ts';
-import { canUseWence, wenceScope } from './wence-scope.ts';
+import { canViewWenceTurn, createWence } from './wence.ts';
+import { wenceProfile } from './wence-scope.ts';
 import { knowledgeLibraryAccess, knowledgeLibraryWritable, ordinaryKnowledgeSources, readKnowledgeLibrary, writeKnowledgeLibrary } from './knowledge-library.ts';
 import { searchKnowledgePassages } from './knowledge-search.mjs';
 import { createPersonalMemory } from './personal-memory.ts';
@@ -619,16 +619,21 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     canReadSources: canReadAnalysisSources,
   });
   const analysisWorkspace = createAnalysisWorkspace(store, learning, canReadAnalysisSources, sourceAccess.dependencies);
-  const feedback = createFeedback(store, (actor, thread, turn) => {
+  const feedback = createFeedback(store, (actor, thread, turn, username) => {
     const records = store.records(), byId = new Map(records.map(row => [row.id, row]));
     const readable = id => {
       const row = byId.get(id);
       return row && !row.deleted && !row.archived && canRead(actor, row, records);
     };
     if (thread.kind === 'wence') {
-      if (!canUseWence(actor, administrator)) return false;
-      const scope = new Set(wenceScope(actor, records, row => readable(row.id)).records.map(row => row.id));
-      return (turn.dependencies || []).every(id => scope.has(id));
+      const accounts = store.accounts();
+      const author = accounts.find(account => account.id === username && account.active
+        && (!account.expiresAt || Date.parse(account.expiresAt) > Date.now()));
+      if (!author || (actor.id !== author.id && !feedbackAdmin(actor, administrator))) return false;
+      const profile = wenceProfile(author, administrator, records, accounts);
+      const owner = { ...author, knowledgeAdministrator: administrator };
+      return !!profile && (turn.dependencies || []).every(readable)
+        && canViewWenceTurn({ user: owner, records, profile, canRead: row => canRead(owner, row, records) }, turn);
     }
     if (!canReadAnalysisSources(actor, thread, records)) return false;
     const ids = [thread.requirementId, thread.recordId, ...(thread.sourceIds || []), ...(thread.basisIds || []),
@@ -749,12 +754,12 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     for (const read of reads) collect(read.records);
     return { ...reply, historySourceIds: [...historySourceIds] };
   }
-  function withModelAudit(user, context, run = runCoreMindJson) {
+  function withModelAudit(user, context, run = runCoreMindJson, allowPreferences = true) {
     return async (...args) => {
       const started = performance.now();
       let result = '失败';
       try {
-        const usePreferences = ['workbench', 'wence', 'knowledge.search', 'indicator-inquiry', 'ops.brief', 'period.cost'].includes(context);
+        const usePreferences = allowPreferences && ['workbench', 'wence', 'knowledge.search', 'indicator-inquiry', 'ops.brief', 'period.cost'].includes(context);
         const reply = usePreferences ? await run(personalMemory.modelRequest(user.id, args[0]), ...args.slice(1)) : await run(...args);
         result = '成功';
         return reply;
@@ -891,17 +896,20 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       }
       if (route === '/api/wence' || route === '/api/wence/chat') {
         const current = () => {
-          const actor = store.session(token);
-          if (!canUseWence(actor, administrator)) fail(403, '当前账号无法使用问策Agent');
+          const actor = store.session(token) || fail(401, '请重新登录');
+          Object.defineProperty(actor, 'knowledgeAdministrator', { value: administrator });
           const records = store.records();
+          const profile = wenceProfile(actor, administrator, records, store.accounts());
+          if (!profile) fail(403, '当前账号无法使用问策Agent');
           indexWorkspaceRecords(records);
-          return { user: actor, records, canRead: row => canRead(actor, row, records) };
+          return { user: actor, profile, records, canRead: row => canRead(actor, row, records) };
         };
-        current();
+        const initial = current();
+        const centerAccess = initial.profile.role === 'center';
         const wence = createWence({
-          user: current, store, run: withModelAudit(user, 'wence', wenceRuntimeOptions?.run),
+          user: current, store, run: withModelAudit(user, 'wence', wenceRuntimeOptions?.run, centerAccess),
           dataRoot: wenceRuntimeOptions?.dataRoot ?? (workDatabase ? resolve(dirname(filename), 'coremind') : undefined),
-          command: (message, requestId) => memoryCommand(user, message, requestId),
+          command: (message, requestId) => centerAccess ? memoryCommand(user, message, requestId) : personalMemory.command(user.id, message),
           knowledge: async (rows, query) => {
             const sources = ordinaryKnowledgeSources(rows, false, store.records());
             const { top } = searchKnowledgePassages(query, sources, await readKnowledgeAttachments(sources.map(row => row.id)));
@@ -913,6 +921,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         });
         if (route.endsWith('/chat') && req.method === 'POST') return send(200, { thread: await wence.chat(await bodyOf(req)) });
         if (route === '/api/wence' && req.method === 'GET') {
+          const evidenceId = requestUrl.searchParams.get('evidenceId');
+          if (evidenceId) return send(200, { evidence: wence.evidence(evidenceId) });
           const threadId = requestUrl.searchParams.get('threadId');
           if (threadId) return send(200, { thread: wence.detail(threadId) });
           const id = requestUrl.searchParams.get('beforeId'), updatedAt = requestUrl.searchParams.get('beforeTime');
@@ -2052,7 +2062,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const planningRequirementIds = planning.eligibleRequirementIds(records);
         const inspectionHistory = isManagementRole(user.role) ? new Set(store.workflowContextIds(user.id, inspectionRectificationCapability.id)) : new Set();
         const state = { records, user, workDatabase, catalogVersion: catalog.version, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
-          canUseWence: canUseWence(user, administrator),
+          canUseWence: !!wenceProfile(user, administrator, all, store.accounts()),
           canManageAssistantFeedback: feedbackAdmin(user, administrator),
           dailyTaskIds: dailyTaskIds(user, all, canWrite),
           workReportTaskIds: workReports.taskIds(user, all),
