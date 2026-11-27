@@ -98,6 +98,16 @@ test('任务及设备的对话可连续查证并带入原确认表，成员只�
   await manager.locator('.workbench-assistant').last().getByRole('button', { name: '核对并预约资源' }).click();
   assert.equal(await manager.getByLabel('开始日期').inputValue(), next);
   assert.equal(await manager.getByLabel('使用人员或工作').inputValue(), taskId);
+  const endDate = manager.getByLabel('结束日期', { exact: true });
+  const resource = await manager.getByLabel('预约资源').inputValue();
+  await endDate.fill('2000-01-01');
+  await button('核对可用时段').click();
+  await manager.getByRole('alert').filter({ hasText: '结束日期不能早于' }).waitFor();
+  assert.equal(await endDate.getAttribute('aria-invalid'), 'true');
+  assert.ok(await endDate.evaluate(field => field === document.activeElement));
+  await endDate.fill(next);
+  assert.equal(await manager.getByLabel('预约资源').inputValue(), resource);
+  assert.equal(await manager.getByLabel('使用人员或工作').inputValue(), taskId);
   await button('核对可用时段').click(); await manager.getByLabel('确认意见').fill('已核对使用方和校准期');
   await button('确认资源预约').click(); await button('查看资源预约').click();
   await manager.waitForURL(url => decodeURIComponent(url.hash).includes('record/ResourceAllocation-'));

@@ -10,7 +10,7 @@ import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } f
 import './governance-review.css';
 import AssistantRunHistory, { RunReplyActions, type RunResult } from './AssistantRunHistory.tsx';
 
-type View = Review & { canSuggest: boolean; canSave: boolean; reviewToken: string; history: {id: string; title: string}[];
+type View = Review & { canSuggest: boolean; canSave: boolean; reviewToken: string; noteScope?: string; history: {id: string; title: string}[];
   nextCursor?: ConversationCursor | null };
 type Props = {
   contextId?: string;
@@ -131,7 +131,7 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
       </section>}
       {view.canSuggest && <form className="panel content-panel" aria-label="治理核对结论" onSubmit={save}>
         <div className="panel-title"><h2>治理核对结论</h2></div>
-        <AssistantRunHistory capabilityId="governance.note" contextId={contextId || (catalogKind && catalogId ? catalogKind + ':' + catalogId : 'data')} latestResult={suggestion} />
+        <AssistantRunHistory capabilityId="governance.note" contextId={view.noteScope || contextId || (catalogKind && catalogId ? catalogKind + ':' + catalogId : 'data')} latestResult={suggestion} />
         <div className="form-grid">
           {mapping && <label className="field wide-field"><span>拟映射对象</span>
             <select required value={targetId} disabled={!!busy} onChange={event => { setTargetId(event.target.value); setNote(''); setInstruction(''); }}>

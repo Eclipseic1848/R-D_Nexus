@@ -1,0 +1,76 @@
+.knowledge-hit {
+  display: block;
+  margin-top: .25rem;
+  text-align: start;
+  color: var(--muted);
+  font-weight: 400;
+  line-height: 1.6;
+}
+.knowledge-hit mark {
+  color: var(--primary);
+  background: var(--primary-soft);
+  font-weight: 600;
+}
+.knowledge-library {
+  --knowledge-inset: clamp(16px, 2vw, 24px);
+  --knowledge-columns: minmax(0, 1fr) minmax(13rem, 34%);
+}
+.knowledge-library .panel-title {
+  padding-inline: var(--knowledge-inset);
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.knowledge-directory .panel-title .button-row { flex-wrap: wrap; }
+.knowledge-directory input, .knowledge-directory select { max-width: 100%; }
+.knowledge-rows { list-style: none; margin: 0; padding: 0 var(--knowledge-inset); }
+.knowledge-column-titles, .knowledge-row {
+  display: grid;
+  grid-template-columns: var(--knowledge-columns);
+  column-gap: 20px;
+  align-items: center;
+}
+.knowledge-column-titles {
+  padding: 8px var(--knowledge-inset);
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 12px;
+}
+.knowledge-row {
+  border-bottom: 1px solid var(--border-soft);
+  padding: 8px 0;
+}
+.knowledge-row:last-child { border: 0; }
+.knowledge-row > button {
+  justify-content: flex-start;
+  align-items: baseline;
+  min-height: 40px;
+  min-width: 0;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  overflow-wrap: anywhere;
+  color: var(--primary);
+}
+.knowledge-row > button:hover { text-decoration: underline; }
+.knowledge-row > button svg { align-self: flex-start; flex-shrink: 0; margin-top: 3px; }
+.knowledge-row > small { color: var(--muted); }
+.knowledge-content, .knowledge-empty, .knowledge-editor > .field, .knowledge-editor > .button-row {
+  margin-inline: var(--knowledge-inset);
+}
+.knowledge-content {
+  max-width: 78ch;
+  padding-block: 4px 20px;
+  line-height: 1.75;
+}
+.knowledge-passage { white-space: pre-wrap; overflow-wrap: anywhere; scroll-margin-block: 75px; }
+.knowledge-content .button-row { margin-block: 16px; flex-wrap: wrap; }
+.knowledge-editor > .field, .knowledge-editor > .button-row { margin-bottom: 14px; }
+.knowledge-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+@media (max-width: 700px) {
+  .knowledge-column-titles { display: none; }
+  .knowledge-row { grid-template-columns: minmax(0, 1fr); }
+  .knowledge-row > small { padding-inline-start: 22px; }
+  .knowledge-directory .panel-title .button-row { width: 100%; }
+  .knowledge-directory input { flex: 1 1 12rem; min-width: 0; }
+}

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { containsOrganization, effectiveManagementOrganizationId, isManagedOrganization } from '../shared/account-roles.mjs';
 import { canReadSharedKnowledge } from './knowledge-access.ts';
 import { canUseWence } from './wence-scope.ts';
+import { knowledgeSourceTypes } from '../shared/knowledge-passages.mjs';
 import type { DatabaseSync } from 'node:sqlite';
 
 type Actor = { id: string; name?: string; role: string; personId?: string; managementOrgId?: string };
@@ -23,7 +24,7 @@ type Context = { user: Actor; store: Store; canRead: (user: Actor, record: Row, 
 type Input = { action?: unknown; id?: unknown; version?: unknown; title?: unknown; body?: unknown; scope?: unknown; organizationId?: unknown; requestId?: unknown; fileId?: unknown };
 const live = (record: Row) => !record.deleted && !record.archived;
 const managed = (record: Row): record is PublicationRow => !!record.knowledgeLibrary;
-const knowledgeTypes = new Set(['KnowledgeItem', 'ResearchPaper', 'LessonLearned', 'Document', 'DocumentVersion']);
+const knowledgeTypes = new Set(knowledgeSourceTypes);
 const defaultAdministrator = 'Eclipseic1848';
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 function fail(status: number, message: string): never { throw Object.assign(new Error(message), { status }); }

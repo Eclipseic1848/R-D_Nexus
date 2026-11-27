@@ -11,17 +11,23 @@
 .management-table .record-assistant-actions .text-button{justify-content:flex-start;max-width:100%;min-height:24px;font-size:12px;padding:4px 0;white-space:normal;text-align:left}
 .record-assistant-actions .text-button svg{flex:none}
 .management-filter-options{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
-.management-filter-toggle,.management-mobile-fields{display:none}
+.management-filter-toggle,.management-mobile-fields,.management-mobile-status{display:none}
 .management-record-type{display:block;color:var(--muted);font-size:11px;margin-top:4px}
 @media(max-width:600px){.management-buttons{justify-content:flex-start}}
 @media(max-width:700px){
-  .record-table.management-table{min-width:0;table-layout:fixed}
-  .management-table :is(th,td):first-child{width:auto;min-width:0;padding-left:14px}
+  .record-table.management-table{display:block;width:100%;min-width:0}
+  .management-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .management-table tbody,.management-table tbody tr{display:block}
+  .management-table tbody tr{padding:12px 14px;border-bottom:1px solid var(--border)}
+  .management-table tbody tr:last-child{border-bottom:0}
+  .record-table.management-table td:first-child{display:block;width:100%;max-width:none;min-width:0;padding:0;border:0}
+  .record-table.management-table .object-name{display:block;width:100%;font-size:14px;overflow-wrap:anywhere}
+  .management-mobile-status{display:block;margin:3px 0}
   .management-table td:first-child small{max-width:100%}
-  .management-table .wide-list-column,.management-table .duplicate-detail-link{display:none}
-  .management-table :is(th,td).operations-column{width:91px;min-width:0;padding-inline:8px}
-  .management-table th:nth-child(2):not(.wide-list-column):not(.operations-column){width:67px}
-  .management-table .row-operations{flex-wrap:wrap;gap:2px 6px}
+  .management-table .wide-list-column,.management-table .management-status-column,.management-table .duplicate-detail-link{display:none}
+  .management-table td.operations-column{display:block;width:100%;min-width:0;padding:4px 0 0;border:0}
+  .management-table td.operations-column:not(:has(button:not(.duplicate-detail-link))){display:none}
+  .management-table .row-operations{flex-wrap:wrap;gap:2px 16px}
   .management-table .row-operations button,.management-table .object-name,.management-table .record-assistant-actions .text-button{min-height:32px}
   .management-filters>.search-input{flex:1;min-width:0}
   .management-filter-toggle{display:inline-flex;min-height:36px}

@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Send } from 'lucide-react';
 import { api, newRequestId } from './api.js';
 import ConversationHistory from './ConversationHistory.tsx';
+import OlderConversations, { mergeConversations } from './OlderConversations.tsx';
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
+import { useConversationDraft, type ConversationDrafts } from './conversation-drafts.ts';
 import './wence.css';
 
 const examples = [
@@ -20,26 +22,42 @@ type Thread = Entry & { messages: { id: string; role: 'user' | 'assistant'; mess
   replyMeta?: ReplyMeta; references?: {id: string; title: string; downloadUrl?: string; route?: string}[]; links?: { route: string; label: string }[] }[] };
 type History = { threads: Entry[]; next: Cursor };
 
-export default function Wence({ open, navigate, threadId, selectConversation }: {
+const draftScope = (id: string | null) => JSON.stringify(['wence', id]);
+
+export default function Wence({ open, navigate, threadId, selectConversation, drafts }: {
   open: (recordId: string) => void; navigate: (path: string) => void;
-  threadId: string | null; selectConversation: (id: string | null) => void;
+  threadId: string | null; selectConversation: (id: string | null) => void; drafts: ConversationDrafts;
 }) {
-  const [thread, setThread] = useState<Thread | null>(null);
+  const [loadedThread, setThread] = useState<Thread | null>(null);
+  const thread = loadedThread?.id === threadId ? loadedThread : null;
+  const reading = Boolean(threadId && !thread);
+  const [readAttempt, setReadAttempt] = useState(0);
   const [history, setHistory] = useState<History>({ threads: [], next: null });
-  const stream = useAssistantStream(threadId ?? '');
-  const [draft, setDraft] = useState('');
+  const stream = useAssistantStream(threadId ?? '', true);
+  const key = draftScope(threadId);
+  const [draft, setDraft] = useConversationDraft(drafts, key);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [historyError, setHistoryError] = useState('');
   const input = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const outgoing = useRef<{ id: string; text: string; threadId?: string } | null>(null);
+  const view = useRef(0);
+  const historyVersion = useRef(0);
+  useLayoutEffect(() => {
+    setBusy(false);
+    setError('');
+    outgoing.current = null;
+    return () => { view.current++; };
+  }, [threadId]);
   async function loadHistory(cursor: Cursor = null) {
+    const version = cursor ? historyVersion.current : ++historyVersion.current;
     setHistoryError('');
     try {
       const next: History = await api('/wence' + (cursor ? '?' + new URLSearchParams({ beforeTime: cursor.updatedAt, beforeId: cursor.id }) : ''));
-      setHistory(previous => cursor ? { ...next, threads: [...previous.threads, ...next.threads] } : next);
+      if (version === historyVersion.current) setHistory(previous => cursor ? { ...next, threads: mergeConversations(previous.threads, next.threads) } : next);
     } catch (cause) {
+      if (cursor) throw cause;
       setHistoryError((cause as Error).message);
     }
   }
@@ -49,67 +67,51 @@ export default function Wence({ open, navigate, threadId, selectConversation }: 
       setThread(null);
       return;
     }
-    if (thread?.id === threadId) return;
+    if (thread) return;
     let live = true;
+    setError('');
     void api('/wence?threadId=' + encodeURIComponent(threadId)).then(result => {
       if (live) setThread(result.thread);
     }, (cause: Error) => {
       if (live) setError(cause.message);
     });
     return () => { live = false; };
-  }, [threadId, thread?.id]);
+  }, [threadId, thread, readAttempt]);
   useEffect(() => { if (thread?.messages.length) end.current?.scrollIntoView({ block: 'nearest' }); }, [thread]);
 
-  async function choose(id: string) {
-    stream.cancel();
-    setError('');
-    setBusy(true);
-    try {
-      const result = await api('/wence?threadId=' + encodeURIComponent(id));
-      setThread(result.thread);
-      selectConversation(id);
-      setDraft('');
-      input.current?.focus();
-    } catch (cause) {
-      setError((cause as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  function startNew() {
-    stream.cancel();
-    setThread(null);
-    selectConversation(null);
-    setDraft('');
-    setError('');
-    outgoing.current = null;
+  function choose(id: string) {
+    selectConversation(id || null);
     input.current?.focus();
   }
   async function send() {
     const text = draft.trim();
-    if (!text || busy) return;
-    const threadId = thread?.id;
-    if (outgoing.current?.text !== text || outgoing.current?.threadId !== threadId) outgoing.current = { id: newRequestId(), text, threadId };
+    if (!text || busy || reading) return;
+    const origin = view.current;
+    const id = threadId ?? undefined;
+    if (outgoing.current?.text !== text || outgoing.current?.threadId !== id) outgoing.current = { id: newRequestId(), text, threadId: id };
     const requestId = outgoing.current.id;
     setBusy(true);
     setError('');
     try {
-      const result = await stream.request('/wence/chat', { message: text, threadId, requestId });
+      const result = await stream.request('/wence/chat', { message: text, threadId: id, requestId });
+      if (drafts.read(key).trim() === text) drafts.write(key, '');
+      if (view.current !== origin) return;
       setThread(result.thread);
       selectConversation(result.thread.id);
-      setDraft('');
       outgoing.current = null;
       void loadHistory();
     } catch (cause) {
-      if (!isAssistantStreamAbort(cause)) setError((cause as Error).message);
+      if (view.current === origin && !isAssistantStreamAbort(cause)) setError((cause as Error).message);
     } finally {
-      setBusy(false);
-      input.current?.focus();
+      if (view.current === origin) {
+        setBusy(false);
+        input.current?.focus();
+      }
     }
   }
   return <div className="wence-shell">
     <section className="panel wence-dialogue" aria-label="问策对话">
-      {thread || stream.status ? <div className="wence-messages" role="log" aria-label="对话消息">
+      {threadId || stream.status ? <div className="wence-messages" role="log" aria-label="对话消息">
         {thread?.messages.map(message => <article key={message.id} className={'wence-turn ' + message.role}>
           <h2>{message.role === 'user' ? '你' : '问策Agent'}</h2>
           <p>{message.message}</p>
@@ -134,25 +136,26 @@ export default function Wence({ open, navigate, threadId, selectConversation }: 
           </button></li>)}
         </ul>
       </div>}
-      {busy && !stream.running && <p role="status">正在读取对话…</p>}
-      {error && <p role="alert">{error}</p>}
+      {reading && !error && <p role="status">正在读取对话…</p>}
+      {error && <p role="alert">{error} {reading && <button type="button" className="text-button" onClick={() => setReadAttempt(n => n + 1)}>重新读取</button>}</p>}
       <form className="wence-form" onSubmit={event => { event.preventDefault(); void send(); }}>
         <label className="wence-input-label" htmlFor="wence-question">向问策Agent 提问</label>
         <textarea id="wence-question" ref={input} rows={3} maxLength={6000} value={draft} readOnly={busy}
           placeholder="你想了解研发中心的哪件事？" onChange={event => setDraft(event.target.value)}
           onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
-        <button className="primary" type="submit" disabled={busy || !draft.trim()}><Send size={16} aria-hidden="true" />发送</button>
+        <button className="primary" type="submit" disabled={busy || reading || !draft.trim()}><Send size={16} aria-hidden="true" />发送</button>
       </form>
     </section>
     <aside className="panel wence-history" aria-label="历史对话">
       {historyError && <p role="alert">{historyError} <button className="text-button" onClick={() => void loadHistory()}>重试</button></p>}
-      <ConversationHistory threads={history.threads} activeId={thread?.id} disabled={busy}
-        onChoose={id => { if (id) void choose(id); else startNew(); }}
+      <ConversationHistory id="personal-chat-history" threads={history.threads} activeId={threadId} disabled={busy}
+        onChoose={choose}
         onDeleted={id => {
           setHistory(current => ({ ...current, threads: current.threads.filter(item => item.id !== id) }));
-          if (thread?.id === id) startNew();
+          drafts.write(draftScope(id), '');
+          if (threadId === id) choose('');
         }}>
-        {history.next && <button type="button" className="text-button" disabled={busy} onClick={() => void loadHistory(history.next)}>更早的对话</button>}
+        <OlderConversations cursor={history.next} disabled={busy} label="更早的对话" load={loadHistory} />
       </ConversationHistory>
     </aside>
   </div>;

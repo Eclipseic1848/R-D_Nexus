@@ -1308,7 +1308,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           const { id, title } = visibleThread(thread, records, user, canRead);
           return { id, title };
         });
-        return send(200, { ...view, history: page.threads, nextCursor: page.nextCursor });
+        return send(200, { ...view, history: page.threads, nextCursor: page.nextCursor,
+          ...(selection.candidate && { noteScope: scope }) });
       }
       if (['/api/governance-review/suggest', '/api/governance-review/save'].includes(route) && req.method === 'POST') {
         if (user.role !== 'admin') fail(403, '请由治理负责人办理核对');
@@ -1339,7 +1340,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           review(store.records());
           const current = store.session(token);
           if (current?.role !== 'admin') fail(403, '当前授权已更新，请重新打开治理档案');
-          const scope = contextId || (input.catalogKind && input.catalogId ? input.catalogKind + ':' + input.catalogId : 'data');
+          const scope = input.candidate ? governanceScope(input, digest)
+            : contextId || (input.catalogKind && input.catalogId ? input.catalogKind + ':' + input.catalogId : 'data');
           const runRecord = saveAssistantRun(store, current, 'governance.note', scope, '拟订治理说明',
             { text: revision?.修改意见 || modification, modification, targetId, revision, basisToken: view.reviewToken }, { note },
             [contextId, targetId, ...view.findings.flatMap(item => item.records.map(record => record.id))]);

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { RefObject } from 'react';
+import type { MutableRefObject, RefObject } from 'react';
 import { ArrowRight, Bell, ChevronRight, ClipboardList, LoaderCircle, SendHorizontal, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api, dateText, newRequestId, shanghaiDate } from './api.js';
@@ -8,6 +8,7 @@ import type { WorkBenchData, WorkBenchItem, WorkBenchLink, WorkBenchTurn } from 
 import ConversationHistory from './ConversationHistory.tsx';
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
+import { useConversationDraft, type ConversationDrafts } from './conversation-drafts.ts';
 import './workbench.css';
 
 export type WorkBenchMessage = WorkBenchTurn & { items?: WorkBenchItem[]; links?: WorkBenchLink[]; memorySuggestion?: string; replyMeta?: ReplyMeta };
@@ -43,9 +44,10 @@ function ItemRows({ items, today, reminders, openingId, openItem }: {
   })}</ul>;
 }
 
-export default function WorkBench({ openItem, openInbox, openLink, context, backToRecord }: {
+export default function WorkBench({ openItem, openInbox, openLink, context, backToRecord, drafts, incomingQuestion }: {
   openItem: OpenItem; openInbox: () => void; openLink: (link: WorkBenchLink) => void;
   conversation?: RefObject<WorkBenchMessage[]> & { byRecord?: Map<string, WorkBenchMessage[]> };
+  drafts: ConversationDrafts; incomingQuestion?: MutableRefObject<string>;
   context?: { id: string; title: string; kind: 'resource' | 'staffing' | 'own' }; backToRecord?: () => void;
 }) {
   const [data, setData] = useState<WorkBenchData>();
@@ -56,7 +58,9 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
   const [threadId, setThreadId] = useState('');
   const stream = useAssistantStream(JSON.stringify([context?.id, threadId]));
   const messages = threads.find(thread => thread.id === threadId)?.messages ?? [];
-  const [draft, setDraft] = useState('');
+  const draftScope = (id: string) => JSON.stringify(['workbench', context?.id ?? '', id]);
+  const key = draftScope(threadId);
+  const [draft, setDraft] = useConversationDraft(drafts, key);
   const [pending, setPending] = useState('');
   const [chatError, setChatError] = useState('');
   const [historyError, setHistoryError] = useState('');
@@ -78,6 +82,13 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
     active.current = true;
     return () => { active.current = false; };
   }, []);
+
+  useEffect(() => {
+    if (threadId || context || !incomingQuestion?.current) return;
+    if (!drafts.read(key)) drafts.write(key, incomingQuestion.current);
+    incomingQuestion.current = '';
+    editor.current?.focus();
+  }, [context, drafts, incomingQuestion, key, threadId]);
 
   useEffect(() => {
     let ignore = false;
@@ -120,7 +131,6 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
     setThreadId(id);
     setPending('');
     setChatError('');
-    setDraft('');
     request.current = null;
     editor.current?.focus();
   }
@@ -159,13 +169,18 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
       setThreads(current => [thread, ...current.filter(item => item.id !== thread.id)]);
       setThreadId(thread.id);
       request.current = null;
-      setDraft(current => current.trim() === message ? '' : current);
+      const remaining = drafts.read(key);
+      if (remaining.trim() === message) drafts.write(key, '');
+      else if (!threadId && remaining) {
+        drafts.write(draftScope(thread.id), remaining);
+        drafts.write(key, '');
+      }
       setPending('');
     } catch (error) {
       if (!active.current) return;
       if (isAssistantStreamAbort(error)) {
         setPending('');
-        setDraft(current => current || message);
+        if (!drafts.read(key)) drafts.write(key, message);
       } else setChatError(error instanceof Error ? error.message : '工作助手暂时无法回复，请重试。');
     } finally {
       sending.current = false;
@@ -247,9 +262,10 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
     </section>
     <aside className="workbench-agenda" aria-label="历史对话与待办">
       <section className="workbench-history" aria-label="工作助手历史对话">
-        <ConversationHistory threads={threads} activeId={threadId} disabled={busy || loadingHistory} onChoose={select}
+        <ConversationHistory id="personal-chat-history" threads={threads} activeId={threadId} disabled={busy || loadingHistory} onChoose={select}
           onDeleted={id => {
             setThreads(current => current.filter(item => item.id !== id));
+            drafts.write(draftScope(id), '');
             if (threadId === id) select('');
           }}>
           {historyCursor && <button type="button" className="text-button" disabled={loadingOlder || busy} onClick={() => void loadOlder()}>

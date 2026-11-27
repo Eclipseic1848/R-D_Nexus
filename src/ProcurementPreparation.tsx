@@ -13,6 +13,7 @@ type Props = {
   back: () => void;
   open: (id: string) => void;
   refresh: () => Promise<void>;
+  drafts: Map<string, { basis: Options; form: FormDraft }>;
 };
 type Reference = { id: string; title: string };
 type Line = {
@@ -139,7 +140,7 @@ function Sources({ evidence, priceId, choose }: { evidence: Evidence; priceId: s
   </div>;
 }
 
-export default function ProcurementPreparation({ orderId, back, open, refresh }: Props) {
+export default function ProcurementPreparation({ orderId, back, open, refresh, drafts }: Props) {
   const [options, setOptions] = useState<Options | null>(null);
   const [title, setTitle] = useState('');
   const [purpose, setPurpose] = useState('');
@@ -152,6 +153,7 @@ export default function ProcurementPreparation({ orderId, back, open, refresh }:
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [latest, setLatest] = useState<Options | null>(null);
   const [choices, setChoices] = useState<Record<string, Choice>>({});
+  const [dirty, setDirty] = useState(false);
   const request = useRef<{ body: string; id: string } | null>(null);
   const conflictHeading = useRef<HTMLHeadingElement>(null);
   const endpoint = orderId ? `/procurement-preparation?orderId=${encodeURIComponent(orderId)}` : '/procurement-preparation';
@@ -171,11 +173,19 @@ export default function ProcurementPreparation({ orderId, back, open, refresh }:
     let active = true;
     api(endpoint).then((available: Options) => {
       if (!active) return;
-      setOptions(available);
-      fillForm(formDraft(available.draft));
+      const saved = drafts.get(endpoint);
+      const changed = saved?.basis.draft && available.draft && saved.basis.draftToken !== available.draftToken;
+      setOptions(changed ? saved.basis : available);
+      fillForm(saved?.form ?? formDraft(available.draft));
+      setDirty(!!saved);
+      if (changed) setLatest(available);
     }).catch((failure: Error) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [endpoint, loadAttempt]);
+  }, [drafts, endpoint, loadAttempt]);
+
+  useEffect(() => {
+    if (dirty && options && !savedId) drafts.set(endpoint, { basis: options, form: { title, purpose, projectId, lines } });
+  }, [dirty, options, drafts, endpoint, savedId, title, purpose, projectId, lines]);
 
   useEffect(() => { if (latest) conflictHeading.current?.focus(); }, [latest]);
 
@@ -195,6 +205,7 @@ export default function ProcurementPreparation({ orderId, back, open, refresh }:
   }, [orderId, itemIds, sourceRevision]);
 
   function updateLine(key: string, changes: Partial<Line>) {
+    setDirty(true);
     setLines(current => current.map(line => line.key === key ? { ...line, ...changes } : line));
     setError('');
   }
@@ -246,6 +257,7 @@ export default function ProcurementPreparation({ orderId, back, open, refresh }:
     setBusy(true);
     try {
       const { record } = await api('/procurement-preparation/save', input);
+      drafts.delete(endpoint);
       setSavedId(record.id);
       await refresh();
       open(record.id);
@@ -278,7 +290,7 @@ export default function ProcurementPreparation({ orderId, back, open, refresh }:
     </div>}
     {!options && !error && <section className="panel content-panel"><p role="status">正在读取采购资料…</p></section>}
     {savedId && <section className="panel content-panel"><h2>采购申请已保存</h2><button type="button" onClick={() => open(savedId)}>查看采购申请</button></section>}
-    {options && !savedId && <form className="panel content-panel" noValidate onSubmit={save}>
+    {options && !savedId && <form className="panel content-panel" noValidate onSubmit={save} onChange={() => setDirty(true)}>
       {review && <section className="business-form-section" aria-labelledby="procurement-conflict-title">
         <h2 id="procurement-conflict-title" ref={conflictHeading} tabIndex={-1}>核对同事的更新</h2>
         {review.conflicts.length ? review.conflicts.map(conflict => <fieldset key={conflict.key}>
@@ -310,7 +322,7 @@ export default function ProcurementPreparation({ orderId, back, open, refresh }:
         const subtotal = Math.round(Number(line.quantity) * Number(line.unitPrice) * 100) / 100;
         return <fieldset className="pp-line" key={line.key} disabled={busy || !!review}>
           <legend>明细 {index + 1}</legend>
-          {lines.length > 1 && <button type="button" className="text-button pp-remove" onClick={() => setLines(current => current.filter(item => item.key !== line.key))}>
+          {lines.length > 1 && <button type="button" className="text-button pp-remove" onClick={() => { setDirty(true); setLines(current => current.filter(item => item.key !== line.key)); }}>
             <X size={14} aria-hidden="true" />移除明细 {index + 1}
           </button>}
           <label className="field"><span>采购标的</span><select aria-label="采购标的" value={line.itemId} required onChange={event => {
@@ -346,7 +358,7 @@ export default function ProcurementPreparation({ orderId, back, open, refresh }:
       })}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="pp-actions">
-        <button type="button" disabled={busy || !!review} onClick={() => setLines(current => [...current, blankLine()])}><Plus size={14} aria-hidden="true" />添加采购明细</button>
+        <button type="button" disabled={busy || !!review} onClick={() => { setDirty(true); setLines(current => [...current, blankLine()]); }}><Plus size={14} aria-hidden="true" />添加采购明细</button>
         <button type="submit" className="primary" disabled={busy || !!review || !options.items.length}>{busy ? '正在保存申请…' : '确认并保存申请'}</button>
       </div>
     </form>}

@@ -130,9 +130,14 @@ test('从产品版本查回较早的发布检查，并继续查看同版本的�
     const titleBox = title.getBoundingClientRect();
     const rowBox = row.getBoundingClientRect();
     const deleteBox = remove.getBoundingClientRect();
+    const ending = document.createRange();
+    ending.selectNodeContents(title.lastChild);
+    ending.setStart(title.lastChild, title.lastChild.textContent.length - 2);
+    const endingBox = ending.getBoundingClientRect();
     return {
       align: getComputedStyle(title).textAlign,
-      truncated: title.scrollWidth > title.clientWidth && getComputedStyle(title).textOverflow === 'ellipsis',
+      atMostTwoLines: titleBox.height <= 2 * parseFloat(getComputedStyle(title).lineHeight) + 1,
+      endingVisible: endingBox.right <= titleBox.right + 1 && endingBox.bottom <= titleBox.bottom + 1,
       columnWidth: deleteBox.width,
       titleLeft: titleBox.left - rowBox.left,
       deleteRight: rowBox.right - deleteBox.right,
@@ -140,7 +145,8 @@ test('从产品版本查回较早的发布检查，并继续查看同版本的�
     };
   });
   assert.ok(['left', 'start'].includes(layout.align));
-  assert.equal(layout.truncated, true);
+  assert.equal(layout.atMostTwoLines, true);
+  assert.equal(layout.endingVisible, true);
   assert.equal(layout.columnWidth, 44);
   assert.ok(layout.titleLeft >= 0 && layout.titleLeft <= 12);
   assert.ok(Math.abs(layout.deleteRight) < 1);
@@ -380,6 +386,60 @@ test('日报首读可重试，零人时草稿可跨日保留且不阻塞其他�
   assert.equal(submitted.filter(item => item.data.description === '核查验收记录').length, 1);
 });
 
+test('日报整理成功立即出现在展开的本人历史，日期切换后各自可回看', { timeout: 35_000 }, async t => {
+  const { login } = await start(t, { workReportRuntimeOptions: { run: async ({ input }) => ({
+    value: { rows: [{ workId: null, description: '核对验收清单', sourceQuote: input.sourceText, duration: '' }] },
+  }) } });
+  const page = await login('member');
+  await button(page, '工作填报').click();
+  await button(page, '帮我填日报').click();
+  const history = page.locator('details').filter({ has: page.getByText('助手办理历史', { exact: true }) });
+  await history.getByText('暂无历史对话', { exact: true }).waitFor();
+  const date = page.getByLabel('工作日期');
+  const today = await date.inputValue();
+  await page.getByLabel('工作原文').fill('核对当天的验收清单');
+  await button(page, '整理工作原文').click();
+  await history.getByRole('button', { name: /^整理工作原文/u }).waitFor();
+  assert.equal(await history.getByRole('listitem').count(), 1);
+  await date.fill(nextCalendarDate(today));
+  await history.getByText('暂无历史对话', { exact: true }).waitFor();
+  await date.fill(today);
+  await history.getByRole('button', { name: /^整理工作原文/u }).click();
+  await page.getByRole('region', { name: '办理记录' }).getByText('核对当天的验收清单', { exact: true }).waitFor();
+});
+
+test('我的记忆引导建立首条偏好，键盘可更正并恢复各条编辑', { timeout: 30_000 }, async t => {
+  const { login } = await start(t);
+  const page = await login('member');
+  const memory = page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '我的记忆', exact: true });
+  await memory.click();
+  await button(page, '去工作台设置偏好').click();
+  const question = page.getByRole('textbox', { name: '向工作助手提问' });
+  assert.equal(await question.inputValue(), '以后汇报项目先讲风险。');
+  assert.ok(await question.evaluate(field => field === document.activeElement));
+  assert.equal(await page.getByRole('log').getByText('以后汇报项目先讲风险。', { exact: true }).count(), 0);
+  await question.press('Enter');
+  await page.getByRole('log').getByText(/已记住/u).waitFor();
+  await question.fill('以后看项目时，先展示本月里程碑');
+  await question.press('Enter');
+  await page.getByRole('log').getByText(/已记住/u).nth(1).waitFor();
+  await memory.click();
+  const first = page.getByRole('article').filter({ hasText: '先讲风险' });
+  const second = page.getByRole('article').filter({ hasText: '本月里程碑' });
+  const edit = first.getByRole('button', { name: '更正' });
+  await edit.press('Enter');
+  const input = page.getByLabel('记忆内容');
+  assert.ok(await input.evaluate(field => field === document.activeElement));
+  await input.fill('汇报项目先讲交付风险');
+  await second.getByRole('button', { name: '更正' }).click();
+  await edit.click();
+  assert.equal(await input.inputValue(), '汇报项目先讲交付风险');
+  await button(page, '保存').click();
+  const changed = page.getByRole('article').filter({ hasText: '先讲交付风险' }).getByRole('button', { name: '更正' });
+  await changed.waitFor();
+  assert.ok(await changed.evaluate(control => control === document.activeElement));
+});
+
 test('采购回读最新申请并合并不同字段，同一字段由经办人选择', { timeout: 60_000 }, async t => {
   const { app, login } = await start(t);
   const order = app.store.records().find(item => item.type === 'ProcurementOrder');
@@ -416,6 +476,12 @@ test('采购回读最新申请并合并不同字段，同一字段由经办人�
   };
   const reopen = page => button(page, '准备采购申请').click();
   await title(first).fill('终端采购更新');
+  await purpose(first).fill('补齐研发现场设备');
+  await button(first, '测试质量').click();
+  await enter(first);
+  assert.equal(await title(first).inputValue(), '终端采购更新');
+  assert.equal(await purpose(first).inputValue(), '补齐研发现场设备');
+  await purpose(first).fill(order.data.description);
   await purpose(second).fill('补充客户现场联调设备');
   const reason = first.getByLabel('金额依据说明');
   await reason.fill('以设备估算价作为预算依据');

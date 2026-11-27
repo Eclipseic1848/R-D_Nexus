@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Brain, Pencil, Trash2 } from 'lucide-react';
 import { api, dateText } from './api.js';
@@ -7,15 +7,26 @@ import './personal-memory.css';
 type Memory = { id: string; text: string; updatedAt: string };
 type Response = { memories: Memory[] };
 
-export function PersonalMemory() {
+export function PersonalMemory({ startPreference }: { startPreference: () => void }) {
   const [memories, setMemories] = useState<Memory[]>();
   const [reload, setReload] = useState(0);
   const [current, setCurrent] = useState('');
-  const [draft, setDraft] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [restoreFocus, setRestoreFocus] = useState('');
   const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const input = useRef<HTMLTextAreaElement>(null);
+  const edits = useRef(new Map<string, HTMLButtonElement>());
+  const draft = drafts[current] ?? memories?.find(memory => memory.id === current)?.text ?? '';
+
+  useEffect(() => { if (current) input.current?.focus(); }, [current]);
+  useEffect(() => {
+    if (!restoreFocus) return;
+    edits.current.get(restoreFocus)?.focus();
+    setRestoreFocus('');
+  }, [restoreFocus]);
 
   useEffect(() => {
     let active = true;
@@ -33,7 +44,8 @@ export function PersonalMemory() {
       const { memories: result }: Response = await api('/personal-memory',
         { action, id, ...(action === 'update' && { text: draft.trim() }) });
       setMemories(result);
-      setCurrent('');
+      if (action === 'update') finishEdit(id);
+      else clearDraft(id);
       setConfirm('');
       setNotice(action === 'update' ? '记忆已更正。' : '已忘掉这条偏好。');
     } catch (failure) { setError((failure as Error).message); }
@@ -42,9 +54,22 @@ export function PersonalMemory() {
 
   function edit(memory: Memory) {
     setCurrent(memory.id);
-    setDraft(memory.text);
     setConfirm('');
     setError('');
+  }
+
+  function clearDraft(id: string) {
+    setDrafts(current => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  }
+
+  function finishEdit(id: string) {
+    clearDraft(id);
+    setCurrent('');
+    setRestoreFocus(id);
   }
 
   function submit(event: FormEvent<HTMLFormElement>, id: string) {
@@ -59,19 +84,25 @@ export function PersonalMemory() {
     {!!error && <p className="error" role="alert">{error}
       {!memories && <button type="button" className="text-button" onClick={() => { setError(''); setReload(value => value + 1); }}>重试</button>}</p>}
     {!memories && !error && <p role="status">正在读取记忆…</p>}
-    {memories?.length === 0 && <p>暂无个人记忆。</p>}
+    {memories?.length === 0 && <div className="button-row">
+      <p>暂无个人记忆。</p>
+      <button type="button" onClick={startPreference}>去工作台设置偏好</button>
+    </div>}
     {memories?.map(memory => <article key={memory.id} className="memory-entry" aria-label={memory.text}>
       {current === memory.id ? <form onSubmit={event => submit(event, memory.id)}>
-        <label className="field"><span>记忆内容</span><textarea rows={2} maxLength={300} value={draft}
-          disabled={busy} onChange={event => setDraft(event.target.value)} /></label>
+        <label className="field"><span>记忆内容</span><textarea ref={input} rows={2} maxLength={300} value={draft}
+          disabled={busy} onChange={event => setDrafts({ ...drafts, [memory.id]: event.target.value })} /></label>
         <div className="inline-links">
           <button type="submit" disabled={!draft.trim() || busy}>保存</button>
-          <button type="button" className="text-button" onClick={() => setCurrent('')} disabled={busy}>取消</button>
+          <button type="button" className="text-button" onClick={() => finishEdit(memory.id)} disabled={busy}>取消</button>
         </div>
       </form> : <div className="memory-entry-row">
         <div><p>{memory.text}</p><time dateTime={memory.updatedAt}>{dateText(memory.updatedAt)}</time></div>
         <div className="inline-links">
-          <button type="button" className="text-button" disabled={busy} onClick={() => edit(memory)}><Pencil size={14} aria-hidden="true" />更正</button>
+          <button type="button" className="text-button" disabled={busy} onClick={() => edit(memory)} ref={button => {
+            if (button) edits.current.set(memory.id, button);
+            else edits.current.delete(memory.id);
+          }}><Pencil size={14} aria-hidden="true" />更正</button>
           {confirm === memory.id ? <>
             <button type="button" className="text-button" disabled={busy} onClick={() => { void save('remove', memory.id); }}>确认忘掉</button>
             <button type="button" className="text-button" disabled={busy} onClick={() => setConfirm('')}>取消</button>

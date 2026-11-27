@@ -1,0 +1,26 @@
+import { useSyncExternalStore } from 'react';
+
+export function createConversationDrafts() {
+  const values = new Map<string, string>();
+  const listeners = new Set<() => void>();
+  return {
+    read: (key: string) => values.get(key) ?? '',
+    write(key: string, text: string) {
+      if ((values.get(key) ?? '') === text) return;
+      if (text) values.set(key, text);
+      else values.delete(key);
+      listeners.forEach(notify => notify());
+    },
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => { listeners.delete(notify); };
+    },
+  };
+}
+
+export type ConversationDrafts = ReturnType<typeof createConversationDrafts>;
+
+export function useConversationDraft(drafts: ConversationDrafts, key: string) {
+  const value = useSyncExternalStore(drafts.subscribe, () => drafts.read(key));
+  return [value, (text: string) => drafts.write(key, text)] as const;
+}

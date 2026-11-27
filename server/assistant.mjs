@@ -1,5 +1,6 @@
 import { isManagementRole } from '../shared/account-roles.mjs';
 import { formatIndicatorValue } from '../shared/indicator-format.mjs';
+import { knowledgeSourceTypes } from '../shared/knowledge-passages.mjs';
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
 import { projectExecutionCapability } from './project-execution.mjs';
@@ -25,7 +26,7 @@ const definitions = [
   { id: 'cost.period', label: '期间成本助手', description: '按期间汇总项目已确认成本并与预算比对。', contextTypes: ['Project', 'POCProject'],
     fields: [{ key: 'periodStart', label: '期间开始', type: 'date', required: true }, { key: 'periodEnd', label: '期间结束', type: 'date', required: true }], readOnly: true },
   { id: 'contract.quote-diff', label: '合同与报价差异助手', description: '核对所选报价与合同的数量、单位、服务期限和条款。', contextTypes: ['Quote', 'Contract'], fields: [], readOnly: true },
-  { id: 'knowledge.search', label: '知识检索助手', description: '检索可查看的知识记录和文字附件，并列出出处。', contextTypes: ['KnowledgeItem', 'LessonLearned', 'ResearchPaper'], optionalContext: true, fields: [], readOnly: true },
+  { id: 'knowledge.search', label: '知识检索助手', description: '检索可查看的知识记录和文字附件，并列出出处。', contextTypes: knowledgeSourceTypes, optionalContext: true, fields: [], readOnly: true },
 ];
 const list = value => value == null ? [] : Array.isArray(value) ? value : [value];
 const name = item => item?.data.nameZh || item?.id;

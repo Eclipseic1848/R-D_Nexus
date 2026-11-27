@@ -8,6 +8,7 @@ export default function ConversationDelete({ threadId, title, icon = false, disa
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const trigger = useRef<HTMLButtonElement>(null);
   const latestDelete = useRef(onDeleted);
   useLayoutEffect(() => { latestDelete.current = onDeleted; }, [onDeleted]);
 
@@ -17,7 +18,12 @@ export default function ConversationDelete({ threadId, title, icon = false, disa
     setError('');
     try {
       await api('/assistant/history/' + encodeURIComponent(threadId), {}, 'DELETE');
+      const row = trigger.current?.closest('li');
+      const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
+      const nextFocus = neighbor?.querySelector<HTMLButtonElement>('.conversation-history-open') ?? row?.closest('details')?.querySelector('summary');
+      const restoreFocus = document.activeElement === trigger.current || document.activeElement === document.body;
       latestDelete.current(threadId);
+      if (restoreFocus && nextFocus?.isConnected) nextFocus.focus();
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -26,7 +32,7 @@ export default function ConversationDelete({ threadId, title, icon = false, disa
   }
 
   return <>
-    <button type="button" className={icon ? 'conversation-delete icon-button' : 'text-button'} disabled={busy || disabled}
+    <button type="button" ref={trigger} className={icon ? 'conversation-delete icon-button' : 'text-button'} disabled={busy || disabled}
       aria-label={busy ? '正在删除' : title ? '删除对话 · ' + title : '删除对话'}
       title={icon ? '删除对话' : undefined} onClick={() => void remove()}>
       {icon ? <Trash2 size={16} aria-hidden="true" /> : busy ? '正在删除…' : '删除对话'}

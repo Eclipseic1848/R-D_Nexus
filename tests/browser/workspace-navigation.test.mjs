@@ -44,6 +44,21 @@ test('档案页签支持点击和键盘切换，刷新保留页签，返回列�
     assert.equal(await rows.count(), 1);
     assert.equal(await rows.first().getAttribute('data-record-id'), 'REQ-018');
     assert.deepEqual(errors, []);
+
+    await page.setViewportSize({ width: 390, height: 600 });
+    const filter = page.getByRole('textbox', { name: '搜索当前记录', exact: true });
+    await filter.fill('REQ');
+    await page.waitForFunction(() => document.querySelectorAll('tr[data-record-id]').length > 3);
+    await page.evaluate(() => window.scrollTo(0, 580));
+    const previousScroll = await page.evaluate(() => window.scrollY);
+    assert.ok(previousScroll > 250);
+    await page.getByRole('button', { name: '打开导航', exact: true }).click();
+    await page.getByRole('button', { name: '测试质量', exact: true }).click();
+    await page.getByRole('heading', { name: '测试质量', exact: true }).waitFor();
+    await page.waitForFunction(() => window.scrollY === 0 && document.activeElement?.tagName === 'H1');
+    await page.goBack();
+    assert.equal(await filter.inputValue(), 'REQ');
+    await page.waitForFunction(position => Math.abs(window.scrollY - position) < 2, previousScroll);
   } finally {
     await browser?.close();
     await app.close();

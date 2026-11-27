@@ -16,6 +16,7 @@ type Props = {
   open: (id: string) => void;
   refresh: () => Promise<void>;
   back: () => void;
+  drafts: Map<string, { selected: string; view: Preparation; fields: DraftFields }>;
 };
 type Line = QuoteDraftLine & { key: string };
 type Reference = { id: string; title: string };
@@ -167,8 +168,9 @@ function quoteTotals(lines: Line[]) {
   return [...totals.values()];
 }
 
-export default function QuotePreparation({ opportunityId, quoteId, open, refresh, back }: Props) {
-  const [selected, setSelected] = useState(opportunityId ?? '');
+export default function QuotePreparation({ opportunityId, quoteId, open, refresh, back, drafts }: Props) {
+  const draftKey = JSON.stringify([opportunityId, quoteId]);
+  const [selected, setSelected] = useState(() => opportunityId ?? drafts.get(draftKey)?.selected ?? '');
   const stream = useAssistantStream(JSON.stringify([selected, quoteId]));
   const [view, setView] = useState<Preparation | null>(null);
   const [fields, setFields] = useState<DraftFields | null>(null);
@@ -182,6 +184,7 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   const [notice, setNotice] = useState('');
   const [instruction, setInstruction] = useState('');
+  const [dirty, setDirty] = useState(false);
   const request = useRef<{ body: string; id: string } | null>(null);
   const conflictHeading = useRef<HTMLHeadingElement>(null);
   const review = latest && view && fields
@@ -191,21 +194,37 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
     let active = true;
     readQuote(selected, quoteId).then(next => {
       if (!active) return;
-      setView(next);
-      setFields(next.opportunity ? withLine(initialFields(next)) : null);
+      const saved = drafts.get(draftKey);
+      if (next.opportunity && saved?.selected === selected) {
+        const changed = saved.view.basisToken !== next.basisToken;
+        setView(changed ? saved.view : next);
+        setFields(saved.fields);
+        setDirty(true);
+        if (changed) { setLatest(next); setStale(true); }
+      } else {
+        setView(next);
+        setFields(next.opportunity ? withLine(initialFields(next)) : null);
+        setDirty(false);
+      }
     }).catch((failure: Error) => { if (active) setError(failure.message); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [selected, quoteId]);
+  }, [drafts, draftKey, selected, quoteId]);
+
+  useEffect(() => {
+    if (dirty && !loading && !savedId && view?.opportunity && fields) drafts.set(draftKey, { selected, view, fields });
+  }, [drafts, draftKey, dirty, loading, savedId, selected, view, fields]);
 
   useEffect(() => { if (latest) conflictHeading.current?.focus(); }, [latest]);
 
   function update(changes: Partial<DraftFields>) {
+    setDirty(true);
     setFields(current => current && { ...current, ...changes });
     setError('');
   }
 
   function updateLine(key: string, changes: Partial<QuoteDraftLine>) {
+    setDirty(true);
     setFields(current => current && { ...current, lines: current.lines.map(line => line.key === key ? { ...line, ...changes } : line) });
     setError('');
   }
@@ -295,6 +314,7 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
     setError('');
     try {
       const { record } = await api(`${endpoint}/save`, { ...draft, requestId: request.current.id });
+      drafts.delete(draftKey);
       setSavedId(record.id);
       await refresh();
       open(record.id);

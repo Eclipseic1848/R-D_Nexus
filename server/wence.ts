@@ -187,7 +187,10 @@ export function createWence(context: Custody) {
       const rows = context.store.threads(actor.user.id, 'wence', null, null, {limit: 31, before});
       const threads = rows.slice(0, 30).map(row => {
         const item = show(row, visible);
-        return { id: item.id, title: item.title, updatedAt: item.updatedAt };
+        const question = item.messages[0]?.message;
+        const title = question && item.title === question.slice(0, 45)
+          ? (question.length > 57 ? item.title + '…' + question.slice(-12) : question) : item.title;
+        return { id: item.id, title, updatedAt: item.updatedAt };
       });
       const last = threads.at(-1);
       return { threads, next: rows.length > 30 ? { id: last!.id, updatedAt: last!.updatedAt } : null };

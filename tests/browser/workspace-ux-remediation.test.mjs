@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { createApp } from '../../server/index.mjs';
@@ -25,6 +26,126 @@ async function workspace(run) {
     await app.close();
   }
 }
+
+async function downloadListCsv(page) {
+  const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '导出', exact: true }).click()]);
+  return (await readFile(await file.path(), 'utf8')).split('\r\n');
+}
+
+test('手机需求台账在 390 与 320 宽度展示完整标题、状态、三个助手和独立编辑行', { timeout: 45_000 }, () => workspace(async ({ app, page, url, login }) => {
+  const record = app.store.records().find(row => row.id === 'REQ-017');
+  const title = '巡检团队需要按项目追踪每次设备编号变更和交付验收材料';
+  app.store.save([{ ...record, data: { ...record.data, nameZh: title } }]);
+  await page.goto(url);
+  await login();
+  await page.getByRole('textbox', { name: '搜索当前记录' }).fill(record.id);
+  const row = page.locator('tr[data-record-id="REQ-017"]');
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 780 });
+    const box = await row.boundingBox();
+    const heading = await row.getByRole('button', { name: title, exact: true }).boundingBox();
+    const status = await row.locator('.management-mobile-status').boundingBox();
+    const assistants = row.locator('.record-assistant-actions button');
+    assert.equal(await assistants.count(), 3);
+    assert.ok(heading.width >= box.width - 32 && heading.y + heading.height <= status.y + 1, JSON.stringify({ width, box, heading, status }));
+    const operations = await row.getByRole('button', { name: '编辑', exact: true }).boundingBox();
+    for (const item of await assistants.all()) {
+      const bounds = await item.boundingBox();
+      assert.ok(bounds.x >= box.x && bounds.x + bounds.width <= box.x + box.width + 1 && bounds.y >= status.y + status.height && bounds.y + bounds.height <= operations.y + 1);
+    }
+    assert.ok(await row.getByRole('button', { name: '删除', exact: true }).isVisible());
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+}));
+
+test('需求池显示匹配与总数，清除筛选恢复原列表，键盘可选择待办类型', { timeout: 45_000 }, () => workspace(async ({ app, page, url, login }) => {
+  const task = app.store.records().find(record => record.id === 'TASK-031');
+  app.store.save([{ ...task, data: { ...task.data, ownedBy: 'PERSON-MANAGER', currentStatus: 'STATUS-DRAFT' } }]);
+  await page.goto(url);
+  await login('manager');
+  const summary = page.locator('.management-toolbar [role="status"]');
+  const initial = await summary.innerText();
+  assert.match(initial, /^共 [1-9]\d* 条$/u);
+  await page.getByRole('textbox', { name: '搜索当前记录' }).fill('没有相应的编号12345');
+  assert.equal(await summary.innerText(), '匹配 0 条，' + initial);
+  await page.getByRole('button', { name: '清除筛选' }).press('Enter');
+  assert.equal(await summary.innerText(), initial);
+  assert.ok(await page.locator('tr[data-record-id]').count() > 0);
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: /^我的待办/ }).click();
+  const controls = page.locator('.list-tabs'), all = controls.getByRole('button', { name: /全部记录/ });
+  const tasks = controls.getByRole('button', { name: '任务', exact: true });
+  const types = page.locator('.inbox-table tbody td:nth-child(2)');
+  await all.waitFor();
+  const initialTypes = await types.allTextContents();
+  assert.ok(new Set(initialTypes).size > 1 && initialTypes.includes('任务'));
+  assert.equal(await all.getAttribute('aria-pressed'), 'true');
+  await tasks.press('Space');
+  assert.equal(await tasks.getAttribute('aria-pressed'), 'true');
+  assert.equal(await all.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual([...new Set(await types.allTextContents())], ['任务']);
+  await all.press('Enter');
+  assert.deepEqual(await types.allTextContents(), initialTypes);
+}));
+
+test('价格与费率的月末和次月首日在列表、详情和 CSV 显示同一有效截止日', { timeout: 45_000 }, () => workspace(async ({ app, page, url, login }) => {
+  const original = app.store.records().find(record => record.type === 'PriceRecord');
+  const examples = [
+    ['PRICE-NOV', '十一月工时价格', '2026-12-01', '2026-11-30'],
+    ['PRICE-DEC', '十二月首日工时价格', '2026-12-02', '2026-12-01'],
+  ];
+  app.store.save(examples.map(([id, nameZh, effectiveTo]) => ({ ...original, id, data: { ...original.data, entityId: id, nameZh, effectiveTo } })));
+  await page.goto(url);
+  await login();
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '成本价值' }).click();
+  await page.getByRole('tab', { name: /^价格与费率/ }).click();
+  const columns = await page.locator('.management-table th').allTextContents();
+  const index = columns.indexOf('有效截止日');
+  assert.ok(index > 0);
+  const [header, ...csv] = await downloadListCsv(page);
+  assert.ok(header.endsWith(',"有效截止日"'));
+  for (const [id, title, , inclusive] of examples) {
+    const row = page.locator(`tr[data-record-id="${id}"]`);
+    assert.equal(await row.getByRole('cell').nth(index).innerText(), inclusive);
+    assert.ok(csv.find(line => line.startsWith(`"${id}",`))?.endsWith(`,"${inclusive}"`));
+    await row.getByRole('button', { name: title, exact: true }).click();
+    assert.equal(await page.locator('.bd-field').filter({ has: page.getByText('有效截止日', { exact: true }) }).locator('dd').innerText(), inclusive);
+    await page.getByRole('button', { name: /^返回价格与费率/ }).click();
+  }
+}));
+
+test('同一需求的池列表、详情和两处 CSV 沿用相同业务状态', { timeout: 45_000 }, () => workspace(async ({ app, page, url, login }) => {
+  const original = app.store.records().find(record => record.id === 'REQ-017');
+  const examples = [
+    { id: 'REQ-STATUS-1', title: '已冻结的原始需求', frozen: true, expected: '已冻结' },
+    { id: 'REQ-STATUS-2', title: '已批准的冻结需求', frozen: true, currentStatus: 'STATUS-APPROVED', expected: '已批准' },
+    { id: 'REQ-STATUS-3', title: '尚未送审的需求', frozen: false, expected: '草稿' },
+  ];
+  app.store.save(examples.map(({ id, title, frozen, currentStatus }) => ({
+    ...original, id, frozen, data: { ...original.data, entityId: id, nameZh: title, currentStatus },
+  })));
+  await page.goto(url);
+  await login();
+  const filter = page.getByRole('textbox', { name: '搜索当前记录' });
+  await filter.fill('REQ-STATUS-');
+  const verifyCsv = async () => {
+    const lines = await downloadListCsv(page);
+    for (const { id, expected } of examples) {
+      const line = lines.find(row => row.startsWith(`"${id}",`));
+      assert.equal(line?.split('","')[3], expected, id);
+    }
+  };
+  await verifyCsv();
+  for (const { id, title, expected } of examples) {
+    const row = page.locator(`tr[data-record-id="${id}"]`);
+    assert.equal(await row.getByRole('cell').nth(1).innerText(), expected);
+    await row.getByRole('button', { name: title, exact: true }).click();
+    assert.equal(await page.locator('.heading-line .badge').innerText(), expected);
+    await page.getByRole('button', { name: /^返回需求/ }).click();
+  }
+  await page.getByRole('button', { name: '搜索业务对象' }).click();
+  await filter.fill('REQ-STATUS-');
+  await verifyCsv();
+}));
 
 test('需求池刷新一次取得首屏；切回窗口合并读取，保存后的新结果不被旧响应覆盖', { timeout: 45_000 }, () => workspace(async ({ app, page, url, login }) => {
   const hits = [];
@@ -220,6 +341,42 @@ test('登录后重读、退出重试、操作审计回查和本体页签可从�
   await page.unroute('**/api/logout');
   await page.getByRole('button', { name: '退出登录' }).click();
   await page.getByRole('button', { name: '登录', exact: true }).waitFor();
+}));
+
+test('操作审计连续输入只读最终查询，旧查询迟到时保留当前结果', { timeout: 30_000 }, () => workspace(async ({ app, page, url, login }) => {
+  for (const detail of ['上一批办理说明', '落后的查询', '最终目标']) app.store.audit('admin', 'record.update', 'REQ-017', '成功', detail);
+  await page.goto(url + '/#audit');
+  await login();
+  const query = page.getByRole('textbox', { name: '搜索审计记录' });
+  const row = text => page.getByRole('row').filter({ hasText: text });
+  await row('上一批办理说明').waitFor();
+  const readingOld = Promise.withResolvers(), unlockOld = Promise.withResolvers(), released = Promise.withResolvers();
+  const requests = [];
+  await page.route('**/api/audit?*', async route => {
+    const query = new URL(route.request().url()).searchParams.get('q');
+    requests.push(query);
+    if (query === '落后') {
+      const response = await route.fetch();
+      readingOld.resolve();
+      await unlockOld.promise;
+      await route.fulfill({ response });
+      released.resolve();
+    } else await route.continue();
+  });
+  await query.fill('落后');
+  await readingOld.promise;
+  try {
+    await query.fill('');
+    await query.pressSequentially('最终目标');
+    assert.equal(await row('上一批办理说明').count(), 1);
+    await page.getByRole('status').filter({ hasText: '正在更新操作审计' }).waitFor();
+    await row('上一批办理说明').waitFor({ state: 'hidden' });
+    await row('最终目标').waitFor();
+    assert.deepEqual(requests, ['落后', '最终目标']);
+  } finally { unlockOld.resolve(); }
+  await released.promise;
+  assert.equal(await row('落后的查询').count(), 0);
+  assert.equal(await row('最终目标').count(), 1);
 }));
 
 test('人员编号可逐行填报，同一标签切换账号后清空编辑窗口', { timeout: 40_000 }, () => workspace(async ({ app, page, url, login }) => {

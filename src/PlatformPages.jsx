@@ -124,6 +124,7 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
   const [accounts, setAccounts] = useState([]);
   const [query, setQuery] = useState('');
   const [form, setForm] = useState(initial);
+  const newAccountDraft = useRef(null);
   const [editingName, setEditingName] = useState('');
   const editing = Boolean(editingName);
   const [pendingDisable, setPendingDisable] = useState(null);
@@ -180,6 +181,7 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
     setForm(current => ({ ...current, personId: person.id, name: titleOf(person), managementOrgId: '' }));
   });
   const edit = (account, source) => {
+    if (!editing) newAccountDraft.current = { ...form, password: '' };
     const local = account.expiresAt ? shanghaiDateTime(account.expiresAt) : '';
     setForm({ username: account.username || account.id, name: account.name, role: account.role, personId: account.personId,
       managementOrgId: account.managementOrgId || '', password: '', active: account.active, expiresAt: local });
@@ -211,7 +213,9 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
       else delete body.managementOrgId;
       if (editing) delete body.password;
       const { account } = await api('/accounts', body);
-      setForm(initial()); setEditingName('');
+      setForm(editing ? newAccountDraft.current || initial() : initial());
+      newAccountDraft.current = null;
+      setEditingName('');
       await accountWritten(account, editing ? '账户授权已保存' : '新账户已建立');
     } catch (failure) { setError(failure.message); } finally { setBusy(false); }
   };
@@ -280,7 +284,7 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
       </div>}
       {!editing && <label className="field"><span>初始密码</span><input type="password" value={form.password} disabled={busy} required minLength={10} maxLength={200} autoComplete="new-password" onChange={event => change('password', event.target.value)} /><small>10至200个字符</small></label>}
       <label className="field"><span>授权截止时间</span><input type="datetime-local" step="any" value={form.expiresAt} disabled={busy || editing && form.username === state.user.id} onChange={event => change('expiresAt', event.target.value)} /><small>留空表示长期有效</small></label>
-      <div className="button-row"><button className="primary" type="submit" disabled={busy}>{busy ? '正在保存…' : editing ? '保存授权' : '创建账户'}</button>{editing && <button type="button" disabled={busy} onClick={() => { setEditingName(''); setForm(initial()); setError(''); editSource.current?.focus(); }}>取消编辑</button>}</div>
+      <div className="button-row"><button className="primary" type="submit" disabled={busy}>{busy ? '正在保存…' : editing ? '保存授权' : '创建账户'}</button>{editing && <button type="button" disabled={busy} onClick={() => { setEditingName(''); setForm(newAccountDraft.current || initial()); newAccountDraft.current = null; setError(''); editSource.current?.focus(); }}>取消编辑</button>}</div>
       {writeResult && readFailure}
       {error && <p className="error" role="alert">{error}</p>}
     </form>
@@ -298,11 +302,12 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
   const [selected, setSelected] = useState(new Set());
   const [importErrors, setImportErrors] = useState(null);
   const [submitted, setSubmitted] = useState(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(1);
   const allowed = state.user.role === 'admin';
-  const resetInput = value => { setText(value); setPreview(null); setPreviewRows([]); setReviewRow(''); setCandidate(null); setImportErrors(null); setSubmitted(null); setSelected(new Set()); setError(''); setPage(1); };
+  const resetInput = value => { setText(value); setPreview(null); setPreviewRows([]); setReviewRow(''); setCandidate(null); setImportErrors(null); setSubmitted(null); setRefreshFailed(false); setSelected(new Set()); setError(''); setPage(1); };
   const readFile = async file => {
     if (!file || !allowed || busy) return;
     resetInput(''); setFilename(file.name);
@@ -359,13 +364,17 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
       setError(`${file.name}：${failure.message}`);
     } finally { setBusy(false); }
   };
+  const refreshImportedList = async () => {
+    setRefreshFailed(false);
+    try { await refresh(); } catch { setRefreshFailed(true); }
+  };
   const importSelected = async () => {
     const chosen = preview.records.filter(record => selected.has(record.id));
-    setBusy(true); setError(''); setImportErrors(null);
+    setBusy(true); setError(''); setImportErrors(null); setRefreshFailed(false);
     try {
       const result = await api('/import', { records: chosen, sourceName: preview.sourceName });
       setSubmitted({ ...result, sourceName: preview.sourceName }); setPreview(null); setSelected(new Set()); setCandidate(null);
-      await refresh(); notify(result.message || `已导入 ${result.added} 条记录`);
+      await refreshImportedList();
     } catch (failure) {
       if (Array.isArray(failure.details) && failure.details.length) setImportErrors(failure.details);
       else setError(failure.message);
@@ -397,18 +406,27 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
     finally { setBusy(false); }
   };
   const errors = importErrors || preview?.errors || [];
+  const importType = <label className="field"><span>业务对象类型</span>
+    <select value={templateType} disabled={busy} onChange={event => setTemplateType(event.target.value)} aria-describedby={allowed ? 'excel-default-type' : undefined}>
+      {Object.values(catalog.classes).filter(item => !noDirectCreate.has(item.id)).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+    </select>
+    {allowed && <small id="excel-default-type">仅用于 Excel 中未填写业务类型的行，也用于下载模板。</small>}
+  </label>;
   const knownInvalid = new Set((preview?.errors || []).map(item => item.id).filter(Boolean));
   return <div className={allowed ? "platform-data-layout" : "data-export-layout"}>
     {allowed && <section className="panel content-panel"><div className="panel-title"><h2>数据导入</h2><Upload size={23} /></div>
         <div className="button-row"><button type="button" onClick={() => navigate('data/roster')}>预览人员名册<ArrowUpRight size={15} aria-hidden="true" /></button></div>
+        {importType}
         <label className="field"><span>Excel 业务导入（.xlsx）</span><input type="file" accept=".xlsx" disabled={busy || !allowed} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) readExcel(file); }} />
-          <small>使用导入模板填写，最大 {maxBusinessSpreadsheetMB} MB。业务类型留空时用所选类型。多项编号用顿号、逗号、分号或换行分隔。</small></label>
+          <small>使用导入模板填写，最大 {maxBusinessSpreadsheetMB} MB。多项编号用顿号、逗号、分号或换行分隔。</small></label>
         <label className="file-drop" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); readFile(event.dataTransfer.files[0]); }}><Upload size={26} /><b>{filename || '选择或拖入JSON文件'}</b><span>支持档案导出文件和 records 记录数组 · 最大8MB</span><input aria-label="选择导入文件" type="file" accept=".json,application/json" disabled={busy} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; readFile(file); }} /></label>
         <label className="field"><span>导入内容</span><textarea rows={9} spellCheck={false} value={text} disabled={busy} onChange={event => { setFilename(''); resetInput(event.target.value); }} placeholder="粘贴JSON内容，或在上方选择文件" /></label>
         <p className="muted">重复记录自动跳过。编号已存在且内容有变化时，请在对应记录上编辑。</p>
         <div className="button-row"><button type="button" className="primary" disabled={busy || !text.trim()} onClick={prepare}><ShieldCheck size={16} />{busy ? '正在处理…' : '检查导入文件'}</button></div>
       {error && <p className="error" role="alert">{error}</p>}
-      {submitted && <div className="import-result" role="status"><CheckCircle2 size={20} /><b>已导入 {submitted.added} 条记录</b><span>来源 · {submitted.sourceName}</span>{submitted.duplicates > 0 && <span>跳过 {submitted.duplicates} 条重复记录</span>}</div>}
+      {submitted && <div className="import-result" role="status"><CheckCircle2 size={20} /><b>已导入 {submitted.added} 条记录{refreshFailed && '，列表刷新失败。'}</b><span>来源 · {submitted.sourceName}</span>{submitted.duplicates > 0 && <span>跳过 {submitted.duplicates} 条重复记录</span>}
+        {refreshFailed && <div className="button-row"><button type="button" disabled={busy} onClick={async () => { setBusy(true); await refreshImportedList(); setBusy(false); }}>重新加载列表</button></div>}
+      </div>}
       {preview && <div className="import-result"><h3>导入预检 · {preview.sourceName}</h3><div className="model-summary"><div><span>候选新增</span><strong>{preview.added}</strong></div><div><span>完全重复</span><strong>{preview.duplicates}</strong></div><div><span>校验问题</span><strong>{preview.rejected}</strong></div></div>
         {previewRows.length > 0 && <div className="button-row"><label className="field"><span>待核对记录</span><select value={reviewRow} disabled={busy} onChange={event => setReviewRow(event.target.value)}>
           <option value="">选择导入记录</option>{previewRows.map(record => <option key={record.row} value={record.row}>第 {record.row} 行 · {titleOf(record)}</option>)}
@@ -421,7 +439,7 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
       </div>}
       {errors.length > 0 && <div className="error" role="alert"><b>请核对以下导入问题</b><ul>{errors.map((item, index) => <li key={`${item.id || item.row}-${index}`}>{item.row ? `第 ${item.row} 行` : item.id ? `对象 ${item.id}` : '关联校验'}{item.field ? ` · ${catalog.attributes[item.field]?.name || catalog.relations[item.field]?.name || item.field}` : ''}：{item.error || item.message}</li>)}</ul></div>}
     </section>}
-    <aside className="data-sidebar"><section className="panel content-panel"><h2>数据治理</h2><button type="button" {...assistantPurposeProps('governance-review/data')} onClick={() => navigate('governance-review/data')}><Sparkles size={15} aria-hidden="true" />核对治理影响</button></section><section className="panel content-panel"><div className="panel-title"><div><h2>档案导出</h2></div><Download size={23} /></div><button type="button" disabled={busy} onClick={exportRecords}><Download size={16} />下载JSON档案</button>{exportError && <p className="error" role="alert">{exportError}</p>}</section><section className="panel content-panel"><div className="panel-title"><div><h2>导入模板</h2></div><FileJson size={23} /></div><label className="field"><span>业务对象类型</span><select value={templateType} disabled={busy} onChange={event => setTemplateType(event.target.value)}>{Object.values(catalog.classes).filter(item => !noDirectCreate.has(item.id)).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><div className="button-row">{allowed && <button type="button" disabled={busy} onClick={excelTemplate}><Download size={16} />下载 Excel 模板</button>}<button type="button" onClick={jsonTemplate}><Download size={16} />下载 JSON 模板</button></div></section>{allowed && <section className="panel content-panel"><h2>账户与授权</h2><button type="button" onClick={() => navigate('accounts')}>管理账户<ArrowUpRight size={15} /></button></section>}</aside>
+    <aside className="data-sidebar"><section className="panel content-panel"><h2>数据治理</h2><button type="button" {...assistantPurposeProps('governance-review/data')} onClick={() => navigate('governance-review/data')}><Sparkles size={15} aria-hidden="true" />核对治理影响</button></section><section className="panel content-panel"><div className="panel-title"><div><h2>档案导出</h2></div><Download size={23} /></div><button type="button" disabled={busy} onClick={exportRecords}><Download size={16} />下载JSON档案</button>{exportError && <p className="error" role="alert">{exportError}</p>}</section><section className="panel content-panel"><div className="panel-title"><div><h2>导入模板</h2></div><FileJson size={23} /></div>{allowed ? <p>模板类型 · {catalog.classes[templateType].name}</p> : importType}<div className="button-row">{allowed && <button type="button" disabled={busy} onClick={excelTemplate}><Download size={16} />下载 Excel 模板</button>}<button type="button" onClick={jsonTemplate}><Download size={16} />下载 JSON 模板</button></div></section>{allowed && <section className="panel content-panel"><h2>账户与授权</h2><button type="button" onClick={() => navigate('accounts')}>管理账户<ArrowUpRight size={15} /></button></section>}</aside>
     {candidate && <div className="governance-import-review"><Suspense fallback={<p role="status">正在打开治理核对…</p>}>
       <GovernanceReview key={candidate.row} candidate={candidate} backLabel="返回导入预检" back={() => setCandidate(null)}
         onSaved={async (id, message) => { await refresh(); open(id); notify(message); }} />
@@ -515,19 +533,22 @@ function AuditPage({ state, records, open, params, updateParams }) {
   const search = new URLSearchParams({ q: query, action, outcome, page }).toString();
   const [response, setResponse] = useState(null);
   const [retry, setRetry] = useState(0);
-  const result = response?.search === search ? response.data : null;
-  const error = response?.search === search ? response.error : '';
+  const result = response?.data;
+  const loading = response?.search !== search || response?.retry !== retry;
+  const error = loading ? '' : response.error;
   const items = result?.items || [];
   useEffect(() => {
     let active = true;
-    api('/audit?' + search).then(data => { if (active) setResponse({ search, data }); })
-      .catch(failure => { if (active) setResponse({ search, error: failure.message }); });
-    return () => { active = false; };
+    const timer = setTimeout(() => {
+      api('/audit?' + search).then(data => { if (active) setResponse({ search, retry, data }); })
+        .catch(failure => { if (active) setResponse(previous => ({ search, retry, error: failure.message, data: previous?.data })); });
+    }, 220);
+    return () => { active = false; clearTimeout(timer); };
   }, [search, retry]);
   const setFilter = (key, value) => updateParams({ [key]: value, page: null });
   const labelOf = item => auditActionName(item, state.workflowCatalog);
   const byId = new Map(records.map(record => [record.id, record]));
-  return <section className="panel content-panel"><div className="panel-title"><div><h2>操作与办理记录</h2></div><ShieldCheck size={22} /></div><div className="filterbar"><label className="search-input"><Search size={16} /><input aria-label="搜索审计记录" placeholder="搜索操作人、对象或办理说明" value={query} onChange={event => setFilter('q', event.target.value)} /></label><select aria-label="筛选操作类型" value={action} onChange={event => setFilter('action', event.target.value)}><option value="">全部操作</option>{[...new Set([...(result?.actions || []), action])].filter(Boolean).map(value => <option key={value} value={value}>{labelOf({ action: value })}</option>)}</select><select aria-label="筛选操作结果" value={outcome} onChange={event => setFilter('outcome', event.target.value)}><option value="">全部结果</option>{[...new Set([...(result?.outcomes || []), outcome])].filter(Boolean).map(value => <option key={value} value={value}>{value}</option>)}</select></div><div className="table-wrap"><table><thead><tr><th>操作时间</th><th>操作人</th><th>操作</th><th>业务对象</th><th>结果</th><th>办理说明</th></tr></thead><tbody>{items.map(item => <tr key={item.id}><td>{dateText(item.at)}</td><td>{item.actorName || item.actor}{item.actorName && item.actorName !== item.actor && <small>{item.actor}</small>}</td><td>{labelOf(item)}</td><td>{byId.has(item.subject) ? <button type="button" className="text-button" onClick={() => open(item.subject)}>{titleOf(byId.get(item.subject))}<ArrowUpRight size={13} /></button> : item.subject || '工作空间'}</td><td><span className={`badge ${item.result === '成功' ? 'green' : 'amber'}`}>{item.result}</span></td><td>{item.detail || '—'}</td></tr>)}</tbody></table></div>{error && <div role="alert"><p>{error}</p><button type="button" onClick={() => setRetry(value => value + 1)}>重新读取审计</button></div>}{!error && !result && <p role="status">正在读取操作审计…</p>}{result && (!items.length ? <Empty>没有符合条件的操作记录</Empty> : <Pager page={result.page} setPage={value => updateParams({ page: value > 1 ? value : null })} total={result.total} />)}</section>;
+  return <section className="panel content-panel"><div className="panel-title"><div><h2>操作与办理记录</h2></div><ShieldCheck size={22} /></div><div className="filterbar"><label className="search-input"><Search size={16} /><input aria-label="搜索审计记录" placeholder="搜索操作人、对象或办理说明" value={query} onChange={event => setFilter('q', event.target.value)} /></label><select aria-label="筛选操作类型" value={action} onChange={event => setFilter('action', event.target.value)}><option value="">全部操作</option>{[...new Set([...(result?.actions || []), action])].filter(Boolean).map(value => <option key={value} value={value}>{labelOf({ action: value })}</option>)}</select><select aria-label="筛选操作结果" value={outcome} onChange={event => setFilter('outcome', event.target.value)}><option value="">全部结果</option>{[...new Set([...(result?.outcomes || []), outcome])].filter(Boolean).map(value => <option key={value} value={value}>{value}</option>)}</select></div><div className="table-wrap"><table><thead><tr><th>操作时间</th><th>操作人</th><th>操作</th><th>业务对象</th><th>结果</th><th>办理说明</th></tr></thead><tbody>{items.map(item => <tr key={item.id}><td>{dateText(item.at)}</td><td>{item.actorName || item.actor}{item.actorName && item.actorName !== item.actor && <small>{item.actor}</small>}</td><td>{labelOf(item)}</td><td>{byId.has(item.subject) ? <button type="button" className="text-button" onClick={() => open(item.subject)}>{titleOf(byId.get(item.subject))}<ArrowUpRight size={13} /></button> : item.subject || '工作空间'}</td><td><span className={`badge ${item.result === '成功' ? 'green' : 'amber'}`}>{item.result}</span></td><td>{item.detail || '—'}</td></tr>)}</tbody></table></div>{error && <div role="alert"><p>{error}</p><button type="button" onClick={() => setRetry(value => value + 1)}>重新读取审计</button></div>}{loading && <p role="status">{result ? '正在更新操作审计…' : '正在读取操作审计…'}</p>}{!loading && !error && result && (!items.length ? <Empty>没有符合条件的操作记录</Empty> : <Pager page={result.page} setPage={value => updateParams({ page: value > 1 ? value : null })} total={result.total} />)}</section>;
 }
 
 function QueryPage({ catalog, state, records, open, navigate, status }) {

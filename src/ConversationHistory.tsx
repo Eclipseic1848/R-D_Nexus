@@ -10,22 +10,24 @@ type Thread = {
   messages?: { role: string; content?: string; message?: string }[];
 };
 
-export default function ConversationHistory({ threads, activeId, disabled, onChoose, onDeleted, label = '历史对话', onOpenChange, children }: {
-  threads: Thread[]; activeId?: string | null; disabled?: boolean; label?: string; children?: React.ReactNode;
+export default function ConversationHistory({ id, threads, activeId, disabled, onChoose, onDeleted, label = '历史对话', onOpenChange, children }: {
+  id?: string; threads: Thread[]; activeId?: string | null; disabled?: boolean; label?: string; children?: React.ReactNode;
   onChoose: (threadId: string) => void; onDeleted: (threadId: string) => void;
   onOpenChange?: (open: boolean) => void;
 }) {
   return <div className="conversation-actions">
-    <details className="conversation-history" open onToggle={event => onOpenChange?.(event.currentTarget.open)}>
+    <details id={id} className="conversation-history" open onToggle={event => onOpenChange?.(event.currentTarget.open)}>
       <summary><History size={16} aria-hidden="true" /><span>{label}</span><ChevronDown className="conversation-chevron" size={15} aria-hidden="true" /></summary>
-      {threads.length ? <ul aria-label={label}>
+      {threads.length ? <ul aria-label={label} tabIndex={id ? -1 : undefined}>
         {threads.map(thread => {
           const first = thread.messages?.find(item => item.role === 'user');
-          const title = thread.title || (first?.content || first?.message || '对话').slice(0, 42);
+          const firstLine = (first?.content || first?.message || '').split(/\r?\n/u, 1)[0];
+          const title = (thread.title === firstLine.slice(0, 45) ? firstLine : thread.title) || firstLine || '对话';
           return <li className="conversation-history-row" key={thread.id}>
             <button type="button" className="conversation-history-open" title={title} disabled={disabled}
               aria-current={activeId === thread.id ? 'true' : undefined} onClick={() => onChoose(thread.id)}>
-              <span>{title}</span>{thread.updatedAt && <time dateTime={thread.updatedAt}>{dateText(thread.updatedAt).slice(0, 16)}</time>}
+              {title.length > 32 ? <span className="conversation-long-title"><span>{title.slice(0, -9)}</span><span>{title.slice(-9)}</span></span> : <span>{title}</span>}
+              {thread.updatedAt && <time dateTime={thread.updatedAt}>{dateText(thread.updatedAt).slice(0, 16)}</time>}
             </button>
             <ConversationDelete threadId={thread.id} title={title} icon disabled={disabled} onDeleted={onDeleted} />
           </li>;

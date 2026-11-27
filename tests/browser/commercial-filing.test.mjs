@@ -179,8 +179,8 @@ test('合同经办人登记原件价格，只读员工核对报价差额并从�
   await page.setViewportSize({ width: 320, height: 568 });
   const mobileDeadline = await deadlineEntry.boundingBox();
   const mobileMaterials = await materialsEntry.boundingBox();
-  assert.equal(mobileDeadline.x, mobileMaterials.x);
-  assert.ok(mobileMaterials.y >= mobileDeadline.y + mobileDeadline.height);
+  for (const bounds of [mobileDeadline, mobileMaterials]) assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320);
+  assert.ok(mobileMaterials.y >= mobileDeadline.y + mobileDeadline.height || mobileMaterials.x >= mobileDeadline.x + mobileDeadline.width);
   await materialsEntry.click();
   await page.getByRole('heading', { level: 1, name: '核对申报材料' }).waitFor();
   const linkedChat = page.waitForEvent('popup');

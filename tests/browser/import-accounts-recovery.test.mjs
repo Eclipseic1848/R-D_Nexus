@@ -31,6 +31,9 @@ test('管理员换文件后只提交本次预检，并可用实下载的 Excel �
     let excelRequests = 0;
     page.on('request', request => { if (request.url() === url + '/api/import/excel') excelRequests++; });
     const excelInput = page.getByLabel('Excel 业务导入（.xlsx）', { exact: false });
+    const type = page.getByRole('combobox', { name: '业务对象类型' });
+    assert.equal(await type.inputValue(), 'Requirement');
+    assert.ok((await type.boundingBox()).y < (await excelInput.boundingBox()).y);
     await excelInput.setInputFiles({
       name: '二季度计划.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       buffer: Buffer.alloc(MAX_BUSINESS_SPREADSHEET_BYTES + 1),
@@ -77,8 +80,15 @@ with zipfile.ZipFile(path, "a") as archive:
     await excelInput.setInputFiles({ name: '二季度需求.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer });
     await page.getByRole('heading', { name: '导入预检 · 二季度需求.xlsx' }).waitFor();
     assert.equal(excelRequests, 1);
+    assert.equal(await page.getByRole('row').filter({ hasText: '二季度需求' }).getByRole('cell', { name: '需求', exact: true }).count(), 1);
+    let imports = 0;
+    page.on('request', request => { if (request.url() === url + '/api/import') imports++; });
+    await page.route('**/api/state', route => route.abort(), { times: 1 });
     await submit.click();
-    await page.getByRole('status').filter({ hasText: '已导入 1 条记录' }).waitFor();
+    await page.getByRole('status').filter({ hasText: '已导入 1 条记录，列表刷新失败' }).waitFor();
+    await page.getByRole('button', { name: '重新加载列表' }).click();
+    await page.getByText('已导入 1 条记录', { exact: true }).waitFor();
+    assert.equal(imports, 1);
     assert.equal(await page.getByRole('status').filter({ hasText: '二季度需求.xlsx' }).count(), 1);
     assert.equal(app.store.records().some(record => record.id === data.id), false);
     assert.equal(app.store.records().find(record => record.id === 'REQ-NEW-PREVIEW')?.type, 'Requirement');
@@ -115,6 +125,8 @@ test('账户编辑在窄屏可见，写入后的读取失败可单独重试', { 
     await page.reload();
     const row = page.locator('.account-list article').filter({ hasText: 'member.1' });
     const edit = row.getByRole('button', { name: '编辑', exact: true });
+    await page.getByLabel('姓名', { exact: true }).fill('待开通人员');
+    await page.getByLabel(/^初始密码/u).fill(password);
     await edit.click();
     const heading = page.getByRole('heading', { name: '编辑 核验成员 1 的账户授权', exact: true });
     await heading.waitFor();
@@ -122,6 +134,8 @@ test('账户编辑在窄屏可见，写入后的读取失败可单独重试', { 
     assert.ok((await heading.boundingBox()).y < 640);
     assert.ok((await edit.boundingBox()).height >= 44);
     await page.getByRole('button', { name: '取消编辑', exact: true }).click();
+    assert.equal(await page.getByLabel('姓名', { exact: true }).inputValue(), '待开通人员');
+    assert.equal(await page.getByLabel(/^初始密码/u).inputValue(), '');
     assert.equal(await edit.evaluate(element => element === document.activeElement), true);
     await edit.click();
     await page.getByLabel('姓名', { exact: true }).fill('移动端已更新');

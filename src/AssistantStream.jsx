@@ -5,7 +5,7 @@ import './assistant-stream.css';
 const idle = { running: false, status: '', text: '' };
 export const isAssistantStreamAbort = error => error?.name === 'AbortError';
 
-export function useAssistantStream(scopeKey = '') {
+export function useAssistantStream(scopeKey = '', finishOnLeave = false) {
   const [feedback, setView] = useState(idle);
   const current = useRef(null);
 
@@ -18,10 +18,10 @@ export function useAssistantStream(scopeKey = '') {
   useLayoutEffect(() => {
     setView(idle);
     return () => {
-      current.current?.abort();
+      if (!finishOnLeave) current.current?.abort();
       current.current = null;
     };
-  }, [scopeKey]);
+  }, [scopeKey, finishOnLeave]);
 
   const stop = useCallback(() => {
     if (!current.current) return;
@@ -34,20 +34,21 @@ export function useAssistantStream(scopeKey = '') {
     current.current?.abort();
     const controller = new AbortController();
     current.current = controller;
+    const update = next => { if (current.current === controller) setView(next); };
     setView({ running: true, status: '正在发送…', text: '' });
     try {
       const result = await streamApi(path, body, {
         signal: controller.signal,
-        onStatus: status => setView(view => ({ ...view, status })),
-        onDelta: delta => setView(view => ({ ...view, status: view.text ? view.status : '正在生成答复', text: view.text + delta })),
-        onReset: () => setView(view => ({ ...view, text: '' })),
+        onStatus: status => update(view => ({ ...view, status })),
+        onDelta: delta => update(view => ({ ...view, status: view.text ? view.status : '正在生成答复', text: view.text + delta })),
+        onReset: () => update(view => ({ ...view, text: '' })),
       });
       controller.signal.throwIfAborted();
-      setView(idle);
+      update(idle);
       return result;
     } catch (error) {
       controller.signal.throwIfAborted();
-      setView(view => error.code === 'assistant-stream-interrupted' && view.text
+      update(view => error.code === 'assistant-stream-interrupted' && view.text
         ? { ...view, running: false, status: '答复未接收完整' } : idle);
       throw error;
     } finally {

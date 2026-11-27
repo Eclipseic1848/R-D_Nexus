@@ -18,6 +18,7 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
   };
   const run = async ({ assistantId, input, tools }) => {
     if (assistantId === 'governance-review') {
+      if (input.拟修改内容 === '核对导入的验收说明。') return { value: { note: '请先核对本行导入依据。' } };
       assert.match(input.原文, /保留首段。\n请复查编号。/u);
       return { value: { replacements: [{ original: '请复查编号。', replacement: '请对照项目台账核实外部编号。' }] } };
     }
@@ -104,4 +105,26 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
   await button('发送问题').click();
   await log.getByText('两条映射仍在，现已共同指向项目乙，本次没有身份映射冲突。').waitFor();
   assert.equal(await log.getByText('两个目标虽然一样，仍需撤销一条映射。').count(), 0);
+  await button('数据管理').click();
+  await page.getByLabel('导入内容').fill(JSON.stringify([
+    { id: 'GOV-IMPORT-1', type: 'Requirement', data: { entityId: 'GOV-IMPORT-1', nameZh: '第一条验收规则' } },
+    { id: 'GOV-IMPORT-2', type: 'Requirement', data: { entityId: 'GOV-IMPORT-2', nameZh: '第二条验收规则' } },
+  ]));
+  await button('检查导入文件').click();
+  await page.getByLabel('待核对记录').selectOption({ label: '第 1 行 · 第一条验收规则' });
+  await button('核对治理影响').first().click();
+  await page.getByLabel('拟修改内容').fill('核对导入的验收说明。');
+  await button('拟订核对说明').click();
+  const history = page.getByRole('list', { name: '助手办理历史', exact: true });
+  await history.getByRole('button', { name: /^拟订治理说明/u }).click();
+  await page.getByRole('region', { name: '办理记录' }).getByText('请先核对本行导入依据。', { exact: true }).waitFor();
+  await button('返回导入预检').click();
+  await page.getByLabel('待核对记录').selectOption({ label: '第 2 行 · 第二条验收规则' });
+  await button('核对治理影响').first().click();
+  await page.getByText('暂无历史对话', { exact: true }).last().waitFor();
+  assert.equal(await history.getByRole('button', { name: /^拟订治理说明/u }).count(), 0);
+  await button('返回导入预检').click();
+  await button('核对治理影响').last().click();
+  await page.getByRole('heading', { name: '核对治理影响', exact: true }).waitFor();
+  assert.equal(await history.getByRole('button', { name: /^拟订治理说明/u }).count(), 0);
 });

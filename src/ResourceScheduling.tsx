@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, CheckCircle2 } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
@@ -79,6 +79,8 @@ export default function ResourceScheduling({ initialResourceId, allocationId, pl
   const [receipt, setReceipt] = useState<{ id: string; report: Preview } | null>(null);
   const [busy, setBusy] = useState<'review' | 'confirm' | ''>('');
   const [error, setError] = useState('');
+  const [endError, setEndError] = useState('');
+  const endDate = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -103,12 +105,19 @@ export default function ResourceScheduling({ initialResourceId, allocationId, pl
     setInput(current => ({ ...current, [key]: value }));
     setReview(null);
     setError('');
+    if (key === 'start' || key === 'end') setEndError('');
   }
 
   async function preview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const quantity = Number(input.quantity), capacity = Number(input.capacity), unitCode = input.unitCode.trim();
-    if (!input.resourceId || !input.allocatedTo || !input.start || !input.end || input.end < input.start) {
+    if (input.start && input.end && input.end < input.start) {
+      const [year, month, day] = input.start.split('-').map(Number);
+      setEndError(`结束日期不能早于 ${year} 年 ${month} 月 ${day} 日。`);
+      endDate.current?.focus();
+      return;
+    }
+    if (!input.resourceId || !input.allocatedTo || !input.start || !input.end) {
       setError('请选择资源和使用方，填写预约起止日期。');
       return;
     }
@@ -173,7 +182,12 @@ export default function ResourceScheduling({ initialResourceId, allocationId, pl
             <option value="">选择使用人员或工作</option>{options.uses.map(item => <option key={item.id} value={item.id}>{item.title}{item.project ? ` · ${item.project.title}` : ''}</option>)}
           </select></label>
           <label className="field"><span>开始日期</span><input type="date" required value={input.start} onChange={event => update('start', event.target.value)} /></label>
-          <label className="field"><span>结束日期</span><input type="date" required value={input.end} onChange={event => update('end', event.target.value)} /></label>
+          <div className="field">
+            <label className="field"><span>结束日期</span><input ref={endDate} type="date" required value={input.end}
+              aria-invalid={endError ? true : undefined} aria-describedby={endError ? 'reservation-end-error' : undefined}
+              onChange={event => update('end', event.target.value)} /></label>
+            {endError && <small className="error" role="alert" id="reservation-end-error">{endError}</small>}
+          </div>
           <label className="field"><span>申请数量</span><input type="number" step="any" required value={input.quantity} onChange={event => update('quantity', event.target.value)} /></label>
           <label className="field"><span>数量单位</span><input required value={input.unitCode} onChange={event => update('unitCode', event.target.value)} /></label>
           <label className="field"><span>确认容量</span><input type="number" step="any" required value={input.capacity} onChange={event => update('capacity', event.target.value)} /></label>

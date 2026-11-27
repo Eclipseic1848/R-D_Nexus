@@ -475,7 +475,7 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
   </article>;
 }
 
-export function AssistantWorkspace({ catalog, records, user, contextId, focusedCapability, comparisonType, testDesignRevisionIds, inspectionRectificationFindingIds, addDeliveryReceipt, costCheckContextIds, open, refresh, notify, startAnalysis }) {
+export function AssistantWorkspace({ catalog, records, user, contextId, focusedCapability, knowledgeSourceOnly, comparisonType, testDesignRevisionIds, inspectionRectificationFindingIds, addDeliveryReceipt, costCheckContextIds, open, refresh, notify, startAnalysis }) {
   const [capabilities, setCapabilities] = useState([]), [threads, setThreads] = useState([]), [activeThreadId, setActiveThreadId] = useState(null);
   const [capabilityId, setCapabilityId] = useState(''), [selectedContext, setSelectedContext] = useState(contextId || '');
   const stream = useAssistantStream(JSON.stringify([capabilityId, selectedContext, activeThreadId]));
@@ -713,6 +713,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     try {
       const threadId = !discussing && ((businessQueries.includes(capabilityId) && capabilityId !== 'knowledge.search') || releaseOnly || delivery || cost || (execution && reviewedTask?.id !== taskId)) ? null : activeThreadId;
       const data = await stream.request('/assistant/chat', {
+        ...(knowledgeOnly && knowledgeSourceOnly && { sourceOnly: true }),
         ...(reviewEntry && message.trim() && { reviewOf: reviewEntry.id, previousMessageId: thread.messages.at(-1).id,
           reviewFields: currentReviewFields(reviewEntry) }),
         ...(discussing && { discuss: true, previousMessageId: thread?.messages.at(-1)?.id }),

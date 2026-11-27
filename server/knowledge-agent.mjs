@@ -32,6 +32,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
   const contextId = input.contextId || null;
   const continuing = previous && previous.capabilityId === 'knowledge.search' && (previous.contextId || null) === contextId;
   const thread = continuing ? previous : { id: randomUUID(), capabilityId: 'knowledge.search', contextId,
+    ...(contextId && input.sourceOnly === true && { sourceOnly: true }),
     title: question.split(/\r?\n/)[0].slice(0, 48), createdAt: new Date().toISOString(), messages: [] };
   const lastId = thread.messages.at(-1)?.id;
   const observed = new Map();
@@ -90,7 +91,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
     readTool('search_knowledge', '用问题、术语或同义词搜索知识档案与附件原文；返回带段落位置和本轮引用标识的片段。', { query: string }, ['query'], async ({ query }) => {
       if (!text(query)) return { passages: [] };
       const before = currentScope();
-      const choose = scope => scope.byId.get(contextId)?.knowledgeLibrary
+      const choose = scope => thread.sourceOnly || scope.byId.get(contextId)?.knowledgeLibrary
         ? [scope.byId.get(contextId)] : ordinaryKnowledgeSources(scope.knowledge, false, scope.records);
       const attachments = await readAttachments(choose(before).map(item => item.id));
       const scope = currentScope();
@@ -102,7 +103,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
       recordId: string, fileId: string, location: string, offset: { type: 'integer', minimum: 0 },
     }, ['recordId'], async ({ recordId, fileId, location, offset }) => {
       const before = currentScope();
-      if (!before.byId.has(recordId)) return { found: false };
+      if ((thread.sourceOnly && contextId !== recordId) || !before.byId.has(recordId)) return { found: false };
       const files = await readAttachments([recordId]);
       const record = currentScope().byId.get(recordId);
       if (!record) return { found: false };

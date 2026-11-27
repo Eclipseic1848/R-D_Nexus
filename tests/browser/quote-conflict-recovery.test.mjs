@@ -70,6 +70,10 @@ test('报价冲突保留不同字段的填写，并逐项核对相同字段和�
   await openDraft(colleague);
   await title(mine).fill('巡检及远程支持报价');
   await field(mine, '报价数量').fill('2');
+  await button(mine, '产品管理').click();
+  await openDraft(mine);
+  assert.equal(await title(mine).inputValue(), '巡检及远程支持报价');
+  assert.equal(await field(mine, '报价数量').inputValue(), '2');
   await description(colleague).fill('增加远程支持范围说明');
   await field(colleague, '报价单价').fill('1500');
   await submit(colleague, 200);

@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { ArrowRight, ArrowUpRight, FileText, LockKeyhole, Pencil, Plus } from 'lucide-react';
-import { dateText, formatIndicatorValue, formatMappingStatus, isA, previousCalendarDate, showsWorkflowStatus, titleOf } from './api';
+import { dateText, formatIndicatorValue, formatMappingStatus, isA, previousCalendarDate, showsWorkflowStatus, titleOf, workflowStatus } from './api';
 import { testRequestProgress } from '../shared/test-request.ts';
 import { formatQuoteDuration, formatTrackingInterval } from './quote-duration.ts';
 import { Badge } from './Badge';
@@ -299,7 +299,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
   if (!record || record.deleted || record.deletedAt) return <div className="bd-empty">此记录已移除或不再可见。</div>;
   if (record.archived) actions = [];
   const model = buildBusinessDetail(record, records, catalog, user);
-  const stateOf = item => typeof status === 'function' ? status(item) : model.byId.get(item.data.currentStatus)?.data.nameZh || '草稿';
+  const stateOf = item => typeof status === 'function' ? status(item) : workflowStatus(item, model.byId.get(item.data.currentStatus));
   const applicationFollowUp = record.type === 'Issue' && record.data.recordBasis === 'ApplicationMaterialFollowUp';
   const fieldName = (key, type = record.type) => (type === 'WorkAllocation' ? allocationLabels[key] : schedulingLabels[type]?.[key] || procurementLabels[type]?.[key] || quoteLabels[type]?.[key] || indicatorLabels[type]?.[key]
     || (key === 'requestCaseOutcome' && '本轮结论')

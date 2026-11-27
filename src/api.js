@@ -74,6 +74,12 @@ const baseTypes = new Set(['Person', 'Organization', 'OrganizationalUnit', 'Team
   'StateRecord', 'AuditRecord']);
 export const showsWorkflowStatus = type => !baseTypes.has(type);
 export const titleOf = record => record?.data?.nameZh || record?.id || '未填写';
+export function workflowStatus(record, statusRecord) {
+  if (!record || !showsWorkflowStatus(record.type)) return '';
+  if (record.knowledgeLibrary) return ({ draft: '草稿', submitted: '待发布', published: '已发布' })[record.knowledgeLibrary.status];
+  if (statusRecord && !statusRecord.deleted) return titleOf(statusRecord);
+  return record.frozen ? '已冻结' : '草稿';
+}
 const shanghaiClock = new Intl.DateTimeFormat('en', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',

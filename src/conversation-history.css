@@ -20,7 +20,12 @@
   width: 100%; min-width: 0; min-height: 46px; padding: 5px 7px; border: 0; border-radius: 4px;
   background: transparent; color: var(--ink); text-align: start; font-size: 13px;
 }
-.conversation-history-open > span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.conversation-history-open > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.conversation-history-open .conversation-long-title > span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#personal-chat-history { scroll-margin-block-start: 70px; }
+.heading-actions .personal-history-jump { min-height: 44px; }
+@media (max-width: 799px) { .page-heading:has(.personal-history-jump) { flex-flow: row nowrap; align-items: center; } }
+@media (min-width: 800px) { .heading-actions .personal-history-jump { display: none; } }
 .conversation-history-open:hover:not(:disabled) { background: var(--primary-tint); }
 .conversation-history-open:is([aria-current="true"], [aria-pressed="true"]) { background: var(--primary-soft); color: var(--primary-hover); }
 .conversation-history-row time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
