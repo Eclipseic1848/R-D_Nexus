@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import test from 'node:test';
 import { createApp } from '../server/index.mjs';
 import { generateProjectPlan, prepareProjectPlan } from '../server/project-planning.mjs';
 import { createProjectPlanningWorkspace } from '../server/project-planning-workspace.mjs';
 import { createProductVersionPlanningWorkspace } from '../server/product-version-planning.mjs';
+import { serveAssistantStream } from '../server/assistant-stream.mjs';
 import { seedRecords } from '../server/seed.mjs';
 import { openStore } from '../server/store.mjs';
 import { validateAll } from '../server/validate.mjs';
@@ -47,9 +49,10 @@ test('可用的已批准修订可独立开启项目计划和版本核对', async
       return { reply: '基于批准范围推进', plan: { tasks: [], milestones: [] }, runtime: {} };
     } });
   const versions = createProductVersionPlanningWorkspace({ ...common, requirementContext: projects.get,
-    run: async ({ input }) => {
+    run: async ({ input, systemPrompt }) => {
       assert.equal(input.source.scope, approvedScope);
       assert.doesNotMatch(JSON.stringify(input), new RegExp(privateText, 'u'));
+      assert.match(systemPrompt, /"reply":\[\r?\n"[^"\n]+",\r?\n"[^"\n]+"\r?\n\]/u);
       return { value: { reply: '已按本次批准范围核对', items: [{ title: '交付范围', status: 'unknown' }] } };
     } });
   assert.equal(projects.get(user, requirementId).thread, null);
@@ -66,8 +69,9 @@ test('可用的已批准修订可独立开启项目计划和版本核对', async
   const continued = await projects.chat(user, requirementId, { threadId: draft.id, message: '原计划再核对交期' });
   assert.equal(continued.id, draft.id);
   assert.equal(continued.messages.length, 4);
-  const versionDraft = await versions.chat(user, requirementId, { message: '按独立修订核对版本',
-    productId, targetVersionId: targetId, referenceVersionId: targetId });
+  const response = Object.assign(new EventEmitter(), { writeHead() {}, write() {} });
+  const versionDraft = await serveAssistantStream(response, '/api/product-version-planning/' + requirementId + '/chat', () => true,
+    () => versions.chat(user, requirementId, { message: '按独立修订核对版本', productId, targetVersionId: targetId, referenceVersionId: targetId }));
   assert.notEqual(versionDraft.id, oldVersionThread.id);
   assert.equal(versions.get(user, requirementId).thread.id, versionDraft.id);
   assert.deepEqual(store.thread(user.id, oldThread.id), oldThread);
@@ -87,6 +91,16 @@ const source = {
   attachments: [{ id: 'a-1', title: '确认说明', excerpts: [{ id: 'e-1', location: '第 1 页', text: '验收仅涵盖原尺寸图像预览。' }] }],
 };
 const thread = { id: 'plan-1', messages: [{ id: 'm-1', role: 'user', content: '交付日期为 2026-12-01。' }] };
+
+test('项目计划的实时答复使用分行的自然句示例', async () => {
+  const response = Object.assign(new EventEmitter(), { writeHead() {}, write() {} });
+  await serveAssistantStream(response, '/api/project-planning/REQ-017/chat', () => true, () => generateProjectPlan({ source, thread }, {
+    async run({ systemPrompt }) {
+      assert.match(systemPrompt, /"reply":\[\r?\n"[^"\n]+",\r?\n"[^"\n]+"\r?\n\]/u);
+      return { value: { reply: '先核对验收资料。', plan: { tasks: [], milestones: [] } } };
+    },
+  }));
+});
 
 test('项目经办人按任务给出的中文交期、人时和共同负责人进入草稿，单项更名保留已核对字段', async () => {
   const source = { project: { id: 'P', title: '周报核对' }, records: [] };

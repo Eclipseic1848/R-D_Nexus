@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
 import { catalog } from './catalog.mjs';
-import { coreMindModel, runCoreMindJson } from './coremind-runtime.mjs';
-import { currentAssistantStream } from './assistant-stream.mjs';
+import { coreMindModel, modelReplyExample, runCoreMindJson } from './coremind-runtime.mjs';
 
 const estimateFields = ['people', 'hours', 'cost'];
 const evidenceFields = new Set(['description', 'scope', 'acceptanceCriteria', 'capability', 'feasibility', ...estimateFields]);
@@ -20,8 +19,7 @@ const ontology = {
   concepts: conceptIds.map(id => ({ id, name: catalog.classes[id].name, definition: catalog.classes[id].definition })),
   relations: relationIds.map(id => ({ id, name: catalog.relations[id].name, definition: catalog.relations[id].definition })),
 };
-const replyExample = ['现有材料确认了图片范围。', '现有产品支持这两类图片吗？'];
-const instructions = streaming => `
+const instructions = () => `
 你在研发中心协助员工澄清并评估需求。综合对话、已有条目以及用户给出的材料。分析因本轮输入改变的条目，同时保留本轮仍适用的条目。复用已有条目的 id，新增条目将 id 留空。
 以客户的业务目标作为需求边界。同一目标下的操作能力、项目任务和多项验收条件放在同一个候选需求中。按客户明确的条数和归并要求组织。需要合并既有候选时，保留主条目的 id，合并相关范围、验收条件和可核对的依据。每条写清业务范围、适用条件和客户可检验的验收条件，并区分客户要求、现场确认的事实、初步推断和待确认事项。
 追问未改变需求时，按原文保留完整范围和全部仍适用的验收条件。回复可以直答本轮问题，评估里的 acceptanceCriteria 仍逐项保留原文约定，例如查询正确和导出完整是两个独立条件。用户或材料明确调整时，只更新受影响的条件。
@@ -33,7 +31,7 @@ const instructions = streaming => `
 分析前使用 read_requirement_sources 核对本轮授权的材料。引用获准的知识条目时，先核对其适用范围，使用它原有的 sourceId 和原文。旧消息与当前材料矛盾时，以本轮材料为准。
 用中文输出 JSON。reply 和 summary 使用普通文字。reply 先回答用户本轮的问题，再说这次更新了什么。缺依据时，问一个最能推进评估的问题。直接用销售、产品和研发办理需求时使用的语言，写结论、待确认事项和下一步。工具、模型配置、内部处理步骤及预先澄清与本次业务无关的内容不写入对话。reply、summary 和 feasibility 写主要结论，具体投入和依据填入各自字段。
 用以下 JSON 格式，示例仅用于说明字段：
-{"reply":${streaming ? '[\n' + replyExample.map(sentence => JSON.stringify(sentence)).join(',\n') + '\n]' : JSON.stringify(replyExample.join(''))},"analysis":{"summary":"范围已缩小，待核对产品能力。","requirements":[{"id":"","title":"导入图片","description":"上传图片供标注","scope":"首期支持两类图片","acceptanceCriteria":"等用户确认这两类图片的规格及抽检口径","capability":"待查产品说明","feasibility":"待确认已有能力和研发排期","people":null,"hours":null,"cost":null,"missingInformation":"需明确两类图片的规格及抽检口径","evidence":[{"sourceId":"输入已有的来源编号","quote":"首期支持两类图片","fields":["scope"]}]}]}}
+{"reply":${modelReplyExample('现有材料确认了图片范围。', '现有产品支持这两类图片吗？')},"analysis":{"summary":"范围已缩小，待核对产品能力。","requirements":[{"id":"","title":"导入图片","description":"上传图片供标注","scope":"首期支持两类图片","acceptanceCriteria":"等用户确认这两类图片的规格及抽检口径","capability":"待查产品说明","feasibility":"待确认已有能力和研发排期","people":null,"hours":null,"cost":null,"missingInformation":"需明确两类图片的规格及抽检口径","evidence":[{"sourceId":"输入已有的来源编号","quote":"首期支持两类图片","fields":["scope"]}]}]}}
 `.trim();
 
 function analysisError(status, message) {
@@ -154,7 +152,7 @@ export async function analyzeRequirement({
   });
   const { value, runtime } = await run({
     assistantId: 'requirement-analysis', sessionId, skills, tools: [readSources],
-    systemPrompt: `${instructions(Boolean(currentAssistantStream()))}\n本体业务定义：${JSON.stringify(ontology)}`,
+    systemPrompt: `${instructions()}\n本体业务定义：${JSON.stringify(ontology)}`,
     input,
   }, runtimeOptions);
   return { ...resultOf(value, sources, previousAnalysis), model: runtime?.model ?? coreMindModel, runtime };

@@ -13,6 +13,11 @@ export const coreMindModel = 'deepseek-flash';
 const previewStateRoot = process.platform === 'win32' ? resolve(homedir(), '.rd-center-preview', 'coremind')
   : resolve(process.env.XDG_STATE_HOME || resolve(homedir(), '.local', 'state'), 'rd-center-preview', 'coremind');
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
+export function modelReplyExample(...sentences) {
+  return currentAssistantStream() ? '[\n' + sentences.map(sentence => JSON.stringify(sentence)).join(',\n') + '\n]'
+    : JSON.stringify(sentences.join(''));
+}
+
 function stateRoot() {
   return process.argv.includes('--work')
     ? resolve(repositoryRoot, process.env.RD_NEXUS_DATA_DIR || 'data', 'coremind')
