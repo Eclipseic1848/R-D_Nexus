@@ -76,7 +76,19 @@ test('两个产品总监各看自己的产品，明确共管的产品可共享�
     row('p1', 'Product', { ownedBy: 'product1' }), row('p2', 'Product', { ownedBy: 'product2' }),
     row('shared', 'Product', { belongsToOrg: ['product'], ownedBy: 'product1' }), row('unassigned', 'Product', { belongsToOrg: ['product'] }),
     row('product-role', 'RoleDefinition', { nameZh: '共同产品负责人' }),
-    row('joint', 'RoleAssignment', { assignmentAgent: 'product2', assignmentScope: 'shared', assignmentRole: 'product-role', currentStatus: 'enabled' }),
+    row('product-lead-role', 'RoleDefinition', { nameZh: '产品负责人' }),
+    row('p1-exclusive-role', 'RoleAssignment', { assignmentAgent: 'product1', assignmentScope: 'p1',
+      assignmentRole: 'product-lead-role', currentStatus: 'accepted' }),
+    row('p2-exclusive-role', 'RoleAssignment', { assignmentAgent: 'product2', assignmentScope: 'p2',
+      assignmentRole: 'product-lead-role', currentStatus: 'accepted' }),
+    row('product-lead', 'RoleAssignment', { assignmentAgent: 'product1', assignmentScope: 'shared',
+      assignmentRole: 'product-lead-role', currentStatus: 'accepted' }),
+    row('joint', 'RoleAssignment', { assignmentAgent: 'product2', assignmentScope: 'shared', assignmentRole: 'product-role',
+      currentStatus: 'enabled', effectiveFrom: '2024-01-01', description: '姓名职责以业务任命为准' }),
+    row('joint-draft', 'RoleAssignment', { assignmentAgent: 'worker2', assignmentScope: 'shared',
+      assignmentRole: 'product-role', currentStatus: 'draft' }),
+    row('joint-expired', 'RoleAssignment', { assignmentAgent: 'worker2', assignmentScope: 'shared', assignmentRole: 'product-role',
+      currentStatus: 'enabled', effectiveTo: '2000-01-01' }),
     row('v1', 'ProductVersion', { versionOf: 'p1' }), row('v2', 'ProductVersion', { versionOf: 'p2' }),
     row('r1', 'CustomerRequirement', { targetsVersion: ['v1'], unitPrice: 5000 }),
     row('r2', 'CustomerRequirement', { targetsVersion: ['v2'] }),
@@ -90,13 +102,28 @@ test('两个产品总监各看自己的产品，明确共管的产品可共享�
   const b = run('product', 'product2', records);
   assert.ok(a.has('r1') && a.has('feedback1') && a.has('shared') && a.has('customer') && a.has('worker1'));
   assert.ok(b.has('r2') && b.has('feedback2') && b.has('shared') && b.has('worker2'));
-  for (const id of ['p2', 'feedback2', 'unassigned', 'worker2', 'contract']) assert.ok(!a.has(id), id);
-  for (const id of ['p1', 'feedback1', 'unassigned', 'worker1', 'contract']) assert.ok(!b.has(id), id);
+  for (const id of ['p2', 'p2-exclusive-role', 'feedback2', 'unassigned', 'worker2', 'contract']) assert.ok(!a.has(id), id);
+  for (const id of ['p1', 'p1-exclusive-role', 'feedback1', 'unassigned', 'worker1', 'contract']) assert.ok(!b.has(id), id);
+  for (const view of [a, b]) {
+    assert.equal(view.get('shared').data.ownedBy, 'product1');
+    assert.equal(view.get('product-lead').data.assignmentAgent, 'product1');
+    assert.equal(view.get('product-lead').data.assignmentRole, 'product-lead-role');
+    assert.equal(view.get('joint').data.assignmentAgent, 'product2');
+    assert.equal(view.get('joint').data.assignmentRole, 'product-role');
+    assert.equal(view.get('joint').data.assignmentScope, 'shared');
+    assert.equal(view.get('joint').data.description, undefined);
+    assert.equal(view.get('product-role').data.nameZh, '共同产品负责人');
+    assert.ok(!view.has('joint-draft') && !view.has('joint-expired'));
+  }
+  assert.ok(a.has('p1-exclusive-role') && b.has('p2-exclusive-role'));
+  assert.deepEqual(a.get('product2').data, { nameZh: 'product2' });
+  assert.deepEqual(b.get('product1').data, { nameZh: 'product1' });
   assert.equal(a.get('r1').data.unitPrice, undefined);
   assert.equal(a.get('customer').data.contactReference, undefined);
   assert.equal(a.get('external-plan').data.nameZh, '已排工作');
   assert.equal(a.get('external-plan').data.workFor, undefined);
   assert.ok(!run('product', 'product2', records.filter(row => row.id !== 'joint')).has('shared'));
+  assert.ok(!run('product', 'product1', records, ['product2']).has('joint'));
 });
 
 test('测试和算法从同一版本取不同工作范围，保留已有受限知识授权', () => {

@@ -24,6 +24,7 @@ type Store = {
 };
 type Custody = { user: () => Context; store: Store; run: typeof runCoreMindJson; dataRoot?: string;
   command?: (message: string, requestId: string) => {message: string; links: NonNullable<Turn['links']>} | null;
+  attachments?: (recordId: string) => { id: string; name: string }[];
   knowledge?: (rows: WenceRecord[], query: string) => Promise<{hits: unknown; references: Reference[]}> };
 
 function fail(status: number, message: string): never {
@@ -72,8 +73,9 @@ export function canViewWenceTurn(context: Context, turn: Turn) {
   return visibleTurn(context.profile, turn, new Map(wenceRecords(context).records.map(row => [row.id, row])));
 }
 
-function toolsFor(context: Context, knowledge?: Custody['knowledge'], question = '') {
+function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'knowledge'>, question = '') {
   const { records, center } = wenceRecords(context);
+  const { attachments, knowledge } = sources ?? {};
   const { profile } = context, centerAccess = profile.role === 'center';
   const visible = new Map(records.map(row => [row.id, row]));
   const citations = new Map<string, Reference>();
@@ -117,11 +119,16 @@ function toolsFor(context: Context, knowledge?: Custody['knowledge'], question =
         signed: accepted.includes(contract) })), feedback: evidence.map(ref) }];
     });
   }
-  const search = (query: unknown, type: unknown, start: unknown, projectDuty: unknown) => {
+  const search = ({ query, type, offset: start, projectDuty, project, dueOn }: Record<string, unknown>) => {
     const key = normalized(query);
     const kind = normalized(type);
     const typeId = Object.keys(catalog.classes).find(id => [id, catalog.classes[id].name].some(value => normalized(value) === kind));
+    const projectIds = project ? new Set(records.filter(row => isA(row.type, 'Project')
+      && (row.id === project || normalized(label(row)) === normalized(project))).map(row => row.id)) : undefined;
+    if (projectIds && projectIds.size > 1) return { records: [], count: 0, message: '有多个同名项目，请先核对项目编号' };
     const results = searchRows.filter(row => (!projectDuty || row.wenceProjectDuty === projectDuty) && (!kind || (typeId && isA(row.type, typeId)))
+      && (!projectIds || strings(row.data.taskInProject ?? row.data.milestoneOf).some(id => projectIds.has(id)))
+      && (!dueOn || row.data.plannedEnd === dueOn)
       && (!key || [label(row), ...strings(row.data.businessCode), row.data.description, row.id].some(value => normalized(value).includes(key))));
     const index = offset(start);
     const rows = results.slice(index, index + 15);
@@ -129,7 +136,12 @@ function toolsFor(context: Context, knowledge?: Custody['knowledge'], question =
     cite(rows.map(row => row.id));
     return { count: results.length, nextOffset: index + rows.length < results.length ? index + rows.length : null,
       records: rows.map(row => ({ ...ref(row), type: catalog.classes[row.type]?.name, projectDuty: row.wenceProjectDuty, status: strings(row.data.currentStatus)
-        .map(id => visible.has(id) ? label(visible.get(id)!) : '').filter(Boolean)[0] })) };
+        .map(id => visible.has(id) ? label(visible.get(id)!) : '').filter(Boolean)[0],
+        ...((profile.role === 'algorithm' || profile.role === 'project') && (isA(row.type, 'Task') || row.type === 'Milestone') && {
+          plannedEnd: row.data.plannedEnd,
+          assignees: strings(row.data.workAssignee ?? row.data.ownedBy).flatMap(id => visible.has(id) ? [label(visible.get(id)!)] : []),
+          departments: strings(row.data.belongsToOrg).flatMap(id => visible.has(id) ? [label(visible.get(id)!)] : []),
+        }) })) };
   };
   const tool = (name: string, description: string, properties: Record<string, unknown>, execute: CoreMindToolDefinition['execute'], required: string[] = []) =>
     defineTool({ name, description, parameters: { type: 'object', properties, required, additionalProperties: false },
@@ -141,11 +153,16 @@ function toolsFor(context: Context, knowledge?: Custody['knowledge'], question =
     tool('find_center_records', '按业务类型、名称、描述或编号查当前职责范围内的档案。query 支持短关键词。用 nextOffset 分页。', {
       query: field, type: field, offset: { type: 'integer', minimum: 0 },
       ...(profile.role === 'project' && { projectDuty: { type: 'string', enum: ['本人负责', '本部协作'], description: '仅查询对应项目职责' } }),
-    }, ({ query, type, offset, projectDuty }) => search(query, type, offset, projectDuty)),
-    tool('read_center_record', '读查询命中的业务详情、字段和范围内的上下游记录。用 relatedOffset 翻阅关系，按名称和业务类型判断关联。', {
-      id: field, relatedOffset: { type: 'integer', minimum: 0 },
-    }, ({ id, relatedOffset }) => {
-      const record = searchRows.find(row => row.id === id);
+      ...(['algorithm', 'project'].includes(profile.role) && { project: { ...field, description: '限制任务或里程碑所属的项目名称或 ID' }, dueOn: dateField }),
+    }, search),
+    tool('read_center_record', '按记录 ID 或准确名称查看业务详情和范围内的上下游记录。用 relatedOffset 翻阅关系。', {
+      id: field, title: { ...field, description: '查询结果中显示的完整业务名称，可代替 ID' }, relatedOffset: { type: 'integer', minimum: 0 },
+    }, ({ id, title, relatedOffset }) => {
+      const exact = normalized(title);
+      const matches = exact ? searchRows.filter(row => normalized(label(row)) === exact) : [];
+      const byId = searchRows.find(row => row.id === id);
+      if (!byId && matches.length > 1) return { found: false, message: '有多条同名记录，请核对业务编号' };
+      const record = byId ?? matches[0];
       if (!record) return { found: false };
       const related = searchRows.flatMap(row => {
         if (row.id === record.id) return [];
@@ -159,9 +176,20 @@ function toolsFor(context: Context, knowledge?: Custody['knowledge'], question =
         .filter(key => visible.has(key) && !isSensitivePersonnelRecord(visible.get(key)!.type));
       if (!centerAccess) for (const row of related) dependencies.add(row.id);
       cite([record.id, ...fieldIds, ...rows.map(row => row.id)]);
-      return { ...ref(record), type: catalog.classes[record.type]?.name, projectDuty: record.wenceProjectDuty, fields: scopedRecordFields(record, visible), related: rows,
+      const originalFiles = attachments && ['Document', 'DocumentVersion'].includes(record.type)
+        && (centerAccess || record.wenceEvidence === 'record') ? (source: WenceRecord) => {
+          const files = attachments(source.id).map(file => ({ name: file.name, downloadUrl: '/api/files/' + encodeURIComponent(file.id) }));
+          if (files.length === 1) keepCitation({ id: source.id, title: label(source) + ' · ' + files[0].name, downloadUrl: files[0].downloadUrl });
+          return files;
+        } : undefined;
+      const fileDetails = originalFiles ? { attachments: originalFiles(record),
+        ...(record.type === 'Document' && { versionAttachments: searchRows.filter(row => row.type === 'DocumentVersion'
+          && (centerAccess || row.wenceEvidence === 'record') && row.data.documentVersionOf === record.id)
+          .map(row => ({ ...ref(row), version: row.data.versionLabel, attachments: originalFiles(row) })) }) } : {};
+      return { ...ref(record), type: catalog.classes[record.type]?.name, projectDuty: record.wenceProjectDuty, fields: scopedRecordFields(record, visible),
+        ...fileDetails, related: rows,
         nextOffset: start + rows.length < related.length ? start + rows.length : null };
-    }, ['id']),
+    }),
     tool('read_center_staffing', '按日期和组织核对有效任职、应出勤工时、已知排期、请假、培训、支持及已提交工时。传 organizationId 或组织名称可限定部门，传 personId 可查候选空档、原排期及受影响项目。空档须与本人或负责人确认。', {
       asOf: dateField, from: dateField, through: dateField, personId: field, organizationId: field,
     }, ({ asOf, from, through, personId, organizationId }) => {
@@ -316,7 +344,7 @@ export function createWence(context: Custody) {
       if (previous?.requestId === input.requestId) return show(previous);
       const id = previous?.id ?? input.requestId;
       if (!previous && context.store.thread(actor.user.id, id)) return show(thread(id));
-      const scope = toolsFor(actor, context.knowledge, message);
+      const scope = toolsFor(actor, context, message);
       if (!scope.center) fail(409, '尚未找到唯一的研发中心档案，请核对组织设置');
       const history = previous ? currentHistory(previous, actor.profile, scope.visible) : [];
       const dialogue = history.filter(turn => !turn.personalCommand && !turn.compensation).slice(-12);
@@ -333,7 +361,7 @@ export function createWence(context: Custody) {
       const tools = scope.tools
         .filter(item => item.name !== 'read_individual_compensation' || canRevealPay)
         .map(item => ({ ...item, execute: async (...args: Parameters<CoreMindToolDefinition['execute']>) => {
-          const live = toolsFor(context.user(), context.knowledge, message);
+          const live = toolsFor(context.user(), context, message);
           const authorized = live.tools.find(tool => tool.name === item.name);
           if (!authorized) fail(409, '当前职责已有变化，请重新打开问策Agent');
           const result = await authorized.execute(...args);
@@ -345,9 +373,12 @@ export function createWence(context: Custody) {
       const systemPrompt = [
         '你是研枢问策Agent。理解自然提问，结合上下文选择只读业务工具，能比较方案、写管理材料。',
         centerAccess ? '服务对象为研发中心负责人。' : `当前工作范围是「${actor.profile.label}」。使用获准资料和工具回答，区分已核对数据、未覆盖的业务范围和建议。`,
-        ...(actor.profile.role === 'ip' ? ['问申报办理阶段、回执或期限时，先调用 read_application_followup。按实际类型判断提交后的提醒，使用有依据的申报或补正日期。草稿未登记回执时说明待办资料。'] : []),
+        ...(actor.profile.role === 'ip' ? ['问申报办理阶段、回执或期限时，先调用 read_application_followup。按实际类型判断提交后的提醒，使用有依据的申报或补正日期。草稿未登记回执时说明待办资料。',
+          '用户问材料原件时，读取对应文档或版本的附件清单。附件命中和下载地址均表明该版本有附件。文档本身的附件与各版本的附件分开描述。'] : []),
         ...(actor.profile.role === 'quality' ? ['查提测或回归执行进度时，先找提测单，再用 read_test_request_progress 按已登记结果核对。草稿计划不能当作已提测、通过或阻塞的依据。'] : []),
+        ...(actor.profile.role === 'product' ? ['问共管依据或负责人时，先读取产品详情中的任命关系，再以生效任命的责任人和角色为准。'] : []),
         ...(actor.profile.role === 'project' ? ['用户问本人负责的项目时，用 find_center_records 的 projectDuty=本人负责 取数。明确区分本人负责与本部协作，只列工具核实的项目和交付，按用户所问范围引用。'] : []),
+        ...(['algorithm', 'project'].includes(actor.profile.role) ? ['问某项目在某天到期的任务，用 find_center_records 的 type=Task、project 和 dueOn 按项目和日期查。使用列表返回的日期、人员、所属部门，必要时用完整任务名称打开详情，不能补造缺失日期。'] : []),
         '涉及中心事实时，用业务工具核对。整理上文已有结论时，可沿用对话中已经核对的依据。需要补充事实时，先找最相关的业务记录，再查关键关联。通用方案要说明假设。',
         '宽泛问题先核对与问题最相关的少量业务记录，按紧急程度给出结论和覆盖范围。拿到足够支撑结论的依据后就作答，按用户追问再查其他方向。',
         ...(centerAccess ? ['用户限定已签约时以当前签约范围为准，空名单只说明未核实已签约客户。须按未计入的合同记录解释哪些资料是拟签或尚未生效。立项、拟签合同、报价或同一项目的多条关联记录都不能当作另一家已签客户。',
@@ -370,7 +401,7 @@ export function createWence(context: Custody) {
       if (typeof value?.message !== 'string' || !value.message.trim()) fail(502, '问策Agent 本轮未给出完整答复，请重新发送');
       const latest = context.user();
       if (latest.user.id !== actor.user.id) fail(401, '请重新登录后继续');
-      const live = toolsFor(latest, context.knowledge, message);
+      const live = toolsFor(latest, context, message);
       if (signedScope) {
         const different = JSON.stringify(signedCustomers) !== JSON.stringify(live.customerEvidence(true))
           || JSON.stringify(unsignedContracts) !== JSON.stringify(live.customerEvidence(false).flatMap(customer =>

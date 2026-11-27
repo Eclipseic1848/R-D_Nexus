@@ -910,6 +910,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           user: current, store, run: withModelAudit(user, 'wence', wenceRuntimeOptions?.run, centerAccess),
           dataRoot: wenceRuntimeOptions?.dataRoot ?? (workDatabase ? resolve(dirname(filename), 'coremind') : undefined),
           command: (message, requestId) => centerAccess ? memoryCommand(user, message, requestId) : personalMemory.command(user.id, message),
+          attachments: filesForRecord,
           knowledge: async (rows, query) => {
             const sources = ordinaryKnowledgeSources(rows, false, store.records());
             const { top } = searchKnowledgePassages(query, sources, await readKnowledgeAttachments(sources.map(row => row.id)));

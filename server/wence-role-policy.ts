@@ -87,14 +87,14 @@ export function scopeWenceRole(
   const personalKnowledge = (row: WenceRecord) => row.type === 'KnowledgeItem' && row.data.securityLevel === 'restricted'
     && (ids(row.data.ownedBy).includes(actor.id) || canReadSharedKnowledge(row, actor.id, all));
   const today = shanghaiDate();
-  const duty = (types: string[], names: RegExp) => {
-    const official = new Set(readable.filter(row => row.type === 'RoleAssignment'
-      && (ids(row.data.assignmentAgent).includes(actor.id)
-        || profile === 'product' && ids(row.data.assignmentAgent).includes(department))
-      && names.test(String(byId.get(ids(row.data.assignmentRole)[0])?.data.nameZh ?? ''))
-      && /^(已生效|已确认|生效中)$/u.test(status(row))
-      && (!row.data.effectiveFrom || String(row.data.effectiveFrom).slice(0, 10) <= today)
-      && (!row.data.effectiveTo || String(row.data.effectiveTo).slice(0, 10) > today))
+  const activeDuties = (names: RegExp) => readable.filter(row => row.type === 'RoleAssignment'
+    && names.test(String(byId.get(ids(row.data.assignmentRole)[0])?.data.nameZh ?? ''))
+    && /^(已生效|已确认|生效中)$/u.test(status(row))
+    && (!row.data.effectiveFrom || String(row.data.effectiveFrom).slice(0, 10) <= today)
+    && (!row.data.effectiveTo || String(row.data.effectiveTo).slice(0, 10) > today));
+  const duty = (types: string[], appointments: PolicyRecord[]) => {
+    const official = new Set(appointments.filter(row => ids(row.data.assignmentAgent).includes(actor.id)
+      || profile === 'product' && ids(row.data.assignmentAgent).includes(department))
       .flatMap(row => ids(row.data.assignmentScope)));
     return readable.filter(row => matches(row, types)
       && inCenterOrUnassigned(row)
@@ -102,6 +102,7 @@ export function scopeWenceRole(
   };
   const selections = new Map<string, { fields: string[]; original: boolean }>();
   const managedProjects = new Set<string>();
+  const productResponsibilities: PolicyRecord[] = [];
   function add(row: PolicyRecord, fields: string[], original = false) {
     if (selections.has(row.id)) return false;
     selections.set(row.id, { fields: [...fields, ...relationshipFields(row, linksByType)], original });
@@ -187,11 +188,21 @@ export function scopeWenceRole(
       }
     }
   } else if (profile === 'product') {
-    const portfolio = duty(['Product', 'ProductLine'], /^(产品总监|产品负责人|产品经理|共同产品负责人|产品线负责人)$/u);
+    const appointments = activeDuties(/^(产品总监|产品负责人|产品经理|共同产品负责人|产品线负责人)$/u);
+    const portfolio = duty(['Product', 'ProductLine'], appointments);
     const rows = expand(portfolio, ['Product', ...productTypes], row => isA(row.type, 'Task') ? contextFields : businessFields);
+    const productIds = new Set(rows.filter(row => matches(row, ['Product', 'ProductLine'])).map(row => row.id));
+    const responsibilities = appointments.filter(row => {
+      const [agent, other] = ids(row.data.assignmentAgent);
+      return !other && (agent === department || read.get(agent)?.type === 'Person')
+        && nonemptySubset(ids(row.data.assignmentScope), productIds);
+    });
+    for (const row of responsibilities) add(row, [...identity, 'assignmentAgent', 'assignmentRole', 'assignmentScope', 'effectiveFrom', 'effectiveTo']);
+    addLinks(responsibilities, ['assignmentRole'], row => row.type === 'RoleDefinition', ['nameZh']);
+    productResponsibilities.push(...responsibilities, ...rows.filter(row => productIds.has(row.id)));
     addLinks(rows, ['requestedBy', 'hasCustomer'], row => row.type === 'Customer', identity);
   } else if (profile === 'project') {
-    const projects = duty(['Project'], /^(项目经理|项目负责人|共同项目负责人)$/u);
+    const projects = duty(['Project'], activeDuties(/^(项目经理|项目负责人|共同项目负责人)$/u));
     for (const project of projects) managedProjects.add(project.id);
     const managed = expand(projects, projectTypes, row => row.type === 'WorkLog' || row.type === 'WorkAllocation' ? schedule : businessFields);
     const local = readable.filter(row => inDepartment(row) && matches(row, ['Task', 'WorkAllocation', 'WorkLog'])
@@ -218,6 +229,8 @@ export function scopeWenceRole(
       }
       return links(row, relationshipFields(row, linksByType));
     });
+    if (profile === 'algorithm') addLinks(tested, ['taskInProject', 'milestoneOf'],
+      row => isA(row.type, 'Project') && inCenterOrUnassigned(row), identity);
     addLinks(tested, ['planCase', 'executesCase', 'revealsDefect'], row => matches(row, ['TestCase', 'Defect']), businessFields);
     addLinks(tested, ['targetsVersion', 'coversRequirement', 'tracesRequirement', 'planRequirement'],
       row => matches(row, ['ProductVersion', 'Requirement', 'RequirementRevision']), [...contextFields, 'acceptanceCriteria']);
@@ -252,6 +265,7 @@ export function scopeWenceRole(
         && (row.type !== 'WorkLog' || reported.test(status(row)))) add(row, schedule);
     }
   }
+  addLinks(productResponsibilities, ['ownedBy', 'assignmentAgent'], row => row.type === 'Person', ['nameZh']);
   const occupied = new Map<string, OccupiedWindow[]>();
   if (profile === 'quality' || profile === 'algorithm' || profile === 'project') {
     const use = new Set(selections.keys());
@@ -290,6 +304,8 @@ export function scopeWenceRole(
     }
   }
   const selected = readable.filter(row => selections.has(row.id));
+  if (profile === 'project') addLinks(selected.filter(row => matches(row, ['Task', 'Milestone'])), ['belongsToOrg'],
+    row => ['OrganizationalUnit', 'Team'].includes(row.type) && containsOrganization(centerId, row.id, all), ['nameZh']);
   if (profile === 'project' || profile === 'quality' || profile === 'algorithm') {
     addLinks(selected.filter(row => matches(row, ['Project', 'Task', 'Milestone', 'TestPlan', 'TestRequest', 'TestExecution', 'Defect', 'WorkAllocation'])),
       ['ownedBy', 'workAssignee'], row => row.type === 'Person', ['nameZh']);
