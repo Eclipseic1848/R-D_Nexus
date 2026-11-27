@@ -4,6 +4,7 @@ import test from 'node:test';
 import { createApp } from '../server/index.mjs';
 import { passwordCredentials } from '../server/store.mjs';
 import { personnelView } from '../server/wence-metrics.ts';
+import { wenceScope } from '../server/wence-scope.ts';
 import { staffingWeek } from './fixtures/wence-staffing.mjs';
 
 const row = (id, type, data) => ({ id, type, version: 1, frozen: data.currentStatus === 'confirmed', data: { nameZh: id, ...data } });
@@ -84,6 +85,47 @@ test('问策按复核的应出勤、排期、实报分别核算本人负荷并�
   assert.equal(departed.confirmedPeople, 0);
   assert.deepEqual(departed.outsideEffectiveDates.map(item => item.id), [person]);
   assert.equal(review(base.filter(item => item !== endOfContract)).unverifiedPeople, 1);
+});
+
+test('问策按本人的出勤对象取数，按工作安排实际结束时间核对历史和未来', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-25T12:00:00+08:00') });
+  const person = 'WENCE-STAFF-A', calendarId = 'WENCE-STAFF-CALENDAR', allocationId = 'WENCE-STAFF-ALLOCATION';
+  const base = [...seed(), ...staffingWeek('center')];
+  const original = base.find(item => item.id === allocationId);
+  const calendar = base.find(item => item.id === calendarId);
+  const ended = row('ended', 'ControlledConcept', { nameZh: '已结束' });
+  const summary = { ...calendar, data: { ...calendar.data, ownedBy: undefined } };
+  const rest = base.filter(item => ![allocationId, calendarId].includes(item.id));
+  const event = (time) => row('end-event', 'StateRecord', { stateOf: allocationId, stateValue: ended.id,
+    stateDimension: '业务办理', recordedAt: time });
+  function review(change, time, { attendance = summary, from = '2026-11-23', through = '2026-11-27', hidden = [] } = {}) {
+    const allocation = { ...original, data: { ...original.data, currentStatus: ended.id, ...change } };
+    const all = [...rest, allocation, attendance, ended, ...(time ? [event(time)] : [])];
+    const { records } = wenceScope({ id: 'admin', role: 'admin' }, all, item => !hidden.includes(item.id));
+    assert.ok(!records.some(item => item.type === 'StateRecord'));
+    return personnelView(records, '2026-11-25', from, through, person, 'WENCE-STAFF-TEAM');
+  }
+  const endedBefore = review({}, '2026-11-20T15:00:00+08:00');
+  assert.equal(endedBefore.staffing[0].availableHours, 40);
+  assert.equal(endedBefore.staffing[0].bookedHours, 0);
+  assert.deepEqual(endedBefore.staffing[0].affectedProjects, []);
+  assert.equal(endedBefore.staffing[0].actualReportedHours, 6.5);
+  const endedAfter = review({}, '2026-11-26T00:00:00+08:00');
+  assert.equal(endedAfter.staffing[0].bookedHours, 24);
+  assert.equal(endedAfter.staffing[0].affectedProjects[0].id, 'WENCE-STAFF-PROJECT');
+  assert.equal(review({}, '2026-11-24T12:00:00+08:00').staffing[0].bookedHours, null);
+  const timed = { plannedStart: '2026-11-23T09:00:00+08:00', plannedEnd: '2026-11-23T17:00:00+08:00' };
+  assert.equal(review(timed, '2026-11-23T12:00:00+08:00').staffing[0].bookedHours, 3);
+  assert.equal(review(timed, '2026-11-23T08:45:00+08:00').staffing[0].affectedProjects.length, 0);
+  assert.equal(review({}, '2026-11-26T12:00:00+08:00', { hidden: ['end-event'] }).staffing[0].bookedHours, null);
+  const future = review({ effectiveFrom: '2099-11-23', effectiveTo: '2099-11-26' }, undefined,
+    { from: '2099-11-23', through: '2099-11-27' });
+  assert.equal(future.staffing[0].affectedProjects.length, 0);
+  for (const fields of [{ aboutEntity: 'other' }, { aboutEntity: [person, 'other'] }, { belongsToOrg: 'outside' }]) {
+    const view = review({}, undefined, { attendance: { ...summary, data: { ...summary.data, ...fields } } });
+    assert.ok(!view.references.includes(calendarId));
+  }
+  assert.equal(review({}, undefined, { hidden: [calendarId] }).staffing[0].availableHours, null);
 });
 
 test('问策面向两个指定账号，统计按研发中心范围计算，历史只供本人查看', async t => {

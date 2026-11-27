@@ -2,7 +2,7 @@ import { containsOrganization, isManagedOrganization } from '../shared/account-r
 import { catalog, isA } from './catalog.mjs';
 import { isSensitivePersonnelRecord } from './organization-access.ts';
 
-export type WenceRecord = { id: string; type: string; data: Record<string, unknown>; deleted?: boolean; archived?: boolean; frozen?: boolean; createdAt?: string; updatedAt?: string; version?: number };
+export type WenceRecord = { id: string; type: string; data: Record<string, unknown>; deleted?: boolean; archived?: boolean; frozen?: boolean; createdAt?: string; updatedAt?: string; version?: number; allocationEndedAt?: number };
 export type WenceUser = { id: string; role: string; personId?: string; managementOrgId?: string | null };
 
 export function canUseWence(user: WenceUser | null, administrator: string) {
@@ -43,6 +43,10 @@ export function wenceScope(user: WenceUser, all: WenceRecord[], canRead: (row: W
   const scope = new Set<string>();
   const readable = active.filter(row => canRead(row) && !exclude.has(row.type));
   const parents = (row: WenceRecord) => {
+    if (row.type === 'AttendanceSummary') {
+      const subjects = strings(row.data.aboutEntity);
+      return subjects.length === 1 && byId.get(subjects[0])?.type === 'Person' ? subjects : [];
+    }
     const keys = isA(row.type, 'FinancialRecord') ? ['amountFor'] : sourceRelations[row.type] ?? [];
     return keys.flatMap(key => strings(row.data[key]));
   };
@@ -71,9 +75,20 @@ export function wenceScope(user: WenceUser, all: WenceRecord[], canRead: (row: W
     ...strings(row.data.currentStatus), ...strings(row.data.inPeriod),
     ...(row.type === 'AttendanceSummary' ? strings(row.data.classifiedAs) : []),
   ]));
+  // 仅带出可见工作安排的实际结束时刻，办理历史本身不进入模型检索。
+  const endedAt = new Map<string, number>();
+  for (const state of active) {
+    if (state.type !== 'StateRecord' || state.data.stateDimension !== '业务办理' || state.data.effectiveTo) continue;
+    const allocation = byId.get(strings(state.data.stateOf)[0]);
+    if (allocation?.type !== 'WorkAllocation' || !scope.has(allocation.id)) continue;
+    const value = strings(state.data.stateValue)[0];
+    if (value !== allocation.data.currentStatus || byId.get(value)?.data.nameZh !== '已结束' || !canRead(state)) continue;
+    const time = Date.parse(strings(state.data.recordedAt)[0]);
+    if (Number.isFinite(time)) endedAt.set(allocation.id, time);
+  }
   const records = readable.filter(row => scope.has(row.id) || (supports.has(row.id)
     && ['Customer', 'MetricDefinition', 'DataSource', 'SourceRecord', 'ControlledConcept', 'TimePeriod'].includes(row.type)));
-  return { records, center };
+  return { records: records.map(row => endedAt.has(row.id) ? { ...row, allocationEndedAt: endedAt.get(row.id) } : row), center };
 }
 
 export function scopedRecordFields(row: WenceRecord, visible: Map<string, WenceRecord>) {

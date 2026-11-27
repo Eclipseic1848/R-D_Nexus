@@ -74,6 +74,8 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
     }
   }
   const until = nextCalendarDate(end);
+  const midnight = (day: string) => Date.parse(day + 'T00:00:00+08:00');
+  const inRangeStart = midnight(start), inRangeEnd = midnight(until);
   const workload = records.filter(row => ['WorkAllocation', 'WorkLog', 'LeaveRequest', 'TrainingActivity', 'SupportActivity'].includes(row.type)
     && !/驳回|退回|取消|作废/u.test(status(row, byId))).flatMap(row => {
     const ids = row.type === 'TrainingActivity' || row.type === 'SupportActivity'
@@ -86,24 +88,31 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
     const finish = log ? begin : row.data.effectiveTo ?? row.data.actualEnd ?? row.data.plannedEnd;
     const from = dateOnly(begin);
     const to = dateOnly(finish) || from;
-    const exclusiveTo = !log && row.data.effectiveTo && validCalendarDate(finish) ? to : to && nextCalendarDate(to);
+    let exclusiveTo = !log && row.data.effectiveTo && validCalendarDate(finish) ? to : to && nextCalendarDate(to);
     if (!assigned.length || !from || from > end || exclusiveTo <= start || exclusiveTo <= from) return [];
     const timedStart = row.data.actualStart ?? row.data.plannedStart ?? begin;
     const timedEnd = row.data.actualEnd ?? row.data.plannedEnd ?? finish;
     const startTime = typeof timedStart === 'string' && timedStart.includes('T') ? Date.parse(timedStart) : NaN;
     const endTime = typeof timedEnd === 'string' && timedEnd.includes('T') ? Date.parse(timedEnd) : NaN;
-    const inRangeStart = Date.parse(start + 'T00:00:00+08:00');
-    const inRangeEnd = Date.parse(end + 'T00:00:00+08:00') + 86_400_000;
-    const clippedStart = Math.max(inRangeStart, startTime), clippedEnd = Math.min(inRangeEnd, endTime);
+    const ended = row.type === 'WorkAllocation' && status(row, byId) === '已结束';
+    const released = ended ? row.allocationEndedAt : undefined;
+    const unknownEnd = ended && released === undefined;
+    if (unknownEnd && start > shanghaiDate()) return [];
+    const partial = released !== undefined && released < midnight(exclusiveTo);
+    if (released !== undefined) {
+      if (released <= Math.max(inRangeStart, Number.isFinite(startTime) ? startTime : midnight(from))) return [];
+      if (partial) exclusiveTo = nextCalendarDate(shanghaiDate(released - 1));
+    }
+    const clippedStart = Math.max(inRangeStart, startTime), clippedEnd = Math.min(inRangeEnd, endTime, released ?? Infinity);
     if (!log && (endTime <= inRangeStart || startTime >= inRangeEnd)) return [];
-    const interval: [number, number] | null = clippedStart < clippedEnd ? [clippedStart, clippedEnd] : null;
+    const interval: [number, number] | null = !unknownEnd && clippedStart < clippedEnd ? [clippedStart, clippedEnd] : null;
     const work = strings(row.data.workFor ?? row.data.aboutEntity).filter(id => byId.has(id));
     const projects = [...new Set(work.flatMap(id => {
       const linked = byId.get(id)!;
       return isA(linked.type, 'Project') ? [id] : strings(linked.data.taskInProject).filter(key => isA(byId.get(key)?.type ?? '', 'Project'));
     }))];
-    return [{ ...reference(row), type: row.type, from, to, personnel: assigned, interval,
-      hours: row.data.effortValue ?? null, unit: row.data.effortUnit ?? null, status: status(row, byId),
+    return [{ ...reference(row), type: row.type, from, to: partial ? shanghaiDate(released) : to, personnel: assigned, interval,
+      hours: unknownEnd || partial ? null : row.data.effortValue ?? null, unit: row.data.effortUnit ?? null, status: status(row, byId),
       work, projects, exclusiveTo }];
   });
   const staff = [...active].map(([id, jobs]) => ({ ...reference(roster.get(id)!), employment: jobs.map(reference),
