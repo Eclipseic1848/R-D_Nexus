@@ -156,9 +156,14 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
     const titleBox = title.getBoundingClientRect();
     const rowBox = row.getBoundingClientRect();
     const deleteBox = remove.getBoundingClientRect();
+    const ending = document.createRange();
+    ending.selectNodeContents(title.lastChild);
+    ending.setStart(title.lastChild, title.lastChild.textContent.length - 2);
+    const endingBox = ending.getBoundingClientRect();
     return {
       align: getComputedStyle(title).textAlign,
-      truncated: title.scrollWidth > title.clientWidth && getComputedStyle(title).textOverflow === 'ellipsis',
+      atMostTwoLines: titleBox.height <= 2 * parseFloat(getComputedStyle(title).lineHeight) + 1,
+      endingVisible: endingBox.right <= titleBox.right + 1 && endingBox.bottom <= titleBox.bottom + 1,
       columnWidth: deleteBox.width,
       titleLeft: titleBox.left - rowBox.left,
       deleteRight: rowBox.right - deleteBox.right,
@@ -166,7 +171,8 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
     };
   });
   assert.ok(['left', 'start'].includes(layout.align));
-  assert.equal(layout.truncated, true);
+  assert.equal(layout.atMostTwoLines, true);
+  assert.equal(layout.endingVisible, true);
   assert.equal(layout.columnWidth, 44);
   assert.ok(layout.titleLeft >= 0 && layout.titleLeft <= 12);
   assert.ok(Math.abs(layout.deleteRight) < 1);
