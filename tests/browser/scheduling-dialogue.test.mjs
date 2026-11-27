@@ -72,11 +72,25 @@ test('任务及设备的对话可连续查证并带入原确认表，成员只�
     const input = page.getByRole('textbox', { name: '向工作助手提问' });
     await input.fill(message); await input.press('Enter');
   };
+  const histories = [];
+  async function restoreForFollowUp(contextId, question) {
+    const [initial] = app.store.threads('manager', 'workbench', contextId);
+    assert.ok(initial);
+    histories.push({ id: initial.id, contextId, question });
+    await manager.reload();
+    const history = manager.getByRole('list', { name: '历史对话', exact: true });
+    const saved = history.getByText(question, { exact: true });
+    await saved.waitFor();
+    assert.equal(await history.locator('[aria-current="true"]').count(), 0);
+    await saved.click();
+    assert.equal(await manager.getByRole('log').getByText(question, { exact: true }).count(), 1);
+  }
   await button('项目管理').click(); await manager.getByRole('tab', { name: /^任务/u }).click();
   const row = manager.getByRole('row').filter({ hasText: '修复跨版本证据筛选' });
   await row.getByRole('button', { name: '询问任务排期' }).click();
   await button('这项任务适合安排谁？为什么？').click();
   await manager.getByText(/可供核对，计划四人时/).waitFor();
+  await restoreForFollowUp(taskId, '这项任务适合安排谁？为什么？');
   await ask(manager, '他那周的投入呢？');
   await manager.getByText('已登记六点五人时的日报，可核对逐条记录。').waitFor();
   await button('核对并安排人员').click();
@@ -93,6 +107,7 @@ test('任务及设备的对话可连续查证并带入原确认表，成员只�
   await button('资源采购').click(); await manager.getByRole('tab', { name: /^设备与环境/u }).click();
   await manager.getByRole('row').filter({ hasText: '信号调试仪' }).getByRole('button', { name: '询问预约时段' }).click();
   await ask(manager, '这台设备十号的占用呢？'); await manager.getByText(/十号已有一台预约/).waitFor();
+  await restoreForFollowUp(resourceId, '这台设备十号的占用呢？');
   await ask(manager, '改十一号，修复跨版本证据筛选用一台，容量一台。');
   await manager.getByRole('log').getByText('十一号可预约一台。', { exact: true }).waitFor();
   await manager.locator('.workbench-assistant').last().getByRole('button', { name: '核对并预约资源' }).click();
@@ -111,6 +126,21 @@ test('任务及设备的对话可连续查证并带入原确认表，成员只�
   await button('核对可用时段').click(); await manager.getByLabel('确认意见').fill('已核对使用方和校准期');
   await button('确认资源预约').click(); await button('查看资源预约').click();
   await manager.waitForURL(url => decodeURIComponent(url.hash).includes('record/ResourceAllocation-'));
+  const reopened = await login('manager');
+  reopened.on('dialog', dialog => dialog.accept());
+  for (const { id, contextId, question } of histories) {
+    assert.equal(app.store.thread('manager', id).messages.length, 4);
+    await reopened.goto(origin + '/#' + encodeURIComponent('record/' + contextId));
+    await reopened.getByRole('button', { name: contextId === taskId ? '询问任务排期' : '询问预约时段', exact: true }).click();
+    const history = reopened.getByRole('list', { name: '历史对话' });
+    await history.getByText(question, { exact: true }).click();
+    const deleted = reopened.waitForResponse(r => r.request().method() === 'DELETE' && r.url().endsWith('/assistant/history/' + id));
+    await history.getByRole('button', { name: '删除对话 · ' + question, exact: true }).click();
+    assert.equal((await deleted).status(), 200);
+    await reopened.reload();
+    await reopened.getByText('暂无历史对话', { exact: true }).waitFor();
+    assert.equal(app.store.thread('manager', id), null);
+  }
   const member = await login('member');
   await member.getByRole('button', { name: '我的工作台', exact: true }).click(); await ask(member, '核对个人投入');
   await member.getByRole('log').getByText('已核对本人日报。').waitFor();

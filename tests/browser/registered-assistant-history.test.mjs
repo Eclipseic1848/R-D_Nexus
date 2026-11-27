@@ -1,0 +1,284 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import test from 'node:test';
+import { chromium } from 'playwright';
+import { createApp } from '../../server/index.mjs';
+import { saveAssistantRun } from '../../server/conversation-history.mjs';
+import { seedRecords } from '../../server/seed.mjs';
+import { assistantWorkspaces } from '../../src/management.js';
+
+async function workspace(t, options = {}) {
+  const password = randomBytes(18).toString('base64url');
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password, ...options });
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  const secondBrowser = await chromium.launch({ channel: process.env.RD_NEXUS_SECOND_BROWSER_CHANNEL || process.env.RD_NEXUS_BROWSER_CHANNEL });
+  t.after(async () => { await Promise.all([browser.close(), secondBrowser.close()]); await app.close(); });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + app.server.address().port;
+  async function login(username, client) {
+    const page = await client.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(origin);
+    await page.getByLabel('账号', { exact: true }).fill(username);
+    await page.getByLabel('密码', { exact: true }).fill(password);
+    await page.getByRole('button', { name: '登录', exact: true }).click();
+    await page.getByRole('navigation', { name: '主导航' }).waitFor();
+    page.on('dialog', dialog => dialog.accept());
+    return page;
+  }
+  return { app, origin, browser, secondBrowser, login };
+}
+
+function businessReply({ input }) {
+  const { 当前问题: question, 已有对话: history, 本次办理依据: facts } = input;
+  if (question.startsWith('沿用')) assert.equal(history.at(-1)?.content, '已核对这次业务的依据。');
+  return { value: { answer: history.length ? '已沿用上一轮的依据。' : '已核对这次业务的依据。',
+    sourceIds: (facts.references || []).slice(0, 1).map(item => item.id), hasConflict: facts.冲突判定?.存在冲突 } };
+}
+
+test('采购申请与价值测算表单从原业务档案跨浏览器续问和删除', { timeout: 45_000 }, async t => {
+  const { app, origin, browser, secondBrowser, login } = await workspace(t, { businessDiscussionRuntimeOptions: { run: businessReply } });
+  for (const [id, action, title, capability] of [
+    ['REC-PROCUREMENT-ORDER-001', '准备采购申请', '询问库存与报价', 'procurement.prepare'],
+    ['REC-VALUE-CALCULATION-001', '测算研发价值', '询问测算依据', 'value.measure'],
+  ]) {
+    const account = capability === 'value.measure' ? 'manager' : 'admin';
+    const [page, second] = await Promise.all([login(account, browser), login(account, secondBrowser)]);
+    async function open(client) {
+      await client.goto(origin + '/#' + encodeURIComponent('record/' + id));
+      await client.getByRole('button', { name: action, exact: true }).click();
+      if (capability === 'procurement.prepare') {
+        await client.getByLabel('采购标的', { exact: true }).first().selectOption('REC-MATERIAL-SPEC-001');
+      }
+      return client.getByRole('region', { name: title, exact: true }).first();
+    }
+    const question = title + '用到了哪一份资料？';
+    const source = await open(page);
+    await source.getByLabel(title, { exact: true }).fill(question);
+    await source.getByRole('button', { name: '发送问题' }).click();
+    await source.getByText('已核对这次业务的依据。', { exact: true }).waitFor();
+    const reader = await open(second);
+    await reader.getByTitle(question, { exact: true }).click();
+    await reader.getByText('已核对这次业务的依据。', { exact: true }).waitFor();
+    await reader.getByLabel('继续追问').fill('沿用这些资料，前一轮结论还成立吗？');
+    await reader.getByRole('button', { name: '发送问题' }).click();
+    await reader.getByText('已沿用上一轮的依据。', { exact: true }).waitFor();
+    const [stored] = app.store.threads(account, 'workflow', null, capability);
+    assert.equal(stored.messages.length, 4);
+    if (capability === 'procurement.prepare') assert.equal(stored.formOrderId, id);
+    await reader.getByRole('button', { name: '删除对话 · ' + question }).click();
+    await reader.getByText('已沿用上一轮的依据。', { exact: true }).waitFor({ state: 'detached' });
+    const again = await open(page);
+    await again.getByText('暂无历史对话', { exact: true }).waitFor();
+    assert.equal(app.store.thread(account, stored.id), null);
+  }
+});
+
+test('治理档案、本体条目、数据总览与 Excel 预检能从原范围继续两轮并删除历史', { timeout: 75_000 }, async t => {
+  const { app, origin, browser, secondBrowser, login } = await workspace(t, { governanceReviewRuntimeOptions: { run: businessReply } });
+  const [page, second] = await Promise.all([login('admin', browser), login('admin', secondBrowser)]);
+  const xlsx = execFileSync('python', ['-X', 'utf8', '-c', [
+    'from io import BytesIO', 'from openpyxl import Workbook', 'import sys', 'w=Workbook()',
+    'w.active.append(["编号","业务类型","名称"])', 'w.active.append(["REQ-HISTORY-IMPORT","Requirement","移动端巡检需求"])',
+    'b=BytesIO()', 'w.save(b)', 'sys.stdout.buffer.write(b.getvalue())',
+  ].join('\n')]);
+  for (const [name, entry] of [
+    ['治理档案', 'record/REC-ENTITY-REFERENCE-001'], ['本体条目', 'ontology/classes/Requirement'],
+    ['数据总览', 'data'], ['Excel 预检', 'data'],
+  ]) {
+    async function open(client) {
+      await client.goto(origin + '/#' + encodeURIComponent(entry));
+      if (name === 'Excel 预检') {
+        await client.getByLabel('Excel 业务导入（.xlsx）').setInputFiles({
+          name: '需求.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: xlsx,
+        });
+        await client.getByRole('heading', { name: '导入预检 · 需求.xlsx' }).waitFor();
+        const candidate = client.getByLabel('待核对记录');
+        await candidate.selectOption({ label: await candidate.getByRole('option', { name: /移动端巡检需求/u }).innerText() });
+      }
+      await client.getByRole('button', { name: '核对治理影响', exact: true }).first().click();
+      await client.getByLabel('治理问题', { exact: true }).waitFor();
+    }
+    const title = name + '要检查什么？';
+    await open(page);
+    await page.getByLabel('治理问题', { exact: true }).fill(title);
+    await page.getByRole('button', { name: '发送问题' }).click();
+    await page.getByText('已核对这次业务的依据。', { exact: true }).waitFor();
+    await open(second);
+    await second.getByRole('button', { name: title, exact: true }).click();
+    await second.getByText('已核对这次业务的依据。', { exact: true }).waitFor();
+    await second.getByLabel('继续追问').fill('沿用刚才的依据继续核对');
+    await second.getByRole('button', { name: '发送问题' }).click();
+    await second.getByText('已沿用上一轮的依据。', { exact: true }).waitFor();
+    const [stored] = app.store.threads('admin', 'workflow', null, 'governance.review');
+    assert.equal(stored.title, title);
+    assert.equal(stored.messages.length, 4);
+    await second.getByRole('button', { name: '删除对话 · ' + title }).click();
+    await second.getByText('已沿用上一轮的依据。', { exact: true }).waitFor({ state: 'detached' });
+    await open(page);
+    assert.equal(await page.getByRole('button', { name: title, exact: true }).count(), 0);
+    assert.equal(app.store.thread('admin', stored.id), null);
+  }
+});
+
+test('每个注册的业务助手能从业务档案或列表找回并删除本人的既有对话', { timeout: 95_000 }, async t => {
+  const { app, origin, browser, secondBrowser, login } = await workspace(t);
+  const accounts = Object.fromEntries(await Promise.all(['manager', 'admin'].map(async username =>
+    [username, await Promise.all([login(username, browser), login(username, secondBrowser)])])));
+  const originals = {
+    'knowledge.search': 'REC-KNOWLEDGE-ITEM-001', 'contract.quote-diff': 'REC-QUOTE-001',
+    'application.deadlines': 'APP-SW-012', 'cost.period': 'PRJ-A', 'ops.brief': null, 'requirement.draft': null,
+    'project.tasks': 'PRJ-A', 'project.execution': 'PRJ-A', 'requirement.change-impact': 'REC-CHANGE-REQUEST-001',
+    'requirement.impact': 'REQ-017', 'test.design': 'REV-017-2', 'version.check': 'VER-012',
+    'inspection.rectify': 'REC-INSPECTION-FINDING-001', 'delivery.check': 'REC-DELIVERY-BATCH-001',
+    'cost.check': 'REQ-017', 'daily.compose': 'TASK-032',
+  };
+  assert.deepEqual(Object.keys(originals).sort(), assistantWorkspaces.map(item => item.capability).sort());
+  for (const { capability, label, module } of assistantWorkspaces) {
+    const contextId = originals[capability], username = capability === 'test.design' ? 'admin' : 'manager';
+    const id = randomUUID(), outsider = username === 'admin' ? 'manager' : 'admin';
+    const title = label + '的既有对话', answer = '已核对「' + label + '」的本次业务记录';
+    const thread = { id, contextId, capabilityId: capability, title, updatedAt: new Date().toISOString(),
+      messages: [{ id: randomUUID(), role: 'assistant', content: answer, references: [], steps: [] }] };
+    app.store.saveThread(username, thread);
+    const strangerId = randomUUID();
+    app.store.saveThread(outsider, { ...thread, id: strangerId, title: '另一位经办人的' + label });
+    const [source, reader] = accounts[username];
+    const url = origin + '/#' + encodeURIComponent(contextId ? 'record/' + contextId : module);
+    await source.goto(url);
+    if (capability === 'daily.compose') await source.reload();
+    await source.getByRole('button', { name: label, exact: true }).first().click();
+    const old = source.getByRole('button', { name: title, exact: true });
+    await old.waitFor();
+    assert.equal(await old.getAttribute('aria-pressed'), 'false', capability);
+    await old.click();
+    await source.locator('.aw-messages').getByText(answer, { exact: true }).waitFor();
+    await reader.goto(source.url());
+    await reader.getByRole('button', { name: title, exact: true }).click();
+    await reader.locator('.aw-messages').getByText(answer, { exact: true }).waitFor();
+    assert.equal(await reader.getByRole('button', { name: '另一位经办人的' + label, exact: true }).count(), 0, capability);
+    await reader.getByRole('button', { name: '删除对话 · ' + title, exact: true }).click();
+    await reader.getByRole('button', { name: title, exact: true }).waitFor({ state: 'detached' });
+    await source.getByRole('button', { name: '刷新历史对话', exact: true }).click();
+    await old.waitFor({ state: 'detached' });
+    assert.equal(app.store.thread(username, id), null, capability);
+    assert.equal(app.store.thread(outsider, strangerId).id, strangerId, capability);
+  }
+});
+
+test('需求计划、项目目标拆解和产品版本规划各自恢复与删除原档案的历史', { timeout: 45_000 }, async t => {
+  const { app, origin, browser, secondBrowser, login } = await workspace(t, { projectPlanningRuntimeOptions: { run: ({ input }) => {
+    assert.match(input.turns.at(-2).content, /已核对数据接口/u);
+    return { value: { reply: '已沿用接口范围。', plan: { tasks: [{ key: 'verify', title: '核对数据接口' }], milestones: [] } } };
+  } } });
+  const [page, second] = await Promise.all([login('admin', browser), login('admin', secondBrowser)]);
+  const versions = app.store.records();
+  const reference = versions.find(item => item.id === 'VER-012');
+  const status = name => versions.find(item => item.type === 'ControlledConcept' && item.data.nameZh === name).id;
+  const target = { ...reference, id: 'VER-HISTORY-013', data: { ...reference.data, entityId: 'VER-HISTORY-013', nameZh: '协同平台 V1.3', versionLabel: 'V1.3', currentStatus: status('草稿') } };
+  app.store.save([{ ...reference, data: { ...reference.data, currentStatus: status('已发布') } }, target]);
+  for (const [requirementId, action, kind] of [
+    ['REQ-017', '拟订项目计划', 'project-planning'], ['PRJ-A', '按目标拆解任务', 'project-planning'],
+    ['REQ-017', '规划产品版本', 'product-version-planning'],
+  ]) {
+    const id = randomUUID(), title = action + '的范围', content = action + '已核对数据接口';
+    const version = kind === 'product-version-planning';
+    app.store.saveThread('admin', { id, requirementId, kind, title, updatedAt: new Date().toISOString(),
+      revisionOnly: true, basisRevisionId: 'REV-017-2', messages: [{ id: randomUUID(), role: 'assistant', content }],
+      ...(version ? { selection: { productId: 'PRODUCT-RD', referenceVersionId: reference.id, targetVersionId: target.id }, accessIds: [reference.id, target.id], items: [] }
+        : { plan: { tasks: [], milestones: [] } }),
+    });
+    await page.goto(origin + '/#' + encodeURIComponent('record/' + requirementId));
+    await page.getByRole('button', { name: action, exact: true }).click();
+    await second.goto(page.url());
+    for (const client of [page, second]) {
+      const history = client.getByRole('list', { name: '历史对话', exact: true });
+      const choice = history.getByTitle(title, { exact: true });
+      await choice.waitFor();
+      assert.equal(await choice.getAttribute('aria-current'), null);
+      await choice.click();
+      await client.getByText(content, { exact: true }).waitFor();
+    }
+    if (!version) {
+      await second.getByLabel('给项目计划助手的消息').fill('沿用之前的数据接口，下一项任务是什么？');
+      await second.getByRole('button', { name: '发送', exact: true }).click();
+      await second.getByText('已沿用接口范围。', { exact: true }).waitFor();
+      assert.equal(app.store.thread('admin', id).messages.length, 3);
+    }
+    await second.getByRole('button', { name: '删除对话 · ' + title }).click();
+    await second.getByText(content, { exact: true }).waitFor({ state: 'detached' });
+    await page.reload();
+    await page.getByText('暂无历史对话', { exact: true }).waitFor();
+    assert.equal(app.store.thread('admin', id), null);
+  }
+});
+
+test('从客户反馈生成的分析能在需求池找回，跨浏览器删除后原链接失效', { timeout: 35_000 }, async t => {
+  const { app, origin, browser, secondBrowser, login } = await workspace(t);
+  const [manager, reviewer] = await Promise.all([login('manager', browser), login('manager', secondBrowser)]);
+  const feedback = app.store.records().find(row => row.type === 'Feedback');
+  await manager.goto(origin + '/#' + encodeURIComponent('record/' + feedback.id));
+  await manager.getByRole('button', { name: '从反馈整理需求', exact: true }).click();
+  const created = manager.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/api/feedback-analysis'));
+  await manager.getByRole('button', { name: '带入需求分析', exact: true }).click();
+  const response = await created;
+  assert.equal(response.status(), 201);
+  const { threadId } = await response.json();
+  const source = app.store.thread('manager', threadId);
+  assert.deepEqual(source.feedbackIds, [feedback.id]);
+  const original = source.messages[0].content;
+  const originalIn = page => page.getByRole('log').getByText(original, { exact: true });
+  await originalIn(manager).waitFor();
+  const direct = manager.url();
+  await reviewer.getByRole('button', { name: '开始分析新需求' }).click();
+  const history = reviewer.getByRole('list', { name: '历史对话' });
+  await history.getByText(feedback.data.nameZh, { exact: true }).click();
+  await originalIn(reviewer).waitFor();
+  assert.match(decodeURIComponent(direct), new RegExp(threadId));
+  const deleted = reviewer.waitForResponse(r => r.request().method() === 'DELETE' && r.url().endsWith(threadId));
+  await history.getByRole('button', { name: '删除对话 · ' + feedback.data.nameZh }).click();
+  assert.equal((await deleted).status(), 200);
+  const missing = manager.waitForResponse(r => r.request().method() === 'GET' && r.url().endsWith('/requirement-analysis/' + threadId));
+  await manager.reload();
+  assert.equal((await missing).status(), 404);
+  assert.equal(await originalIn(manager).count(), 0);
+  assert.equal(app.store.records().find(row => row.id === feedback.id).data.description, feedback.data.description);
+});
+
+test('单次整理可从原日报、周报、申报、报价和治理记录阅读并删除办理历史', { timeout: 60_000 }, async t => {
+  const { app, origin, browser, secondBrowser, login } = await workspace(t);
+  const accounts = Object.fromEntries(await Promise.all(['manager', 'admin'].map(async name =>
+    [name, await Promise.all([login(name, browser), login(name, secondBrowser)])])));
+  const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const weekly = await (await accounts.manager[0].request.get(origin + '/api/weekly-review/project/PRJ-A')).json();
+  const opportunity = 'REC-OPPORTUNITY-001', quote = 'REC-QUOTE-001';
+  const row = app.store.records().find(item => item.id === quote);
+  app.store.save([{ ...row, data: { ...row.data, forOpportunity: opportunity } }]);
+  for (const [entry, action, capabilityId, scope] of [
+    ['work', '帮我填日报', 'work-report.organize', day],
+    ['record/PRJ-A', '整理项目周报', 'project-weekly-review', 'PRJ-A:' + weekly.period.start],
+    ['record/APP-SW-012', '核对申报材料', 'application.note', 'APP-SW-012'],
+    ['record/' + opportunity, '准备报价', 'quote.note', opportunity],
+    ['record/' + quote, '调整报价草稿', 'quote.note', quote],
+    ['record/REC-ENTITY-REFERENCE-001', '核对治理影响', 'governance.note', 'REC-ENTITY-REFERENCE-001'],
+  ]) {
+    const account = capabilityId === 'governance.note' ? 'admin' : 'manager';
+    const [page, second] = accounts[account];
+    const title = action + '的办理记录', original = '上次' + action + '采用的材料', output = '已核对' + scope;
+    const { id } = saveAssistantRun(app.store, { id: account }, capabilityId, scope, title, { text: original }, { description: output });
+    for (const client of [page, second]) {
+      await client.goto(origin + '/#' + encodeURIComponent(entry));
+      await client.getByRole('button', { name: action, exact: true }).first().click();
+      const record = client.getByRole('region', { name: '办理记录', exact: true });
+      await client.getByRole('list', { name: '助手办理历史' }).getByTitle(title, { exact: true }).click();
+      await record.getByText(original, { exact: true }).waitFor();
+      await record.getByText(output, { exact: true }).waitFor();
+    }
+    await second.getByRole('button', { name: '删除对话 · ' + title }).click();
+    await second.getByText(output, { exact: true }).waitFor({ state: 'detached' });
+    await page.reload();
+    await page.locator('details').filter({ has: page.getByText('助手办理历史', { exact: true }) }).getByText('暂无历史对话', { exact: true }).waitFor();
+    assert.equal(app.store.thread(account, id), null);
+  }
+});

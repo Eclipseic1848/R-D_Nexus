@@ -77,7 +77,12 @@ test('按对照版本核对证据，确认后保存拟纳入范围并沿用审�
   assert.equal(context.canConfirm, true);
   await assert.rejects(workspace.chat(manager, requirementId, { ...selection, targetVersionId: selection.referenceVersionId,
     message: '核对导出能力' }), { status: 409 });
-  const thread = await workspace.chat(manager, requirementId, { ...selection, message: '核对导出能力' });
+  const first = await workspace.chat(manager, requirementId, { ...selection, message: '核对导出能力' });
+  const restored = workspace.get(manager, requirementId).threads.find(item => item.id === first.id);
+  const thread = await workspace.chat(manager, requirementId, { ...restored.selection, threadId: restored.id, message: '刚提到的导出能力还缺什么？' });
+  assert.equal(thread.id, first.id);
+  assert.deepEqual(thread.messages.slice(0, 2), first.messages);
+  assert.equal(thread.messages.length, 4);
   assert.deepEqual(thread.items.map(item => [item.status, item.disposition]),
     [['supported', 'reuse'], ['gap', 'include'], ['unknown', 'verify']]);
   assert.equal(thread.items[0].evidence[0].downloadUrl, `/api/files/${fileId}`);
