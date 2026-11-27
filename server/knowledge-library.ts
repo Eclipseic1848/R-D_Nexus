@@ -100,9 +100,10 @@ function describe(context: Context, item: Row, records: Row[], latest: Map<strin
   const publication = item.knowledgeLibrary;
   const owner = item.data.ownedBy;
   const name = (id: unknown) => text(records.find(record => live(record) && record.id === id)?.data.nameZh);
-  const active = !publication || latest.get(publication.seriesId)?.id === item.id;
+  const active = publication?.status === 'published' && latest.get(publication.seriesId)?.id === item.id;
   return { id: item.id, title: text(item.data.nameZh), body: text(item.data.answerText || item.data.resolution || item.data.description),
     version: item.version, updatedAt: item.updatedAt, managed: !!publication, active, status: publication?.status || 'existing',
+    sourceStatus: publication ? undefined : name(item.data.currentStatus) || (item.frozen ? '已冻结' : '草稿'),
     seriesId: publication?.seriesId, revision: publication?.revision, scope: publication?.scope,
     organizationName: name(publication?.organizationId), ownerName: name(owner), confirmedAt: publication?.confirmedAt,
     confirmedBy: publication?.confirmedBy && name(publication.confirmedBy),

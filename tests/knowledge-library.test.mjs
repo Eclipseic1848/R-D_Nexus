@@ -66,6 +66,11 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
     title: '提测检查清单', body: '提测前校验蓝灯。' });
   const { item: next } = await author(path, { action: 'submit', id: revision.id, version: edited.version });
   const { item: versionTwo } = await reviewer(path, { action: 'publish', id: revision.id, version: next.version });
+  const { record: reference } = await admin('records', { type: 'Document', data: { nameZh: '小组讨论原稿' } }, 201);
+  const referenceEntry = (await admin(path)).items.find(item => item.id === reference.id);
+  assert.equal(referenceEntry.active, false);
+  assert.equal(referenceEntry.status, 'existing');
+  assert.equal(referenceEntry.sourceStatus, '草稿');
   const { items } = await reviewer(path);
   assert.equal(items.find(item => item.id === published.id).active, false);
   assert.equal(items.find(item => item.id === versionTwo.id).active, true);

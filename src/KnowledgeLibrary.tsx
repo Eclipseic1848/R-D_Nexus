@@ -7,12 +7,16 @@ import { knowledgeBodyParts } from '../shared/knowledge-passages.mjs';
 type Scope = 'department' | 'center';
 type Entry = {
   id: string; title: string; body: string; managed: boolean; status: 'draft' | 'submitted' | 'published' | 'existing';
-  version: number; revision?: number; seriesId?: string; active: boolean; updatedAt?: string;
+  version: number; revision?: number; seriesId?: string; active: boolean; updatedAt?: string; sourceStatus?: string;
   scope?: Scope; organizationName?: string; ownerName?: string; confirmedAt?: string; confirmedBy?: string;
   canEdit: boolean; canRevise: boolean; canPublish: boolean;
 };
 type Library = { items: Entry[]; organizations: { id: string; name: string }[]; centerId?: string; canDraft: boolean };
-const statusName = { draft: '草稿', submitted: '待发布', published: '已发布', existing: '已有资料' };
+function entryStatus(entry: Entry) {
+  if (entry.status === 'existing') return ['业务参考资料', entry.sourceStatus && '原记录：' + entry.sourceStatus].filter(Boolean).join(' · ');
+  if (entry.status === 'published') return entry.active ? '已发布 · 当前生效' : '已发布 · 历史版本';
+  return entry.status === 'draft' ? '草稿' : '待发布';
+}
 
 export default function KnowledgeLibrary({ open, search, entryId, sourceLocation }: {
   open: (id: string) => void; search: (id?: string) => void | Promise<void>; entryId?: string | null; sourceLocation?: string | null;
@@ -49,7 +53,9 @@ export default function KnowledgeLibrary({ open, search, entryId, sourceLocation
     if (sourceLocation && item?.id === entryId) passage.current?.focus();
   }, [sourceLocation, item, entryId]);
   const rows = (library?.items || []).filter(entry => {
-    if (filter === 'current' && !entry.active) return false;
+    if (filter === 'current' && !(entry.status === 'published' && entry.active)) return false;
+    if (filter === 'reference' && entry.status !== 'existing') return false;
+    if (filter === 'previous' && !(entry.status === 'published' && !entry.active)) return false;
     if (filter === 'drafts' && !['draft', 'submitted'].includes(entry.status)) return false;
     return !query.trim() || (entry.title + '\n' + entry.body).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   }).sort((left, right) => (right.updatedAt || '').localeCompare(left.updatedAt || '') || left.title.localeCompare(right.title, 'zh'));
@@ -124,9 +130,9 @@ export default function KnowledgeLibrary({ open, search, entryId, sourceLocation
         <button type="button" disabled={busy} onClick={() => setEditing(false)}>取消</button></div>
     </form> : item ? <section className="panel">
       <div className="panel-title"><div><h2>{item.title}</h2>
-        <p>{[item.revision && '第 ' + item.revision + ' 版', item.organizationName, statusName[item.status], item.ownerName && '起草人 ' + item.ownerName]
+        <p>{[item.revision && '第 ' + item.revision + ' 版', item.organizationName, entryStatus(item), item.managed && item.ownerName && '起草人 ' + item.ownerName]
           .filter(Boolean).join(' · ')}</p></div><button type="button" onClick={() => pick('')}>返回知识库列表</button></div>
-      {item.status === 'published' && <p>{item.active ? '当前生效版本' : '历史版本'} · {item.confirmedBy ? '发布人 ' + item.confirmedBy + ' · ' : ''}
+      {item.status === 'published' && <p>{item.confirmedBy ? '发布人 ' + item.confirmedBy + ' · ' : ''}
         {dateText(item.confirmedAt)}</p>}
       {knowledgeBodyParts(item.body).map(part => {
         const match = part.location === sourceLocation && item.id === entryId;
@@ -149,7 +155,8 @@ export default function KnowledgeLibrary({ open, search, entryId, sourceLocation
     </section> : <section className="panel">
       <div className="panel-title"><h2>资料</h2><div className="button-row">
         <select aria-label="筛选版本" value={filter} onChange={event => setFilter(event.target.value)}>
-          <option value="current">有效知识</option><option value="drafts">草稿与待发布</option><option value="all">所有可见版本</option>
+          <option value="current">当前生效知识</option><option value="reference">业务参考资料</option>
+          <option value="previous">历史发布版本</option><option value="drafts">草稿与待发布</option><option value="all">全部可见资料</option>
         </select>
         <input type="search" aria-label="搜索知识" placeholder="搜索标题或正文"
           value={query} onChange={event => setQuery(event.target.value)} />
@@ -158,7 +165,7 @@ export default function KnowledgeLibrary({ open, search, entryId, sourceLocation
       <ul className="file-list" style={{ listStyle: 'none', padding: 0 }}>
         {rows.map(entry => <li key={entry.id} className="button-row">
           <button type="button" onClick={() => pick(entry.id)}><BookOpen size={15} aria-hidden="true" />{entry.title || '未命名知识'}</button>
-          <small>{[entry.organizationName, entry.revision && '第 ' + entry.revision + ' 版', statusName[entry.status]].filter(Boolean).join(' · ')}</small>
+          <small>{[entry.organizationName, entry.revision && '第 ' + entry.revision + ' 版', entryStatus(entry)].filter(Boolean).join(' · ')}</small>
         </li>)}
       </ul>
     </section>}
