@@ -118,7 +118,16 @@ export default function Wence({ open, navigate, threadId, selectConversation }: 
           {message.links?.map(link => <button type="button" className="text-button" key={link.route} onClick={() => navigate(link.route)}>{link.label}</button>)}
         </article>)}
         <div ref={end} />
-      </div> : <p className="wence-description">从研发中心的业务记录找依据，追问原因，比较下一步怎么做。</p>}
+      </div> : <div className="wence-welcome">
+        <p className="wence-description">从研发中心的业务记录找依据，追问原因，比较下一步怎么做。</p>
+        <ul className="wence-examples" aria-label="提问示例">
+          {examples.map(([topic, question]) => <li key={topic}><button type="button" disabled={busy} onClick={() => { setDraft(question); input.current?.focus(); }}>
+            <span><strong>{topic}</strong><span>{question}</span></span><ArrowRight aria-hidden="true" size={15} />
+          </button></li>)}
+        </ul>
+      </div>}
+      {busy && <p role="status">正在处理…</p>}
+      {error && <p role="alert">{error}</p>}
       <form className="wence-form" onSubmit={event => { event.preventDefault(); void send(); }}>
         <label className="wence-input-label" htmlFor="wence-question">向问策Agent 提问</label>
         <textarea id="wence-question" ref={input} rows={3} maxLength={6000} value={draft} readOnly={busy}
@@ -126,13 +135,6 @@ export default function Wence({ open, navigate, threadId, selectConversation }: 
           onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
         <button className="primary" type="submit" disabled={busy || !draft.trim()}><Send size={16} aria-hidden="true" />发送</button>
       </form>
-      {busy && <p role="status">正在处理…</p>}
-      {error && <p role="alert">{error}</p>}
-      {!thread && <ul className="wence-examples" aria-label="提问示例">
-        {examples.map(([topic, question]) => <li key={topic}><button type="button" disabled={busy} onClick={() => { setDraft(question); input.current?.focus(); }}>
-          <span><strong>{topic}</strong><span>{question}</span></span><ArrowRight aria-hidden="true" size={15} />
-        </button></li>)}
-      </ul>}
     </section>
     <aside className="panel wence-history" aria-label="历史对话">
       {historyError && <p role="alert">{historyError} <button className="text-button" onClick={() => void loadHistory()}>重试</button></p>}

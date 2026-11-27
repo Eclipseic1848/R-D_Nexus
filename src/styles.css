@@ -169,3 +169,20 @@
   .login-page{grid-template-rows:72px 1fr}
   .login-identity{margin-bottom:16px}
 }
+
+@media (min-width: 1100px) and (min-height: 600px) {
+  .workspace:has(> main > :is(.workbench, .wence-shell)) {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    block-size: 100dvh;
+  }
+
+  main:has(> :is(.workbench, .wence-shell)) {
+    display: flex;
+    flex-direction: column;
+    inline-size: 100%;
+    min-block-size: 0;
+  }
+
+  main:has(> :is(.workbench, .wence-shell)) > :not(.workbench, .wence-shell) { flex: none; }
+}

@@ -1,19 +1,30 @@
 .wence-shell { display: grid; gap: 16px; }
-.wence-dialogue, .wence-history { min-width: 0; padding: clamp(16px, 2.4vw, 34px); }
+.wence-dialogue, .wence-history { min-width: 0; padding: clamp(16px, 2vw, 26px); }
+.wence-dialogue { display: flex; flex-direction: column; }
+.wence-history { align-self: start; }
 .wence-history .conversation-history { width: 100%; }
-.wence-description { margin: 0 0 24px; }
-.wence-form { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 12px; }
+.wence-history .conversation-history-open > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wence-description { margin: 0 0 12px; }
+.wence-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px; margin-block-start: auto; padding-block-start: 16px; }
 .wence-input-label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
-.wence-form textarea { width: 100%; min-height: 96px; resize: vertical; }
+.wence-form textarea { width: 100%; min-height: 62px; max-height: min(144px, 24dvh); field-sizing: content; resize: none; }
 .wence-form button { min-height: 44px; }
 .wence-dialogue ul { list-style: none; padding: 0; }
-.wence-examples { display: grid; gap: 0 20px; margin: 20px 0 0; }
-.wence-examples li { border-bottom: 1px solid var(--line, #d7e2ee); }
-.wence-examples button { background: transparent; border: 0; color: inherit; text-align: left; padding: 14px 8px; width: 100%; }
-.wence-examples button { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.wence-examples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; margin: 0; }
+.wence-examples li { border-bottom: 1px solid var(--border); }
+.wence-examples button {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; min-height: 44px; padding: 10px 6px; border: 0; background: transparent; color: inherit; text-align: left;
+}
 .wence-examples button svg { flex: none; }
 .wence-examples button span span { display: block; margin-top: 4px; }
-.wence-examples button:hover { background: var(--canvas, #f3f7fb); }
+.wence-examples button:hover { background: var(--canvas); }
 .wence-turn h2 { margin: 0; font-size: 1rem; }
 .wence-messages { max-height: 55vh; overflow-y: auto; margin-bottom: 14px; }
 .wence-turn { padding: 12px 10px; }
@@ -22,5 +33,21 @@
 .wence-turn a, .wence-turn .text-button { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; text-align: left; }
 @media (min-width: 800px) {
   .wence-shell { grid-template-columns: minmax(0, 1fr) minmax(225px, 26%); }
-  .wence-examples { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1100px) and (min-height: 600px) {
+  .wence-shell { flex: 1; min-block-size: 0; grid-template-rows: minmax(0, 1fr); }
+  .wence-dialogue { min-block-size: 0; }
+  .wence-welcome, .wence-messages { flex: 1; min-block-size: 0; max-block-size: none; overflow-y: auto; }
+  .wence-form { flex: none; }
+  .wence-history { max-block-size: 100%; overflow-y: auto; }
+  .wence-history .conversation-history ul { max-block-size: none; overflow: visible; }
+}
+
+@media (max-width: 559px) {
+  .wence-examples { gap: 0 10px; }
+  .wence-examples button { align-items: flex-start; gap: 4px; padding: 8px 4px; }
+  .wence-examples button span span { font-size: 12px; line-height: 1.45; }
+  .wence-form { gap: 8px; }
+  .wence-form textarea { font-size: 16px; }
 }

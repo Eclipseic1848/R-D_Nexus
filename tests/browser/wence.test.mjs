@@ -34,11 +34,24 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   await member.goto(origin + '/#wence');
   await member.getByText('当前账号无法打开此页面').waitFor();
   const admin = await login('admin');
+  await admin.setViewportSize({ width: 1366, height: 768 });
   await admin.getByRole('navigation').getByRole('button', { name: '问策Agent', exact: true }).click();
   const choices = admin.getByRole('list', { name: '提问示例' });
   await choices.waitFor();
   assert.equal(await choices.getByRole('button').count(), 6);
   const question = admin.getByLabel('向问策Agent 提问', { exact: true });
+  const send = admin.getByRole('button', { name: '发送', exact: true });
+  const checkComposer = async () => {
+    const exampleBox = await choices.boundingBox();
+    const questionBox = await question.boundingBox();
+    const sendBox = await send.boundingBox();
+    assert.ok(exampleBox.y + exampleBox.height <= questionBox.y, '提问示例应在输入框之前');
+    for (const { y, height } of [questionBox, sendBox]) {
+      assert.ok(y >= 0 && y + height <= admin.viewportSize().height, '输入框和发送按钮应完整显示在首屏');
+    }
+    return sendBox;
+  };
+  await checkComposer();
   await choices.getByRole('button', { name: /交付与质量/u }).click();
   assert.match(await question.inputValue(), /协调/u);
   await question.fill('巡检交付有何风险？');
@@ -47,8 +60,12 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   await dialogue.getByText('巡检项目需要发布前完成回归核对。').waitFor();
   await admin.getByRole('navigation').getByRole('button', { name: '问策Agent', exact: true }).click();
   await choices.waitFor();
-  const history = admin.getByRole('complementary', { name: '历史对话' }).locator('details[open]');
-  await history.getByRole('list').waitFor();
+  const historyPanel = admin.getByRole('complementary', { name: '历史对话' });
+  const history = historyPanel.locator('details[open]');
+  const historyList = history.getByRole('list');
+  await historyList.waitFor();
+  const singleHistoryHeight = (await historyList.boundingBox()).height;
+  assert.ok(singleHistoryHeight < 100, '单条历史应按内容高度展示');
   assert.equal(await history.locator('[aria-current="true"]').count(), 0);
   await history.getByRole('button', { name: /^巡检交付有何风险/u }).click();
   await question.fill('把刚才那条列入周会');
@@ -62,8 +79,35 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   await admin.setViewportSize({ width: 360, height: 810 });
   await admin.goto(origin + '/#wence');
   await choices.waitFor();
-  assert.equal(await choices.evaluate(list => getComputedStyle(list).gridTemplateColumns.split(' ').length), 1);
+  assert.equal(await choices.evaluate(list => getComputedStyle(list).gridTemplateColumns.split(' ').length), 2);
+  assert.equal(await choices.getByRole('button').count(), 6);
+  const mobileSend = await checkComposer();
+  assert.ok(mobileSend.y + mobileSend.height < (await history.boundingBox()).y);
   admin.once('dialog', dialog => dialog.accept());
   await history.getByRole('button', { name: '删除对话 · 巡检交付有何风险？', exact: true }).click();
   await history.getByText('暂无历史对话', { exact: true }).waitFor();
+
+  const threads = Array.from({ length: 30 }, (_, index) => ({
+    id: 'thread-' + (index + 1),
+    title: '交付进度与历史决策 ' + (index + 1),
+    updatedAt: '2026-11-26T09:00:00.000Z',
+  }));
+  await admin.route('**/api/wence', route => route.fulfill({ json: { threads, next: null } }));
+  await admin.setViewportSize({ width: 1366, height: 768 });
+  await admin.reload();
+  await history.getByText(threads[0].title, { exact: true }).waitFor();
+  await checkComposer();
+  assert.equal(await historyPanel.evaluate(panel => {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const listTop = panel.querySelector('ul').getBoundingClientRect().top - panel.getBoundingClientRect().top;
+    const available = panel.clientHeight - listTop - parseFloat(getComputedStyle(panel).paddingBottom);
+    return available > 12 * rem && panel.scrollHeight > panel.clientHeight && getComputedStyle(panel).overflowY === 'auto';
+  }), true, '桌面历史应使用更高的空间，长列表可内部滚动');
+
+  await admin.setViewportSize({ width: 390, height: 844 });
+  await admin.reload();
+  await history.getByText(threads[0].title, { exact: true }).waitFor();
+  const sendBox = await checkComposer();
+  assert.ok(sendBox.y + sendBox.height < (await history.boundingBox()).y);
+  assert.equal(await admin.evaluate(() => document.documentElement.scrollWidth), 390);
 });

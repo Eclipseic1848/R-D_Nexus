@@ -163,3 +163,70 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   await page.getByRole('heading', { name: '我的待办', exact: true }).waitFor();
   assert.deepEqual(errors, []);
 });
+
+test('工作台右栏内容增多时输入框仍在首屏', { timeout: 30_000 }, async t => {
+  const password = randomBytes(18).toString('base64url');
+  const app = createApp({ filename: ':memory:', initialPassword: password, seed: seedRecords });
+  let browser;
+  t.after(async () => {
+    await browser?.close();
+    await app.close();
+  });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+  const updatedAt = '2026-11-26T09:00:00.000Z';
+  const rows = (kind, count) => Array.from({ length: count }, (_, index) => ({
+    id: kind + index, title: kind + ' · 核对交付进度、设备编号、验收材料与办理记录 ' + (index + 1),
+    type: 'Task', typeLabel: '任务', status: '进行中', actionEnabled: true, actionLabel: '提交成果', updatedAt,
+  }));
+  await page.route('**/api/workbench', route => route.fulfill({
+    json: { today: '2026-11-26', items: rows('待办', 26), reminders: rows('提醒', 4) },
+  }));
+  const answer = '核对交付进度，补充验收材料并确认下一个里程碑。';
+  const threads = Array.from({ length: 8 }, (_, index) => ({
+    id: 'thread-' + index, title: '交付进度核对 ' + (index + 1), updatedAt,
+    messages: [{ role: 'user', message: '有哪些待确认的事项？' }, { role: 'assistant', message: (answer + '\n').repeat(60) }],
+  }));
+  await page.route('**/api/workbench/history', route => route.fulfill({ json: { threads, nextCursor: null } }));
+
+  await page.goto('http://127.0.0.1:' + app.server.address().port);
+  await page.getByLabel('账号', { exact: true }).fill('member');
+  await page.getByLabel('密码', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '我的工作台', exact: true }).click();
+
+  const history = page.getByRole('region', { name: '工作助手历史对话' }).locator('details');
+  const firstThread = history.getByText(threads[0].title, { exact: true });
+  const editor = page.getByRole('textbox', { name: '向工作助手提问' });
+  const send = page.getByRole('button', { name: '发送', exact: true });
+  const agenda = page.getByRole('complementary', { name: '历史对话与待办' });
+  const assertComposerInViewport = async () => {
+    for (const control of [editor, send]) {
+      const { y, height } = await control.boundingBox();
+      assert.ok(y >= 0 && y + height <= page.viewportSize().height, '输入框和发送按钮应完整显示在首屏');
+    }
+  };
+  await firstThread.waitFor();
+  await agenda.getByText('近期提醒', { exact: true }).waitFor();
+  assert.equal(await history.evaluate(element => element.open), true);
+  await assertComposerInViewport();
+  assert.equal(await agenda.evaluate(element => element.scrollHeight > element.clientHeight), true);
+  await history.locator('summary').click();
+  assert.equal(await history.evaluate(element => element.open), false);
+  await assertComposerInViewport();
+  await history.locator('summary').click();
+  await firstThread.click();
+  const log = page.getByRole('log', { name: '工作助手对话' });
+  await log.getByText(answer, { exact: false }).waitFor();
+  assert.equal(await log.evaluate(element => element.scrollHeight > element.clientHeight), true);
+  await assertComposerInViewport();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await firstThread.waitFor();
+  await assertComposerInViewport();
+  const sendBox = await send.boundingBox();
+  assert.ok(sendBox.y + sendBox.height < (await agenda.boundingBox()).y);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+});
