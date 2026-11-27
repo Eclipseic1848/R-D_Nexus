@@ -1,9 +1,8 @@
 .rna-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   gap: 18px;
-  min-height: 540px;
-  height: calc(100svh - 202px);
+  height: max(360px, calc(100dvh - 202px));
 }
 
 .rna-panel {
@@ -43,30 +42,33 @@
   font-size: 12px;
 }
 
-.rna-thread-actions {
+.rna-sidebar {
   min-width: 0;
+  min-height: 0;
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 14px;
 }
 
-.rna-thread-actions button,
+.rna-history {
+  flex: none;
+  padding: 6px 16px;
+}
+
+.rna-history .conversation-history { width: 100%; }
+.rna-history .conversation-history ul { max-block-size: clamp(6rem, 24dvh, 15rem); }
+.rna-history .conversation-history-open > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .rna-composer-actions button {
   padding: 6px 10px;
   font-size: 12px;
   white-space: nowrap;
-}
-
-.rna-thread-actions select {
-  width: min(18vw, 190px);
-  min-width: 70px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 7px 8px;
-  background: #fff;
-  color: var(--ink);
-  font-size: 12px;
-  text-overflow: ellipsis;
 }
 
 .rna-messages,
@@ -78,8 +80,8 @@
 }
 
 .rna-welcome {
-  margin: 18px auto;
-  max-width: 400px;
+  margin: 8px 0;
+  max-width: 34em;
   color: var(--ink-soft);
 }
 
@@ -245,7 +247,7 @@
 }
 
 .rna-empty-assessment {
-  margin: 18px 2px;
+  margin: 0;
   color: var(--ink-soft);
 }
 
@@ -438,6 +440,13 @@
   border-top: 1px solid var(--border);
 }
 
+@media (min-width: 881px) {
+  .rna-sidebar:has(.rna-empty-assessment) .rna-assessment { flex: none; }
+  .rna-sidebar:has(.rna-empty-assessment) .rna-history { flex-shrink: 1; overflow-y: auto; scrollbar-width: thin; }
+  .rna-sidebar:has(.rna-empty-assessment) .conversation-history ul { max-block-size: none; overflow: visible; }
+  .rna-history summary { position: sticky; top: 0; z-index: 1; background: #fff; }
+}
+
 @media (max-width: 880px) {
   .rna-workspace {
     height: auto;
@@ -450,10 +459,6 @@
 
   .rna-messages {
     max-height: 48svh;
-  }
-
-  .rna-thread-actions select {
-    width: min(28vw, 170px);
   }
 }
 

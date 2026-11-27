@@ -303,24 +303,6 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
     <section className="rna-panel rna-conversation" aria-label="需求分析对话">
       <header className="rna-panel-header">
         <h2><Sparkles size={17} />对话</h2>
-        <div className="rna-thread-actions">
-          {(threads.length > 0 || nextCursor) && <ConversationHistory label="继续历史对话" threads={threads} activeId={activeId}
-            disabled={loading || submitting || saving || !!loadError} onChoose={chooseThread} onDeleted={id => {
-              setThreads(current => current.filter(item => item.id !== id));
-              setComposers(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
-              if (id === activeId) {
-                closeReview();
-                chooseThread('');
-              }
-              if (id === threadId) onThreadDeleted?.();
-            }}>
-            <OlderConversations cursor={nextCursor} disabled={loading || submitting || saving} load={async cursor => {
-              const { threads: older, nextCursor: next } = await api('/requirement-analysis?' + new URLSearchParams(conversationQuery(cursor)));
-              setThreads(current => mergeConversations(current, older));
-              setNextCursor(next);
-            }} />
-          </ConversationHistory>}
-        </div>
       </header>
       <div className="rna-messages" role="log" aria-label="对话消息" ref={messageList}>
         {loading && <p className="rna-progress" role="status"><LoaderCircle size={16} />正在读取对话</p>}
@@ -372,8 +354,28 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
         </div>
       </form>
     </section>
-    <Assessment analysis={thread?.analysis} savedItems={thread?.savedItems} lastReplyAt={messages.at(-1)?.createdAt} busy={submitting || loading || saving}
-      canSave={user?.role !== 'viewer'} edit={setEditingId} openRecord={openRecord} />
+    <div className="rna-sidebar">
+      <Assessment analysis={thread?.analysis} savedItems={thread?.savedItems} lastReplyAt={messages.at(-1)?.createdAt} busy={submitting || loading || saving}
+        canSave={user?.role !== 'viewer'} edit={setEditingId} openRecord={openRecord} />
+      {(threads.length > 0 || nextCursor) && <div className="rna-panel rna-history">
+        <ConversationHistory threads={threads} activeId={activeId}
+          disabled={loading || submitting || saving || !!loadError} onChoose={chooseThread} onDeleted={id => {
+            setThreads(current => current.filter(item => item.id !== id));
+            setComposers(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
+            if (id === activeId) {
+              closeReview();
+              chooseThread('');
+            }
+            if (id === threadId) onThreadDeleted?.();
+          }}>
+          <OlderConversations cursor={nextCursor} disabled={loading || submitting || saving} load={async cursor => {
+            const { threads: older, nextCursor: next } = await api('/requirement-analysis?' + new URLSearchParams(conversationQuery(cursor)));
+            setThreads(current => mergeConversations(current, older));
+            setNextCursor(next);
+          }} />
+        </ConversationHistory>
+      </div>}
+    </div>
     </div>
     {thread && <AnalysisLearning thread={thread} user={user} openRecord={openRecord} />}
     {editing && !loading && <ReviewDialog item={editing} changes={drafts[editingId]} saved={thread.savedItems?.[editingId]} saving={saving} error={reviewError}
