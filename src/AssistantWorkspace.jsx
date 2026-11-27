@@ -11,6 +11,7 @@ import { InspectionEvidence, InspectionRectificationForm } from './InspectionRec
 import { VersionReleaseChecklist } from './VersionReleaseChecklist';
 import OperationsBrief from './OperationsBrief';
 import ConversationDelete from './ConversationDelete.tsx';
+import { ConversationTitle } from './ConversationHistory.tsx';
 import { readDraft, writeDraft } from './report-draft.ts';
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import AssistantReplyActions from './AssistantReplyActions.tsx';
@@ -844,7 +845,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
             <button {...assistantPurposeProps(dailyHistoryOnly ? 'daily.history' : item.capabilityId)} type="button" className="aw-thread-open conversation-history-open"
               title={title} aria-label={title} aria-description={[time, pending].filter(Boolean).join('，')}
               aria-pressed={item.id === activeThreadId} disabled={busy} onClick={() => selectThread(item)}>
-              <span>{title}</span>
+              <ConversationTitle title={title} />
               <span className="aw-thread-meta"><time dateTime={date}>{time}</time>{pending && <i title={pending} aria-hidden="true" />}</span>
             </button>
             <ConversationDelete threadId={item.id} title={title} icon disabled={busy || olderLoading} onDeleted={id => {

@@ -6,6 +6,7 @@ import type { IndicatorFacts, IndicatorInquiry as Inquiry, IndicatorPeriod, Indi
 import type { IndicatorTurn } from '../server/indicator-answer.ts';
 import { api, dateText, formatIndicatorValue as valueText } from './api.js';
 import ConversationDelete from './ConversationDelete.tsx';
+import { ConversationTitle } from './ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
 import type { ConversationCursor } from './OlderConversations.tsx';
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
@@ -212,7 +213,7 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
           return <li key={item.id} className="conversation-history-row">
             <button className="iq-history-open conversation-history-open" type="button" disabled={unavailable} title={item.question}
               aria-label={item.question} aria-description={time} aria-pressed={reply?.id === item.id} onClick={() => readAnswer(item.id)}>
-              <span>{item.question}</span>
+              <ConversationTitle title={item.question} />
               <time dateTime={item.askedAt}>{time}</time>
             </button>
             <ConversationDelete threadId={item.id} title={item.question} icon disabled={unavailable} onDeleted={id => {

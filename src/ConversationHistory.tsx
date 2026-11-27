@@ -10,6 +10,12 @@ type Thread = {
   messages?: { role: string; content?: string; message?: string }[];
 };
 
+export function ConversationTitle({ title }: { title: string }) {
+  return title.length > 32
+    ? <span className="conversation-long-title"><span>{title.slice(0, -9)}</span><span>{title.slice(-9)}</span></span>
+    : <span>{title}</span>;
+}
+
 export default function ConversationHistory({ id, threads, activeId, disabled, onChoose, onDeleted, label = '历史对话', onOpenChange, children }: {
   id?: string; threads: Thread[]; activeId?: string | null; disabled?: boolean; label?: string; children?: React.ReactNode;
   onChoose: (threadId: string) => void; onDeleted: (threadId: string) => void;
@@ -26,7 +32,7 @@ export default function ConversationHistory({ id, threads, activeId, disabled, o
           return <li className="conversation-history-row" key={thread.id}>
             <button type="button" className="conversation-history-open" title={title} disabled={disabled}
               aria-current={activeId === thread.id ? 'true' : undefined} onClick={() => onChoose(thread.id)}>
-              {title.length > 32 ? <span className="conversation-long-title"><span>{title.slice(0, -9)}</span><span>{title.slice(-9)}</span></span> : <span>{title}</span>}
+              <ConversationTitle title={title} />
               {thread.updatedAt && <time dateTime={thread.updatedAt}>{dateText(thread.updatedAt).slice(0, 16)}</time>}
             </button>
             <ConversationDelete threadId={thread.id} title={title} icon disabled={disabled} onDeleted={onDeleted} />

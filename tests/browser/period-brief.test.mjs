@@ -157,8 +157,9 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
     const rowBox = row.getBoundingClientRect();
     const deleteBox = remove.getBoundingClientRect();
     const ending = document.createRange();
-    ending.selectNodeContents(title.lastChild);
-    ending.setStart(title.lastChild, title.lastChild.textContent.length - 2);
+    const tail = (title.lastElementChild || title).lastChild;
+    ending.selectNodeContents(tail);
+    ending.setStart(tail, tail.textContent.length - 2);
     const endingBox = ending.getBoundingClientRect();
     return {
       align: getComputedStyle(title).textAlign,
