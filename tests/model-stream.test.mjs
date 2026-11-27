@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
+import { randomBytes } from 'node:crypto';
+import { createApp } from '../server/index.mjs';
+import { seedRecords } from '../server/seed.mjs';
 import { runCoreMindJson } from '../server/coremind-runtime.mjs';
 import { currentAssistantStream, currentAssistantUsage, serveAssistantStream, withAssistantUsage } from '../server/assistant-stream.mjs';
 import { replyMetadata } from '../server/assistant-feedback.mjs';
@@ -189,4 +192,72 @@ test('出处编号尚未闭合、嵌套字段及未通过校验的正文不会�
   event({ type: 'turn_end', inputTokens: 0, outputTokens: 7 });
   assert.deepEqual(usage, [{ model: 'deepseek-flash', inputTokens: null, outputTokens: 7 }]);
   subscription.close();
+});
+
+test('测试设计从适用修订继续追问时，模型不再调工具也可在改稿完成前看到回复', { timeout: 30000 }, async t => {
+  const quote = '可从任一需求定位对应版本', answer = '已补充重复提交的边界用例。';
+  const generating = Promise.withResolvers(), remaining = Promise.withResolvers();
+  let verified, calls = 0;
+  const provider = createServer(async (req, res) => {
+    await req.toArray();
+    calls++;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const write = (content, reason = null) => res.write('data: ' + JSON.stringify({ id: 'review', model: 'deepseek-flash',
+      choices: [{ index: 0, delta: { content }, finish_reason: reason }] }) + '\n\n');
+    write('{\n"sourceIds": ["REV-017-2"],\n"answer": ["' + answer + '"],\n"changes": [\n{\n"action": "add",\n"title": "重复提交",\n');
+    generating.resolve();
+    await remaining.promise;
+    write('"quote": "' + quote + '",\n"steps": "再次提交。",\n"expected": "保留一条修订。"\n}\n]\n}', 'stop');
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise(done => provider.listen(0, '127.0.0.1', done));
+  const dataRoot = await mkdtemp(join(tmpdir(), 'rd-review-stream-'));
+  const password = randomBytes(18).toString('hex');
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password, testDesignRuntimeOptions: {
+    run(request) {
+      if (request.assistantId === 'test-design') return { value: { cases: [{ title: '定位版本', quote, steps: '打开需求。', expected: '看到版本。' }] } };
+      verified = request.input.verifiedRevision;
+      return runCoreMindJson(request, { apiKey: '', dataRoot, baseUrl: 'http://127.0.0.1:' + provider.address().port + '/v1' });
+    },
+  } });
+  await new Promise(done => app.server.listen(0, '127.0.0.1', done));
+  t.after(async () => {
+    remaining.resolve();
+    app.server.closeAllConnections();
+    await app.close();
+    provider.closeAllConnections();
+    await new Promise(done => provider.close(done));
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+  const base = 'http://127.0.0.1:' + app.server.address().port + '/api';
+  const post = (route, body, headers = {}) => fetch(base + route, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  const login = await post('/login', { username: 'member', password });
+  const Cookie = login.headers.get('set-cookie').split(';')[0];
+  const request = { capabilityId: 'test.design', contextId: 'REV-017-2', message: '拟订测试用例' };
+  const { thread } = await (await post('/assistant/chat', request, { Cookie })).json();
+  const original = thread.messages.at(-1).id;
+  const response = await post('/assistant/chat', { ...request, threadId: thread.id, previousMessageId: original, reviewOf: original, message: '补一条边界用例' },
+    { Cookie, Accept: 'text/event-stream' });
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let body = '', deadline;
+  const readThrough = async needle => {
+    while (!body.includes(needle)) {
+      const chunk = await reader.read();
+      if (chunk.done) return;
+      body += chunk.value;
+    }
+  };
+  try {
+    await generating.promise;
+    await Promise.race([readThrough('event: delta'), new Promise((_, reject) => {
+      deadline = setTimeout(() => reject(new Error('模型已生成答复，等待改稿时仍无正文')), 6000);
+    })]);
+    assert.match(body, /event: delta[\s\S]*已补充重复提交/u);
+    assert.doesNotMatch(body, /event: result|REV-017-2/u);
+  } finally { clearTimeout(deadline); remaining.resolve(); }
+  await readThrough('event: result');
+  assert.match(body, /保留一条修订/u);
+  assert.equal(calls, 1);
+  assert.equal(verified.id, request.contextId);
+  assert.ok(verified.acceptanceCriteria.includes(quote));
 });

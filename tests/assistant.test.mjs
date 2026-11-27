@@ -514,9 +514,11 @@ test('核对需求新旧修订及明确影响关系，批准后沿用提案分�
     return records;
   };
   const acceptanceCriteria = '按当前需求修订导出时，文件内带上修订编号，并保留原有验收证据查询。';
-  const run = async ({ assistantId, input, tools }) => {
+  const run = async ({ assistantId, input, tools, previewText }) => {
     if (assistantId === 'requirement-change-impact-review') {
       const task = input.facts.impacts.find(item => item.id === 'TASK-031');
+      assert.equal(previewText({ answer: task.title, sourceIds: [task.id] }), task.title);
+      assert.equal(previewText({ answer: task.title, sourceIds: ['OBL-UNRELATED'] }), undefined);
       assert.ok(task.evidence.length);
       assert.ok(input.facts.impacts.some(item => item.id === 'CASE-017-1'));
       const read = tools.find(tool => tool.name === 'read_review_record');
@@ -742,10 +744,12 @@ test('巡检发现分派整改和复验，验收任务后沿原流程复核关�
   };
   const original = '版本联调检查中，验收清单的历史筛选截图缺少适用修订编号。';
   let calls = 0;
-  const run = async ({ assistantId, input }) => {
+  const run = async ({ assistantId, input, previewText }) => {
     calls++;
     if (assistantId === 'inspection-rectify-review') {
       assert.ok(input.facts.evidence[0].description.includes('筛选截图'));
+      assert.equal(previewText({ answer: original, sourceIds: [input.facts.finding.id] }), original);
+      assert.equal(previewText({ answer: original, sourceIds: ['陌生记录'] }), undefined);
       return { value: { answer: '按照现场补充更新了复验事项。', sourceIds: [input.facts.finding.id], changes: { verification: '复核夜间班次截图中的修订编号。' } } };
     }
     assert.equal(assistantId, 'inspection-rectification');
