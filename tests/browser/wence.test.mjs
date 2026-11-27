@@ -44,7 +44,7 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
       stream.delta(result.title);
       await firstAnswer.promise;
     }
-    return { value: { message: followUp ? '列入周会：发布前完成回归核对。' : result.title + '需要发布前完成回归核对。', referenceIds: ['WENCE-TEST-PROJECT'] } };
+    return { value: { message: followUp ? '列入周会：发布前完成回归核对。\n\n- 核对联调回执\n- 确认交付依据' : result.title + '需要发布前完成回归核对。', referenceIds: ['WENCE-TEST-PROJECT'] } };
   } } });
   t.after(() => {
     firstAnswer.resolve();
@@ -110,6 +110,9 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   await question.fill('把刚才那条列入周会');
   await question.press('Enter');
   await dialogue.getByText('列入周会：发布前完成回归核对。').waitFor();
+  const replyList = dialogue.locator('.assistant-reply-body > ul');
+  assert.equal(await replyList.getByRole('listitem').count(), 2);
+  assert.notEqual(await replyList.evaluate(list => getComputedStyle(list).listStyleType), 'none');
   await dialogue.getByRole('button', { name: '巡检项目', exact: true }).last().click();
   await admin.getByRole('heading', { name: '巡检项目', exact: true }).first().waitFor();
   assert.match(admin.url(), /conversation/u);

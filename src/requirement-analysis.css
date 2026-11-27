@@ -92,7 +92,6 @@
 }
 
 .rna-message {
-  max-width: 92%;
   margin: 0 0 17px;
   color: var(--ink);
   overflow-wrap: anywhere;
@@ -115,6 +114,7 @@
 }
 
 .rna-message-user {
+  max-width: 92%;
   margin-left: auto;
   padding: 10px 13px;
   border: 1px solid var(--primary-border);

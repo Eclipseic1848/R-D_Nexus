@@ -18,6 +18,18 @@ function paragraphs(text: string) {
   return parts;
 }
 
+function inlineNumberedList(line: string) {
+  const markers = [...line.matchAll(/\x60[^\x60]*\x60|(?<![\w./-])(?:[（(]([1-9]\d?)[）)][ \t]*|([1-9]\d?)(?:[.)．][ \t]+|[）、][ \t]*))(?=\S)/gu)]
+    .filter(marker => marker[1] || marker[2]);
+  if (markers.length < 2 || !markers.every((marker, index) => Number(marker[1] || marker[2]) === index + 1)) return;
+  const items = markers.map((marker, index) => ({
+    number: index + 1,
+    text: line.slice(marker.index + marker[0].length, markers[index + 1]?.index).trim(),
+  }));
+  if (items.some(item => !item.text)) return;
+  return { introduction: line.slice(0, markers[0].index).trim(), items };
+}
+
 function replyBlocks(text: string) {
   const blocks: Block[] = [];
   let pending: string[] = [];
@@ -43,11 +55,16 @@ function replyBlocks(text: string) {
       flush();
     } else {
       const heading = /^(?:#{1,6}\s+(.+)|\*\*([^*]{2,30})\*\*)$/u.exec(line);
-      const ordered = /^(\d{1,3})(?:[.)]\s+|、\s*)(.+)$/u.exec(line);
+      const ordered = /^(?:[（(](\d{1,3})[）)]\s*|(\d{1,3})(?:[.)．]\s+|[）、]\s*))(.+)$/u.exec(line);
       const bullet = /^(?:[-+*]\s+|[•·]\s*)(.+)$/u.exec(line);
+      const inlineList = !heading && !bullet && inlineNumberedList(line);
       if (heading) {
         flush();
         blocks.push({ type: 'heading', text: heading[1] || heading[2] });
+      } else if (inlineList) {
+        if (inlineList.introduction) pending.push(inlineList.introduction);
+        flush();
+        blocks.push({ type: 'number', items: inlineList.items });
       } else if (ordered || bullet) {
         const type = ordered ? 'number' : 'bullet';
         if (list?.type !== type) {
@@ -55,7 +72,7 @@ function replyBlocks(text: string) {
           list = { type, items: [] };
           blocks.push(list);
         }
-        list.items.push(ordered ? { text: ordered[2], number: Number(ordered[1]) } : { text: bullet![1] });
+        list.items.push(ordered ? { text: ordered[3], number: Number(ordered[1] || ordered[2]) } : { text: bullet![1] });
       } else {
         list = undefined;
         pending.push(raw);

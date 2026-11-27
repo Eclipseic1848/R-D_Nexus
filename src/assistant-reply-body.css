@@ -1,8 +1,8 @@
 .assistant-reply-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: .75em;
   min-inline-size: 0;
-  max-inline-size: 76ch;
   color: var(--ink);
   line-height: 1.75;
   overflow-wrap: anywhere;

@@ -12,7 +12,7 @@ test('工作助手生成中及历史均保留答复层级，评价仍可回查�
   const opening = '先核对本周接口联调的完成记录。';
   const firstPart = `### 联调进展\n${opening}\n\n- 核对回执\n- 打开原记录\n`;
   const dense = '现有记录涵盖接口联调和本周提交的验收资料，可用回执确认已完成的范围。经办人已经补录日期，剩下的附件需要按同一张验收清单核对。核对过程中请保留原始记录，避免把计划日期写成实际交付日期。涉及客户确认的部分，要逐条查看相应签收单的正文和当时填写的时间。交付负责人随后把确认结果登记到本周跟进事项，并安排下一个工作日检查缺件。';
-  const answer = firstPart + `\n${dense}\n\n1. 标记 **待确认** 项。\n2. 查看字面文字 <b>原文</b>。`;
+  const answer = firstPart + `\n${dense}\n\n今天还有 3 条：1. 上传回执。 2. 核对版本 1.5。 3. 确认负责人。\n\n另外核对编号 1、2、3 的记录。\n\n1）标记 **待确认** 项。\n（2）查看字面文字 <b>原文</b>。`;
   const release = Promise.withResolvers();
   t.after(() => release.resolve());
   const reason = '还希望看到联调负责人。';
@@ -39,6 +39,7 @@ test('工作助手生成中及历史均保留答复层级，评价仍可回查�
     return page;
   }
   const member = await login('member');
+  await member.setViewportSize({ width: 1920, height: 900 });
   const menu = member.getByRole('navigation', { name: '主导航' });
   assert.equal(await menu.getByRole('button', { name: '反馈管理', exact: true }).count(), 0);
   await menu.getByRole('button', { name: '我的工作台', exact: true }).click();
@@ -47,12 +48,17 @@ test('工作助手生成中及历史均保留答复层级，评价仍可回查�
   await input.press('Enter');
   const log = member.getByRole('log');
   const live = log.locator('.assistant-stream-text .assistant-reply-body');
+  const unusedWidth = body => body.evaluate(element => element.parentElement.clientWidth - element.clientWidth);
   await live.getByRole('heading', { name: '联调进展' }).waitFor();
   assert.equal(await live.getByRole('listitem').count(), 2);
+  assert.ok(await unusedWidth(live) <= 2, '生成正文应铺满消息内栏');
   release.resolve();
   const reply = log.locator('.assistant-reply-body');
   await reply.getByText('查看字面文字 <b>原文</b>。', { exact: true }).waitFor();
-  assert.equal(await reply.getByRole('listitem').count(), 4);
+  assert.ok(await unusedWidth(reply) <= 22, '历史正文应铺满消息内栏，保留消息自身内边距');
+  assert.equal(await reply.getByRole('listitem').count(), 7);
+  assert.equal(await reply.locator('ol').first().getByRole('listitem').nth(1).innerText(), '核对版本 1.5。');
+  await reply.getByText('另外核对编号 1、2、3 的记录。', { exact: true }).waitFor();
   assert.ok(await reply.locator('p').count() >= 3);
   assert.equal(await reply.locator('strong').innerText(), '待确认');
   const actions = log.getByRole('group', { name: '回复操作' });
