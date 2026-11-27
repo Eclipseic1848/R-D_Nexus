@@ -107,8 +107,13 @@ test('项目经办人按任务给出的中文交期、人时和共同负责人�
   const people = [{ id: 'LEAD', title: '李鹏博' }];
   const messages = [{ id: 'm', role: 'user', content: '请拆成两项任务，交给李鹏博：第一项“盘点回执”计划11月23日至24日，2人时；第二项“核对口径”11月27日至30日，3人时。日期均为2026年。' }];
   const task = (key, title) => ({ key, title, plannedStart: '', plannedEnd: '', hours: null, evidence: [] });
-  const run = async ({ input }) => {
+  const run = async ({ input, tools }) => {
     assert.deepEqual(input.namedPeople, ['李鹏博']);
+    const all = await tools[0].execute({});
+    const missing = await tools[0].execute({ query: '没有这项资料' });
+    assert.ok(all.availableCount > 0);
+    assert.equal(missing.availableCount, all.availableCount);
+    assert.equal(missing.matchedCount, 0);
     return { value: { reply: '请核对安排。', plan: { tasks: input.targetKey ? [task('b', '核对回执口径')]
       : [task('a', '盘点回执'), { ...task('b', '核对口径'), dependsOn: ['a'] }, { ...task('unknown', '检查其他材料'), plannedEnd: '2027-01-01', hours: 9, ownerName: '李鹏博' }], milestones: [] } } };
   };

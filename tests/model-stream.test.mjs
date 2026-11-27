@@ -12,6 +12,7 @@ import { runCoreMindJson } from '../server/coremind-runtime.mjs';
 import { currentAssistantStream, currentAssistantUsage, serveAssistantStream, withAssistantUsage } from '../server/assistant-stream.mjs';
 import { replyMetadata } from '../server/assistant-feedback.mjs';
 import { subscribeModelStream } from '../server/model-stream.mjs';
+import { discussBusiness } from '../server/business-discussion.mjs';
 
 test('普通追问和结构化草稿在模型输出结束前显示已核对的业务正文', () => {
   const samples = [
@@ -59,6 +60,7 @@ test('真实模型事件先展示正文，按供应商回执分别计入工具�
   const preview = Promise.withResolvers();
   const generating = Promise.withResolvers();
   const firstRow = Promise.withResolvers(), remainingRows = Promise.withResolvers();
+  const businessPreview = Promise.withResolvers(), remainingAnswer = Promise.withResolvers();
   const calls = [], usage = [], frames = [];
   const provider = createServer(async (req, res) => {
     const chunks = [];
@@ -89,6 +91,11 @@ test('真实模型事件先展示正文，按供应商回执分别计入工具�
       write({ content: calls.length === 6 ? '{"knowledge":{"evidence":[{"sourceId":"customer","quote":"拒绝空值。"}],"title":"填写要求","body":"请填写完整。"}}'
         : '{"cases":[{"quote":"拒绝空值","title":"必填检查","steps":"提交空值。","expected":"显示提示。"}]}' });
       write({}, 'stop');
+    } else if (calls.length === 8) {
+      write({ content: '{\n"sourceIds":[],\n"answer":[\n"已核对本期台账。",\n"计算范围按本期，",\n"只看已确认的记录，",\n"并按同一币种核对。",\n' });
+      await remainingAnswer.promise;
+      write({ content: '"当前期间没有已确认的费用。"]}' });
+      write({}, 'stop');
     } else {
       write({ content: '{"message":"普通 JSON 回答。"}' });
       write({}, 'stop', { prompt_tokens: 20, completion_tokens: 4 });
@@ -100,6 +107,7 @@ test('真实模型事件先展示正文，按供应商回执分别计入工具�
   t.after(async () => {
     proceed.resolve();
     remainingRows.resolve();
+    remainingAnswer.resolve();
     provider.closeAllConnections();
     await new Promise(done => provider.close(done));
     await rm(dataRoot, { recursive: true, force: true });
@@ -108,6 +116,7 @@ test('真实模型事件先展示正文，按供应商回执分别计入工具�
     frames.push(frame);
     if (frame.includes('周三')) preview.resolve();
     if (frame.includes('event: delta') && frame.includes('完成联调。')) firstRow.resolve();
+    if (frame.includes('event: delta') && frame.includes('已核对本期台账。')) businessPreview.resolve();
   } });
   const run = serveAssistantStream(res, '/api/wence/chat', () => true, stream => {
     stream.usage = value => usage.push(value);
@@ -166,6 +175,21 @@ test('真实模型事件先展示正文，按供应商回执分别计入工具�
     }, { apiKey: '', dataRoot, baseUrl: 'http://127.0.0.1:' + provider.address().port + '/v1' }));
     assert.match(calls.at(-1).messages[0].content, expected);
   }
+  const discussion = serveAssistantStream(res, '/api/assistant/chat', () => true, () => discussBusiness({
+    capabilityId: 'cost.period', message: '本期有费用吗？',
+  }, {
+    currentUser: () => ({ id: 'u' }), canRead: () => true,
+    store: { records: () => [], transaction: fn => fn(), saveThread() {}, audit() {} },
+    read: () => ({ references: [] }), digest: JSON.stringify,
+    run: request => runCoreMindJson(request, { apiKey: '', dataRoot, baseUrl: 'http://127.0.0.1:' + provider.address().port + '/v1' }),
+  }));
+  try {
+    await Promise.race([businessPreview.promise, discussion.then(() => assert.fail('未在生成时显示已核对的首句')), new Promise((_, reject) => {
+      deadline = setTimeout(() => reject(new Error('本期台账首句未随模型流送达；请求数 ' + calls.length + '；收到 ' + frames.slice(-4).join(''))), 12000);
+    })]);
+    assert.match(calls.at(-1).messages[0].content, /"answer":\[\r?\n(?:"[^"\n]+",\r?\n){3}"[^"\n]+"\r?\n\]/u);
+  } finally { clearTimeout(deadline); remainingAnswer.resolve(); }
+  assert.equal((await discussion).thread.messages.at(-1).content, '已核对本期台账。计算范围按本期，只看已确认的记录，并按同一币种核对。当前期间没有已确认的费用。');
 });
 
 test('出处编号尚未闭合、嵌套字段及未通过校验的正文不会发送', () => {
