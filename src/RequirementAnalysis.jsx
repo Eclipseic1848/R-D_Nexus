@@ -1,3 +1,4 @@
+import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronRight, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, SendHorizontal, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
@@ -315,7 +316,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
           const names = (item.materialIds || []).map(id => materialNames.get(id)).filter(Boolean);
           return <article key={item.id} className={`rna-message rna-message-${item.role}`}>
             <strong>{item.role === 'user' ? '你' : '需求助手'}</strong>
-            {item.content && <p>{item.content}</p>}
+            {item.content && (item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>)}
             {names.length > 0 && <small>{names.join('、')}</small>}
             {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta} text={item.content} />}
           </article>;

@@ -1,3 +1,4 @@
+import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { useEffect, useState } from 'react';
 import { api } from './api.js';
 import ConversationHistory from './ConversationHistory.tsx';
@@ -78,8 +79,8 @@ export default function AssistantRunHistory({ capabilityId, contextId, latestRes
     {current && !message && <section aria-label="办理记录">
       {current.input && <><h3>本次输入</h3><p className="aw-message-content">{current.input}</p></>}
       <h3>整理结果</h3>
-      {[current.result.title, current.result.answer, current.result.description, current.result.note].filter(Boolean)
-        .map((text, index) => <p key={index} className="aw-message-content">{text}</p>)}
+      {current.result.title && <p>{current.result.title}</p>}
+      {[current.result.answer, current.result.description, current.result.note].map((text, index) => text && <AssistantReplyBody key={index} text={text} />)}
       {current.result.rows && <ul>{current.result.rows.map(row => <li key={row.id}>{row.description}
         {row.hours != null && `（${row.hours} 人时）`}</li>)}</ul>}
       <RunReplyActions result={current.result} />

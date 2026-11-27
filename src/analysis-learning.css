@@ -126,7 +126,8 @@
   font-size: 12px;
 }
 
-.aln-evidence p {
+.aln-evidence > p,
+.aln-evidence blockquote > p {
   white-space: pre-wrap;
 }
 

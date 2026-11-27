@@ -1,3 +1,4 @@
+import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { ArrowLeft, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -167,7 +168,7 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
         {view.saved && <button type="button" onClick={() => open(view.saved!.id)}>查看已保存周报</button>}
       </div>
       {(description.trim() || proposal) && <>
-        {history.map((turn, index) => <div key={index}><strong>{turn.question}</strong><p>{turn.answer}</p>
+        {history.map((turn, index) => <div key={index}><strong>{turn.question}</strong><AssistantReplyBody text={turn.answer} />
           <RunReplyActions result={turn.result ?? { answer: turn.answer }} /></div>)}
         <label className="field"><span>周报调整要求</span><textarea rows={2} maxLength={1500} value={question} disabled={!!operation}
           onChange={event => setQuestion(event.target.value)} placeholder="例如，只修改风险段，说明延期对交付的影响" /></label>
@@ -184,7 +185,7 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
     </form>
     {proposal !== null && <section className="weekly-proposal" aria-labelledby="weekly-proposal-title">
       <h3 id="weekly-proposal-title" ref={previewHeading} tabIndex={-1}>整理稿预览</h3>
-      <p>{proposal}</p>
+      <AssistantReplyBody text={proposal} />
       {proposal === lastResult?.description && !lastResult.answer && <RunReplyActions result={lastResult} />}
       <div className="button-row">
         <button type="button" disabled={!!operation || stale} onClick={() => { editDescription(proposal); setProposal(null); }}>用整理稿替换正文</button>

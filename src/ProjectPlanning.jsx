@@ -1,3 +1,4 @@
+import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, CalendarDays, ClipboardList, LoaderCircle, Plus, SendHorizontal, Sparkles, Trash2 } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
@@ -229,7 +230,8 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
         </div>}
         <ol className="pplan-messages" aria-live="polite">
           {(thread?.messages || []).map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>
-            <strong>{item.role === 'user' ? '我' : '项目计划助手'}</strong><p>{item.content}</p>
+            <strong>{item.role === 'user' ? '我' : '项目计划助手'}</strong>
+            {item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>}
             {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta} text={item.content} />}
           </li>)}
         </ol>

@@ -1,3 +1,4 @@
+import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronRight, ClipboardList, FileText, FolderOpen, LoaderCircle, MessageSquare, Plus, RefreshCw, SendHorizontal, SlidersHorizontal, X } from 'lucide-react';
@@ -175,7 +176,7 @@ function ExecutionEvidence({ execution, open }) {
     {execution.risks.map(risk => <article className="aw-execution-risk" key={risk.id}>
       <div className="aw-execution-record">{link(risk)}<span>{[risk.delayed && '已延期', risk.status].filter(Boolean).join(' · ')}</span></div>
       {risk.plannedEnd && <small>计划完成 · {risk.plannedEnd}</small>}
-      {risk.assessment && <p>{risk.assessment}</p>}
+      {risk.assessment && <AssistantReplyBody text={risk.assessment} />}
       {!!risk.logs.length && <details className="aw-execution-logs" open={risk.logs.length === 1}>
         <summary>实际进展</summary>
         <ul>{risk.logs.map(log => <li key={log.id}>
@@ -240,7 +241,7 @@ function ChangeImpactEvidence({ impact, references, message, open }) {
     </section>
     {impact.impacts.length > 0 && <section className="aw-execution" aria-label="影响对象与依据">
       <header><h3>影响对象与依据</h3></header>
-      {impact.summary && impact.summary !== message && <div className="aw-execution-risk"><p>{impact.summary}</p></div>}
+      {impact.summary && impact.summary !== message && <div className="aw-execution-risk"><AssistantReplyBody text={impact.summary} /></div>}
       {Object.entries(changeImpactTypes).map(([type, label]) => {
         const items = impact.impacts.filter(item => item.type === type);
         if (!items.length) return null;
@@ -254,7 +255,7 @@ function ChangeImpactEvidence({ impact, references, message, open }) {
               {path.toId === item.id ? item.title : link(path.toId)}
             </li>)}</ul>
           </li>)}</ul>
-          {impact.suggestions[type] && <p className="aw-change-suggestion"><b>跟进建议</b> {impact.suggestions[type]}</p>}
+          {impact.suggestions[type] && <div className="aw-change-suggestion"><b>跟进建议</b><AssistantReplyBody text={impact.suggestions[type]} /></div>}
         </article>;
       })}
     </section>}
@@ -481,7 +482,7 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
   const content = checkedVersion ? `${checkedVersion.title} · ${checkedVersion.status}` : message.content;
   return <article className={`aw-message ${isUser ? 'aw-message-user' : 'aw-message-assistant'}`} data-message-id={message.id}>
     <div className={`aw-message-avatar ${isUser ? 'aw-avatar-user' : ''}`}>{isUser ? (user?.name || '我').slice(0, 1) : <SlidersHorizontal size={16} />}</div>
-    <div className="aw-message-main"><div className="aw-message-byline"><b>{isUser ? user?.name || '我' : message.knowledgeCitations || message.knowledgeSources ? '知识检索助手' : message.costCheck ? costCheckTitle : message.deliveryCheck ? deliveryCheckTitle : message.inspectionRectification ? '质量巡检整改助手' : message.versionRelease ? '版本发布检查助手' : message.testDesign ? '测试设计助手' : message.changeImpact ? '需求变更影响助手' : message.execution ? '项目执行与风险助手' : '研发工作助手'}</b>{message.createdAt && <time dateTime={message.createdAt}>{dateText(message.createdAt)}</time>}</div>{!isUser && message.operationsBrief ? <OperationsBrief brief={message.operationsBrief} /> : <div className="aw-message-content">{content}</div>}
+    <div className="aw-message-main"><div className="aw-message-byline"><b>{isUser ? user?.name || '我' : message.knowledgeCitations || message.knowledgeSources ? '知识检索助手' : message.costCheck ? costCheckTitle : message.deliveryCheck ? deliveryCheckTitle : message.inspectionRectification ? '质量巡检整改助手' : message.versionRelease ? '版本发布检查助手' : message.testDesign ? '测试设计助手' : message.changeImpact ? '需求变更影响助手' : message.execution ? '项目执行与风险助手' : '研发工作助手'}</b>{message.createdAt && <time dateTime={message.createdAt}>{dateText(message.createdAt)}</time>}</div>{!isUser && message.operationsBrief ? <OperationsBrief brief={message.operationsBrief} /> : <div className="aw-message-content">{isUser ? content : <AssistantReplyBody text={content} />}</div>}
       {!isUser && message.personalLinks?.length > 0 && <div className="inline-links">{message.personalLinks.map(link =>
         <a className="text-button" key={link.id} href={'#' + link.route}>{link.label}<ArrowUpRight size={12} aria-hidden="true" /></a>)}</div>}
       {!isUser && message.execution && <ExecutionEvidence execution={message.execution} open={open} />}

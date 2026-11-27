@@ -1,3 +1,4 @@
+import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Send } from 'lucide-react';
 import { api, newRequestId } from './api.js';
@@ -114,7 +115,7 @@ export default function Wence({ open, navigate, threadId, selectConversation, dr
       {threadId || stream.status ? <div className="wence-messages" role="log" aria-label="对话消息">
         {thread?.messages.map(message => <article key={message.id} className={'wence-turn ' + message.role}>
           <h2>{message.role === 'user' ? '你' : '问策Agent'}</h2>
-          <p>{message.message}</p>
+          {message.role === 'assistant' ? <AssistantReplyBody text={message.message} /> : <p>{message.message}</p>}
           {message.references?.length ? <ul aria-label="业务依据">
             {message.references.map(reference => <li key={reference.id}>
               {reference.route ? <button type="button" className="text-button" onClick={() => navigate(reference.route!)}>{reference.title}<ArrowUpRight size={14} aria-hidden="true" /></button>

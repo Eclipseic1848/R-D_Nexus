@@ -29,7 +29,8 @@
 .wence-messages { max-height: 55vh; overflow-y: auto; margin-bottom: 14px; }
 .wence-turn { padding: 12px 10px; }
 .wence-turn.user { background: var(--canvas, #f3f7fb); }
-.wence-turn p { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wence-turn > p { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wence-turn > .assistant-reply-body { margin-block: 8px; }
 .wence-turn a, .wence-turn .text-button { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; text-align: left; }
 @media (min-width: 800px) {
   .wence-shell { grid-template-columns: minmax(0, 1fr) minmax(225px, 26%); }

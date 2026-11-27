@@ -1,0 +1,42 @@
+.assistant-reply-body {
+  display: grid;
+  gap: .75em;
+  min-inline-size: 0;
+  max-inline-size: 76ch;
+  color: var(--ink);
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.assistant-reply-body > :is(p, h3, ul, ol, pre) { margin: 0; }
+.assistant-reply-body > p { white-space: pre-wrap; }
+
+.assistant-reply-body > h3 {
+  margin-block-start: .24em;
+  font: inherit;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.assistant-reply-body > :first-child { margin-block-start: 0; }
+.assistant-reply-body > :is(ul, ol) { padding-inline-start: 1.6em; }
+.assistant-reply-body li + li { margin-block-start: .25em; }
+.assistant-reply-body li::marker { color: var(--muted); }
+
+.assistant-reply-body code {
+  padding: .08em .25em;
+  border-radius: 4px;
+  background: var(--surface-soft);
+  font-size: .91em;
+}
+
+.assistant-reply-body > pre {
+  padding: .65em .8em;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-soft);
+  white-space: pre-wrap;
+}
+
+.assistant-reply-body > pre > code { padding: 0; }

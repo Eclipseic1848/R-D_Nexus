@@ -1,3 +1,4 @@
+import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { useEffect, useState } from 'react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api.js';
@@ -71,7 +72,8 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
       }} />
     </ConversationHistory>
     {thread?.messages.map(message => <article key={message.id}>
-      <strong>{message.role === 'user' ? '我的问题' : '助手答复'}</strong><p className="aw-message-content">{message.content}</p>
+      <strong>{message.role === 'user' ? '我的问题' : '助手答复'}</strong>
+      {message.role === 'assistant' ? <AssistantReplyBody text={message.content} /> : <p className="aw-message-content">{message.content}</p>}
       {message.references.map(item => <a key={item.id} className="text-button" href={'#' + encodeURIComponent('record/' + item.id)} target="_blank" rel="noreferrer">{item.name}</a>)}
       {message.role === 'assistant' && <AssistantReplyActions meta={message.replyMeta} text={message.content} />}
     </article>)}

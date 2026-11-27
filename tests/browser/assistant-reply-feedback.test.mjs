@@ -6,14 +6,22 @@ import { createApp } from '../../server/index.mjs';
 import { currentAssistantStream } from '../../server/assistant-stream.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
-test('业务成员评价工作助手、重开历史，管理员从反馈列表处理原回复', { timeout: 60_000 }, async t => {
+test('工作助手生成中及历史均保留答复层级，评价仍可回查原回复', { timeout: 60_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
   const question = '帮我梳理项目进展';
-  const answer = '先核对本周接口联调的完成记录。';
+  const opening = '先核对本周接口联调的完成记录。';
+  const firstPart = `### 联调进展\n${opening}\n\n- 核对回执\n- 打开原记录\n`;
+  const dense = '现有记录涵盖接口联调和本周提交的验收资料，可用回执确认已完成的范围。经办人已经补录日期，剩下的附件需要按同一张验收清单核对。核对过程中请保留原始记录，避免把计划日期写成实际交付日期。涉及客户确认的部分，要逐条查看相应签收单的正文和当时填写的时间。交付负责人随后把确认结果登记到本周跟进事项，并安排下一个工作日检查缺件。';
+  const answer = firstPart + `\n${dense}\n\n1. 标记 **待确认** 项。\n2. 查看字面文字 <b>原文</b>。`;
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
   const reason = '还希望看到联调负责人。';
   const app = createApp({ filename: ':memory:', initialPassword: password, initialAdmin: { username: 'admin' }, seed: seedRecords,
     workbenchRuntimeOptions: { run: async () => {
-      currentAssistantStream()?.usage?.({ model: '业务测试模型', inputTokens: 40, outputTokens: 12 });
+      const stream = currentAssistantStream();
+      stream?.delta(firstPart);
+      await release.promise;
+      stream?.usage({ model: '业务测试模型', inputTokens: 40, outputTokens: 12 });
       return { value: { message: answer } };
     } },
   });
@@ -38,7 +46,15 @@ test('业务成员评价工作助手、重开历史，管理员从反馈列表�
   await input.fill(question);
   await input.press('Enter');
   const log = member.getByRole('log');
-  await log.getByText(answer, { exact: true }).waitFor();
+  const live = log.locator('.assistant-stream-text .assistant-reply-body');
+  await live.getByRole('heading', { name: '联调进展' }).waitFor();
+  assert.equal(await live.getByRole('listitem').count(), 2);
+  release.resolve();
+  const reply = log.locator('.assistant-reply-body');
+  await reply.getByText('查看字面文字 <b>原文</b>。', { exact: true }).waitFor();
+  assert.equal(await reply.getByRole('listitem').count(), 4);
+  assert.ok(await reply.locator('p').count() >= 3);
+  assert.equal(await reply.locator('strong').innerText(), '待确认');
   const actions = log.getByRole('group', { name: '回复操作' });
   const vote = (name, pressed) => actions.getByRole('button', { name, exact: true, pressed });
   const stamp = actions.locator('time');
@@ -75,6 +91,7 @@ test('业务成员评价工作助手、重开历史，管理员从反馈列表�
   await member.reload();
   await history.getByRole('button', { name: new RegExp('^' + question) }).click();
   await vote('点踩', true).waitFor();
+  await reply.getByRole('heading', { name: '联调进展' }).waitFor();
 
   const admin = await login('admin');
   await admin.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '反馈管理', exact: true }).click();
@@ -86,7 +103,7 @@ test('业务成员评价工作助手、重开历史，管理员从反馈列表�
   await ratingFilter.selectOption('down');
   await statusFilter.selectOption('pending');
   await panel.getByRole('list', { name: '反馈记录' }).getByRole('button').click();
-  for (const text of [question, answer, reason]) await panel.getByText(text, { exact: true }).waitFor();
+  for (const text of [question, opening, reason]) await panel.getByText(text, { exact: true }).waitFor();
   await panel.getByRole('button', { name: '标为已处理' }).click();
   await panel.getByText('没有符合条件的反馈。').waitFor();
   await statusFilter.selectOption('resolved');

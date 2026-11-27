@@ -1,3 +1,4 @@
+import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
@@ -188,7 +189,7 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
           <div className="iq-dialogue-heading"><h2>问数对话</h2><button type="button" className="text-button" disabled={unavailable} onClick={() => { setReply(null); setQuestion(''); }}>新对话</button></div>
           {turns.map((turn, index) => <article key={turn.askedAt + index}>
             <h3 tabIndex={-1} ref={index === turns.length - 1 ? latest : undefined}>{turn.question}</h3>
-            <p className="iq-answer">{turn.answer}</p>
+            <div className="iq-answer"><AssistantReplyBody text={turn.answer} /></div>
             {!!turn.citations?.length && <div className="iq-citations" aria-label="回答出处">
               <span>出处</span>{turn.citations.map(item => <RecordLink key={item.id} item={item} />)}
             </div>}

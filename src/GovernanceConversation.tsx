@@ -1,3 +1,4 @@
+import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowUpRight, SendHorizontal } from 'lucide-react';
@@ -67,7 +68,8 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
       </ConversationHistory>}
     </div>
     {thread && <div className="governance-dialogue" role="log" aria-label="问答记录">{thread.messages.map(item => <article key={item.id}>
-      <b>{item.role === 'user' ? '你' : '治理助手'}</b><p>{item.content}</p>
+      <b>{item.role === 'user' ? '你' : '治理助手'}</b>
+      {item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>}
       {!!item.references?.length && <div className="governance-pages" aria-label="回答出处">{item.references.map(ref => <a key={ref.id}
         className="text-button governance-link" href={`#${encodeURIComponent(`record/${ref.id}`)}`} target="_blank" rel="noreferrer">
         {ref.name}<ArrowUpRight size={13} aria-hidden="true" /></a>)}</div>}

@@ -1,6 +1,5 @@
 .weekly-proposal{margin-top:16px;padding:16px;border:1px solid var(--border);border-radius:7px;background:var(--surface-soft)}
 .weekly-proposal h3{margin-top:0}
-.weekly-proposal p{white-space:pre-wrap;overflow-wrap:anywhere}
 .weekly-intake-table tbody th{background:none;color:var(--ink-soft);font-weight:500}
 .weekly-intake-people{display:none}
 @media(max-width:700px){

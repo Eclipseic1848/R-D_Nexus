@@ -20,15 +20,15 @@
   overflow-wrap: anywhere;
 }
 .workbench-intro { padding: 12px 0 8px; line-height: 1.6; }
-.workbench-intro p, .workbench-message p { margin: 0; }
+.workbench-intro p, .workbench-message > p { margin: 0; }
 .workbench-message {
   margin: 12px 0;
   padding: 4px 10px 6px 12px;
   border-left: 2px solid var(--primary-border);
   line-height: 1.6;
 }
-.workbench-message p { white-space: pre-wrap; }
-.workbench-message p + p { margin-top: 8px; }
+.workbench-message > p { white-space: pre-wrap; }
+.workbench-message > :is(.assistant-reply-body, p) + :is(.assistant-reply-body, p) { margin-top: 8px; }
 .workbench-user { border-color: var(--border); }
 .workbench-speaker { display: block; margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .workbench-assistant .workbench-speaker { color: var(--primary); }

@@ -1,3 +1,4 @@
+import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { useEffect, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { api, dateText } from './api.js';
@@ -38,7 +39,7 @@ function FeedbackDetail({ item, onResolve }: { item: Entry; onResolve: () => voi
     {detail && <>
       <dl>
         <div><dt>用户提问</dt><dd>{detail.question || '未记录'}</dd></div>
-        <div><dt>助手回复</dt><dd>{detail.answer || '未记录'}</dd></div>
+        <div><dt>助手回复</dt><dd>{detail.answer ? <AssistantReplyBody text={detail.answer} /> : '未记录'}</dd></div>
         {detail.reason && <div><dt>评价原因</dt><dd>{detail.reason}</dd></div>}
       </dl>
       {item.status === 'pending' && <button type="button" disabled={saving} onClick={() => void resolve()}>

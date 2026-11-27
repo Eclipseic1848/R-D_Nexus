@@ -100,11 +100,15 @@ export async function runCoreMindJson({
     ? `${systemPrompt}\n已授权的办理方法通过 load_skill 按需读取。适用时必须先读取对应 Skill，再按其步骤办理。最终回复只返回一个 JSON 对象。`
     : systemPrompt;
   const fields = streamedFields(assistantId, previewText);
+  const prose = fields.length ? '面向经办人的正文（' + fields.join('、') + '）' : '草稿中面向经办人的说明正文';
+  instructions += '\n' + prose + '按内容排版：简短回答直接说清。较长解释按话题分段，段落之间留一个空行（JSON 字符串写作 \\n\\n）。'
+    + '并列事项可用 Markdown 列表分行，有先后顺序的步骤可用编号；需要区分主题时才用短小标题。'
+    + '业务字段、原文引文和出处顺序遵循原要求。';
   if (stream && fields.length) {
     if (assistantId === 'workbench') instructions += '\n先给出 reportIntent，再填写对应正文。';
     // CoreMind 对未闭合的凭据与引号内文本有缓冲，分句数组让已闭合的正文在生成期间送达。
     instructions += '\n本轮采用流式 JSON 格式。上述顶层正文字段（' + fields.join('、') +
-      '）如需填写，请用字符串数组，按自然短句或语义短语分段，每个元素单独一行，逗号后换行。各段直接连成原文，所需段落换行写在字符串里。其余字段沿用原格式。';
+      '）如需填写，请用字符串数组，按自然短句或语义短语切片，每个元素单独一行，逗号后换行。各片直接拼回原文，段落空行和列表换行写在字符串内，句内切片照常衔接。其余字段沿用原格式。';
   } else if (stream) {
     instructions += '\n以多行 JSON 输出，字段和数组条目分别换行，保留所要求的结构。';
     const sourceOrder = {

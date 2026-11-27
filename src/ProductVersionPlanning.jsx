@@ -1,3 +1,4 @@
+import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, ClipboardList, LoaderCircle, SendHorizontal, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
@@ -119,7 +120,8 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
   const savedVersion = context.products.flatMap(item => item.versions).find(item => item.id === savedPlan?.targetVersionId);
   const conversation = matchesReview && !!thread.messages?.length && <ol className="pplan-messages" aria-live="polite">
     {thread.messages.map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>
-      <strong>{item.role === 'user' ? '我' : '产品版本规划助手'}</strong><p>{item.content}</p>
+      <strong>{item.role === 'user' ? '我' : '产品版本规划助手'}</strong>
+      {item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>}
       {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta} text={item.content} />}
     </li>)}
   </ol>;

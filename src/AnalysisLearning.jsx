@@ -1,3 +1,4 @@
+import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, BookOpen, FileText, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
@@ -202,12 +203,12 @@ function LearningDialog({ thread, onClose }) {
           <label className="field"><span>修改意见或问题</span><textarea value={instruction} rows={2}
             onChange={event => setInstruction(event.target.value)} maxLength={6000} /></label>
           <div><button type="button" {...assistantPurposeProps('analysis.learn.revise')} disabled={!instruction.trim()} onClick={revise}>发送意见</button></div>
-          {review && <div role="status"><p>{review.answer}</p>{review.before && <button type="button" onClick={() => {
+          {review && <div role="status"><AssistantReplyBody text={review.answer} />{review.before && <button type="button" onClick={() => {
             setEdits(review.before); setReview(null);
           }}>撤销本次修改</button>}</div>}
           {review && <AssistantReplyActions meta={review.replyMeta} text={review.answer} />}
           {draft.reviewTurns?.length > 0 && <details className="aln-evidence"><summary>修改记录</summary>
-            {draft.reviewTurns.map(turn => <blockquote key={turn.id}><b>{turn.instruction}</b><p>{turn.answer}</p>
+            {draft.reviewTurns.map(turn => <blockquote key={turn.id}><b>{turn.instruction}</b><AssistantReplyBody text={turn.answer} />
               {turn.id !== review?.id && <AssistantReplyActions meta={turn.replyMeta} text={turn.answer} />}</blockquote>)}
           </details>}
         </fieldset>}

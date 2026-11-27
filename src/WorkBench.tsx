@@ -1,3 +1,4 @@
+import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { MutableRefObject, RefObject } from 'react';
 import { ArrowRight, Bell, ChevronRight, ClipboardList, LoaderCircle, SendHorizontal, Sparkles } from 'lucide-react';
@@ -223,8 +224,8 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
         </div>}
         {messages.map((entry, index) => <article key={index} className={`workbench-message workbench-${entry.role}`}>
           <span className="workbench-speaker">{entry.role === 'assistant' ? '工作助手' : '你'}</span>
-          <p>{entry.message}</p>
-          {entry.reportSupplement && <p>{entry.reportSupplement}</p>}
+          {entry.role === 'assistant' ? <AssistantReplyBody text={entry.message} /> : <p>{entry.message}</p>}
+          {entry.reportSupplement && <AssistantReplyBody text={entry.reportSupplement} />}
           {entry.memorySuggestion && <p>你多次选择「{entry.memorySuggestion}」。以后也这样吗？回复“记住这个偏好”或“不用记住”。</p>}
           {!!entry.items?.length && <ItemRows items={entry.items} {...itemProps} />}
           {!!entry.links?.length && <div className="workbench-links">{entry.links.map(link =>

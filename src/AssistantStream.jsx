@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { streamApi } from './api.js';
+import AssistantReplyBody from './AssistantReplyBody.tsx';
 import './assistant-stream.css';
 
 const idle = { running: false, status: '', text: '' };
@@ -81,6 +82,6 @@ export function AssistantStreamFeedback({ stream }) {
       </span>
       {stream.running && <button type="button" onClick={stream.stop}>停止接收</button>}
     </div>
-    {stream.text && <div className="assistant-stream-text" aria-live="off">{stream.text}</div>}
+    {stream.text && <div className="assistant-stream-text" aria-live="off"><AssistantReplyBody text={stream.text} /></div>}
   </div>;
 }
