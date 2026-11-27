@@ -3,6 +3,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { createApp } from '../server/index.mjs';
 import { passwordCredentials } from '../server/store.mjs';
+import { personnelView } from '../server/wence-metrics.ts';
+import { staffingWeek } from './fixtures/wence-staffing.mjs';
 
 const row = (id, type, data) => ({ id, type, version: 1, frozen: data.currentStatus === 'confirmed', data: { nameZh: id, ...data } });
 const seed = () => [
@@ -40,13 +42,67 @@ const seed = () => [
   row('plan2', 'WorkAllocation', { workAssignee: 'employee', workFor: 'project', plannedStart: '2026-11-25T03:00:00Z', plannedEnd: '2026-11-25T05:00:00Z' }),
 ];
 
+test('问策按复核的应出勤、排期、实报分别核算本人负荷并追溯项目', () => {
+  const week = '2026-11-23';
+  const base = [...seed(), ...staffingWeek('center')];
+  const person = 'WENCE-STAFF-A', colleague = 'WENCE-STAFF-B';
+  const review = (data, id = person, start = week, end = '2026-11-27') =>
+    personnelView(data, '2026-11-25', start, end, id, 'WENCE-STAFF-TEAM');
+  const report = review(base);
+  const [staff] = report.staffing;
+  assert.deepEqual([staff.availableHours, staff.bookedHours, staff.candidateGapHours, staff.actualReportedHours], [40, 24, 16, 6.5]);
+  assert.deepEqual(staff.affectedProjects.map(item => item.id), ['WENCE-STAFF-PROJECT']);
+  for (const id of ['WENCE-STAFF-TASK', 'WENCE-STAFF-PROJECT', 'WENCE-STAFF-LOG', 'WENCE-STAFF-CALENDAR']) assert.ok(report.references.includes(id));
+  assert.deepEqual(report.workload.map(item => item.id), ['WENCE-STAFF-ALLOCATION', 'WENCE-STAFF-LOG']);
+  const training = review(base, colleague);
+  assert.equal(training.availableHours, null);
+  assert.equal(training.staffing[0].bookedHours, 5);
+  assert.equal(training.staffing[0].candidateGapHours, null);
+  assert.deepEqual(training.workload.map(item => item.type), ['TrainingActivity', 'SupportActivity']);
+  assert.equal(review(base, person, '2026-11-26', '2026-11-26').workload.length, 0);
+  assert.equal(review(base, person, '2026-11-24', '2026-11-25').staffing[0].bookedHours, null);
+
+  const calendar = base.find(item => item.id === 'WENCE-STAFF-CALENDAR');
+  for (const alternative of [{ recordBasis: '实到工时' }, { isComplete: false }, { currentStatus: '草稿' }, { aboutEntity: [person, colleague] }]) {
+    const [partial] = review(base.map(item => item === calendar ? { ...item, data: { ...item.data, ...alternative } } : item)).staffing;
+    assert.equal(partial.availableHours, null);
+    assert.equal(partial.candidateGapHours, null);
+    assert.equal(partial.bookedHours, 24);
+  }
+  assert.equal(review([...base, { ...calendar, id: 'duplicate' }]).availableHours, null);
+  const overlap = row('假条', 'LeaveRequest', { ownedBy: person, effectiveFrom: week, effectiveTo: '2026-11-24',
+    currentStatus: '已批准', effortValue: 4, effortUnit: 'person-hour' });
+  assert.equal(review([...base, overlap]).staffing[0].bookedHours, null);
+  const logged = base.find(item => item.id === 'WENCE-STAFF-LOG');
+  const unsupported = review(base.map(item => item === logged ? { ...item, data: { ...item.data, effortUnit: '人天' } } : item));
+  assert.equal(unsupported.staffing[0].actualReportedHours, null);
+  assert.equal(unsupported.staffing[0].actualLogCount, 1);
+  const draft = review(base.map(item => item === logged ? { ...item, data: { ...item.data, currentStatus: '草稿' } } : item));
+  assert.equal(draft.staffing[0].actualLogCount, 0);
+  const endOfContract = base.find(item => item.id === person + '-JOB');
+  const departed = review(base.map(item => item === endOfContract ? { ...item, data: { ...item.data, effectiveTo: week } } : item));
+  assert.equal(departed.confirmedPeople, 0);
+  assert.deepEqual(departed.outsideEffectiveDates.map(item => item.id), [person]);
+  assert.equal(review(base.filter(item => item !== endOfContract)).unverifiedPeople, 1);
+});
+
 test('问策面向两个指定账号，统计按研发中心范围计算，历史只供本人查看', async t => {
   const initialPassword = randomBytes(18).toString('base64url');
   const calls = [];
   const app = createApp({ filename: ':memory:', seed, initialPassword, initialAdmin: { username: 'admin' },
-    wenceRuntimeOptions: { run: async ({input, tools}) => {
+    wenceRuntimeOptions: { run: async ({input, tools, systemPrompt}) => {
       calls.push(input);
       const tool = name => tools.find(item => item.name === name);
+      if (input.问题 === '哪些交付需要协调？') {
+        if (input.已核对记录) {
+          assert.equal(tools.length, 0);
+          assert.match(systemPrompt, /根据已核对记录/u);
+          assert.deepEqual(input.已核对记录[0].结果.records.map(item => item.id), ['project']);
+          return { value: { message: '请先核对巡检项目的交付安排。', referenceIds: ['project', 'outside-prj'] } };
+        }
+        await tool('find_center_records').execute({ type: 'Project' }, { callId: 'project-search' });
+        throw Object.assign(new Error('模型检索已结束'), { status: 502, code: 'budget_exceeded' });
+      }
       if (input.问题.includes('薪酬')) {
         const pay = await tool('read_individual_compensation').execute({ personId: 'employee' }, { callId: 'pay' });
         if (input.问题.includes('内组员工')) assert.equal(pay.results[0].amount, 13500);
@@ -118,4 +174,7 @@ test('问策面向两个指定账号，统计按研发中心范围计算，历�
   assert.equal(grouped.result.thread.messages.at(-1).references.length, 0);
   const detail = await request('/wence/chat', admin, { message: '查内组员工的个人薪酬', requestId: randomUUID() });
   assert.equal(detail.result.thread.messages.at(-1).references[0].id, 'pay');
+  const broad = await request('/wence/chat', admin, { message: '哪些交付需要协调？', requestId: randomUUID() });
+  assert.equal(broad.result.thread.messages.length, 2);
+  assert.deepEqual(broad.result.thread.messages[1].references.map(item => item.id), ['project']);
 });

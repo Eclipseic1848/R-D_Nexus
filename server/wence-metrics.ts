@@ -1,5 +1,5 @@
 import { amountInCents, quoteNumber } from './money.ts';
-import { shanghaiDate, validCalendarDate } from './time.mjs';
+import { nextCalendarDate, shanghaiDate, validCalendarDate } from './time.mjs';
 import { isA } from './catalog.mjs';
 import { label, strings } from './wence-scope.ts';
 import type { WenceRecord } from './wence-scope.ts';
@@ -25,6 +25,33 @@ function coveredTime(intervals: [number, number][]) {
   return milliseconds / 3_600_000;
 }
 
+function effortHours(value: unknown, unit: unknown) {
+  return ['person-hour', 'h', 'hour', '小时', '人时'].includes(String(unit)) ? quoteNumber(value) : null;
+}
+
+// 应出勤汇总必须指向一个人，并且完整覆盖查询期间。实到工时不能充当分母。
+function capacityFor(records: WenceRecord[], byId: Map<string, WenceRecord>, id: string, start: string, until: string) {
+  const calendars = records.flatMap(row => {
+    if (row.type !== 'AttendanceSummary' || row.data.isComplete !== true || status(row, byId) !== '已确认'
+      || strings(row.data.aboutEntity).length !== 1 || strings(row.data.aboutEntity)[0] !== id) return [];
+    const attendance = row.data.recordBasis === '应出勤工时'
+      || strings(row.data.classifiedAs).some(key => byId.get(key)?.data.nameZh === '应出勤工时');
+    if (!attendance) return [];
+    const period = byId.get(strings(row.data.inPeriod)[0]);
+    const from = dateOnly(row.data.effectiveFrom ?? period?.data.periodStart);
+    const to = dateOnly(row.data.effectiveTo ?? period?.data.periodEnd);
+    const hours = effortHours(row.data.effortValue, row.data.effortUnit);
+    return from && from < to && from < until && to > start ? [{ id: row.id, from, to, hours }] : [];
+  }).sort((a, b) => a.from.localeCompare(b.from));
+  let next = start, hours = 0;
+  for (const row of calendars) {
+    if (row.from !== next || row.hours === null) return { hours: null, sources: calendars.map(item => item.id) };
+    next = row.to;
+    hours += row.hours;
+  }
+  return { hours: next === until ? hours : null, sources: calendars.map(row => row.id) };
+}
+
 export function personnelView(records: WenceRecord[], today: string, start: string, end: string, person?: string, organization?: string) {
   const byId = new Map(records.map(row => [row.id, row]));
   const scopedOrg = (value: unknown) => !organization || strings(value).some(id => containsOrganization(organization, id, records));
@@ -34,59 +61,97 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
     && (employees.has(row.id) || scopedOrg(row.data.belongsToOrg)));
   const roster = new Map(scoped.map(row => [row.id, row]));
   const active = new Map<string, WenceRecord[]>();
+  const inactive = new Map<string, WenceRecord[]>();
   for (const row of records) {
     const date = dateOnly(row.data.effectiveFrom);
     const until = dateOnly(row.data.effectiveTo);
-    if (row.type !== 'Employment' || !scopedOrg(row.data.employmentUnit) || !date || date > today || (until && today >= until)
-      || /终止|离职|失效|撤销|作废/u.test(status(row, byId))) continue;
+    if (row.type !== 'Employment' || !scopedOrg(row.data.employmentUnit) || !date
+      || (row.data.effectiveTo && (!until || until <= date)) || /草稿|待确认|待复核|申请中/u.test(status(row, byId))) continue;
+    const group = date > today || (until && today >= until) || /终止|离职|失效|撤销|作废/u.test(status(row, byId)) ? inactive : active;
     for (const id of strings(row.data.assignmentAgent)) {
       if (!roster.has(id)) continue;
-      active.set(id, [...(active.get(id) ?? []), row]);
+      group.set(id, [...(group.get(id) ?? []), row]);
     }
   }
+  const until = nextCalendarDate(end);
   const workload = records.filter(row => ['WorkAllocation', 'WorkLog', 'LeaveRequest', 'TrainingActivity', 'SupportActivity'].includes(row.type)
     && !/驳回|退回|取消|作废/u.test(status(row, byId))).flatMap(row => {
-    const ids = strings(row.data.workAssignee ?? row.data.assignmentAgent ?? row.data.ownedBy);
+    const ids = row.type === 'TrainingActivity' || row.type === 'SupportActivity'
+      ? strings(row.data.participatedBy ?? (row.type === 'SupportActivity' ? row.data.ownedBy : undefined))
+      : strings(row.data.workAssignee ?? row.data.assignmentAgent ?? row.data.ownedBy);
     const assigned = ids.filter(id => roster.has(id));
-    const from = dateOnly(row.data.reportedDate ?? row.data.effectiveFrom ?? row.data.plannedStart ?? row.data.actualStart);
-    const to = dateOnly(row.data.effectiveTo ?? row.data.plannedEnd ?? row.data.actualEnd) || from;
-    if (!assigned.length || !from || from > end || to < start) return [];
-    const begin = row.data.plannedStart ?? row.data.actualStart ?? row.data.effectiveFrom;
-    const finish = row.data.plannedEnd ?? row.data.actualEnd ?? row.data.effectiveTo;
-    const startTime = typeof begin === 'string' && begin.includes('T') ? Date.parse(begin) : NaN;
-    const endTime = typeof finish === 'string' && finish.includes('T') ? Date.parse(finish) : NaN;
+    const log = row.type === 'WorkLog';
+    if (log && !['已提交', '待评审', '已确认'].includes(status(row, byId))) return [];
+    const begin = log ? row.data.reportedDate : row.data.effectiveFrom ?? row.data.actualStart ?? row.data.plannedStart;
+    const finish = log ? begin : row.data.effectiveTo ?? row.data.actualEnd ?? row.data.plannedEnd;
+    const from = dateOnly(begin);
+    const to = dateOnly(finish) || from;
+    const exclusiveTo = !log && row.data.effectiveTo && validCalendarDate(finish) ? to : to && nextCalendarDate(to);
+    if (!assigned.length || !from || from > end || exclusiveTo <= start || exclusiveTo <= from) return [];
+    const timedStart = row.data.actualStart ?? row.data.plannedStart ?? begin;
+    const timedEnd = row.data.actualEnd ?? row.data.plannedEnd ?? finish;
+    const startTime = typeof timedStart === 'string' && timedStart.includes('T') ? Date.parse(timedStart) : NaN;
+    const endTime = typeof timedEnd === 'string' && timedEnd.includes('T') ? Date.parse(timedEnd) : NaN;
     const inRangeStart = Date.parse(start + 'T00:00:00+08:00');
     const inRangeEnd = Date.parse(end + 'T00:00:00+08:00') + 86_400_000;
     const clippedStart = Math.max(inRangeStart, startTime), clippedEnd = Math.min(inRangeEnd, endTime);
+    if (!log && (endTime <= inRangeStart || startTime >= inRangeEnd)) return [];
     const interval: [number, number] | null = clippedStart < clippedEnd ? [clippedStart, clippedEnd] : null;
+    const work = strings(row.data.workFor ?? row.data.aboutEntity).filter(id => byId.has(id));
+    const projects = [...new Set(work.flatMap(id => {
+      const linked = byId.get(id)!;
+      return isA(linked.type, 'Project') ? [id] : strings(linked.data.taskInProject).filter(key => isA(byId.get(key)?.type ?? '', 'Project'));
+    }))];
     return [{ ...reference(row), type: row.type, from, to, personnel: assigned, interval,
       hours: row.data.effortValue ?? null, unit: row.data.effortUnit ?? null, status: status(row, byId),
-      work: strings(row.data.workFor).filter(id => byId.has(id)) }];
+      work, projects, exclusiveTo }];
   });
   const staff = [...active].map(([id, jobs]) => ({ ...reference(roster.get(id)!), employment: jobs.map(reference),
     teams: [...new Set(jobs.flatMap(job => strings(job.data.employmentUnit)))].flatMap(orgId => byId.has(orgId) ? [reference(byId.get(orgId)!)] : []) }));
-  const incomplete = scoped.filter(row => !active.has(row.id)
-    && !records.some(job => job.type === 'Employment' && strings(job.data.assignmentAgent).includes(row.id)
-      && scopedOrg(job.data.employmentUnit) && validCalendarDate(job.data.effectiveFrom))).map(reference);
+  const incomplete = scoped.filter(row => !active.has(row.id) && !inactive.has(row.id)).map(reference);
+  const outsideEffectiveDates = [...inactive].filter(([id]) => !active.has(id))
+    .map(([id, jobs]) => ({ ...reference(roster.get(id)!), employment: jobs.map(reference) }));
   const staffing = staff.map(row => {
     const allocations = workload.filter(item => item.personnel.includes(row.id) && item.type !== 'WorkLog');
     const logs = workload.filter(item => item.personnel.includes(row.id) && item.type === 'WorkLog');
-    const scheduled = allocations.filter(item => item.type !== 'LeaveRequest');
+    const scheduled = allocations.filter(item => item.type !== 'LeaveRequest' && !/草稿|待确认|申请中/u.test(item.status));
     const leaves = allocations.filter(item => item.type === 'LeaveRequest' && /批准|同意|生效/u.test(item.status) && !/未|待/u.test(item.status));
     const intervals = (items: typeof allocations) => items.flatMap(item => item.interval ? [item.interval] : []);
-    const occupied = intervals([...scheduled, ...leaves]);
-    const reportedHours = logs.filter(item => ['h', 'hour', '小时', '人时'].includes(String(item.unit)))
-      .reduce((total, item) => total + (quoteNumber(item.hours) ?? 0), 0);
+    const reserved = [...scheduled, ...leaves];
+    const timedHours = coveredTime(intervals(reserved));
+    const hours = logs.map(item => effortHours(item.hours, item.unit));
+    const calendar = capacityFor(records, byId, row.id, start, until);
+    // 日期排期只登记总工时。跨查询边界或与其他安排相交时，无法从现有记录分摊或去重。
+    const dateOnly = reserved.filter(item => !item.interval);
+    let bookedHours: number | null = timedHours;
+    for (const item of dateOnly) {
+      const effort = effortHours(item.hours, item.unit);
+      if (effort === null || item.from < start || item.exclusiveTo > until
+        || reserved.some(other => item !== other && item.from < other.exclusiveTo && other.from < item.exclusiveTo)) {
+        bookedHours = null;
+        break;
+      }
+      bookedHours += effort;
+    }
     return { id: row.id, scheduledTimedHours: coveredTime(intervals(scheduled)),
-      approvedLeaveTimedHours: coveredTime(intervals(leaves)), totalReservedTimedHours: coveredTime(occupied),
-      dateOnlyOrUnconfirmed: allocations.filter(item => !item.interval || (item.type === 'LeaveRequest' && !leaves.includes(item))).map(item => item.id),
-      actualReportedHours: logs.length ? reportedHours : null, actualLogCount: logs.length };
+      approvedLeaveTimedHours: coveredTime(intervals(leaves)), totalReservedTimedHours: timedHours, bookedHours,
+      dateOnlyOrUnconfirmed: allocations.filter(item => !item.interval || !reserved.includes(item)).map(item => item.id),
+      availableHours: calendar.hours, calendarSources: calendar.sources,
+      candidateGapHours: calendar.hours !== null && bookedHours !== null && reserved.length > 0 && reserved.length === allocations.length
+        ? Math.max(0, calendar.hours - bookedHours) : null,
+      actualReportedHours: hours.length && hours.every(h => h !== null) ? hours.reduce((sum, h) => sum + h, 0) : null,
+      actualLogCount: logs.length, affectedProjects: [...new Set(scheduled.flatMap(item => item.projects))].map(id => reference(byId.get(id)!)) };
   });
-  const refs = [...staff, ...staff.flatMap(row => [...row.employment, ...row.teams]), ...incomplete, ...workload].map(row => row.id);
+  const refs = [...staff, ...staff.flatMap(row => [...row.employment, ...row.teams]), ...incomplete,
+    ...outsideEffectiveDates.flatMap(row => [row, ...row.employment]), ...workload].map(row => row.id)
+    .concat(workload.flatMap(item => [...item.work, ...item.projects]), staffing.flatMap(item => item.calendarSources));
+  const availableHours = !incomplete.length && staffing.length && staffing.every(item => item.availableHours !== null)
+    ? staffing.reduce((sum, item) => sum + item.availableHours!, 0) : null;
   return { snapshot: today, from: start, through: end, rosterPeople: scoped.length,
     confirmedPeople: !staff.length && incomplete.length ? null : staff.length,
-    unverifiedPeople: incomplete.length, staff, unverified: incomplete, workload,
-    staffing, availableHours: null, availability: '人员工作日历和应出勤工时待核对，未登记工作不能算空闲。',
+    unverifiedPeople: incomplete.length, staff, unverified: incomplete, outsideEffectiveDates, workload,
+    staffing, availableHours, availability: availableHours === null ? '人员工作日历和应出勤工时待核对，未登记工作不能算空闲。'
+      : '按已确认应出勤工时和已知占用核算，可能的空档须由本人或负责人确认。',
     references: [...new Set(refs)] };
 }
 

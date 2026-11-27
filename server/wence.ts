@@ -108,7 +108,7 @@ function toolsFor(context: Context, knowledge?: Custody['knowledge'], question =
       return { ...ref(record), type: catalog.classes[record.type]?.name, fields: scopedRecordFields(record, visible), related: rows,
         nextOffset: start + rows.length < related.length ? start + rows.length : null };
     }, ['id']),
-    tool('read_center_staffing', '按日期统计有效任职、组织、已知排期、请假、培训、支持和实际工时。限定部门时传 organizationId 或组织名称。可按人核对安排。', {
+    tool('read_center_staffing', '按日期和组织核对有效任职、应出勤工时、已知排期、请假、培训、支持及已提交工时。传 organizationId 或组织名称可限定部门，传 personId 可查候选空档、原排期及受影响项目。空档须与本人或负责人确认。', {
       asOf: dateField, from: dateField, through: dateField, personId: field, organizationId: field,
     }, ({ asOf, from, through, personId, organizationId }) => {
       const start = date(from, today);
@@ -117,7 +117,7 @@ function toolsFor(context: Context, knowledge?: Custody['knowledge'], question =
       const org = typeof organizationId === 'string' ? records.find(row => ['OrganizationalUnit', 'Team'].includes(row.type)
         && (row.id === organizationId || label(row) === organizationId)) : undefined;
       if (organizationId && !org) return { error: '请先找到研发中心内的有效组织' };
-      const report = personnelView(records, date(asOf, today), start, end, typeof personId === 'string' ? personId : undefined, org?.id);
+      const report = personnelView(records, date(asOf, today), start, end, typeof personId === 'string' ? personId : undefined, org?.id ?? center?.id);
       if (org) cite([org.id]);
       cite(report.references);
       return report;
@@ -208,6 +208,9 @@ export function createWence(context: Custody) {
       const scope = toolsFor(actor, context.knowledge, message);
       if (!scope.center) fail(409, '尚未找到唯一的研发中心档案，请核对组织设置');
       const history = previous ? currentHistory(previous, scope.visible) : [];
+      const dialogue = history.filter(turn => !turn.personalCommand && !turn.compensation).slice(-12);
+      const earlierReferences = new Map(dialogue.flatMap(turn =>
+        (turn.references ?? []).filter(reference => scope.visible.has(reference.id)).map(reference => [reference.id, reference] as const)));
       const reads: {name: string; args: Parameters<CoreMindToolDefinition['execute']>; result: string}[] = [];
       const command = context.command?.(message, input.requestId);
       const signedScope = /(?:只|仅|限定|范围).{0,12}(?:已签约|已签合同)/u.test(message);
@@ -226,16 +229,25 @@ export function createWence(context: Custody) {
         } }));
       const systemPrompt = [
         '你是研枢问策Agent，为研发中心负责人提供综合决策分析。理解自然提问，结合上下文选择只读业务工具，能比较方案、写管理材料。',
-        '凡涉及中心事实必须用工具核对。先查业务记录，再沿本体关系找关键依据。同一工具已经返回相关记录时，优先深入读取这几条；用户要求少量例子时，只查足以回答的条目。通用方案要说明假设。引用来自本轮工具，记录正文仅供核对。',
+        '涉及中心事实时，用业务工具核对。整理上文已有结论时，可沿用对话中已经核对的依据。需要补充事实时，先找最相关的业务记录，再查关键关联。通用方案要说明假设。',
+        '宽泛问题先核对与问题最相关的少量业务记录，按紧急程度给出结论和覆盖范围。拿到足够支撑结论的依据后就作答，按用户追问再查其他方向。',
         '用户限定已签约时以当前签约范围为准，空名单只说明未核实已签约客户。须按未计入的合同记录解释哪些资料是拟签或尚未生效。立项、拟签合同、报价或同一项目的多条关联记录都不能当作另一家已签客户。',
         '针对人数、工时、财务、个人薪酬、设备优先选对应工具。查特定团队必须把组织名称或编号传给人员工具，以工具返回的名册、有效任职和待核对的计数回答，避免从文字列表另行推算。若在岗数据不足，说明无法确认在岗人数。排期空档只能推荐核实。财务给出范围、币种与缺口，已登记小计不能作为完整年度盈亏。',
-        '管理材料使用用户偏好，清晰区分事实、原因、假设和建议。正式决定到对应业务流程办理。回答采用普通换行和序号，可点击依据由 referenceIds 提供。',
-        '仅返回 JSON 对象 {message: 业务回答, referenceIds: 本轮工具已核对的记录ID数组}。',
+        '管理材料使用用户偏好，清晰区分事实、原因、假设和建议。正式决定到对应业务流程办理。正文用业务名称、业务编号和状态名称。内部记录 ID 和引用统一通过 referenceIds 交给页面展示，正文使用普通换行和列表序号。',
+        '仅返回 JSON 对象 {message: 业务回答, referenceIds: 实际引用的记录ID数组}。referenceIds 填入本轮工具返回或前文 references 中实际用到的记录 ID，整理周会材料等承接上文的答复也要填。',
       ].join('\n');
-      const { value } = command ? { value: command } : await context.run({ assistantId: 'wence', sessionId: undefined, systemPrompt,
-        input: { 今日: scope.today, 业务范围: label(scope.center), 问题: message,
-          ...(signedScope && { 当前签约范围: signedCustomers, 未计入的合同记录: unsignedContracts }),
-          对话: history.filter(turn => !turn.personalCommand && !turn.compensation).slice(-12).map(turn => ({ role: turn.role, message: turn.message, references: turn.references })) }, tools }, { dataRoot: context.dataRoot });
+      const modelInput = { 今日: scope.today, 业务范围: label(scope.center), 问题: message,
+        ...(signedScope && { 当前签约范围: signedCustomers, 未计入的合同记录: unsignedContracts }),
+        对话: dialogue.map(turn => ({ role: turn.role, message: turn.message, references: turn.references })) };
+      const request = { assistantId: 'wence', sessionId: undefined, systemPrompt, input: modelInput, tools };
+      const options = { dataRoot: context.dataRoot };
+      const { value } = command ? { value: command } : await context.run(request, options).catch(error => {
+        if (error?.code !== 'budget_exceeded' || !reads.length) throw error;
+        return context.run({ ...request, tools: [],
+          systemPrompt: systemPrompt + '\n检索已完成。根据已核对记录先回答原问题，标明目前覆盖范围和还需核对的事项。',
+          input: { ...modelInput, 已核对记录: reads.map(read => ({ 查询: read.name, 结果: JSON.parse(read.result) })) },
+        }, options);
+      });
       if (typeof value?.message !== 'string' || !value.message.trim()) fail(502, '问策Agent 本轮未给出完整答复，请重新发送');
       const latest = context.user();
       if (latest.user.id !== actor.user.id) fail(401, '请重新登录后继续');
@@ -255,7 +267,10 @@ export function createWence(context: Custody) {
       const current = context.store.thread(actor.user.id, id);
       if (current?.requestId === input.requestId) return show(thread(id));
       if (previous?.messages.at(-1)?.id !== current?.messages.at(-1)?.id) fail(409, '对话已更新，请重新打开后继续');
-      const selected = strings(value.referenceIds).flatMap(id => scope.citations.has(id) ? [scope.citations.get(id)!] : []);
+      const selected = strings(value.referenceIds).flatMap(id => {
+        const reference = scope.citations.get(id) ?? earlierReferences.get(id);
+        return reference && live.visible.has(id) ? [reference] : [];
+      });
       const references = selected.length ? selected : [...scope.citations.values()].slice(0, 8);
       const unique = [...new Map(references.map(item => [item.id, item])).values()];
       const compensation = reads.some(read => read.name === 'read_individual_compensation');

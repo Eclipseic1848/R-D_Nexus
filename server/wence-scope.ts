@@ -69,6 +69,7 @@ export function wenceScope(user: WenceUser, all: WenceRecord[], canRead: (row: W
     ...strings(row.data.hasCustomer), ...strings(row.data.hasParty), ...strings(row.data.requestedBy), ...strings(row.data.metricDefinition),
     ...strings(row.data.supportedBy), ...strings(row.data.sourcedFrom),
     ...strings(row.data.currentStatus), ...strings(row.data.inPeriod),
+    ...(row.type === 'AttendanceSummary' ? strings(row.data.classifiedAs) : []),
   ]));
   const records = readable.filter(row => scope.has(row.id) || (supports.has(row.id)
     && ['Customer', 'MetricDefinition', 'DataSource', 'SourceRecord', 'ControlledConcept', 'TimePeriod'].includes(row.type)));
@@ -78,7 +79,7 @@ export function wenceScope(user: WenceUser, all: WenceRecord[], canRead: (row: W
 export function scopedRecordFields(row: WenceRecord, visible: Map<string, WenceRecord>) {
   const fields: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(row.data)) {
-    if (['contactReference', 'entityId', 'securityLevel', 'fileLocation'].includes(key)) continue;
+    if (['contactReference', 'entityId', 'securityLevel', 'fileLocation', 'isSynthetic'].includes(key)) continue;
     if (catalog.relations[key]) {
       const related = strings(value).flatMap(id => visible.has(id) && !isSensitivePersonnelRecord(visible.get(id)!.type)
         ? [{ id, title: label(visible.get(id)!) }] : []);

@@ -45,6 +45,9 @@ function failedRun(outcome, secret) {
     .replace(/\bBearer\s+\S+|\bsk-[A-Za-z0-9_-]+/giu, '[已隐藏]');
   const cause = new Error(safeDetail.trim().slice(0, 1000) || outcome.status || 'CoreMind 运行异常');
   const error = (status, message) => runError(status, message, cause);
+  if (outcome.status === 'budget_exceeded' || outcome.error?.code === 'budget_exceeded') {
+    return Object.assign(error(502, '本轮处理未完成，请重试。'), { code: 'budget_exceeded' });
+  }
   if (outcome.status === 'timeout' || /timeout|timed out/iu.test(detail)) {
     return error(504, '本轮处理超时，请重试。');
   }

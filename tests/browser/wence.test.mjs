@@ -5,6 +5,7 @@ import { chromium } from 'playwright';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 import { currentAssistantStream } from '../../server/assistant-stream.mjs';
+import { staffingWeek } from '../fixtures/wence-staffing.mjs';
 
 test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
@@ -14,9 +15,23 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   const partial = '正在核对的预算条目';
   const app = createApp({ filename: ':memory:', initialPassword: password, initialAdmin: { username: 'admin' }, seed: () => [
     ...seedRecords().map(item => item.id === 'ORG-RD' ? { ...item, data: { ...item.data, nameZh: '研发中心' } } : item),
+    ...staffingWeek('ORG-RD'),
     { id: 'WENCE-TEST-PROJECT', type: 'Project', version: 1, data: { nameZh: '巡检项目', belongsToOrg: 'ORG-RD', description: '发布前完成回归核对' } },
   ], wenceRuntimeOptions: { run: async ({ input, tools }) => {
     const stream = currentAssistantStream();
+    if (input.问题.includes('排期核对组') || input.问题.includes('借调周宁')) {
+      const follow = input.问题.includes('借调周宁');
+      if (follow) assert.ok(input.对话.some(turn => turn.message.includes('在岗2人')));
+      const facts = await tools.find(item => item.name === 'read_center_staffing').execute({
+        asOf: '2026-11-25', from: '2026-11-23', through: '2026-11-27', organizationId: '排期核对组',
+        ...(follow && { personId: 'WENCE-STAFF-A' }),
+      }, { callId: 'staff' });
+      const person = facts.staffing.find(item => item.id === 'WENCE-STAFF-A');
+      const project = person.affectedProjects[0];
+      return { value: { message: follow ? `借调须核对${project.title}，待核实空档${person.candidateGapHours}人时。`
+        : `组内在岗${facts.confirmedPeople}人，周宁已排${person.bookedHours}人时。`,
+      referenceIds: follow ? [project.id, 'WENCE-STAFF-TASK'] : ['WENCE-STAFF-ALLOCATION', 'WENCE-STAFF-LOG'] } };
+    }
     if (input.问题 === pendingQuestion) {
       stream.delta(partial);
       await new Promise(resolve => stream.signal.addEventListener('abort', resolve, { once: true }));
@@ -123,6 +138,18 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   admin.once('dialog', dialog => dialog.accept());
   await history.getByRole('button', { name: '删除对话 · 巡检交付有何风险？', exact: true }).click();
   await history.getByText('暂无历史对话', { exact: true }).waitFor();
+
+  await choices.getByRole('button', { name: /团队调度/u }).click();
+  await question.fill('排期核对组这周有多少人在岗、谁排了多少工时？');
+  await question.press('Enter');
+  await dialogue.getByText('组内在岗2人，周宁已排24人时。').waitFor();
+  await question.fill('如果借调周宁，哪个项目会受影响、还要确认多少时间？');
+  await question.press('Enter');
+  await dialogue.getByText('借调须核对排期核对项目，待核实空档16人时。').waitFor();
+  await dialogue.getByRole('button', { name: '排期核对项目', exact: true }).click();
+  await admin.getByRole('heading', { name: '排期核对项目', exact: true }).first().waitFor();
+  await admin.goto(origin + '/#wence');
+  await choices.waitFor();
 
   const threads = Array.from({ length: 30 }, (_, index) => ({
     id: 'thread-' + (index + 1),
