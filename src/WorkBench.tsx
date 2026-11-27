@@ -7,6 +7,7 @@ import { api, dateText, newRequestId, shanghaiDate } from './api.js';
 import { workbenchMessageLimit } from '../shared/workbench.ts';
 import type { WorkBenchData, WorkBenchItem, WorkBenchLink, WorkBenchTurn } from '../shared/workbench.ts';
 import ConversationHistory from './ConversationHistory.tsx';
+import { FollowUpInput } from './FollowUpInput.tsx';
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
 import { useConversationDraft, type ConversationDrafts } from './conversation-drafts.ts';
@@ -59,6 +60,7 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
   const [threadId, setThreadId] = useState('');
   const stream = useAssistantStream(JSON.stringify([context?.id, threadId]));
   const messages = threads.find(thread => thread.id === threadId)?.messages ?? [];
+  const lastTurn = messages.at(-1);
   const draftScope = (id: string) => JSON.stringify(['workbench', context?.id ?? '', id]);
   const key = draftScope(threadId);
   const [draft, setDraft] = useConversationDraft(drafts, key);
@@ -161,7 +163,7 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
     sending.current = true;
     setPending(message);
     setChatError('');
-    if (focusEditor) editor.current?.focus();
+    if (focusEditor || window.matchMedia('(pointer: fine)').matches) editor.current?.focus({ preventScroll: true });
     try {
       const { thread }: { thread: WorkBenchThread } = await stream.request('/workbench/chat', {
         message, threadId: threadId || undefined, requestId: request.current.id, contextId: context?.id,
@@ -243,12 +245,13 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
           <p id={errorId} role="alert">{chatError}</p>
           <button type="button" className="text-button" onClick={event => { void ask(pending, event.detail === 0); }}>重试</button>
         </div>}
-        <div className="workbench-questions" role="group" aria-label="常用问法">
+        {!messages.length && !pending && <div className="workbench-questions" role="group" aria-label="常用问法">
           {prompts.map(question => <button key={question} type="button" {...assistantPurposeProps(purpose)} disabled={busy || loadingHistory} onClick={event => { void ask(question, event.detail === 0); }}>{question}</button>)}
-        </div>
+        </div>}
         <form noValidate onSubmit={event => { event.preventDefault(); void ask(draft); }}>
           <label className="workbench-label" htmlFor={promptId}>向工作助手提问</label>
-          <textarea id={promptId} ref={editor} className="resize-none" rows={2} placeholder="说说你想处理的工作…" value={draft} maxLength={workbenchMessageLimit}
+          <FollowUpInput id={promptId} ref={editor} className="resize-none" rows={2} placeholder="说说你想处理的工作…" value={draft} maxLength={workbenchMessageLimit}
+            followUp={!pending && lastTurn?.role === 'assistant' ? lastTurn.replyMeta : undefined} onAccept={setDraft}
             aria-describedby={chatError ? `${hintId} ${errorId}` : hintId} onChange={event => setDraft(event.target.value)}
             onKeyDown={event => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { FollowUpInput } from './FollowUpInput.tsx';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
@@ -145,8 +146,10 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
           <label className="field wide-field"><span>核对说明</span>
             <textarea aria-label="核对说明" rows={5} maxLength={6000} value={note} disabled={!!busy} required onChange={event => setNote(event.target.value)} />
           </label>
-          {note.trim() && <label className="field wide-field"><span>说明修改意见</span><textarea rows={2} maxLength={6000} value={instruction}
-            disabled={!!busy} placeholder="例如，只修改关于来源编号的结论" onChange={event => setInstruction(event.target.value)} /></label>}
+          {note.trim() && <div className="field wide-field"><label htmlFor="governance-instruction">说明修改意见</label>
+            <FollowUpInput id="governance-instruction" followUp={!error && suggestion?.note === note ? suggestion.replyMeta : undefined}
+              onAccept={setInstruction} rows={2} maxLength={6000} value={instruction}
+              disabled={!!busy} placeholder="例如，只修改关于来源编号的结论" onChange={event => setInstruction(event.target.value)} /></div>}
           <div className="wide-field"><button type="button" {...assistantPurposeProps('governance.note')} disabled={!canPrepare || !!busy} onClick={suggest}>
             <Sparkles size={15} aria-hidden="true" />{busy === 'suggest' ? '正在整理核对说明…' : note.trim() && instruction.trim() ? '按意见修改核对说明' : '拟订核对说明'}
           </button></div>

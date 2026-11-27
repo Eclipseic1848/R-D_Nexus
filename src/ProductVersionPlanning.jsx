@@ -1,4 +1,5 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
+import { FollowUpInput } from './FollowUpInput.tsx';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, ClipboardList, LoaderCircle, SendHorizontal, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
@@ -66,6 +67,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
 
   function chooseConversation(id) {
     stream.cancel();
+    setError('');
     const next = threads.find(item => item.id === id) || null;
     setThread(next);
     setSelection(next?.selection || initialSelection(context.products));
@@ -192,7 +194,8 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
             event.preventDefault();
             chat(message.trim() || '请根据已确认需求核对对照版本的能力和缺口，拟订目标版本范围。');
           }}>
-            <textarea aria-label="补充核对资料" placeholder="可补充版本说明、测试记录或已核实的差异" rows={3} maxLength={12000}
+            <FollowUpInput followUp={matchesReview && thread.selection.targetVersionId === selection.targetVersionId && !error && canCheck ? thread.messages.at(-1)?.replyMeta : undefined} onAccept={setMessage}
+              aria-label="补充核对资料" placeholder="可补充版本说明、测试记录或已核实的差异" rows={3} maxLength={12000}
               value={message} onChange={event => setMessage(event.target.value)} disabled={!!busy} />
             <button type="submit" className="primary" {...assistantPurposeProps('product-version-planning')} disabled={!canCheck || !!busy || (matchesReview && !message.trim())}><SendHorizontal size={15} />{matchesReview ? '发送补充' : '核对已有能力'}</button>
           </form>

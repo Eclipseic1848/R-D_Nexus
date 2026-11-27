@@ -1,4 +1,5 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
+import { FollowUpInput } from './FollowUpInput.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, BookOpen, FileText, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
@@ -200,8 +201,9 @@ function LearningDialog({ thread, onClose }) {
           }} maxLength={180} />
           <AssistantReplyActions meta={draft.replyMeta} text={[draft.knowledge.title, draft.knowledge.body, draft.knowledge.scope,
             draft.skill.name, draft.skill.description, draft.skill.body].filter(Boolean).join('\n\n')} />
-          <label className="field"><span>修改意见或问题</span><textarea value={instruction} rows={2}
-            onChange={event => setInstruction(event.target.value)} maxLength={6000} /></label>
+          <div className="field"><label htmlFor="learning-instruction">修改意见或问题</label>
+            <FollowUpInput id="learning-instruction" followUp={busy || error ? undefined : (draft.reviewTurns?.at(-1) || draft).replyMeta}
+              onAccept={setInstruction} value={instruction} rows={2} onChange={event => setInstruction(event.target.value)} maxLength={6000} /></div>
           <div><button type="button" {...assistantPurposeProps('analysis.learn.revise')} disabled={!instruction.trim()} onClick={revise}>发送意见</button></div>
           {review && <div role="status"><AssistantReplyBody text={review.answer} />{review.before && <button type="button" onClick={() => {
             setEdits(review.before); setReview(null);

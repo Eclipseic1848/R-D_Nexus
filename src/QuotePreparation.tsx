@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { FollowUpInput } from './FollowUpInput.tsx';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, Plus, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
@@ -371,8 +372,9 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
             <label className="field"><span>生效日期</span><input required type="date" value={fields.start} onChange={event => update({ start: event.target.value })} /></label>
             <label className="field"><span>有效截止日</span><input required type="date" min={fields.start} value={fields.end} onChange={event => update({ end: event.target.value })} /></label>
             <label className="field wide-field"><span>报价说明</span><textarea rows={4} maxLength={6000} value={fields.description} onChange={event => update({ description: event.target.value })} /></label>
-            {fields.description.trim() && <label className="field wide-field"><span>修改意见</span><textarea rows={2} maxLength={6000} value={instruction}
-              placeholder="例如，只改第二段的维保范围" onChange={event => setInstruction(event.target.value)} /></label>}
+            {fields.description.trim() && <div className="field wide-field"><label htmlFor="quote-instruction">修改意见</label>
+              <FollowUpInput id="quote-instruction" followUp={!busy && !stale && !error && suggestion?.description === fields.description ? suggestion.replyMeta : undefined}
+                onAccept={setInstruction} rows={2} maxLength={6000} value={instruction} placeholder="例如，只改第二段的维保范围" onChange={event => setInstruction(event.target.value)} /></div>}
           </div>
           <button type="button" {...assistantPurposeProps('quote.note')} onClick={suggest}><Sparkles size={16} aria-hidden="true" />{busy === 'suggest' ? '正在整理报价说明…' : fields.description.trim() && instruction.trim() ? '按意见修改报价说明' : '拟订报价说明'}</button>
         </fieldset>

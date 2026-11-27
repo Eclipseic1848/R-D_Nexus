@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { FollowUpInput } from './FollowUpInput.tsx';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
@@ -208,9 +209,10 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
             <label className="field"><span>待办标题</span><input required maxLength={240} value={title} onChange={event => setTitle(event.target.value)} /></label>
             <label className="field"><span>内部期限</span><input type="date" value={internalDate} onChange={event => setDueOn(event.target.value)} /></label>
             <label className="field wide-field"><span>办理说明</span><textarea required maxLength={6000} value={description} onChange={event => setDescription(event.target.value)} /></label>
-            {(title || description || instruction) && <label className="field wide-field"><span>修改意见</span>
-              <textarea rows={2} maxLength={6000} value={instruction} placeholder="例如，只调整办理说明，写清本次要补交的材料"
-                onChange={event => setInstruction(event.target.value)} /></label>}
+            {(title || description || instruction) && <div className="field wide-field"><label htmlFor="application-instruction">修改意见</label>
+              <FollowUpInput id="application-instruction" followUp={!busy && !refreshing && !error && suggestion?.title === title && suggestion.description === description ? suggestion.replyMeta : undefined}
+                onAccept={setInstruction} rows={2} maxLength={6000} value={instruction} placeholder="例如，只调整办理说明，写清本次要补交的材料"
+                onChange={event => setInstruction(event.target.value)} /></div>}
           </fieldset>
           {error && <p className="error" role="alert">{error}</p>}
           <AssistantStreamFeedback stream={stream} />

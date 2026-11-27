@@ -37,6 +37,7 @@ export function previewVersionReader(db) {
 function createMeter() {
   const usage = [];
   return {
+    prediction: '',
     usage: entry => usage.push(entry),
     measuredUsage() {
       if (!usage.length) return null;

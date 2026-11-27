@@ -1,4 +1,5 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
+import { FollowUpInput } from './FollowUpInput.tsx';
 import { ArrowLeft, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -170,8 +171,10 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
       {(description.trim() || proposal) && <>
         {history.map((turn, index) => <div key={index}><strong>{turn.question}</strong><AssistantReplyBody text={turn.answer} />
           <RunReplyActions result={turn.result ?? { answer: turn.answer }} /></div>)}
-        <label className="field"><span>周报调整要求</span><textarea rows={2} maxLength={1500} value={question} disabled={!!operation}
-          onChange={event => setQuestion(event.target.value)} placeholder="例如，只修改风险段，说明延期对交付的影响" /></label>
+        <div className="field"><label htmlFor="weekly-instruction">周报调整要求</label>
+          <FollowUpInput id="weekly-instruction" followUp={!stale && !error && lastResult?.description === (proposal ?? description) ? lastResult.replyMeta : undefined}
+            onAccept={setQuestion} rows={2} maxLength={1500} value={question} disabled={!!operation}
+            onChange={event => setQuestion(event.target.value)} placeholder="例如，只修改风险段，说明延期对交付的影响" /></div>
         {selection && !proposal && <p>选中原文：{selection}</p>}
         <button type="submit" value="revise" {...assistantPurposeProps('weekly.revise')} disabled={!!operation || stale || !question.trim()}><Sparkles size={15} />
           {operation === 'revise' ? '正在调整…' : '发送调整要求'}</button>

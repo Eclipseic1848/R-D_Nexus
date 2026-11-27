@@ -29,7 +29,7 @@ export function replyMetadata(thread, generating = false) {
     if (target.replyMeta) continue;
     const fresh = meter && i === replies.length - 1;
     target.replyMeta = { id: thread.id + ':' + key, completedAt: time || (fresh ? new Date().toISOString() : null),
-      usage: fresh ? meter.measuredUsage() : null };
+      usage: fresh ? meter.measuredUsage() : null, ...(fresh && meter.prediction && { prediction: meter.prediction }) };
   }
   return thread;
 }

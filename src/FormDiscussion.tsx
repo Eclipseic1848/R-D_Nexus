@@ -1,5 +1,6 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
+import { FollowUpInput } from './FollowUpInput.tsx';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api.js';
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
@@ -12,6 +13,7 @@ type Thread = { id: string; formOrderId?: string; title?: string; updatedAt?: st
 type Props = { title: string; capabilityId: 'procurement.prepare' | 'value.measure'; contextId: string; fields?: { orderId?: string; previewInput?: Record<string, string | number> } };
 
 export default function FormDiscussion({ title, capabilityId, contextId, fields }: Props) {
+  const questionId = useId();
   const [thread, setThread] = useState<Thread>();
   const [history, setHistory] = useState<Thread[]>([]);
   const [nextCursor, setNextCursor] = useState<ConversationCursor | null>(null);
@@ -60,6 +62,7 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
       stream.cancel();
       setThread(history.find(item => item.id === id));
       setQuestion('');
+      setError('');
     }} onDeleted={id => {
       setHistory(prior => prior.filter(item => item.id !== id));
       if (thread?.id === id) { setThread(undefined); setQuestion(''); }
@@ -78,7 +81,9 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
       {message.role === 'assistant' && <AssistantReplyActions meta={message.replyMeta} text={message.content} />}
     </article>)}
     <AssistantStreamFeedback stream={stream} />
-    <label className="field"><span>{thread ? '继续追问' : title}</span><textarea rows={2} maxLength={6000} value={question} readOnly={stream.running} onChange={event => setQuestion(event.target.value)} /></label>
+    <div className="field"><label htmlFor={questionId}>{thread ? '继续追问' : title}</label>
+      <FollowUpInput id={questionId} followUp={busy || error ? undefined : thread?.messages.at(-1)?.replyMeta} onAccept={setQuestion}
+        rows={2} maxLength={6000} value={question} readOnly={stream.running} onChange={event => setQuestion(event.target.value)} /></div>
     {error && <p role="alert">{error}</p>}
     <button type="button" {...assistantPurposeProps(capabilityId === 'procurement.prepare' ? 'procurement.inquire' : 'value.inquire')} disabled={busy || !question.trim()} onClick={ask}>{busy ? '正在读取依据…' : '发送问题'}</button>
   </section>;

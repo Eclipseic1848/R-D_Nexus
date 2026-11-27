@@ -97,7 +97,7 @@ test('真实模型事件先展示正文，按供应商回执分别计入工具�
       write({ content: '"当前期间没有已确认的费用。"]}' });
       write({}, 'stop');
     } else {
-      write({ content: '{"message":"普通 JSON 回答。"}' });
+      write({ content: '{"message":"普通 JSON 回答。","composerPrediction":"这个结论的依据是什么？"}' });
       write({}, 'stop', { prompt_tokens: 20, completion_tokens: 4 });
     }
     res.end('data: [DONE]\n\n');
@@ -147,6 +147,8 @@ test('真实模型事件先展示正文，按供应商回执分别计入工具�
     const result = await runCoreMindJson({ assistantId: 'wence', sessionId: undefined, systemPrompt: '返回原有 JSON。', input: {} },
       { apiKey: '', dataRoot, baseUrl: 'http://127.0.0.1:' + provider.address().port + '/v1' });
     assert.equal(result.value.message, '普通 JSON 回答。');
+    assert.equal(Object.hasOwn(result.value, 'composerPrediction'), false);
+    assert.match(calls[3].messages[0].content, /composerPrediction/u);
     assert.doesNotMatch(calls[3].messages[0].content, /流式 JSON/);
     const thread = { id: 'thread', kind: 'wence', messages: [{ id: 'turn', role: 'assistant', message: result.value.message }] };
     const measured = currentAssistantUsage().measuredUsage();
@@ -155,6 +157,7 @@ test('真实模型事件先展示正文，按供应商回执分别计入工具�
     assert.equal(measured.totalTokens, 24);
     assert.equal(measured.calls, 1);
     assert.deepEqual(replyMetadata(thread, true).messages[0].replyMeta.usage, measured);
+    assert.equal(thread.messages[0].replyMeta.prediction, '这个结论的依据是什么？');
   });
   const organized = serveAssistantStream(res, '/api/work-reports/organize', () => true, async stream => {
     const result = await runCoreMindJson({ assistantId: 'employee-work-report', systemPrompt: '整理工作原文', input: { sourceText: '完成联调。安排复验。' } },
@@ -231,7 +234,7 @@ test('测试设计从适用修订继续追问时，模型不再调工具也可�
     write('{\n"sourceIds": ["REV-017-2"],\n"answer": ["' + answer + '"],\n"changes": [\n{\n"action": "add",\n"title": "重复提交",\n');
     generating.resolve();
     await remaining.promise;
-    write('"quote": "' + quote + '",\n"steps": "再次提交。",\n"expected": "保留一条修订。"\n}\n]\n}', 'stop');
+    write('"quote": "' + quote + '",\n"steps": "再次提交。",\n"expected": "保留一条修订。"\n}\n],\n"composerPrediction":"重复提交时如何核对结果？"\n}', 'stop');
     res.end('data: [DONE]\n\n');
   });
   await new Promise(done => provider.listen(0, '127.0.0.1', done));
@@ -281,6 +284,19 @@ test('测试设计从适用修订继续追问时，模型不再调工具也可�
   } finally { clearTimeout(deadline); remaining.resolve(); }
   await readThrough('event: result');
   assert.match(body, /保留一条修订/u);
+  const resultFrame = body.split('event: result\n')[1];
+  const completed = JSON.parse(resultFrame.split('\n')[0].slice(6)).value.thread;
+  const prediction = '重复提交时如何核对结果？';
+  assert.equal(completed.messages.at(-1).replyMeta.prediction, prediction);
+  assert.equal(completed.messages[1].replyMeta.prediction, undefined);
+  assert.doesNotMatch(body.split('event: result\n')[0], /composerPrediction|重复提交时如何核对结果/u);
+  const history = await (await fetch(base + '/assistant?capabilityId=test.design', { headers: { Cookie } })).json();
+  assert.equal(history.threads.find(item => item.id === thread.id).messages.at(-1).replyMeta.prediction, prediction);
+  const otherLogin = await post('/login', { username: 'manager', password });
+  assert.equal(otherLogin.status, 200);
+  const otherCookie = otherLogin.headers.get('set-cookie').split(';')[0];
+  const otherHistory = await (await fetch(base + '/assistant?capabilityId=test.design', { headers: { Cookie: otherCookie } })).json();
+  assert.equal(otherHistory.threads.some(item => item.id === thread.id), false);
   assert.equal(calls, 1);
   assert.equal(verified.id, request.contextId);
   assert.ok(verified.acceptanceCriteria.includes(quote));

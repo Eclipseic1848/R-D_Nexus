@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Send } from 'lucide-react';
 import { api, newRequestId } from './api.js';
 import ConversationHistory from './ConversationHistory.tsx';
+import { FollowUpInput } from './FollowUpInput.tsx';
 import OlderConversations, { mergeConversations } from './OlderConversations.tsx';
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
@@ -110,6 +111,7 @@ export default function Wence({ open, navigate, threadId, selectConversation, dr
       }
     }
   }
+  const lastTurn = thread?.messages.at(-1);
   return <div className="wence-shell">
     <section className="panel wence-dialogue" aria-label="问策对话">
       {threadId || stream.status ? <div className="wence-messages" role="log" aria-label="对话消息">
@@ -141,7 +143,8 @@ export default function Wence({ open, navigate, threadId, selectConversation, dr
       {error && <p role="alert">{error} {reading && <button type="button" className="text-button" onClick={() => setReadAttempt(n => n + 1)}>重新读取</button>}</p>}
       <form className="wence-form" onSubmit={event => { event.preventDefault(); void send(); }}>
         <label className="wence-input-label" htmlFor="wence-question">向问策Agent 提问</label>
-        <textarea id="wence-question" ref={input} rows={3} maxLength={6000} value={draft} readOnly={busy}
+        <FollowUpInput id="wence-question" ref={input} rows={3} maxLength={6000} value={draft} readOnly={busy}
+          followUp={!busy && !reading && !error && lastTurn?.role === 'assistant' ? lastTurn.replyMeta : undefined} onAccept={setDraft}
           placeholder="你想了解研发中心的哪件事？" onChange={event => setDraft(event.target.value)}
           onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
         <button className="primary" type="submit" disabled={busy || reading || !draft.trim()}><Send size={16} aria-hidden="true" />发送</button>

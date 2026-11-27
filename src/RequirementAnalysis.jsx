@@ -1,4 +1,5 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
+import { FollowUpInput } from './FollowUpInput.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronRight, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, SendHorizontal, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
@@ -344,7 +345,8 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
             <button type="button" aria-label={`移除 ${file.name}`} disabled={submitting} onClick={() => { updateComposer({ materials: materials.filter(item => item !== file) }); setInputError(''); }}><X size={13} /></button>
           </span>)}
         </div>}
-        <textarea ref={input} aria-label="需求或追问" value={message} onChange={event => updateComposer({ message: event.target.value })} disabled={loading || submitting} rows={3} placeholder={thread ? '回答助手的问题，或继续追问人数、工期和成本…' : '粘贴客户原话，或说明要分析的需求…'} onKeyDown={event => {
+        <FollowUpInput followUp={inputError || loadError || materials.length ? undefined : messages.at(-1)?.replyMeta}
+          onAccept={message => updateComposer({ message })} ref={input} aria-label="需求或追问" value={message} onChange={event => updateComposer({ message: event.target.value })} disabled={loading || submitting} rows={3} placeholder={thread ? '回答助手的问题，或继续追问人数、工期和成本…' : '粘贴客户原话，或说明要分析的需求…'} onKeyDown={event => {
           if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); form.current.requestSubmit(); }
         }} />
         {inputError && <p className="rna-input-error" role="alert">{inputError}</p>}

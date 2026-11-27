@@ -1,4 +1,5 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
+import { FollowUpInput } from './FollowUpInput.tsx';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowUpRight, SendHorizontal } from 'lucide-react';
@@ -23,6 +24,7 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
   const [thread, setThread] = useState<Thread | null>(null);
   const stream = useAssistantStream(JSON.stringify([scope, thread?.id]));
   const [selected, setSelected] = useState('');
+  const [answerFinding, setAnswerFinding] = useState('');
   const [question, setQuestion] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -34,7 +36,7 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
     try {
       const { thread: next }: { thread: Thread } = await stream.request('/governance-review/chat', { ...scope, message: question.trim(),
         findingId: selected || undefined, threadId: thread?.id, previousMessageId: thread?.messages.at(-1)?.id });
-      setThread(next); setQuestion('');
+      setThread(next); setQuestion(''); setAnswerFinding(selected);
       setHistory(prior => [{ id: next.id, title: next.title }, ...prior.filter(item => item.id !== next.id)]);
     } catch (failure) { if (!isAssistantStreamAbort(failure)) setError((failure as Error).message); }
     finally { setBusy(false); }
@@ -46,7 +48,7 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
     setBusy(true);
     try {
       const result = await api('/governance-review/history', { ...scope, threadId });
-      setThread(result.thread); setSelected(''); setQuestion('');
+      setThread(result.thread); setSelected(''); setAnswerFinding(''); setQuestion('');
     } catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
   }
@@ -80,8 +82,9 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
       {findings.length > 0 && <label className="field"><span>提问范围</span><select disabled={busy} value={selected} onChange={event => setSelected(event.target.value)}>
         <option value="">本次核对</option>{findings.map(item => <option key={item.id} value={item.id}>{item.title} · {item.detail}</option>)}
       </select></label>}
-      <label className="field"><span>{thread ? '继续追问' : '治理问题'}</span><textarea value={question} rows={2} maxLength={6000} disabled={busy}
-        placeholder="例如，哪两个来源字段发生冲突？" onChange={event => setQuestion(event.target.value)} /></label>
+      <div className="field"><label htmlFor="governance-question">{thread ? '继续追问' : '治理问题'}</label>
+        <FollowUpInput id="governance-question" followUp={!error && selected === answerFinding ? thread?.messages.at(-1)?.replyMeta : undefined} onAccept={setQuestion}
+          value={question} rows={2} maxLength={6000} disabled={busy} placeholder="例如，哪两个来源字段发生冲突？" onChange={event => setQuestion(event.target.value)} /></div>
       <button type="submit" {...assistantPurposeProps('governance.inquire')} disabled={!question.trim() || busy}><SendHorizontal size={15} aria-hidden="true" />{busy ? '正在核对…' : '发送问题'}</button>
       {error && <p className="error" role="alert">{error}</p>}
     </form>

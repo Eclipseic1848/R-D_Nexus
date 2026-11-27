@@ -1,4 +1,5 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
+import { FollowUpInput } from './FollowUpInput.tsx';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronRight, ClipboardList, FileText, FolderOpen, LoaderCircle, MessageSquare, Plus, RefreshCw, SendHorizontal, SlidersHorizontal, X } from 'lucide-react';
@@ -592,6 +593,12 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     : fields.counterpartId ?? (priorPartners?.length === 1 ? priorPartners[0].id : '');
   const documentLabel = item => [item.data.nameZh, item.data.versionLabel, byId.get(item.data.currentStatus)?.data.nameZh, item.id].filter(Boolean).join(' · ');
   const busy = loading || submitting || Boolean(proposalBusy);
+  const followUp = thread?.capabilityId === capabilityId && (thread?.contextId || '') === selectedContext
+    && !inputError && !loadError && !adjustingProposalId && !previewReceipt
+    && (!delivery || !checkedDelivery || (checkedDelivery.obligation?.id || '') === obligationId)
+    && (!execution || reviewedTask?.id === taskId) && (!cost || !checkedBudget || checkedBudget.id === budgetId)
+    && (!period || !priorPeriod || (priorPeriod.periodStart === costDates.periodStart && priorPeriod.periodEnd === costDates.periodEnd))
+    ? thread?.messages.at(-1)?.replyMeta : undefined;
   const scrollOnProposal = reviewOnly ? null : proposalBusy;
   const allowedContexts = useMemo(() => assistantContexts(capability, activeRecords, catalog), [capability, activeRecords, catalog]);
   const chooseCapability = (next, preferredContext = selectedContext) => {
@@ -849,15 +856,20 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
           : costError ? <div className="aw-inline-error aw-candidate-error"><span role="alert">{costError}</span><button type="button" onClick={retryCandidates}>重新读取资料</button></div>
           : <p className="aw-adjustment-note" role="status">正在读取预算…</p>)}
         {(capability?.fields || []).length > 0 && <div className="aw-capability-fields">{capability.fields.map(field => <label key={field.key} className={`aw-field ${field.type === 'textarea' ? 'aw-field-wide' : ''}`} htmlFor={`assistant-field-${field.key}`}><span>{field.label}{field.required && <i aria-label="必填">*</i>}</span>{fieldControl(field)}</label>)}</div>}
-        {needsDescription(capability) && <label className="aw-message-input" htmlFor="assistant-message"><span>{daily ? '工作进展' : capability?.id === 'knowledge.search' ? '检索问题' : capability?.readOnly ? '核对说明' : '需求描述'}</span><textarea id="assistant-message" placeholder={knowledgeOnly && thread ? '可以继续问原文、适用条件或具体做法' : undefined} ref={inputRef} value={message} onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} required={!daily} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); formRef.current?.requestSubmit(); } }} /></label>}
-        {discussionCapabilities.includes(capability?.id) && <label className="aw-message-input" htmlFor="business-question"><span>业务问题</span><textarea id="business-question" value={message} onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} /></label>}
-        {reviewEntry && <label className="aw-message-input" htmlFor="review-question"><span>追问或修改要求</span><textarea id="review-question" value={message}
-          onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} /></label>}
+        {needsDescription(capability) && <div className="aw-message-input"><label htmlFor="assistant-message">{daily ? '工作进展' : capability?.id === 'knowledge.search' ? '检索问题' : capability?.readOnly ? '核对说明' : '需求描述'}</label>
+          <FollowUpInput id="assistant-message" followUp={capability.id === 'knowledge.search' ? followUp : undefined} onAccept={setMessage}
+            placeholder={knowledgeOnly && thread ? '可以继续问原文、适用条件或具体做法' : undefined} ref={inputRef} value={message} onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} required={!daily} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); formRef.current?.requestSubmit(); } }} /></div>}
+        {discussionCapabilities.includes(capability?.id) && <div className="aw-message-input"><label htmlFor="business-question">业务问题</label>
+          <FollowUpInput id="business-question" followUp={followUp} onAccept={setMessage} value={message} onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} /></div>}
+        {reviewEntry && <div className="aw-message-input"><label htmlFor="review-question">追问或修改要求</label>
+          <FollowUpInput id="review-question" followUp={followUp} onAccept={setMessage} value={message}
+            onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} /></div>}
         {draftOnly && startAnalysis && <button {...assistantPurposeProps('analysis')} type="button" className="text-button" disabled={busy} onClick={() => startAnalysis([
           fields.nameZh, message, fields.acceptanceCriteria && '验收要求：' + fields.acceptanceCriteria,
           selectedContext && '关联项目：' + titleOf(activeRecords.find(item => item.id === selectedContext)),
         ].filter(Boolean).join('\n\n'))}>用对话分析需求<ArrowRight size={14} /></button>}
-        {execution && <label className="aw-message-input"><span>风险问题或最新进展</span><textarea rows={2} value={message} disabled={busy} maxLength={6000} onChange={event => setMessage(event.target.value)} /></label>}
+        {execution && <div className="aw-message-input"><label htmlFor="execution-question">风险问题或最新进展</label>
+          <FollowUpInput id="execution-question" followUp={followUp} onAccept={setMessage} rows={2} value={message} disabled={busy} maxLength={6000} onChange={event => setMessage(event.target.value)} /></div>}
         {daily && <label className="aw-message-input" htmlFor="assistant-blockers"><span>遇到的阻塞</span><textarea id="assistant-blockers" value={fields.blockers ?? ''} onChange={event => setFields(current => ({ ...current, blockers: event.target.value }))} disabled={busy} rows={2} maxLength={3000} /></label>}
         {inputError && <p className="aw-inline-error" role="alert">{inputError}</p>}
         <div className="aw-composer-footer"><button {...assistantPurposeProps(!previewReceipt && (capability?.id || focusedCapability))} type="submit" className="aw-send" disabled={busy || !capability || Boolean(loadError) || (execution && !taskId) || (delivery && !deliverySource) || (cost && !budgetId && !discussing) || (comparing && !counterpartId) || (period && !selectedContext)}>{submitting ? <LoaderCircle size={15} className="aw-spin" /> : <SendHorizontal size={15} />}{submitting ? '正在处理' : discussing || (reviewEntry && message.trim()) ? '发送' : previewReceipt ? '确认选用签收原件' : reviewAction || (knowledgeOnly ? '发送' : capability?.readOnly ? '查询' : '整理草稿')}</button></div>

@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ChatSession, CoreMindRuntime, parseAndValidate } from 'coremind-ai';
+import { redactSensitiveText } from 'coremind-ai/internal';
 import { currentAssistantStream, currentAssistantUsage } from './assistant-stream.mjs';
 import { restoreModelText, streamedFields, subscribeModelStream } from './model-stream.mjs';
 
@@ -87,6 +88,8 @@ export async function runCoreMindJson({
   previewText = /** @type {((value: Record<string, any>) => string | undefined) | undefined} */ (undefined),
 }, { apiKey = process.env.DEEPSEEK_API_KEY, baseUrl, dataRoot = stateRoot() } = {}) {
   const stream = currentAssistantStream();
+  const meter = currentAssistantUsage();
+  if (meter) meter.prediction = '';
   stream?.signal.throwIfAborted();
   if (!apiKey?.trim() && !baseUrl) throw runError(503, '助手服务暂不可用，请联系管理员。', new Error('DeepSeek API 密钥未配置'));
   const id = hash(`${assistantId}\0${sessionId || randomUUID()}`).slice(0, 32);
@@ -104,6 +107,9 @@ export async function runCoreMindJson({
   instructions += '\n' + prose + '按内容排版：简短回答直接说清。较长解释按话题分段，段落之间留一个空行（JSON 字符串写作 \\n\\n）。'
     + '并列事项可用 Markdown 列表分行，有先后顺序的步骤可用编号；需要区分主题时才用短小标题。'
     + '业务字段、原文引文和出处顺序遵循原要求。';
+  if (meter) instructions += '\n在最终 JSON 的最后可加 composerPrediction 字符串。根据本轮用户原话和已经呈现的答复或草稿，'
+    + '预判用户接下来最自然会输入的那一句话，沿用对方的措辞，简短具体，可直接作为对助手的提问或指令。'
+    + '只写这句话，不加标题、引号或选项，只用双方已谈到的事实。没有明确值得继续的话题时返回空串。';
   if (stream && fields.length) {
     if (assistantId === 'workbench') instructions += '\n先给出 reportIntent，再填写对应正文。';
     // CoreMind 对未闭合的凭据与引号内文本有缓冲，分句数组让已闭合的正文在生成期间送达。
@@ -146,7 +152,6 @@ export async function runCoreMindJson({
     });
     resumed = runtime.resumedContextLength > 0;
     const session = new ChatSession(runtime, assistantId);
-    const meter = currentAssistantUsage();
     if (meter) subscription = subscribeModelStream(session, stream, { assistantId, input, previewText }, meter);
     for (const message of [
       JSON.stringify(input),
@@ -171,6 +176,11 @@ export async function runCoreMindJson({
   }
   if (turn.run.outcome.status !== 'succeeded') throw failedRun(turn.run.outcome, apiKey?.trim());
   if (!value) throw runError(502, '本轮结果不完整，请重试。');
+  const prediction = typeof value.composerPrediction === 'string' ? value.composerPrediction.trim() : '';
+  if (meter && prediction && prediction.length <= 100
+    && !/[\r\n]|\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b/iu.test(prediction)
+    && redactSensitiveText(prediction) === prediction) meter.prediction = prediction;
+  delete value.composerPrediction;
   const calls = new Map(events.filter(event => event.type === 'tool_call').map(event => [event.callId, event]));
   const results = events.filter(event => event.type === 'tool_result' && !event.isError);
   const loaded = new Set(results.filter(event => event.tool === 'load_skill')

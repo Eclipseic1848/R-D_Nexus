@@ -1,4 +1,5 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
+import { FollowUpInput } from './FollowUpInput.tsx';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, CalendarDays, ClipboardList, LoaderCircle, Plus, SendHorizontal, Sparkles, Trash2 } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
@@ -128,6 +129,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
 
   function chooseConversation(id) {
     stream.cancel();
+    setError('');
     const next = threads.find(item => item.id === id) || null;
     setThread(next);
     setPlan(next?.plan || null);
@@ -242,7 +244,8 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
             <option value="">按对话要求调整</option>
             {[...thread.plan.tasks, ...thread.plan.milestones].map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
           </select></label>}
-          <textarea aria-label="给项目计划助手的消息" placeholder="补充交期、人员可用性或任务依赖" rows={3}
+          <FollowUpInput followUp={error ? undefined : thread?.messages.at(-1)?.replyMeta} onAccept={setMessage}
+            aria-label="给项目计划助手的消息" placeholder="补充交期、人员可用性或任务依赖" rows={3}
             value={message} maxLength={12000} onChange={event => setMessage(event.target.value)} disabled={busy} />
           <button type="submit" className="primary" {...assistantPurposeProps(context.source.project ? 'project-planning.goal' : 'project-planning')} disabled={!message.trim() || busy}><SendHorizontal size={15} />发送</button>
         </form>}

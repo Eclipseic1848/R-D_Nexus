@@ -1,4 +1,5 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
+import { FollowUpInput } from './FollowUpInput.tsx';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
@@ -197,10 +198,11 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
           </article>)}
         </section>}
         <AssistantStreamFeedback stream={stream} />
-        <label className="field wide-field"><span>{reply ? '继续追问' : '经营问题'}</span>
-          <textarea rows={3} maxLength={400} required value={question} disabled={unavailable} onChange={event => { setQuestion(event.target.value); setError(''); }}
+        <div className="field wide-field"><label htmlFor="indicator-question">{reply ? '继续追问' : '经营问题'}</label>
+          <FollowUpInput id="indicator-question" followUp={error ? undefined : turns.at(-1)?.replyMeta} onAccept={setQuestion}
+            rows={3} maxLength={400} required value={question} disabled={unavailable} onChange={event => { setQuestion(event.target.value); setError(''); }}
             placeholder={reply ? '例如，哪几条原始记录能说明原因？' : '例如，本期进度离目标还有多少差距？'} />
-        </label>
+        </div>
         <button className="primary" type="submit" {...assistantPurposeProps('indicator-inquiry')} disabled={unavailable || !view.facts || !question.trim()}>
           <Sparkles size={16} aria-hidden="true" />{busy ? '正在核对指标…' : reply ? '发送追问' : '查看回答'}
         </button>

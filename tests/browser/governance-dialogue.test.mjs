@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { createApp } from '../../server/index.mjs';
+import { currentAssistantUsage } from '../../server/assistant-stream.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
 test('从治理映射问冲突、回查原字段并只修订一段核对说明', { timeout: 60_000 }, async t => {
@@ -16,8 +17,11 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
     }
     return records;
   };
+  const followUp = '刚才第一条映射的原始编号是什么？';
+  const revise = '把项目台账的核对步骤单独列出来。';
   const run = async ({ assistantId, input, tools }) => {
     if (assistantId === 'governance-review') {
+      currentAssistantUsage().prediction = revise;
       if (input.拟修改内容 === '核对导入的验收说明。') return { value: { note: '请先核对本行导入依据。' } };
       assert.match(input.原文, /保留首段。\n请复查编号。/u);
       return { value: { replacements: [{ original: '请复查编号。', replacement: '请对照项目台账核实外部编号。' }] } };
@@ -37,6 +41,7 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
     }
     const conflict = input.本次办理依据.核对发现.find(item => item.问题 === '同一来源编号映射到不同对象');
     assert.ok(conflict.记录.includes('GOV-TWO'));
+    currentAssistantUsage().prediction = followUp;
     return { value: { hasConflict: true, answer: '同一个来源编号映射到两个项目。', sourceIds: ['GOV-ONE', 'GOV-TWO'] } };
   };
   const app = createApp({ filename: ':memory:', seed, initialPassword: password, governanceReviewRuntimeOptions: { run } });
@@ -44,7 +49,7 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ hasTouch: true });
   await page.goto('http://127.0.0.1:' + app.server.address().port);
   const button = name => page.getByRole('button', { name, exact: true });
   await page.getByLabel('账号', { exact: true }).fill('admin');
@@ -57,8 +62,21 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
   await button('发送问题').click();
   const log = page.getByRole('log', { name: '问答记录' });
   await log.getByText('同一个来源编号映射到两个项目。').waitFor();
-  await page.getByLabel('继续追问').fill('刚才第一条映射的原始编号是什么？');
+  const composer = page.getByRole('textbox', { name: '继续追问', exact: true });
+  assert.equal(await composer.getAttribute('placeholder'), followUp);
+  assert.equal(await composer.inputValue(), '');
+  const scope = page.getByRole('combobox', { name: '提问范围' });
+  await scope.selectOption({ index: 1 });
+  assert.equal(await composer.getAttribute('placeholder'), '例如，哪两个来源字段发生冲突？');
+  await scope.selectOption('');
+  assert.equal(await composer.getAttribute('placeholder'), followUp);
+  await composer.press('Tab');
+  assert.equal(await composer.inputValue(), followUp);
+  assert.equal(await log.locator('article').count(), 2);
+  const ownQuestion = '请从原始项目台账核对第一条映射的来源编号。';
+  await composer.fill(ownQuestion);
   await button('发送问题').click();
+  await log.getByText(ownQuestion, { exact: true }).waitFor();
   await log.getByText('第一条映射的原始来源编号是 XM-128').waitFor();
   const popup = page.waitForEvent('popup');
   await log.getByLabel('回答出处').last().getByRole('link', { name: '治理核对映射甲' }).click();
@@ -85,6 +103,12 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
   await button('拟订核对说明').waitFor();
   assert.equal(await page.getByLabel('核对说明', { exact: true }).inputValue(), '保留首段。\n请对照项目台账核实外部编号。');
   const preparation = page.locator('form').filter({ has: page.getByLabel('核对说明', { exact: true }) });
+  const revision = preparation.getByLabel('说明修改意见', { exact: true });
+  assert.equal(await revision.getAttribute('placeholder'), revise);
+  await preparation.getByRole('button', { name: '采用追问建议', exact: true }).tap();
+  assert.equal(await revision.inputValue(), revise);
+  assert.equal(await page.getByLabel('继续追问', { exact: true }).inputValue(), '');
+  await revision.fill('');
   const vote = preparation.getByRole('button', { name: '点赞', exact: true });
   await vote.click();
   await page.waitForFunction(() => document.querySelector('form [aria-label="点赞"][aria-pressed="true"]') !== null);
