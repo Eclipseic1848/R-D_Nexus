@@ -90,7 +90,7 @@ test('从快速草稿把客户原话和验收要求带入分析对话', { timeou
   await page.getByLabel('验收条件').fill('已提交凭证可查看回执编号');
   await button(page, '用对话分析需求').click();
   const composer = page.getByRole('textbox', { name: '需求或追问' });
-  await composer.waitFor();
+  await composer.and(page.locator(':enabled')).waitFor();
   assert.match(await composer.inputValue(), /门店提交后找不到回执[\s\S]+已提交凭证可查看回执编号/u);
   assert.ok(await button(page, '上传资料').isVisible());
 });

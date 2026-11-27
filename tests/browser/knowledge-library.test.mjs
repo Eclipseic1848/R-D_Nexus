@@ -16,6 +16,16 @@ test('员工从平台能力的知识库起草中心规则，管理员发布后�
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());
   const admin = await browser.newPage();
+  await admin.addInitScript(() => {
+    window.addEventListener('hashchange', event => {
+      if (!window.delayKnowledgeNavigation) return;
+      window.delayKnowledgeNavigation = false;
+      event.stopImmediatePropagation();
+      // 重现用户在详情渲染后立即点后退、浏览器随后才派发详情地址变化的情况。
+      window.addEventListener('hashchange', () => queueMicrotask(() =>
+        window.dispatchEvent(new HashChangeEvent('hashchange', event))), { once: true });
+    });
+  });
   async function login(page, username) {
     await page.goto(origin);
     await page.getByLabel('账号', { exact: true }).fill(username);
@@ -139,6 +149,7 @@ test('员工从平台能力的知识库起草中心规则，管理员发布后�
   await openTitle('下一页').click();
   const last = admin.locator('.knowledge-row button').last();
   const lastId = await last.getAttribute('data-knowledge-id');
+  await admin.evaluate(() => { window.delayKnowledgeNavigation = true; });
   await last.click();
   await openTitle('返回知识库列表').waitFor();
   await admin.goBack();

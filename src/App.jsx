@@ -302,6 +302,8 @@ export function App() {
       const nextIndex = window.history.state?.workspaceIndex;
       if (current.hash === hash && current.index === nextIndex) {
         if (restoringLocation.current) setConfirmDiscard(true);
+        // 快速后退时，详情可能已经渲染，而上一次地址变化尚未送达。
+        else setLocation(readWorkspaceHash(hash));
         restoringLocation.current = false;
         return;
       }
