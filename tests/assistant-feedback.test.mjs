@@ -2,6 +2,42 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { createApp } from '../server/index.mjs';
+import { replyMetadata } from '../server/assistant-feedback.mjs';
+import { currentAssistantUsage, withAssistantUsage } from '../server/assistant-stream.mjs';
+
+test('输入预测的工时金额只能来自可见的本轮对话，首次展示和历史回看使用同一规则', async () => {
+  const question = '帮我整理今天的日报，先告诉我还需要补充哪两条工作信息。';
+  const reply = '还缺2项信息：实际做了什么，分别用了多少时间。';
+  const invented = '今天我在核对华苏研枢的待办功能，大概花了2小时，另外整理了日报填报口径1小时，帮我写成日报';
+  const cases = [
+    [question, reply, invented, false],
+    [question, reply + '例如，核对用2小时，整理用1小时。', invented, false],
+    [question, reply, '我应该从哪里核对实际工时？', true],
+    [question, reply, '我在哪里能核对实际工时？', true],
+    ['帮我比较支出。', '已确认支出为2万元。', '这2万元分别来自哪些项目？', true],
+    ['帮我比较支出。', '账上有12万元。', '这2万元分别来自哪些项目？', false],
+    ['帮我比较支出。', '账上有一百二十万元。', '这20万元分别来自哪些项目？', false],
+    ['核对盈亏。', '报表的净额为负2万元。', '这2万元的盈利来自哪里？', false],
+    ['帮我比较支出。', '有两项支出。', '我今天花了2000元，帮我登记。', false],
+    ['核对日报。', '已经登记2小时。', '核对一下这两小时关联的任务。', true],
+    ['花了1.5 小时复核原件。', '已整理原话。', '请按我填写的1.5小时核对日报。', true],
+    [question, reply, '筛出耗时超过2小时的任务。', true],
+  ];
+  for (const [asked, answer, prediction, accepted] of cases) {
+    const thread = { id: 'test', messages: [{ role: 'user', message: asked }, {
+      id: 'answer', role: 'assistant', message: answer, internalToolResult: '2小时、1小时、2万元',
+    }] };
+    await withAssistantUsage(() => {
+      currentAssistantUsage().prediction = prediction;
+      replyMetadata(thread, true);
+    });
+    const meta = thread.messages[1].replyMeta;
+    assert.equal(meta.prediction, accepted ? prediction : undefined, prediction);
+    meta.prediction = prediction;
+    replyMetadata(thread);
+    assert.equal(meta.prediction, accepted ? prediction : undefined, '历史：' + prediction);
+  }
+});
 
 test('回复评价绑定本人原话；仅指定管理员能查看单条反馈并办理，撤回后不再可查', async t => {
   const password = randomBytes(16).toString('hex');

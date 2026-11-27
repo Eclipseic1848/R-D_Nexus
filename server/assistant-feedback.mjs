@@ -25,13 +25,38 @@ function entries(thread) {
 export function replyMetadata(thread, generating = false) {
   if (!thread?.id) return thread;
   const replies = entries(thread), meter = generating && currentAssistantUsage();
-  for (const [i, { target, time, key }] of replies.entries()) {
-    if (target.replyMeta) continue;
+  for (const [i, { target, time, key, question }] of replies.entries()) {
     const fresh = meter && i === replies.length - 1;
-    target.replyMeta = { id: thread.id + ':' + key, completedAt: time || (fresh ? new Date().toISOString() : null),
+    target.replyMeta ??= { id: thread.id + ':' + key, completedAt: time || (fresh ? new Date().toISOString() : null),
       usage: fresh ? meter.measuredUsage() : null, ...(fresh && meter.prediction && { prediction: meter.prediction }) };
+    if (target.replyMeta.prediction && !supportedPrediction(target.replyMeta.prediction, question, target)) delete target.replyMeta.prediction;
   }
   return thread;
+}
+
+function measures(value) {
+  const text = value.normalize('NFKC').toLowerCase().replaceAll('两', '二')
+    .replace(/([¥$])\s*(\d[\d.,]*)/gu, (_, currency, n) => n + (currency === '¥' ? '元' : '美元'));
+  const matches = text.match(/(?<![\d.零一二三四五六七八九十百千万亿点])[-负]?(?:\d[\d,]*(?:\.\d+)?|[零一二三四五六七八九十百千万亿点]+?|半)\s*个?\s*(?:小时|分钟|人时|人天|工时|工日|(?:千|万|亿)?(?:美元|港元|欧元|元|块钱)|(?:hours?|hrs?|h)\b)/gu) || [];
+  return matches.map(item => item.replace(/[\s,个]/gu, '').replace(/[零一二三四五六七八九]/gu, digit => '零一二三四五六七八九'.indexOf(digit))
+    .replace(/^(\d?)十(\d?)/u, (_, tens, ones) => 10 * Number(tens || 1) + Number(ones))
+    .replace(/(?:hours?|hrs?|h)$/u, '小时').replace('负', '-').replace('半', '0.5').replace('块钱', '元'));
+}
+
+function supportedPrediction(prediction, question, target) {
+  if (typeof prediction !== 'string') return false;
+  const asked = typeof question === 'string' ? question : '';
+  const claims = prediction.split(/[，。；,;]/u).filter(text =>
+    /^(?:今天|昨天|上午|下午|另外|大概|实际)*\s*(?:我(?:们)?(?:今天|刚刚|实际)?(?:已经|在|花了|用了|完成了|支付了)|花了|用了|整理了|支付了|完成了)/u.test(text));
+  if (claims.some(claim => !/[?？]/u.test(claim) && !asked.includes(claim.trim()))) return false;
+  const values = measures(prediction);
+  if (!values.length) return true;
+  if (/^(?:请|帮我)?(?:筛|过滤|只看|列出|找出|如果|假设|假如)/u.test(prediction)
+    && /超过|高于|低于|不少于|以上|以内|如果|假设|假如/u.test(prediction)) return true;
+  const prose = [answerText(target), target.reportSupplement].filter(Boolean).join('\n')
+    .split(/[。！？；\n]/u).filter(line => !/例如|比如|举例|示例|假设/u.test(line)).join('\n');
+  const grounded = new Set([...measures(asked), ...measures(prose)]);
+  return values.every(value => grounded.has(value));
 }
 
 function answerText(target) {
