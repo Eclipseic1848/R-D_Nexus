@@ -427,9 +427,15 @@ export function createWence(context: Custody) {
         const reference = earlier ? preferReference(current, earlier) : current;
         return reference && live.visible.has(id) ? [reference] : [];
       });
-      const datedTaskReferences = [...scope.taskSources].slice(0, 5)
+      const answer = value.message.trim();
+      const namedTasks = ['algorithm', 'project'].includes(actor.profile.role) ? [...scope.citations.keys()].filter(id => {
+        const row = live.visible.get(id);
+        const title = normalized(row?.data.nameZh);
+        return row && isA(row.type, 'Task') && title && normalized(answer).includes(title);
+      }) : [];
+      const taskReferences = [...new Set([...namedTasks, ...scope.taskSources])].slice(0, 5)
         .flatMap(id => live.visible.has(id) && scope.citations.has(id) ? [scope.citations.get(id)!] : []);
-      const references = selected.length || datedTaskReferences.length ? [...datedTaskReferences, ...selected] : [...scope.citations.values()].slice(0, 8);
+      const references = selected.length || taskReferences.length ? [...taskReferences, ...selected] : [...scope.citations.values()].slice(0, 8);
       const unique = [...new Map(references.map(item => [item.id, item])).values()];
       const compensation = reads.some(read => read.name === 'read_individual_compensation');
       const dependencies = [...new Set([...scope.dependencies, ...history.filter(turn => !turn.compensation).flatMap(turn => turn.dependencies ?? [])])];
@@ -438,7 +444,7 @@ export function createWence(context: Custody) {
         fail(409, '对话依据的访问范围已有变化，请重新发送');
       const item: Thread = { id, kind: 'wence', updatedAt: new Date().toISOString(), title: previous?.title || message.slice(0, 45), requestId: input.requestId,
         messages: [...(previous?.messages || []), { id: randomUUID(), role: 'user', message, dependencies, access, compensation, ...(command && {personalCommand: true}) },
-          { id: randomUUID(), role: 'assistant', message: value.message.trim(), references: unique, dependencies, access, compensation,
+          { id: randomUUID(), role: 'assistant', message: answer, references: unique, dependencies, access, compensation,
             ...(command && {links: command.links, personalCommand: true}) }] };
       context.store.saveThread(actor.user.id, item);
       return show(thread(id));

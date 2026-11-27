@@ -28,6 +28,7 @@ const followupQuestion = '打开刚才核对的出处，告诉我相关记录名
 const filingQuestion = '按申报类型和办件状态核对下一步提醒。';
 const testingQuestion = '按受理后登记的执行结果核对提测进度。';
 const algorithmDueQuestion = '算法标注项目哪些任务在11月30日到期？';
+const algorithmKeywordQuestion = '评测复核的出处在哪里？';
 
 test('问策入口按十个指定账号与当前任职授权，中心知识发布单独校验', async t => {
   const password = randomBytes(18).toString('base64url');
@@ -70,6 +71,14 @@ test('问策入口按十个指定账号与当前任职授权，中心知识发�
         assert.equal((await read.execute({ title: '外组交付安排' }, { callId: 'outside-task-by-title' })).found, false);
         await read.execute({ id: 'fixture-algorithm-project' }, { callId: 'algorithm-project' });
         return { value: { message: '11月30日到期的是评测复核。', referenceIds: ['fixture-algorithm-project'] } };
+      }
+      if (input.问题 === algorithmKeywordQuestion) {
+        const find = tools.find(item => item.name === 'find_center_records');
+        const { count } = await find.execute({ type: 'Task', query: '评测复核' }, { callId: 'task-keyword' });
+        assert.equal(count, 2);
+        const read = tools.find(item => item.name === 'read_center_record');
+        await read.execute({ id: 'fixture-algorithm-project' }, { callId: 'algorithm-project' });
+        return { value: { message: '本次只核对「评测复核」。', referenceIds: ['fixture-algorithm-project'] } };
       }
       const type = Object.keys(recordQuestion).find(type => recordQuestion[type] === input.问题);
       if (type) {
@@ -257,6 +266,8 @@ test('问策入口按十个指定账号与当前任职授权，中心知识发�
   const algorithm = requests.get('A12719');
   const { thread: datedTasks } = await algorithm('wence/chat', { body: { message: algorithmDueQuestion, requestId: randomUUID() } });
   assert.deepEqual(datedTasks.messages.at(-1).references.map(item => item.id), ['fixture-algorithm-task', 'fixture-algorithm-project']);
+  const { thread: namedTask } = await algorithm('wence/chat', { body: { message: algorithmKeywordQuestion, requestId: randomUUID() } });
+  assert.deepEqual(namedTask.messages.at(-1).references.map(item => item.id), ['fixture-algorithm-task', 'fixture-algorithm-project']);
   assert.doesNotMatch(JSON.stringify(await algorithm('wence?evidenceId=fixture-algorithm-project')), /仅供项目负责人的详情/u);
 
   const moved = app.store.records().find(item => item.id === 'fixture-product-one');
