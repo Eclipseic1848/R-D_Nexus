@@ -100,6 +100,7 @@ export function scopeWenceRole(
       && (ids(row.data.ownedBy).includes(actor.id) || official.has(row.id)));
   };
   const selections = new Map<string, { fields: string[]; original: boolean }>();
+  const managedProjects = new Set<string>();
   function add(row: PolicyRecord, fields: string[], original = false) {
     if (selections.has(row.id)) return false;
     selections.set(row.id, { fields: [...fields, ...relationshipFields(row, linksByType)], original });
@@ -171,13 +172,13 @@ export function scopeWenceRole(
     addLinks(rows, ['requestedBy', 'hasCustomer'], row => row.type === 'Customer', identity);
   } else if (profile === 'project') {
     const projects = duty(['Project'], /^(项目经理|项目负责人|共同项目负责人)$/u);
+    for (const project of projects) managedProjects.add(project.id);
     const managed = expand(projects, projectTypes, row => row.type === 'WorkLog' || row.type === 'WorkAllocation' ? schedule : businessFields);
     const local = readable.filter(row => inDepartment(row) && matches(row, ['Task', 'WorkAllocation', 'WorkLog'])
       && (row.type !== 'WorkLog' || reported.test(status(row))));
     for (const row of local) add(row, row.type === 'Task' ? businessFields : schedule);
     addLinks([...managed, ...local], ['dependsOn', 'taskInProject', 'targetsVersion', 'addressesRequirement'],
       row => matches(row, ['Project', 'Task', 'Milestone', 'Requirement', 'ProductVersion']), contextFields);
-    const managedProjects = new Set(projects.map(row => row.id));
     for (const row of readable) {
       const owners = ids(row.data.amountFor);
       if (['Budget', 'CostRecord', 'CostAllocation'].includes(row.type) && row.frozen && settled.test(status(row))
@@ -315,6 +316,7 @@ export function scopeWenceRole(
       ...(selection.original && knowledgeLibrary ? { knowledgeLibrary: { status: knowledgeLibrary.status, organizationId: knowledgeLibrary.organizationId,
         seriesId: knowledgeLibrary.seriesId, revision: knowledgeLibrary.revision } } : {}),
       ...(occupied.has(id) ? { wenceOccupiedWindows: occupied.get(id) } : {}),
+      ...(profile === 'project' && isA(type, 'Project') && { wenceProjectDuty: managedProjects.has(id) ? '本人负责' : '本部协作' }),
       wenceEvidence: selection.original ? 'record' : 'limited' }];
   });
 }

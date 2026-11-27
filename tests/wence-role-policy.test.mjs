@@ -51,6 +51,10 @@ test('项目主责和正式任命可查跨部工作，本部协作只查承担�
   ];
   const a = run('project', 'lead1', records);
   const b = run('project', 'lead2', records);
+  assert.equal(a.get('owned').wenceProjectDuty, '本人负责');
+  assert.equal(a.get('appointed').wenceProjectDuty, '本人负责');
+  assert.equal(a.get('participating').wenceProjectDuty, '本部协作');
+  assert.equal(b.get('participating').wenceProjectDuty, '本人负责');
   for (const id of ['owned', 'appointed', 'cross-task', 'cross-milestone', 'worked', 'dependency', 'reported-hours']) assert.ok(a.has(id), id);
   for (const id of ['expired', 'outside-project', 'private-task', 'salary', 'draft-hours', 'other-budget', 'pending-cost']) assert.ok(!a.has(id), id);
   assert.ok(b.has('private-task'));

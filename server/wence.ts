@@ -51,7 +51,8 @@ function accessStamp(profile: WenceProfile, ids: string[], visible: Map<string, 
   const shape = ids.map(id => {
     const row = visible.get(id);
     if (!row) return null;
-    return [row.wenceEvidence, row.wenceOccupiedWindows, Object.keys(row.data).sort().map(key => catalog.relations[key] ? [key, row.data[key]] : key)];
+    return [row.wenceEvidence, row.wenceOccupiedWindows, Object.keys(row.data).sort().map(key => catalog.relations[key] ? [key, row.data[key]] : key),
+      ...[row.wenceProjectDuty].filter(Boolean)];
   });
   return createHash('sha256').update(JSON.stringify([profile.role, profile.organizationId, profile.personId, shape]), 'utf8').digest('hex');
 }
@@ -105,18 +106,18 @@ function toolsFor(context: Context, knowledge?: Custody['knowledge'], question =
         signed: accepted.includes(contract) })), feedback: evidence.map(ref) }];
     });
   }
-  const search = (query: unknown, type: unknown, start: unknown) => {
+  const search = (query: unknown, type: unknown, start: unknown, projectDuty: unknown) => {
     const key = normalized(query);
     const kind = normalized(type);
     const typeId = Object.keys(catalog.classes).find(id => [id, catalog.classes[id].name].some(value => normalized(value) === kind));
-    const results = searchRows.filter(row => (!kind || (typeId && isA(row.type, typeId)))
+    const results = searchRows.filter(row => (!projectDuty || row.wenceProjectDuty === projectDuty) && (!kind || (typeId && isA(row.type, typeId)))
       && (!key || [label(row), ...strings(row.data.businessCode), row.data.description, row.id].some(value => normalized(value).includes(key))));
     const index = offset(start);
     const rows = results.slice(index, index + 15);
     if (!centerAccess) for (const row of results) dependencies.add(row.id);
     cite(rows.map(row => row.id));
     return { count: results.length, nextOffset: index + rows.length < results.length ? index + rows.length : null,
-      records: rows.map(row => ({ ...ref(row), type: catalog.classes[row.type]?.name, status: strings(row.data.currentStatus)
+      records: rows.map(row => ({ ...ref(row), type: catalog.classes[row.type]?.name, projectDuty: row.wenceProjectDuty, status: strings(row.data.currentStatus)
         .map(id => visible.has(id) ? label(visible.get(id)!) : '').filter(Boolean)[0] })) };
   };
   const tool = (name: string, description: string, properties: Record<string, unknown>, execute: CoreMindToolDefinition['execute'], required: string[] = []) =>
@@ -128,7 +129,8 @@ function toolsFor(context: Context, knowledge?: Custody['knowledge'], question =
     }, ({ signedOnly }) => ({ customers: customerEvidence(signedOnly === true) })),
     tool('find_center_records', '按业务类型、名称、描述或编号查当前职责范围内的档案。query 支持短关键词。用 nextOffset 分页。', {
       query: field, type: field, offset: { type: 'integer', minimum: 0 },
-    }, ({ query, type, offset }) => search(query, type, offset)),
+      ...(profile.role === 'project' && { projectDuty: { type: 'string', enum: ['本人负责', '本部协作'], description: '仅查询对应项目职责' } }),
+    }, ({ query, type, offset, projectDuty }) => search(query, type, offset, projectDuty)),
     tool('read_center_record', '读查询命中的业务详情、字段和范围内的上下游记录。用 relatedOffset 翻阅关系，按名称和业务类型判断关联。', {
       id: field, relatedOffset: { type: 'integer', minimum: 0 },
     }, ({ id, relatedOffset }) => {
@@ -146,7 +148,7 @@ function toolsFor(context: Context, knowledge?: Custody['knowledge'], question =
         .filter(key => visible.has(key) && !isSensitivePersonnelRecord(visible.get(key)!.type));
       if (!centerAccess) for (const row of related) dependencies.add(row.id);
       cite([record.id, ...fieldIds, ...rows.map(row => row.id)]);
-      return { ...ref(record), type: catalog.classes[record.type]?.name, fields: scopedRecordFields(record, visible), related: rows,
+      return { ...ref(record), type: catalog.classes[record.type]?.name, projectDuty: record.wenceProjectDuty, fields: scopedRecordFields(record, visible), related: rows,
         nextOffset: start + rows.length < related.length ? start + rows.length : null };
     }, ['id']),
     tool('read_center_staffing', '按日期和组织核对有效任职、应出勤工时、已知排期、请假、培训、支持及已提交工时。传 organizationId 或组织名称可限定部门，传 personId 可查候选空档、原排期及受影响项目。空档须与本人或负责人确认。', {
@@ -267,7 +269,8 @@ export function createWence(context: Custody) {
       const { visible, searchRows } = toolsFor(context.user());
       const row = searchRows.find(item => item.id === id && item.wenceEvidence === 'limited');
       if (!row) fail(404, '这条出处已不可查看');
-      return { ...ref(row), type: catalog.classes[row.type]?.name, fields: scopedRecordFields(row, visible) };
+      return { ...ref(row), type: catalog.classes[row.type]?.name,
+        fields: { ...(row.wenceProjectDuty && { 项目职责: row.wenceProjectDuty }), ...scopedRecordFields(row, visible) } };
     },
     async chat(input: Record<string, unknown>) {
       if (!input || typeof input.message !== 'string' || !input.message.trim() || input.message.length > 6000
@@ -308,6 +311,7 @@ export function createWence(context: Custody) {
         '你是研枢问策Agent。理解自然提问，结合上下文选择只读业务工具，能比较方案、写管理材料。',
         centerAccess ? '服务对象为研发中心负责人。' : `当前工作范围是「${actor.profile.label}」。使用获准资料和工具回答，区分已核对数据、未覆盖的业务范围和建议。`,
         ...(actor.profile.role === 'ip' ? ['核对回执、办理进展和补正期限。已有回执的事项跟进办理进度，补正按通知轮次核对答复期限。'] : []),
+        ...(actor.profile.role === 'project' ? ['用户问本人负责的项目时，用 find_center_records 的 projectDuty=本人负责 取数。明确区分本人负责与本部协作，只列工具核实的项目和交付，按用户所问范围引用。'] : []),
         '涉及中心事实时，用业务工具核对。整理上文已有结论时，可沿用对话中已经核对的依据。需要补充事实时，先找最相关的业务记录，再查关键关联。通用方案要说明假设。',
         '宽泛问题先核对与问题最相关的少量业务记录，按紧急程度给出结论和覆盖范围。拿到足够支撑结论的依据后就作答，按用户追问再查其他方向。',
         ...(centerAccess ? ['用户限定已签约时以当前签约范围为准，空名单只说明未核实已签约客户。须按未计入的合同记录解释哪些资料是拟签或尚未生效。立项、拟签合同、报价或同一项目的多条关联记录都不能当作另一家已签客户。',
