@@ -42,7 +42,8 @@ const dates = ['plannedStart', 'plannedEnd', 'actualStart', 'actualEnd', 'effect
 const schedule = [...identity, ...dates, 'belongsToOrg', 'ownedBy', 'workAssignee', 'workFor', 'effortValue', 'effortUnit', 'participatedBy'];
 const contextFields = [...schedule, 'taskInProject', 'targetsVersion', 'versionOf', 'milestoneOf', 'resultCode', 'priorityRank', 'severityCode'];
 const businessFields = [...contextFields, 'description', 'acceptanceCriteria', 'testScope', 'entryCriteria', 'exitCriteria', 'testCaseKey',
-  'dependsOn', 'blocks', 'plannedEnvironment', 'testedIn', 'usesResource', 'supportedBy', 'sourcedFrom', 'aboutEntity', 'governedBy',
+  'dependsOn', 'blocks', 'planCase', 'planRequirement', 'resultForCase', 'produces', 'plannedEnvironment', 'testedIn', 'usesResource',
+  'supportedBy', 'sourcedFrom', 'aboutEntity', 'governedBy',
   'capturesKnowledge', 'revealsDefect', 'versionLabel', 'revisionId', 'likelihood', 'impactScore', 'trackingInterval', 'verificationResult',
   'hasCustomer', 'requestedBy', 'resultCode', 'usedVersion', 'usageFor', 'usageEnvironment', 'classifiedAs'];
 const applicationFields = ['applicationKind', 'procedureKind', 'jurisdiction', 'filingRoute', 'handlingMode', 'externalCaseNumber',
@@ -161,10 +162,29 @@ export function scopeWenceRole(
       [...identity, ...applicationFields]);
     addLinks(cases, ['governedBy'], row => matches(row, ['Standard', 'EvaluationRule']), readingFields);
     const caseIds = new Set(cases.filter(row => row.type === 'ApplicationCase').map(row => row.id));
-    addLinks(cases, ['submittedMaterial', 'noticeVersion'], row => matches(row, evidenceTypes)
-      && ids(row.data.aboutEntity).every(id => byId.get(id)?.type !== 'ApplicationCase' || caseIds.has(id)), readingFields, true);
+    const isCaseEvidence = (row: PolicyRecord) => matches(row, evidenceTypes)
+      && ids(row.data.aboutEntity).every(id => byId.get(id)?.type !== 'ApplicationCase' || caseIds.has(id));
+    addLinks(cases, ['submittedMaterial', 'noticeVersion', 'supportedBy'], isCaseEvidence, readingFields, true);
+    const documents = new Set<string>();
     for (const row of readable) {
-      if (matches(row, evidenceTypes) && nonemptySubset(ids(row.data.aboutEntity), caseIds)) add(row, readingFields, true);
+      if (!nonemptySubset(ids(row.data.aboutEntity), caseIds) || !isCaseEvidence(row)) continue;
+      add(row, readingFields, true);
+      if (row.type === 'Document') documents.add(row.id);
+    }
+    for (const row of readable) {
+      if (row.type !== 'DocumentVersion') continue;
+      if (ids(row.data.aboutEntity).every(id => caseIds.has(id)) && nonemptySubset(ids(row.data.documentVersionOf), documents))
+        add(row, readingFields, true);
+      if (!selections.has(row.id)) continue;
+      for (const parentId of ids(row.data.documentVersionOf)) {
+        const parent = read.get(parentId);
+        if (parent?.type !== 'Document' || !isCaseEvidence(parent)) continue;
+        // 没有直接案件归属时，只有唯一修订能确定父文档附件的用途。
+        if (documents.has(parent.id) || (!ids(parent.data.aboutEntity).length
+          && all.filter(item => item.type === 'DocumentVersion' && ids(item.data.documentVersionOf).includes(parentId)).length === 1)) {
+          add(parent, readingFields, true);
+        }
+      }
     }
   } else if (profile === 'product') {
     const portfolio = duty(['Product', 'ProductLine'], /^(产品总监|产品负责人|产品经理|共同产品负责人|产品线负责人)$/u);
@@ -185,8 +205,10 @@ export function scopeWenceRole(
         && owners.length === 1 && managedProjects.has(owners[0])) add(row, financeFields);
     }
   } else {
-    const roots = readable.filter(row => inDepartment(row) && matches(row, profile === 'algorithm'
-      ? [...testTypes, 'Task', 'Milestone', 'Review', 'VersionUsageRecord'] : testTypes));
+    const assignedTypes = profile === 'algorithm' ? [...testTypes, 'Task', 'Milestone', 'Review', 'VersionUsageRecord'] : testTypes;
+    const roots = readable.filter(row => matches(row, assignedTypes) && (inDepartment(row)
+      || (row.type === 'TestExecution' && inCenterOrUnassigned(row)
+        && ids(row.data.participatedBy).some(id => belongs(byId.get(id)?.data.belongsToOrg, department)))));
     const tested = expand(roots, testTypes, () => businessFields, row => {
       if (row.type === 'TestCase') return [];
       if (row.type === 'TestRequest') return ids(row.data.requestPlan);
@@ -199,6 +221,9 @@ export function scopeWenceRole(
     addLinks(tested, ['planCase', 'executesCase', 'revealsDefect'], row => matches(row, ['TestCase', 'Defect']), businessFields);
     addLinks(tested, ['targetsVersion', 'coversRequirement', 'tracesRequirement', 'planRequirement'],
       row => matches(row, ['ProductVersion', 'Requirement', 'RequirementRevision']), [...contextFields, 'acceptanceCriteria']);
+    const requests = tested.filter(row => row.type === 'TestRequest');
+    addLinks(requests, ['aboutEntity'], row => row.type === 'TestCase', businessFields);
+    addLinks(requests, ['aboutEntity'], row => row.type === 'RequirementRevision', [...contextFields, 'acceptanceCriteria']);
     const bases = new Set(selections.keys());
     for (const row of readable) {
       if (row.type === 'Release' && nonemptySubset(ids(row.data.targetsVersion), bases)) add(row, contextFields);

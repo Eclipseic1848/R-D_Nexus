@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scopeWenceRole } from '../server/wence-role-policy.ts';
+import { applicationReminders } from '../server/application-reminders.ts';
+import { testRequestProgress } from '../shared/test-request.ts';
 
 const row = (id, type, data = {}, extra = {}) => ({ id, type, data: { nameZh: id, ...data }, ...extra });
 const state = (id, nameZh) => row(id, 'ControlledConcept', { nameZh });
@@ -105,7 +107,7 @@ test('测试和算法从同一版本取不同工作范围，保留已有受限�
     row('test-execution', 'TestExecution', { targetsVersion: ['version'], executionRequest: 'request', executionPlan: 'plan',
       executesCase: ['outside-case'] }),
     row('algorithm-task', 'Task', { ownedBy: 'algorithm-lead', targetsVersion: ['version'], usesResource: ['device'] }),
-    row('evaluation', 'TestExecution', { ownedBy: 'algorithm-lead', targetsVersion: ['version'] }),
+    row('evaluation', 'TestExecution', { participatedBy: ['algorithm-lead'], targetsVersion: ['version'] }),
     row('test-result', 'TestResult', { resultOfExecution: 'test-execution', revealsDefect: ['defect'] }),
     row('algorithm-result', 'TestResult', { resultOfExecution: 'evaluation' }),
     row('defect', 'Defect', { blocks: ['version'] }), row('device', 'Equipment', { macAddress: '硬件地址' }),
@@ -124,6 +126,39 @@ test('测试和算法从同一版本取不同工作范围，保留已有受限�
   for (const id of ['test-result', 'defect', 'file']) assert.ok(!algorithmView.has(id), id);
   assert.equal(algorithmView.get('device').data.macAddress, undefined);
   assert.equal(algorithmView.get('manual').wenceEvidence, 'record');
+});
+
+test('提测、执行及失败缺陷保留实际工作流证据关系，外部测试和原件保持隔离', () => {
+  const records = [
+    row('version', 'ProductVersion'), row('environment', 'Environment'),
+    row('case', 'TestCase', { nameZh: '验收场景', coversRequirement: 'revision' }, { frozen: true }),
+    row('revision', 'RequirementRevision', { targetsVersion: ['version'], acceptanceCriteria: '校验保存结果' }, { frozen: true }),
+    row('plan', 'TestPlan', { ownedBy: 'tester', targetsVersion: ['version'], plannedEnvironment: ['environment'],
+      planCase: ['case'], planRequirement: ['revision'] }, { frozen: true }),
+    row('request', 'TestRequest', { ownedBy: 'tester', requestPlan: 'plan', targetsVersion: ['version'],
+      plannedEnvironment: ['environment'], aboutEntity: ['revision', 'case'] }, { frozen: true }),
+    row('execution', 'TestExecution', { executionRequest: 'request', executionPlan: 'plan', targetsVersion: 'version',
+      executesCase: 'case', testedIn: 'environment', actualEnd: '2026-11-27', produces: ['failure'] }, { frozen: true }),
+    row('failure', 'TestResult', { resultOfExecution: 'execution', resultForCase: 'case', resultCode: 'Fail',
+      revealsDefect: ['defect'], supportedBy: ['execution-doc', 'private-material'] }, { frozen: true }),
+    row('defect', 'Defect', { affects: ['case'], blocks: ['version'], supportedBy: 'failure', severityCode: '严重', currentStatus: 'draft' }),
+    row('execution-doc', 'DocumentVersion', { aboutEntity: ['case', 'plan', 'request'], description: '保存后结果不一致。' }, { frozen: true }),
+    row('private-material', 'DocumentVersion', { nameZh: '未经授权的原件' }),
+    row('external-plan', 'TestPlan', { ownedBy: 'algorithm-lead', targetsVersion: ['version'] }),
+    row('external-request', 'TestRequest', { requestPlan: 'external-plan', targetsVersion: ['version'] }),
+    row('external-execution', 'TestExecution', { executionRequest: 'external-request', executionPlan: 'external-plan', targetsVersion: 'version',
+      executesCase: 'case', testedIn: 'environment', actualEnd: '2026-11-27', produces: ['external-result'] }, { frozen: true }),
+    row('external-result', 'TestResult', { resultOfExecution: 'external-execution', resultForCase: 'case', resultCode: 'Pass' }, { frozen: true }),
+  ];
+  const view = run('quality', 'tester', records, ['private-material']);
+  assert.deepEqual(testRequestProgress([...view.values()], view.get('request')).counts, { Pass: 0, Fail: 1, Blocked: 0, pending: 0 });
+  assert.deepEqual(view.get('plan').data.planRequirement, ['revision']);
+  assert.deepEqual(view.get('plan').data.planCase, ['case']);
+  assert.equal(view.get('defect').data.severityCode, '严重');
+  assert.deepEqual(view.get('failure').data.supportedBy, ['execution-doc']);
+  assert.equal(view.get('execution-doc').wenceEvidence, 'record');
+  assert.equal(view.get('execution-doc').data.description, '保存后结果不一致。');
+  for (const id of ['external-plan', 'external-request', 'external-execution', 'external-result', 'private-material']) assert.ok(!view.has(id), id);
 });
 
 test('共用设备只汇总原权限可读的外组占用时间，不带预订明细和无关设备', () => {
@@ -179,4 +214,44 @@ test('知识官只查已获准的知识和复盘，知产经理按申报取回�
   assert.equal(ip.get('reply').data.replyDueOn, '2026-12-20');
   assert.deepEqual(ip.get('case').data.supportedBy, ['public-note']);
   assert.equal(ip.get('public-note').wenceEvidence, 'record');
+});
+
+test('资金申报和软著保留各自期限口径，通知文档与关联版本可读且不串到其他案件', () => {
+  const records = [
+    state('waiting-amendment', '待补正'), state('waiting-reply', '待答复'), state('closed-application', '已办结'),
+    row('program', 'FundingProgram', { programDeadline: '2026-12-10' }),
+    row('software', 'SoftwareCopyright'),
+    row('funding-case', 'ApplicationCase', { ownedBy: 'legal', applicationKind: '资金荣誉', applicationSubject: 'program',
+      currentStatus: 'waiting-amendment', supportedBy: 'single-receipt-v' }),
+    row('software-case', 'ApplicationCase', { ownedBy: 'legal', applicationKind: '软件著作权', applicationSubject: 'software',
+      currentStatus: 'waiting-amendment', internalDueOn: '2026-12-02' }),
+    row('finished-case', 'ApplicationCase', { ownedBy: 'legal', applicationKind: '资金荣誉', applicationSubject: 'program',
+      currentStatus: 'closed-application' }),
+    row('other-case', 'ApplicationCase', { ownedBy: 'staff2', applicationKind: '资金荣誉', applicationSubject: 'program' }),
+    row('receipt', 'FilingSubmission', { submissionFor: 'funding-case', receiptNumber: 'LOCAL-FUND-01', submittedAt: '2026-11-24T14:00:00+08:00',
+      supportedBy: ['single-receipt-v'] }, { frozen: true }),
+    row('amendment', 'ExaminationRound', { examinationCase: 'funding-case', currentStatus: 'waiting-reply', roundNumber: 1,
+      noticeKind: '补正通知', noticeReceivedOn: '2026-11-25', internalDueOn: '2026-12-02', replyDueOn: '2026-12-04',
+      noticeVersion: 'notice-v' }),
+    row('notice', 'Document', { aboutEntity: ['funding-case'] }),
+    row('notice-v', 'DocumentVersion', { documentVersionOf: 'notice', description: '第 2 页签章需与版本表一致。' }),
+    row('other-notice-v', 'DocumentVersion', { documentVersionOf: 'notice', aboutEntity: ['other-case'] }),
+    row('single-receipt', 'Document'),
+    row('single-receipt-v', 'DocumentVersion', { documentVersionOf: 'single-receipt', aboutEntity: ['funding-case'] }),
+  ];
+  const ip = run('ip', 'legal', records);
+  const { followUp, replyDue, receipt, program, internalDue } = applicationReminders([...ip.values()])
+    .find(item => item.application.id === 'funding-case');
+  assert.deepEqual({ followUp, replyDue, receipt: receipt.data.receiptNumber, deadline: program.data.programDeadline, internalDue },
+    { followUp: true, replyDue: '2026-12-04', receipt: 'LOCAL-FUND-01', deadline: '2026-12-10', internalDue: false });
+  assert.equal(applicationReminders([...ip.values()]).some(item => item.application.id === 'finished-case'), false);
+  const software = applicationReminders([...ip.values()]).find(item => item.application.id === 'software-case');
+  assert.equal(software.followUp, false);
+  assert.equal(software.internalDue, true);
+  assert.equal(ip.get('notice-v').wenceEvidence, 'record');
+  assert.equal(ip.get('notice-v').data.description, '第 2 页签章需与版本表一致。');
+  assert.equal(ip.get('single-receipt').wenceEvidence, 'record');
+  assert.ok(!ip.has('other-notice-v'));
+  assert.ok(!run('ip', 'legal', records, ['single-receipt']).has('single-receipt'));
+  assert.ok(!run('ip', 'legal', [...records, row('multi-v', 'DocumentVersion', { documentVersionOf: 'single-receipt' })]).has('single-receipt'));
 });

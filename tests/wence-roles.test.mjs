@@ -25,6 +25,8 @@ const recordQuestion = {
   KnowledgeItem: '已发布了哪些复盘口径？',
 };
 const followupQuestion = '打开刚才核对的出处，告诉我相关记录名称。';
+const filingQuestion = '按申报类型和办件状态核对下一步提醒。';
+const testingQuestion = '按受理后登记的执行结果核对提测进度。';
 
 test('问策入口按十个指定账号与当前任职授权，中心知识发布单独校验', async t => {
   const password = randomBytes(18).toString('base64url');
@@ -33,6 +35,30 @@ test('问策入口按十个指定账号与当前任职授权，中心知识发�
     wenceRuntimeOptions: { run: async ({ input, tools }) => {
       assert.equal(tools.some(item => item.name === 'read_individual_compensation'), false);
       assert.equal(tools.some(item => item.name === 'read_center_finance'), false);
+      if (input.问题 === filingQuestion) {
+        const read = tools.find(item => item.name === 'read_application_followup');
+        const { cases } = await read.execute({}, { callId: 'application-status' });
+        const software = cases.find(item => item.id === 'fixture-ip-case');
+        const funding = cases.find(item => item.id === 'fixture-funded-case');
+        assert.equal(software.followUp, false);
+        assert.equal(software.internalDueOn, '2026-12-04');
+        assert.equal(software.pendingRounds[0]?.replyDueOn, '2026-12-08');
+        assert.deepEqual(software.pendingRounds[0]?.notice, { id: 'fixture-ip-notice', title: '补正通知原件' });
+        assert.equal(software.receipt.number, '内部编号-001');
+        assert.equal(funding.followUp, true);
+        assert.equal(funding.internalDueOn, undefined);
+        assert.equal(funding.programDeadline, undefined);
+        assert.doesNotMatch(JSON.stringify(cases), /fixture-private-ip-notice|禁止读取/u);
+        return { value: { message: '软件案件按本轮补正日期提醒，资金申报跟进办理进度。', referenceIds: [software.pendingRounds[0].notice.id] } };
+      }
+      if (input.问题 === testingQuestion) {
+        const read = tools.find(item => item.name === 'read_test_request_progress');
+        const progress = await read.execute({ requestId: 'fixture-test-request' }, { callId: 'test-progress' });
+        assert.deepEqual(progress.counts, { Pass: 0, Fail: 1, Blocked: 0, pending: 1 });
+        assert.deepEqual(progress.cases.map(item => item.id).sort(), ['fixture-test-case-failed', 'fixture-test-case-pending']);
+        assert.deepEqual(await read.execute({ requestId: 'fixture-other-request' }, { callId: 'out-of-scope-test' }), { found: false });
+        return { value: { message: '一项失败，一项待执行。', referenceIds: ['fixture-test-result'] } };
+      }
       const type = Object.keys(recordQuestion).find(type => recordQuestion[type] === input.问题);
       if (type) {
         const find = tools.find(item => item.name === 'find_center_records');
@@ -174,6 +200,44 @@ test('问策入口按十个指定账号与当前任职授权，中心知识发�
     ['A10851', 'Project', 'fixture-project-one', '作业交付', 'fixture-project-two'],
     ['A12719', 'Task', 'fixture-algorithm-task', '评测复核', 'fixture-test-plan'],
   ]) await confirmRecords(requests.get(code), type, id, title, outsideId);
+
+  const issued = (id, type, data) => ({ ...row(id, type, data), frozen: true });
+  const ipOfficer = person('A02148');
+  const testLead = person('A01665');
+  const currentCase = app.store.records().find(item => item.id === 'fixture-ip-case');
+  app.store.save([
+    row('fixture-issued-status', 'ControlledConcept', { nameZh: '已提交' }),
+    row('fixture-reply-status', 'ControlledConcept', { nameZh: '待答复' }),
+    row('fixture-ip-subject', 'IPRecord', { ownedBy: ipOfficer }),
+    { ...currentCase, data: { ...currentCase.data, applicationSubject: 'fixture-ip-subject', internalDueOn: '2026-12-04' } },
+    row('fixture-funded-case', 'ApplicationCase', { ownedBy: ipOfficer, applicationSubject: 'fixture-funding-program', currentStatus: 'fixture-issued-status', internalDueOn: '2026-12-03' }),
+    row('fixture-funding-program', 'FundingProgram', { programDeadline: '2026-12-05' }),
+    issued('fixture-ip-receipt', 'FilingSubmission', { submissionFor: currentCase.id, receiptNumber: '内部编号-001', submittedAt: '2026-11-27T10:00:00+08:00' }),
+    row('fixture-ip-notice', 'DocumentVersion', { nameZh: '补正通知原件' }),
+    row('fixture-private-ip-notice', 'DocumentVersion', { nameZh: '禁止读取的通知', securityLevel: 'restricted', ownedBy: testLead }),
+    row('fixture-ip-round', 'ExaminationRound', { examinationCase: currentCase.id, currentStatus: 'fixture-reply-status', roundNumber: 1,
+      replyDueOn: '2026-12-08', noticeVersion: 'fixture-ip-notice' }),
+    row('fixture-private-ip-round', 'ExaminationRound', { examinationCase: currentCase.id, currentStatus: 'fixture-reply-status', roundNumber: 2,
+      replyDueOn: '2026-12-18', noticeVersion: 'fixture-private-ip-notice' }),
+    row('fixture-test-version', 'ProductVersion', {}),
+    row('fixture-test-env', 'Environment', {}),
+    row('fixture-test-case-failed', 'TestCase', {}),
+    row('fixture-test-case-pending', 'TestCase', {}),
+    row('fixture-test-request', 'TestRequest', { requestPlan: 'fixture-test-plan', ownedBy: testLead,
+      targetsVersion: ['fixture-test-version'], plannedEnvironment: 'fixture-test-env', aboutEntity: ['fixture-test-case-failed', 'fixture-test-case-pending'] }),
+    row('fixture-other-request', 'TestRequest', { ownedBy: ipOfficer }),
+    issued('fixture-test-execution', 'TestExecution', { executionRequest: 'fixture-test-request', executionPlan: 'fixture-test-plan',
+      targetsVersion: ['fixture-test-version'], testedIn: 'fixture-test-env', actualEnd: '2026-11-27T10:00:00+08:00',
+      executesCase: ['fixture-test-case-failed'], produces: ['fixture-test-result'] }),
+    issued('fixture-test-result', 'TestResult', { resultOfExecution: 'fixture-test-execution', resultForCase: 'fixture-test-case-failed', resultCode: 'Fail' }),
+  ]);
+  for (const [code, message, item] of [['A02148', filingQuestion, 'fixture-ip-notice'], ['A01665', testingQuestion, 'fixture-test-result']]) {
+    const actor = requests.get(code);
+    const { thread } = await actor('wence/chat', { body: { message, requestId: randomUUID() } });
+    assert.equal(thread.messages.at(-1).references[0].id, item);
+    const path = code === 'A02148' ? 'records/' + item : 'wence?evidenceId=' + item;
+    await actor(path);
+  }
 
   const moved = app.store.records().find(item => item.id === 'fixture-product-one');
   const modelHasRead = Promise.withResolvers();
