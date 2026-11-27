@@ -5,6 +5,7 @@ const narrativeFields = {
   wence: 'message', 'requirement-analysis': 'reply', 'project-planning': 'reply',
   'product-version-planning': 'reply', 'project-execution': 'answer', 'requirement-change-impact': 'summary',
   'quote-preparation': 'description', 'application-follow-up': 'description', 'governance-review': 'note',
+  'analysis-learning-review': 'answer', 'project-weekly-review': 'answer',
 };
 const toolSubjects = {
   read_my_inbox: '待办事项', read_my_work_report: '本人日报', read_person_week: '本周投入',
@@ -21,6 +22,8 @@ const draftFields = {
   cases: '测试用例', rows: '工作条目', items: '版本范围', changes: '修改项', requirements: '需求条目',
   tasks: '计划任务', milestones: '里程碑',
 };
+const draftPreviews = new Set(['analysis-learning', 'analysis-learning-review', 'project-weekly-review',
+  'employee-work-report', 'test-design', 'inspection-rectification']);
 
 export function streamedFields(assistantId, previewText) {
   if (previewText) return ['answer'];
@@ -49,6 +52,59 @@ function ordinaryText(assistantId, value, input) {
   }
   const field = narrativeFields[assistantId];
   return field && Object.hasOwn(value, field) ? value[field] : undefined;
+}
+
+// 只展示完整的草稿文字。金额、时长等数量按数字和单位回查，允许经办人使用的自然改写。
+function draftPreview(assistantId, value, input) {
+  const parts = [];
+  const list = items => Array.isArray(items) ? items : [];
+  const quantities = text => (text.normalize('NFKC').match(/(?:-?\d[\d,]*(?:\.\d+)?|[零一二两三四五六七八九十百千万]+)\s*(?:个百分点|人时|人天|小时|分钟|万元|元|个月|[%天项台件次人])/gu) || [])
+    .map(quantity => quantity.replace(/[\s,]/gu, ''));
+  function append(text, sources) {
+    if (typeof text !== 'string' || !text.trim()) return;
+    const verified = new Set(sources.filter(source => typeof source === 'string').flatMap(quantities));
+    for (const line of text.trim().split(/(?<=[。！？；\n])/u)) {
+      if (/\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b|\bWF-[A-Za-z]\w*-\d+\b/iu.test(line)) continue;
+      if (quantities(line).every(amount => verified.has(amount))) parts.push(line);
+    }
+  }
+  if (assistantId === 'analysis-learning-review' || (assistantId === 'project-weekly-review' && input?.question)) {
+    append(value.answer, [...list(input?.sources), ...list(input?.facts)].map(item => item?.text).concat(input?.draft || ''));
+  } else if (assistantId === 'employee-work-report') {
+    for (const item of list(value.rows).slice(0, 30)) {
+      if (typeof item?.sourceQuote === 'string' && item.sourceQuote.trim() && input?.sourceText?.includes(item.sourceQuote)) {
+        append(item.description, [item.sourceQuote]);
+      }
+    }
+  } else if (assistantId === 'project-weekly-review') {
+    const reported = new Set();
+    for (const item of list(value.rows).slice(0, 30)) {
+      const fact = Number.isInteger(item?.index) && input?.facts?.[item.index];
+      if (fact && !reported.has(item.index) && typeof item.text === 'string' && item.text.length <= 500) {
+        reported.add(item.index);
+        append(item.text, [fact.text]);
+      }
+    }
+  } else if (assistantId === 'test-design') {
+    for (const item of list(value.cases).slice(0, 8)) {
+      if (typeof item?.quote !== 'string' || !item.quote.trim() || item.quote.length > 160 || !input?.revision?.acceptanceCriteria?.includes(item.quote)) continue;
+      for (const [text, limit] of [[item.title, 160], [item.steps, 2000], [item.expected, 2000]]) {
+        if (typeof text === 'string' && text.length <= limit) append(text, [item.quote]);
+      }
+    }
+  } else if (assistantId === 'inspection-rectification') {
+    const sources = [input?.finding, ...list(input?.evidence)].map(item => item?.description);
+    for (const text of [value.title, value.requirements, value.verification]) append(text, sources);
+  } else {
+    const verified = list(value.knowledge?.evidence).slice(0, 10).filter(item => typeof item?.quote === 'string'
+      && item.quote.trim().length >= 3 && item.quote.length <= 500
+      && list(input?.sources).some(source => source?.id === item.sourceId && source.text?.includes(item.quote)));
+    if (verified.length) {
+      for (const text of [value.knowledge.title, value.knowledge.body, value.knowledge.scope,
+        value.skill?.name, value.skill?.description, value.skill?.body]) append(text, verified.map(item => item.quote));
+    }
+  }
+  return parts.join('\n');
 }
 
 function draftStatus(value) {
@@ -100,7 +156,7 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
       // 引用型回答只接受已经闭合的数组，避免把编号的前半段当成有效出处。
       const partial = parsePartial(json);
       if (!partial || Object.getPrototypeOf(partial) !== Object.prototype) return;
-      value = partial;
+      value = draftPreviews.has(assistantId) ? parsePartial(json, Allow.OBJ | Allow.ARR) : partial;
       if (previewText) {
         value = parsePartial(json, Allow.OBJ | Allow.STR);
         if (Object.hasOwn(partial, 'answer')) value.answer = partial.answer;
@@ -108,7 +164,8 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
     } catch { return; }
     if (!value || Object.getPrototypeOf(value) !== Object.prototype) return;
     restoreModelText(value, fields);
-    const body = previewText ? previewText(value) : ordinaryText(assistantId, value, input);
+    const body = previewText ? previewText(value) : draftPreviews.has(assistantId)
+      ? draftPreview(assistantId, value, input) : ordinaryText(assistantId, value, input);
     if (typeof body === 'string' && body) {
       // 段末的编号或凭据可能在下一段继续，待边界确定后再显示完整词。
       const next = redactSensitiveText(body.replace(/[\uD800-\uDBFF]$/u, '').replace(/[A-Za-z0-9_~+/=.:%@?-]+$/u, ''));

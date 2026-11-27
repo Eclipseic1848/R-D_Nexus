@@ -102,6 +102,12 @@ export async function runCoreMindJson({
       '）如需填写，请用字符串数组，按自然短句或语义短语分段，每个元素单独一行，逗号后换行。各段直接连成原文，所需段落换行写在字符串里。其余字段沿用原格式。';
   } else if (stream) {
     instructions += '\n以多行 JSON 输出，字段和数组条目分别换行，保留所要求的结构。';
+    const sourceOrder = {
+      'analysis-learning': 'knowledge 中先写 evidence，再写 title、body 和 scope。',
+      'employee-work-report': '每条工作先写 sourceQuote，再写 description。',
+      'test-design': '每条用例先写 quote，再写 title、steps 和 expected。',
+    };
+    if (Object.hasOwn(sourceOrder, assistantId)) instructions += '\n' + sourceOrder[assistantId];
   }
   let turn, resumed, value, subscription;
   const events = [];

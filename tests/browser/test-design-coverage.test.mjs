@@ -70,6 +70,17 @@ test('测试经办人从已批准修订发现遗漏情形、补写用例并回�
   await page.getByText('已修改手工补写用例的预期结果。', { exact: true }).waitFor();
   assert.equal(await form.locator('article').first().getByRole('checkbox').isChecked(), false);
   assert.equal(await form.locator('article').last().getByLabel('预期结果').inputValue(), '退回并记录不符的设备编号');
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true,
+    value: { writeText: async value => { document.body.dataset.copied = value; } } }));
+  const lastReply = page.locator('article.aw-message-assistant').last();
+  const expected = form.locator('article').last().getByLabel('预期结果');
+  await expected.fill('尚未保存的改写');
+  await lastReply.getByRole('button', { name: '复制回复' }).click();
+  await lastReply.getByText('已复制', { exact: true }).waitFor();
+  const copied = await page.locator('body').getAttribute('data-copied');
+  for (const value of ['已修改手工补写用例的预期结果。', '设备编号与工单不符', '工单 SB-001 上传带 SB-002 的凭证', '退回并记录不符的设备编号']) assert.ok(copied.includes(value), value);
+  assert.doesNotMatch(copied, /尚未保存的改写|确认并保存用例/u);
+  await expected.fill('退回并记录不符的设备编号');
   await button('确认并保存用例').click();
   await button('设备编号与工单不符').click();
   await page.getByText('编号与工单登记不一致时均退回', { exact: false }).first().waitFor();

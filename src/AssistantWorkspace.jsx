@@ -435,16 +435,50 @@ export function AssistantProposal({ proposal, execution, changeImpact, testDesig
   </section>;
 }
 
+function copyableReply(message) {
+  const { operationsBrief: brief, proposal, testDesign, inspectionRectification, changeImpact, execution,
+    versionRelease: release, costCheck: cost, deliveryCheck: delivery } = message;
+  const line = (...parts) => parts.filter(Boolean).join('\n');
+  const sections = [brief ? line(brief.overview, ...brief.rows.map(row => row.text), brief.goals) : message.content, proposal?.summary];
+  if (testDesign?.cases?.length) {
+    for (const item of testDesign.cases) sections.push(line(item.title, '验收条件：' + item.quote, '操作步骤：' + item.steps, '预期结果：' + item.expected));
+  } else {
+    for (const { data } of proposal?.operations || []) sections.push(line(data?.nameZh, data?.description, data?.acceptanceCriteria));
+  }
+  const recommendation = inspectionRectification?.recommendation;
+  if (recommendation) sections.push(line(recommendation.title, '整改要求：' + recommendation.requirements, '复验事项：' + recommendation.verification));
+  if (release) sections.push(line(release.ready ? '发布材料已齐备' : '发布材料有缺项', ...release.issues.map(issue => issue.label)));
+  for (const risk of execution?.risks || []) sections.push(line(risk.title, risk.assessment, risk.suggestion));
+  if (changeImpact) {
+    sections.push(changeImpact.summary);
+    for (const [type, label] of Object.entries(changeImpactTypes)) {
+      const items = changeImpact.impacts.filter(item => item.type === type);
+      if (items.length) sections.push(line(label, ...items.map(item => item.title), changeImpact.suggestions[type]));
+    }
+  }
+  if (delivery || cost) {
+    const amount = (label, value, unit) => value != null && [label, value, unit].join(' ').trimEnd();
+    if (delivery) {
+      const { batch, acceptedQuantity, remainingQuantity, obligation } = delivery;
+      sections.push(line(batch.title, amount('本批交付数量', batch.quantity, batch.unitCode),
+        amount('正式通过数量', acceptedQuantity, batch.unitCode), amount('剩余数量', remainingQuantity, batch.unitCode),
+        obligation?.title, obligation?.clauseText, obligation?.acceptanceCriteria));
+    }
+    if (cost?.budget) {
+      const { budget, hours, actualAmount, difference } = cost;
+      sections.push(line(budget.title, cost.period?.title, amount('预算金额', budget.amount, budget.currency), amount('已确认工时', hours, '人时'),
+        amount('折算人工成本', actualAmount, budget.currency), amount('成本差额（折算人工成本 − 预算）', difference, budget.currency)));
+    }
+    sections.push(...(delivery || cost).issues.map(issue => issue.label));
+  }
+  for (const source of message.knowledgeCitations || []) sections.push([source.fileName || source.recordName, source.location, source.excerpt].filter(Boolean).join(' · '));
+  return [...new Set(sections.filter(Boolean))].join('\n\n');
+}
+
 export function AssistantMessage({ message, catalog, records, open, proposalHandlers, proposalBusy, proposalError, user, releaseOnly, canStartRectification = true, readOnly = false }) {
   const isUser = message.role === 'user';
   const checkedVersion = releaseOnly && message.versionRelease?.version;
   const content = checkedVersion ? `${checkedVersion.title} · ${checkedVersion.status}` : message.content;
-  const brief = message.operationsBrief;
-  const replyText = [brief ? [brief.overview, ...brief.rows.map(row => row.text), brief.goals].filter(Boolean).join('\n') : content,
-    message.proposal?.summary, ...(message.proposal?.operations || []).map(operation =>
-      [operation.data?.nameZh, operation.data?.description, operation.data?.acceptanceCriteria].filter(Boolean).join('\n')),
-    ...(message.knowledgeCitations || []).map(source => [source.fileName || source.recordName, source.location, source.excerpt].filter(Boolean).join(' · ')),
-  ].filter(Boolean).join('\n\n');
   return <article className={`aw-message ${isUser ? 'aw-message-user' : 'aw-message-assistant'}`} data-message-id={message.id}>
     <div className={`aw-message-avatar ${isUser ? 'aw-avatar-user' : ''}`}>{isUser ? (user?.name || '我').slice(0, 1) : <SlidersHorizontal size={16} />}</div>
     <div className="aw-message-main"><div className="aw-message-byline"><b>{isUser ? user?.name || '我' : message.knowledgeCitations || message.knowledgeSources ? '知识检索助手' : message.costCheck ? costCheckTitle : message.deliveryCheck ? deliveryCheckTitle : message.inspectionRectification ? '质量巡检整改助手' : message.versionRelease ? '版本发布检查助手' : message.testDesign ? '测试设计助手' : message.changeImpact ? '需求变更影响助手' : message.execution ? '项目执行与风险助手' : '研发工作助手'}</b>{message.createdAt && <time dateTime={message.createdAt}>{dateText(message.createdAt)}</time>}</div>{!isUser && message.operationsBrief ? <OperationsBrief brief={message.operationsBrief} /> : <div className="aw-message-content">{content}</div>}
@@ -471,7 +505,7 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
       </a>)}
       {!isUser && !(releaseOnly && message.versionRelease) && !message.execution && !message.changeImpact && !message.testDesign && !message.inspectionRectification && !message.deliveryCheck && !message.costCheck && !message.knowledgeCitations && message.references?.length > 0 && <details className="aw-references" aria-label="业务资料引用" open={message.references.length <= 4}><summary><FolderOpen size={13} />引用资料 · {message.references.length}项<ChevronRight size={12} /></summary><div>{message.references.map(reference => <button key={reference.id} type="button" onClick={() => open(reference.id)}><FileText size={12} /><span>{reference.name || reference.id}</span><small>{catalog.classes[reference.type]?.name || '业务对象'}</small><ArrowUpRight size={11} /></button>)}</div></details>}
       {!isUser && message.proposal && <AssistantProposal proposal={message.proposal} execution={message.execution} changeImpact={message.changeImpact} testDesign={message.testDesign} inspectionRectification={message.inspectionRectification} catalog={catalog} records={records} open={open} {...proposalHandlers} busy={proposalBusy} error={proposalError?.[message.proposal.id]} readOnly={readOnly} canConfirm={!readOnly && user?.role !== 'viewer' && (message.proposal.kind !== inspectionCapability || canStartRectification) && (!message.costCheck || message.costCheck.canSave)} />}
-      {!isUser && <AssistantReplyActions meta={message.replyMeta} text={replyText} />}
+      {!isUser && <AssistantReplyActions meta={message.replyMeta} text={copyableReply(message)} />}
     </div>
   </article>;
 }

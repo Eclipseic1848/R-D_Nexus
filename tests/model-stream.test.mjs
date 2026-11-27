@@ -10,10 +10,52 @@ import { currentAssistantStream, currentAssistantUsage, serveAssistantStream, wi
 import { replyMetadata } from '../server/assistant-feedback.mjs';
 import { subscribeModelStream } from '../server/model-stream.mjs';
 
+test('普通追问和结构化草稿在模型输出结束前显示已核对的业务正文', () => {
+  const samples = [
+    ['analysis-learning-review', { sources: [] }, { answer: ['按要求保留原文。'] }, '按要求保留原文。'],
+    ['project-weekly-review', { question: '保留哪些内容？', facts: [] }, { answer: ['已保留本周交付。'] }, '已保留本周交付。'],
+    ['employee-work-report', { sourceText: '今天联调用了2小时。' }, { rows: [
+      { sourceQuote: '联调用了2小时。', description: '完成 XJ-010 联调，共计 2 小时。' },
+      { description: '编造了测试。', sourceQuote: '不存在的句子。' },
+      { description: '花费999小时。', sourceQuote: '联调用了2小时。' },
+    ] }, '完成 XJ-010 联调，共计 2 小时。'],
+    ['project-weekly-review', { facts: [{ index: 0, text: '完成了联调。' }] }, { rows: [
+      { index: 0, text: '完成了联调。' }, { index: 999, text: '未登记的周报。' },
+    ] }, '完成了联调。'],
+    ['test-design', { revision: { acceptanceCriteria: '不得为空。' } }, { cases: [
+      { title: '必填检查', quote: '不得为空', steps: '提交空值。', expected: '显示必填提示。', coverage: [{ scenarioId: '内部编号' }] },
+      { title: '不可用的用例。', quote: '不存在的条件', steps: '提交。', expected: '显示失败。' },
+    ] }, '显示必填提示。'],
+    ['test-design', { revision: { acceptanceCriteria: '不得为空。' } }, { cases: [
+      { quote: '不得为空', title: '必填检查', steps: '1. 清空输入框。' },
+    ] }, '1. 清空输入框。'],
+    ['inspection-rectification', { finding: { id: 'finding-internal', description: '巡检发现流程遗漏。' } },
+      { title: '补齐流程', requirements: '请复核流程。', verification: '补充999人时。' }, '请复核流程。'],
+    ['analysis-learning', { sources: [{ id: 'customer', text: '受理前务必核实需求。' }] },
+      { knowledge: { title: '受理须知', body: '受理前务必核实需求。', evidence: [{ sourceId: 'customer', quote: '务必核实需求。' }] },
+        skill: { name: '受理复核', body: '询问适用范围。' } }, '务必核实需求。'],
+  ];
+  for (const [id, input, value, expected] of samples) {
+    let handle;
+    const deltas = [];
+    const session = { onEvent: listener => { handle = listener; return () => {}; }, abort() {} };
+    const stream = { signal: new AbortController().signal, reset() { deltas.length = 0; }, status() {}, delta: text => deltas.push(text) };
+    const sub = subscribeModelStream(session, stream, { assistantId: id, input });
+    try {
+      sub.start();
+      handle({ type: 'text_delta', delta: JSON.stringify(value).slice(0, -1) + ',' });
+      const answer = deltas.join('');
+      assert.ok(answer.includes(expected), id + ' 在收到最后一个字段前显示已核对的文字');
+      assert.doesNotMatch(answer, /内部编号|编造了测试|未登记的周报|不可用的用例|999|sourceId|finding-internal/);
+    } finally { sub.close(); }
+  }
+});
+
 test('真实模型事件先展示正文，按供应商回执分别计入工具轮次与格式修正', { timeout: 120000 }, async t => {
   const proceed = Promise.withResolvers();
   const preview = Promise.withResolvers();
   const generating = Promise.withResolvers();
+  const firstRow = Promise.withResolvers(), remainingRows = Promise.withResolvers();
   const calls = [], usage = [], frames = [];
   const provider = createServer(async (req, res) => {
     const chunks = [];
@@ -35,6 +77,15 @@ test('真实模型事件先展示正文，按供应商回执分别计入工具�
       await proceed.promise;
       write({ content: '"下午交付。"]}' });
       write({}, 'stop', { prompt_tokens: 90, completion_tokens: 15 });
+    } else if (calls.length === 5) {
+      write({ content: '{\n"rows": [\n{\n"description": "完成联调。",\n"sourceQuote": "完成联调。",\n"duration": ""\n},\n{\n"description": "安排复验。",\n' });
+      await remainingRows.promise;
+      write({ content: '"sourceQuote": "安排复验。",\n"duration": ""\n}\n]\n}' });
+      write({}, 'stop', { prompt_tokens: 90, completion_tokens: 30 });
+    } else if (calls.length === 6 || calls.length === 7) {
+      write({ content: calls.length === 6 ? '{"knowledge":{"evidence":[{"sourceId":"customer","quote":"拒绝空值。"}],"title":"填写要求","body":"请填写完整。"}}'
+        : '{"cases":[{"quote":"拒绝空值","title":"必填检查","steps":"提交空值。","expected":"显示提示。"}]}' });
+      write({}, 'stop');
     } else {
       write({ content: '{"message":"普通 JSON 回答。"}' });
       write({}, 'stop', { prompt_tokens: 20, completion_tokens: 4 });
@@ -45,6 +96,7 @@ test('真实模型事件先展示正文，按供应商回执分别计入工具�
   const dataRoot = await mkdtemp(join(tmpdir(), 'rd-model-stream-'));
   t.after(async () => {
     proceed.resolve();
+    remainingRows.resolve();
     provider.closeAllConnections();
     await new Promise(done => provider.close(done));
     await rm(dataRoot, { recursive: true, force: true });
@@ -52,6 +104,7 @@ test('真实模型事件先展示正文，按供应商回执分别计入工具�
   const res = Object.assign(new EventEmitter(), { writeHead() {}, write(frame) {
     frames.push(frame);
     if (frame.includes('周三')) preview.resolve();
+    if (frame.includes('event: delta') && frame.includes('完成联调。')) firstRow.resolve();
   } });
   const run = serveAssistantStream(res, '/api/wence/chat', () => true, stream => {
     stream.usage = value => usage.push(value);
@@ -91,6 +144,25 @@ test('真实模型事件先展示正文，按供应商回执分别计入工具�
     assert.equal(measured.calls, 1);
     assert.deepEqual(replyMetadata(thread, true).messages[0].replyMeta.usage, measured);
   });
+  const organized = serveAssistantStream(res, '/api/work-reports/organize', () => true, async stream => {
+    const result = await runCoreMindJson({ assistantId: 'employee-work-report', systemPrompt: '整理工作原文', input: { sourceText: '完成联调。安排复验。' } },
+      { apiKey: '', dataRoot, baseUrl: 'http://127.0.0.1:' + provider.address().port + '/v1' });
+    assert.equal(stream.measuredUsage().totalTokens, 120);
+    return result.value;
+  });
+  try {
+    await Promise.race([firstRow.promise, organized.then(() => assert.fail('首条工作未及时显示')), new Promise((_, reject) => {
+      deadline = setTimeout(() => reject(new Error('供应商未发送第二条原文前，没有收到第一条正文')), 15000);
+    })]);
+  } finally { clearTimeout(deadline); remainingRows.resolve(); }
+  assert.deepEqual((await organized).rows.map(item => item.description), ['完成联调。', '安排复验。']);
+  assert.match(calls[4].messages[0].content, /先.*sourceQuote.*description/u);
+  for (const [assistantId, expected] of [['analysis-learning', /先.*evidence.*title/u], ['test-design', /先.*quote.*title/u]]) {
+    await serveAssistantStream(res, '/api/assistant/chat', () => true, () => runCoreMindJson({
+      assistantId, systemPrompt: '根据依据生成草稿。', input: { sources: [{ id: 'customer', text: '拒绝空值。' }], revision: { acceptanceCriteria: '拒绝空值。' } },
+    }, { apiKey: '', dataRoot, baseUrl: 'http://127.0.0.1:' + provider.address().port + '/v1' }));
+    assert.match(calls.at(-1).messages[0].content, expected);
+  }
 });
 
 test('出处编号尚未闭合、嵌套字段及未通过校验的正文不会发送', () => {

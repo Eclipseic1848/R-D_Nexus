@@ -33,6 +33,27 @@ const find = (node, predicate) => {
   for (const child of [node.props?.children].flat(Infinity)) { const result = find(child, predicate); if (result) return result; }
 };
 
+const copied = message => find(AssistantMessage({ message, catalog, records, user, releaseOnly: true }),
+  node => typeof node.props?.text === 'string' && Object.hasOwn(node.props, 'meta')).props.text;
+
+test('复制结构化回复保留当轮草稿、发布核对结论与追问原文', () => {
+  const draft = { title: '核对编号', quote: '编号不符应退回', steps: '上传不同编号的凭证', expected: '记录退回原因' };
+  const recommendation = { title: '补齐工单登记', requirements: '填写设备编号', verification: '复核附件与工单一致' };
+  for (const [message, values] of [
+    [{ content: '已拟订用例', testDesign: { cases: [draft] } }, Object.values(draft)],
+    [{ content: '已调整整改草稿', inspectionRectification: { recommendation } }, Object.values(recommendation)],
+  ]) {
+    const text = copied(message);
+    for (const value of [message.content, ...values]) assert.ok(text.includes(value), value);
+  }
+  const release = reply('version.check', 'VER-012', '检查发布准备', {});
+  for (const content of [release.content, '先跟进阻塞缺陷，再提交评审。']) {
+    const text = copied({ ...release, content });
+    for (const value of [content, '发布材料有缺项', ...release.versionRelease.issues.map(issue => issue.label)]) assert.ok(text.includes(value), value);
+    assert.ok(!text.includes('返回版本办理发布评审'));
+  }
+});
+
 test('工作助手显示业务任务入口和历史，不展示内部运行说明', () => {
   const html = render(AssistantWorkspace, { contextId: 'PRJ-A' });
   assert.match(html, /研发工作助手/);
@@ -267,6 +288,7 @@ test('交付助手区分未选用的签收原件和正式验收，并链接原�
   const fields = { obligationId: obligation.id, receiptFileId: file.id };
   assert.deepEqual(request(fields).fields, fields);
   const message = reviewDelivery({ ...args, records: accepted.records, fields });
+  assert.match(copied(message), /正式通过数量 3 项\n剩余数量 5 项/u);
   const openIds = [];
   const open = id => openIds.push(id);
   const html = render(AssistantMessage, { message, open });
@@ -309,6 +331,7 @@ test('投入成本核对展示预算差额、日报与费率版本，并回查�
   };
   const proposal = { id: 'COST-PROPOSAL', kind: 'cost.check', status: 'pending' };
   const message = { id: 'COST-MESSAGE', role: 'assistant', content: '已核对项目人工成本。', costCheck, proposal };
+  assert.match(copied(message), /折算人工成本 750 CNY\n成本差额（折算人工成本 − 预算） -450 CNY/u);
   const opened = [];
   const options = { catalog, records: [report], user, open: id => opened.push(id) };
   const html = render(AssistantMessage, { ...options, message });
@@ -344,6 +367,7 @@ test('项目风险核对使用选定任务，跟进表单保留该任务并可�
     },
   });
   assert.deepEqual(result.execution.risks.map(item => item.id), ['TASK-033']);
+  assert.ok(copied(result).includes(result.execution.risks[0].suggestion));
   assert.throws(() => prepareAssistantRequest(capability('project.execution'), 'PRJ-A', '', {}, records, catalog), /请选择要核对的风险任务/u);
   assert.deepEqual(prepareAssistantRequest(capability('project.execution'), 'PRJ-A', '', fields, records, catalog),
     { capabilityId: 'project.execution', contextId: 'PRJ-A', message: '核对项目进展', fields });
@@ -383,6 +407,7 @@ test('需求变更展示两版验收条件与关系，原草稿经批准后才�
       suggestions: Object.fromEntries(input.impactTypes.map(type => [type, '核对变更后的验收时限。'])) } }),
   });
   const args = { changeImpact: reviewed.changeImpact, proposal: reviewed.proposal, records: request.records };
+  for (const value of [reviewed.changeImpact.summary, ...Object.values(reviewed.changeImpact.suggestions)]) assert.ok(copied(reviewed).includes(value), value);
   const html = render(AssistantMessage, { message: reviewed, records: request.records, proposalHandlers: {} });
   for (const text of ['修订对照', '变更前修订', '拟变更修订', baseline.data.acceptanceCriteria, acceptanceCriteria,
     '影响对象与依据', '交付项', '合同义务', '跟进建议', '核对变更后的验收时限。']) assert.ok(html.includes(text), text);
