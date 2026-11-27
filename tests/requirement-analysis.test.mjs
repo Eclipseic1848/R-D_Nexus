@@ -2,16 +2,32 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { defineTool } from 'coremind-ai';
 import { runCoreMindJson } from '../server/coremind-runtime.mjs';
 import { analyzeRequirement } from '../server/requirement-analysis.mjs';
+import { serveAssistantStream } from '../server/assistant-stream.mjs';
 
 function completion(requirements) {
   return { value: { reply: '请确认验收方式。', analysis: { summary: '已经核对一期范围。', requirements } } };
 }
+
+test('需求分析的实时正文示例按自然句分行，普通调用仍沿用字符串示例', async () => {
+  const request = { messages: [{ role: 'user', id: 'first', content: '请核对凭证上传的验收要求。' }] };
+  const run = streaming => ({ systemPrompt }) => {
+    if (streaming) {
+      assert.match(systemPrompt, /"reply":\[\r?\n"[^"\n]+",\r?\n"[^"\n]+"\r?\n\]/u);
+      assert.doesNotMatch(systemPrompt, /"reply":"/u);
+    } else assert.match(systemPrompt, /"reply":"/u);
+    return completion([]);
+  };
+  const res = Object.assign(new EventEmitter(), { writeHead() {}, write() {} });
+  await serveAssistantStream(res, '/api/requirement-analysis/chat', () => true, () => analyzeRequirement(request, { run: run(true) }));
+  await analyzeRequirement(request, { run: run(false) });
+});
 
 test('真实模型请求携带多轮需求和本体，估算只保留逐字核对的适用来源', async () => {
   const messages = [
