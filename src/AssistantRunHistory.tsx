@@ -1,19 +1,32 @@
 import { useEffect, useState } from 'react';
 import { api } from './api.js';
 import ConversationHistory from './ConversationHistory.tsx';
+import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
+
+export type RunResult = {
+  replyMeta?: ReplyMeta; title?: string; answer?: string; description?: string; note?: string;
+  rows?: { id: string; description: string; hours?: number | null }[];
+};
+
+export function RunReplyActions({ result }: { result?: RunResult | null }) {
+  if (!result) return null;
+  const lines = result.rows?.map(row => row.hours == null ? row.description : `${row.description}（${row.hours} 人时）`) ?? [];
+  const text = [result.title, result.answer, result.description, result.note, ...lines].filter(Boolean).join('\n')
+    || (result.rows?.length === 0 ? '工作原文暂未整理出可填写的事项' : '');
+  return <AssistantReplyActions meta={result.replyMeta} text={text} />;
+}
 
 type Run = {
   id: string; title: string; input?: string; updatedAt: string;
   previousTurns?: { question: string; answer: string }[];
-  result: { title?: string; answer?: string; description?: string; note?: string;
-    rows?: { id: string; description: string; hours?: number | null }[] };
+  result: RunResult;
 };
 type Cursor = { id: string; updatedAt: string } | null;
 type RunPage = { threads: Run[]; nextCursor: Cursor };
 
-export default function AssistantRunHistory({ capabilityId, contextId, onContinue }: {
-  capabilityId: string; contextId: string;
-  onContinue?: (description: string, turns: { question: string; answer: string }[]) => void;
+export default function AssistantRunHistory({ capabilityId, contextId, latestResult, onContinue }: {
+  capabilityId: string; contextId: string; latestResult?: RunResult | null;
+  onContinue?: (description: string, turns: { question: string; answer: string }[], result: RunResult) => void;
 }) {
   const [open, setOpen] = useState(true);
   const [runs, setRuns] = useState<Run[]>([]);
@@ -39,7 +52,7 @@ export default function AssistantRunHistory({ capabilityId, contextId, onContinu
       setMessage(failure.message);
     });
     return () => { current = false; };
-  }, [capabilityId, contextId, open]);
+  }, [capabilityId, contextId, open, latestResult]);
 
   async function loadOlder() {
     if (!cursor) return;
@@ -69,8 +82,9 @@ export default function AssistantRunHistory({ capabilityId, contextId, onContinu
         .map((text, index) => <p key={index} className="aw-message-content">{text}</p>)}
       {current.result.rows && <ul>{current.result.rows.map(row => <li key={row.id}>{row.description}
         {row.hours != null && `（${row.hours} 人时）`}</li>)}</ul>}
+      <RunReplyActions result={current.result} />
       {onContinue && current.result.description && <button type="button" className="text-button"
-        onClick={() => onContinue(current.result.description ?? '', current.previousTurns ?? [])}>从这份结果继续调整</button>}
+        onClick={() => onContinue(current.result.description ?? '', current.previousTurns ?? [], current.result)}>从这份结果继续调整</button>}
     </section>}
   </>;
 }

@@ -4,8 +4,9 @@ import type { FormEvent } from 'react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api.js';
 import { readDraft, writeDraft } from './report-draft.ts';
+import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import './WeeklyReview.css';
-import AssistantRunHistory from './AssistantRunHistory.tsx';
+import AssistantRunHistory, { RunReplyActions, type RunResult } from './AssistantRunHistory.tsx';
 import type { DepartmentWeeklyView, ProjectWeeklyView } from '../server/weekly-review.ts';
 
 type SharedProps = { back: () => void; open: (id: string) => void };
@@ -53,10 +54,12 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
   path: string; initial: ProjectWeeklyView; open: SharedProps['open']; refresh: () => Promise<void>; draftKey: string;
 }) {
   const [view, setView] = useState(initial);
+  const stream = useAssistantStream(draftKey);
   const [description, setDescription] = useState(() => readDraft<string>(draftKey) ?? initial.saved?.description ?? '');
   const [proposal, setProposal] = useState<string | null>(null);
   const [question, setQuestion] = useState('');
-  const [history, setHistory] = useState<{ question: string; answer: string }[]>([]);
+  const [history, setHistory] = useState<{ question: string; answer: string; result?: RunResult }[]>([]);
+  const [lastResult, setLastResult] = useState<RunResult | null>(null);
   const [selection, setSelection] = useState('');
   const previewHeading = useRef<HTMLHeadingElement>(null);
   const [operation, setOperation] = useState<'organize' | 'revise' | 'save' | 'reload' | ''>('');
@@ -103,12 +106,15 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
     const action = submitter?.value === 'organize' ? 'organize' : submitter?.value === 'revise' ? 'revise' : 'save';
     setOperation(action); setError(''); setNotice('');
     try {
-      const result = await api(path + '/' + action, { date: view.period.start, basisToken: view.basisToken,
+      const send = action === 'save' ? api : stream.request;
+      const result = await send(path + '/' + action, { date: view.period.start, basisToken: view.basisToken,
         ...(action === 'save' && { description }),
-        ...(action === 'revise' && { description: proposal ?? description, question, selection: proposal === null ? selection : '', history }) });
+        ...(action === 'revise' && { description: proposal ?? description, question, selection: proposal === null ? selection : '',
+          history: history.map(({ question, answer }) => ({ question, answer })) }) });
+      if (action !== 'save') setLastResult(result);
       if (action === 'organize') setProposal(result.description);
       else if (action === 'revise') {
-        setHistory(current => [...current, { question, answer: result.answer }]); setQuestion('');
+        setHistory(current => [...current, { question, answer: result.answer, result }]); setQuestion('');
         if (result.description !== description || proposal !== null) setProposal(result.description);
       }
       else {
@@ -120,6 +126,7 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
         await refresh();
       }
     } catch (failure) {
+      if (isAssistantStreamAbort(failure)) return;
       const issue = failure as Error & { status?: number };
       setStale(issue.status === 409);
       setError(issue.status === 409 ? '周报依据已更新，请重新核对后保存。' : issue.message);
@@ -128,10 +135,11 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
   }
   return <>
     <h2>{view.project.title} · {periodText(view.period)}</h2>
-    <AssistantRunHistory capabilityId="project-weekly-review" contextId={view.project.id + ':' + view.period.start} onContinue={
-      operation || stale ? undefined : (prior, turns) => {
-        setProposal(prior);
-        setHistory(turns);
+    <AssistantRunHistory capabilityId="project-weekly-review" contextId={view.project.id + ':' + view.period.start} latestResult={lastResult} onContinue={
+      operation || stale ? undefined : (description, turns, result) => {
+        setLastResult(result);
+        setProposal(description);
+        setHistory(turns.map((turn, index) => index === turns.length - 1 && turn.answer === result.answer ? { ...turn, result } : turn));
         setSelection('');
       }
     } />
@@ -159,13 +167,15 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
         {view.saved && <button type="button" onClick={() => open(view.saved!.id)}>查看已保存周报</button>}
       </div>
       {(description.trim() || proposal) && <>
-        {history.map((turn, index) => <div key={index}><strong>{turn.question}</strong><p>{turn.answer}</p></div>)}
+        {history.map((turn, index) => <div key={index}><strong>{turn.question}</strong><p>{turn.answer}</p>
+          <RunReplyActions result={turn.result ?? { answer: turn.answer }} /></div>)}
         <label className="field"><span>周报调整要求</span><textarea rows={2} maxLength={1500} value={question} disabled={!!operation}
           onChange={event => setQuestion(event.target.value)} placeholder="例如，只修改风险段，说明延期对交付的影响" /></label>
         {selection && !proposal && <p>选中原文：{selection}</p>}
         <button type="submit" value="revise" {...assistantPurposeProps('weekly.revise')} disabled={!!operation || stale || !question.trim()}><Sparkles size={15} />
           {operation === 'revise' ? '正在调整…' : '发送调整要求'}</button>
       </>}
+      <AssistantStreamFeedback stream={stream} />
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert" className="error">{error}</p>}
       {stale && <button type="button" disabled={!!operation} onClick={reloadBasis}>
@@ -175,6 +185,7 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
     {proposal !== null && <section className="weekly-proposal" aria-labelledby="weekly-proposal-title">
       <h3 id="weekly-proposal-title" ref={previewHeading} tabIndex={-1}>整理稿预览</h3>
       <p>{proposal}</p>
+      {proposal === lastResult?.description && !lastResult.answer && <RunReplyActions result={lastResult} />}
       <div className="button-row">
         <button type="button" disabled={!!operation || stale} onClick={() => { editDescription(proposal); setProposal(null); }}>用整理稿替换正文</button>
         <button type="button" disabled={!!operation} onClick={() => setProposal(null)}>保留当前正文</button>

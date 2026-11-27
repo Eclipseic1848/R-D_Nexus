@@ -83,6 +83,14 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
   await button('按意见修改核对说明').click();
   await button('拟订核对说明').waitFor();
   assert.equal(await page.getByLabel('核对说明', { exact: true }).inputValue(), '保留首段。\n请对照项目台账核实外部编号。');
+  const preparation = page.locator('form').filter({ has: page.getByLabel('核对说明', { exact: true }) });
+  const vote = preparation.getByRole('button', { name: '点赞', exact: true });
+  await vote.click();
+  await page.waitForFunction(() => document.querySelector('form [aria-label="点赞"][aria-pressed="true"]') !== null);
+  await page.getByRole('button', { name: '拟订治理说明', exact: false }).first().click();
+  const runHistory = page.getByRole('region', { name: '办理记录' });
+  await runHistory.getByText('保留首段。\n请对照项目台账核实外部编号。').waitFor();
+  assert.equal(await runHistory.getByRole('button', { name: '点赞', exact: true }).getAttribute('aria-pressed'), 'true');
   assert.equal(app.store.records().find(row => row.id === 'GOV-ONE').version, 1);
   await button('保存核对结果').click();
   await page.getByRole('heading', { level: 1, name: '治理核对映射甲' }).waitFor();

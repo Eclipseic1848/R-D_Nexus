@@ -5,6 +5,8 @@ import { api } from './api';
 import { AnalysisLearning } from './AnalysisLearning';
 import ConversationHistory from './ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
+import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
+import AssistantReplyActions from './AssistantReplyActions.tsx';
 import './requirement-analysis.css';
 
 const maxMaterialBytes = 5 * 1024 * 1024;
@@ -154,6 +156,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [pending, setPending] = useState(null);
+  const stream = useAssistantStream(activeId);
   const [editingId, setEditingId] = useState('');
   const [drafts, setDrafts] = useState({});
   const [reviewError, setReviewError] = useState(null);
@@ -201,6 +204,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
   }, [activeId, messages.length, pending]);
 
   function chooseThread(id) {
+    stream.cancel();
     setActiveId(id);
     setInputError('');
     input.current?.focus();
@@ -277,7 +281,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
     setPending({ content, names: materials.map(file => file.name) });
     try {
       const attached = await Promise.all(materials.map(encodeMaterial));
-      const { thread: updated } = await api('/requirement-analysis/chat', { ...(activeId && { threadId: activeId }), message: content, materials: attached });
+      const { thread: updated } = await stream.request('/requirement-analysis/chat', { ...(activeId && { threadId: activeId }), message: content, materials: attached });
       setThreads(current => [updated, ...current.filter(item => item.id !== updated.id)]);
       setActiveId(updated.id);
       setComposers(current => {
@@ -286,7 +290,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
         return next;
       });
     } catch (error) {
-      setInputError(error.message);
+      if (!isAssistantStreamAbort(error)) setInputError(error.message);
     } finally {
       setPending(null);
       setSubmitting(false);
@@ -331,6 +335,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
             <strong>{item.role === 'user' ? '你' : '需求助手'}</strong>
             {item.content && <p>{item.content}</p>}
             {names.length > 0 && <small>{names.join('、')}</small>}
+            {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta} text={item.content} />}
           </article>;
         })}
         {pending && <article className="rna-message rna-message-user">
@@ -338,7 +343,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
           {pending.content && <p>{pending.content}</p>}
           {pending.names.length > 0 && <small>{pending.names.join('、')}</small>}
         </article>}
-        {submitting && <p className="rna-progress" role="status"><LoaderCircle size={16} />正在分析需求和依据</p>}
+        <AssistantStreamFeedback stream={stream} />
       </div>
       {thread?.materials?.length > 0 && <details className="rna-material-history">
         <summary><Paperclip size={14} />本次资料 <span>{thread.materials.length} 份</span></summary>

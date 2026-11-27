@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { currentAssistantUsage } from './assistant-stream.mjs';
 import { workbenchHistoryLimit } from '../shared/workbench.ts';
 
 const workbenchKind = 'workbench';
@@ -13,7 +14,7 @@ export function saveAssistantRun(store, user, capabilityId, contextId, title, in
   const output = Array.isArray(result.rows) ? { ...result, rows: result.rows.map(({ id: _id, ...row }) => row) } : result;
   const fingerprint = createHash('sha256').update(JSON.stringify([input, scope, output])).digest('hex');
   const prior = store.threads(user.id, runKind, contextId, capabilityId).find(item => item.fingerprint === fingerprint);
-  if (prior) return prior;
+  if (prior && !currentAssistantUsage()?.measuredUsage()) return prior;
   const thread = {
     id: randomUUID(), kind: runKind, capabilityId, contextId, title, input, result,
     sourceIds: scope, fingerprint, updatedAt: new Date().toISOString(),

@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api.js';
+import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
+import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
 import ConversationHistory from './ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
 import type { ConversationCursor } from './OlderConversations.tsx';
 
-type Thread = { id: string; formOrderId?: string; title?: string; updatedAt?: string; messages: { id: string; role: string; content: string; references: { id: string; name: string }[] }[] };
+type Thread = { id: string; formOrderId?: string; title?: string; updatedAt?: string; messages: { id: string; role: string; content: string; replyMeta?: ReplyMeta; references: { id: string; name: string }[] }[] };
 type Props = { title: string; capabilityId: 'procurement.prepare' | 'value.measure'; contextId: string; fields?: { orderId?: string; previewInput?: Record<string, string | number> } };
 
 export default function FormDiscussion({ title, capabilityId, contextId, fields }: Props) {
@@ -16,6 +18,7 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const orderId = fields?.orderId;
+  const stream = useAssistantStream(JSON.stringify([capabilityId, contextId, orderId, thread?.id]));
   useEffect(() => {
     let active = true;
     const query = new URLSearchParams({ capabilityId, contextId });
@@ -41,18 +44,19 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
     setBusy(true);
     setError('');
     try {
-      const result = await api('/assistant/chat', { capabilityId, contextId, fields, discuss: true,
+      const result = await stream.request('/assistant/chat', { capabilityId, contextId, fields, discuss: true,
         threadId: thread?.id, previousMessageId: thread?.messages.at(-1)?.id, message: question.trim() });
       const next = result.thread as Thread;
       setThread(next);
       setHistory(prior => [next, ...prior.filter(item => item.id !== next.id)]);
       setQuestion('');
-    } catch (failure) { setError((failure as Error).message); }
+    } catch (failure) { if (!isAssistantStreamAbort(failure)) setError((failure as Error).message); }
     finally { setBusy(false); }
   }
   return <section className="content-panel" aria-label={title}>
     <h3>{title}</h3>
     <ConversationHistory threads={history} activeId={thread?.id} disabled={busy} onChoose={id => {
+      stream.cancel();
       setThread(history.find(item => item.id === id));
       setQuestion('');
     }} onDeleted={id => {
@@ -69,8 +73,10 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
     {thread?.messages.map(message => <article key={message.id}>
       <strong>{message.role === 'user' ? '我的问题' : '助手答复'}</strong><p className="aw-message-content">{message.content}</p>
       {message.references.map(item => <a key={item.id} className="text-button" href={'#' + encodeURIComponent('record/' + item.id)} target="_blank" rel="noreferrer">{item.name}</a>)}
+      {message.role === 'assistant' && <AssistantReplyActions meta={message.replyMeta} text={message.content} />}
     </article>)}
-    <label className="field"><span>{thread ? '继续追问' : title}</span><textarea rows={2} maxLength={6000} value={question} onChange={event => setQuestion(event.target.value)} /></label>
+    <AssistantStreamFeedback stream={stream} />
+    <label className="field"><span>{thread ? '继续追问' : title}</span><textarea rows={2} maxLength={6000} value={question} readOnly={stream.running} onChange={event => setQuestion(event.target.value)} /></label>
     {error && <p role="alert">{error}</p>}
     <button type="button" {...assistantPurposeProps(capabilityId === 'procurement.prepare' ? 'procurement.inquire' : 'value.inquire')} disabled={busy || !question.trim()} onClick={ask}>{busy ? '正在读取依据…' : '发送问题'}</button>
   </section>;

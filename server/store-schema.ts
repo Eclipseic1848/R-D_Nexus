@@ -24,6 +24,13 @@ const migrations = [
       matchKey TEXT NOT NULL, updatedAt TEXT NOT NULL, UNIQUE(username, matchKey)
     );`);
   },
+  (db: DatabaseSync) => {
+    db.exec(`CREATE TABLE assistant_feedback (
+      id TEXT PRIMARY KEY, username TEXT NOT NULL REFERENCES users(username), assistant TEXT NOT NULL,
+      rating TEXT NOT NULL CHECK(rating IN ('up','down')), reason TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('pending','resolved')), updatedAt TEXT NOT NULL);
+      CREATE INDEX feedback_by_time ON assistant_feedback(updatedAt DESC, id);`);
+  },
 ];
 
 export function migrateStoreSchema(db: DatabaseSync) {

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { replyMetadata } from './assistant-feedback.mjs';
 import { defineTool } from 'coremind-ai';
 import { runCoreMindJson } from './coremind-runtime.mjs';
 import { revisedText } from './business-text-revision.mjs';
@@ -143,7 +144,7 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
       if (!row) return null;
       const entry = JSON.parse(row.json);
       return canPublishRecord(user, entry.recordId) && canReadSources(user, entry)
-        && canReadSources(user, store.analysisOrigin(entry.recordId)) ? entry : null;
+        && canReadSources(user, store.analysisOrigin(entry.recordId)) ? replyMetadata(entry) : null;
     },
     async draft(user, { threadId, recordId, basedOnId }, currentUser = () => user, model = run) {
       const { origin, thread } = findOrigin(user, threadId, recordId);
@@ -175,6 +176,7 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
         knowledge: { ...content.knowledge, evidence },
         runId: runtime?.runId,
       };
+      replyMetadata(entry, !base);
       db.prepare('INSERT INTO analysis_learning(id,owner,threadId,recordId,status,version,updatedAt,json) VALUES(?,?,?,?,?,?,?,?)')
         .run(id, user.id, threadId, recordId, 'draft', 0, entry.createdAt, JSON.stringify(entry));
       return entry;
@@ -221,6 +223,7 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
       const evidence = referencesFor({ knowledge: { evidence: existing } }, value.evidence, sources, 502);
       const content = contentOf(current, 502), turn = { id: randomUUID(), instruction, answer: text(value.answer, 3000) };
       const reviewTurns = [...(entry.reviewTurns || []), turn];
+      replyMetadata({ ...entry, reviewTurns }, true);
       db.prepare("UPDATE analysis_learning SET json=?, updatedAt=? WHERE id=? AND owner=? AND status='draft'")
         .run(JSON.stringify({ ...entry, reviewTurns }), new Date().toISOString(), entry.id, user.id);
       return { ...content, evidence, turn, changed: Boolean(groups.size) };

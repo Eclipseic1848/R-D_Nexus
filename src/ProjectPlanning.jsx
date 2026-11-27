@@ -4,6 +4,8 @@ import { assistantPurposeProps } from './assistant-purpose.js';
 import { api, newRequestId } from './api';
 import ConversationHistory from './ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
+import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
+import AssistantReplyActions from './AssistantReplyActions.tsx';
 import './project-planning.css';
 
 const blankPlan = { tasks: [], milestones: [], openQuestions: [], summary: '' };
@@ -106,6 +108,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
   const [project, setProject] = useState('');
   const [projectTitle, setProjectTitle] = useState('');
   const [busy, setBusy] = useState(false);
+  const stream = useAssistantStream(requirementId);
   const [modified, setModified] = useState(false);
   const [newSuggestion, setNewSuggestion] = useState(false);
   const [error, setError] = useState('');
@@ -123,6 +126,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
   }, [url]);
 
   function chooseConversation(id) {
+    stream.cancel();
     const next = threads.find(item => item.id === id) || null;
     setThread(next);
     setPlan(next?.plan || null);
@@ -139,7 +143,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
     setError('');
     setBusy(true);
     try {
-      const { thread: next } = await api(`${url}/chat`, { message: content, ...(thread && { threadId: thread.id }),
+      const { thread: next } = await stream.request(`${url}/chat`, { message: content, ...(thread && { threadId: thread.id }),
         ...(targetKey && { targetKey }) });
       setThread(next);
       setThreads(current => [next, ...current.filter(item => item.id !== next.id)]);
@@ -153,7 +157,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
       else setPlan(next.plan);
       setMessage('');
     } catch (err) {
-      setError(err.message);
+      if (!isAssistantStreamAbort(err)) setError(err.message);
     } finally {
       setBusy(false);
     }
@@ -226,9 +230,11 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
         <ol className="pplan-messages" aria-live="polite">
           {(thread?.messages || []).map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>
             <strong>{item.role === 'user' ? '我' : '项目计划助手'}</strong><p>{item.content}</p>
+            {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta} text={item.content} />}
           </li>)}
         </ol>
-        {busy && <p className="pplan-status" role="status"><LoaderCircle size={15} />正在更新项目计划</p>}
+        <AssistantStreamFeedback stream={stream} />
+        {busy && !stream.running && <p className="pplan-status" role="status"><LoaderCircle size={15} />正在保存项目计划</p>}
         {!receipt && <form className="pplan-prompt" onSubmit={event => { event.preventDefault(); chat(message); }}>
           {thread?.plan && <label><span>本轮调整范围</span><select value={targetKey} disabled={busy} onChange={event => setTargetKey(event.target.value)}>
             <option value="">按对话要求调整</option>

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Send } from 'lucide-react';
 import { api, newRequestId } from './api.js';
 import ConversationHistory from './ConversationHistory.tsx';
+import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
+import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
 import './wence.css';
 
 const examples = [
@@ -15,7 +17,7 @@ const examples = [
 type Entry = { id: string; title: string; updatedAt: string };
 type Cursor = { id: string; updatedAt: string } | null;
 type Thread = Entry & { messages: { id: string; role: 'user' | 'assistant'; message: string;
-  references?: {id: string; title: string; downloadUrl?: string; route?: string}[]; links?: { route: string; label: string }[] }[] };
+  replyMeta?: ReplyMeta; references?: {id: string; title: string; downloadUrl?: string; route?: string}[]; links?: { route: string; label: string }[] }[] };
 type History = { threads: Entry[]; next: Cursor };
 
 export default function Wence({ open, navigate, threadId, selectConversation }: {
@@ -24,6 +26,7 @@ export default function Wence({ open, navigate, threadId, selectConversation }: 
 }) {
   const [thread, setThread] = useState<Thread | null>(null);
   const [history, setHistory] = useState<History>({ threads: [], next: null });
+  const stream = useAssistantStream(threadId ?? '');
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -58,6 +61,7 @@ export default function Wence({ open, navigate, threadId, selectConversation }: 
   useEffect(() => { if (thread?.messages.length) end.current?.scrollIntoView({ block: 'nearest' }); }, [thread]);
 
   async function choose(id: string) {
+    stream.cancel();
     setError('');
     setBusy(true);
     try {
@@ -73,6 +77,7 @@ export default function Wence({ open, navigate, threadId, selectConversation }: 
     }
   }
   function startNew() {
+    stream.cancel();
     setThread(null);
     selectConversation(null);
     setDraft('');
@@ -89,14 +94,14 @@ export default function Wence({ open, navigate, threadId, selectConversation }: 
     setBusy(true);
     setError('');
     try {
-      const result = await api('/wence/chat', { message: text, threadId, requestId });
+      const result = await stream.request('/wence/chat', { message: text, threadId, requestId });
       setThread(result.thread);
       selectConversation(result.thread.id);
       setDraft('');
       outgoing.current = null;
       void loadHistory();
     } catch (cause) {
-      setError((cause as Error).message);
+      if (!isAssistantStreamAbort(cause)) setError((cause as Error).message);
     } finally {
       setBusy(false);
       input.current?.focus();
@@ -104,8 +109,8 @@ export default function Wence({ open, navigate, threadId, selectConversation }: 
   }
   return <div className="wence-shell">
     <section className="panel wence-dialogue" aria-label="问策对话">
-      {thread ? <div className="wence-messages" role="log" aria-label="对话消息">
-        {thread.messages.map(message => <article key={message.id} className={'wence-turn ' + message.role}>
+      {thread || stream.status ? <div className="wence-messages" role="log" aria-label="对话消息">
+        {thread?.messages.map(message => <article key={message.id} className={'wence-turn ' + message.role}>
           <h2>{message.role === 'user' ? '你' : '问策Agent'}</h2>
           <p>{message.message}</p>
           {message.references?.length ? <ul aria-label="业务依据">
@@ -116,7 +121,10 @@ export default function Wence({ open, navigate, threadId, selectConversation }: 
             </li>)}
           </ul> : null}
           {message.links?.map(link => <button type="button" className="text-button" key={link.route} onClick={() => navigate(link.route)}>{link.label}</button>)}
+          {message.role === 'assistant' && <AssistantReplyActions meta={message.replyMeta} text={message.message} />}
         </article>)}
+        {stream.status && <article className="wence-turn user"><h2>你</h2><p>{outgoing.current?.text}</p></article>}
+        <AssistantStreamFeedback stream={stream} />
         <div ref={end} />
       </div> : <div className="wence-welcome">
         <p className="wence-description">从研发中心的业务记录找依据，追问原因，比较下一步怎么做。</p>
@@ -126,7 +134,7 @@ export default function Wence({ open, navigate, threadId, selectConversation }: 
           </button></li>)}
         </ul>
       </div>}
-      {busy && <p role="status">正在处理…</p>}
+      {busy && !stream.running && <p role="status">正在读取对话…</p>}
       {error && <p role="alert">{error}</p>}
       <form className="wence-form" onSubmit={event => { event.preventDefault(); void send(); }}>
         <label className="wence-input-label" htmlFor="wence-question">向问策Agent 提问</label>

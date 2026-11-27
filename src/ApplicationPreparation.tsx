@@ -4,8 +4,9 @@ import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import type { ApplicationFollowUpInput, ApplicationPreparation as Preparation } from '../server/application-preparation.ts';
 import { api, newRequestId } from './api.js';
+import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import './application-preparation.css';
-import AssistantRunHistory from './AssistantRunHistory.tsx';
+import AssistantRunHistory, { RunReplyActions, type RunResult } from './AssistantRunHistory.tsx';
 
 type Props = { caseId: string; open: (id: string) => void; refresh: () => Promise<void> };
 type View = Preparation & { basisToken: string };
@@ -19,6 +20,7 @@ function Source({ record }: { record: Reference }) {
 
 export default function ApplicationPreparation({ caseId, open, refresh }: Props) {
   const path = `/records/${encodeURIComponent(caseId)}/application-preparation`;
+  const stream = useAssistantStream(caseId);
   const [view, setView] = useState<View | null>(null);
   const [selections, setSelections] = useState<Record<string, string>>({});
   const [ruleId, setRuleId] = useState('');
@@ -32,6 +34,7 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
   const [refreshing, setRefreshing] = useState(false);
   const [revision, setRevision] = useState(0);
   const [receipt, setReceipt] = useState('');
+  const [suggestion, setSuggestion] = useState<RunResult | null>(null);
   const request = useRef<{ body: string; id: string } | null>(null);
 
   useEffect(() => {
@@ -72,11 +75,12 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
     setError('');
     try {
       const revision = instruction.trim() && { title, description, instruction: instruction.trim() };
-      const result: { title: string; description: string } = await api(`${path}/suggest`, { ...basis, ...(revision && { revision }) });
+      const result: { title: string; description: string } = await stream.request(`${path}/suggest`, { ...basis, ...(revision && { revision }) });
+      setSuggestion(result);
       setTitle(result.title);
       setDescription(result.description);
       setInstruction('');
-    } catch (failure) { handleFailure(failure); }
+    } catch (failure) { if (!isAssistantStreamAbort(failure)) handleFailure(failure); }
     finally { setBusy(''); }
   }
 
@@ -186,7 +190,7 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
       </section>}
       {view.canSave && !receipt && <section className="panel content-panel" aria-label="申报待办">
         <h2>申报待办</h2>
-        <AssistantRunHistory capabilityId="application.note" contextId={caseId} />
+        <AssistantRunHistory capabilityId="application.note" contextId={caseId} latestResult={suggestion} />
         <form noValidate onSubmit={save}>
           <fieldset className="form-grid ap-fields" disabled={!!busy}>
             {view.requirements.length > 0 && <label className="field"><span>关联申报要求</span>
@@ -209,6 +213,8 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
                 onChange={event => setInstruction(event.target.value)} /></label>}
           </fieldset>
           {error && <p className="error" role="alert">{error}</p>}
+          <AssistantStreamFeedback stream={stream} />
+          {suggestion?.title === title && suggestion.description === description && <RunReplyActions result={suggestion} />}
           <div className="ap-actions">
             <button type="button" {...assistantPurposeProps('application.note')} disabled={!!busy || refreshing} onClick={suggest}><Sparkles size={15} aria-hidden="true" />{busy === 'suggest' ? '正在整理待办…' : instruction.trim() ? '按意见修改待办' : '拟订待办'}</button>
             <button type="submit" className="primary" disabled={!!busy || refreshing}>{busy === 'save' ? '正在保存待办…' : '保存申报待办'}</button>

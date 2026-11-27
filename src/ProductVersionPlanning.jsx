@@ -4,6 +4,8 @@ import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api';
 import ConversationHistory from './ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
+import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
+import AssistantReplyActions from './AssistantReplyActions.tsx';
 import './project-planning.css';
 
 const coverage = { supported: '已支持', partial: '部分支持', gap: '存在缺口', unknown: '待核实' };
@@ -45,6 +47,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
   const [edits, setEdits] = useState({});
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState('');
+  const stream = useAssistantStream(requirementId);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -61,6 +64,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
   }, [url]);
 
   function chooseConversation(id) {
+    stream.cancel();
     const next = threads.find(item => item.id === id) || null;
     setThread(next);
     setSelection(next?.selection || initialSelection(context.products));
@@ -82,12 +86,12 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
     setError('');
     setBusy('check');
     try {
-      const { thread: next } = await api(`${url}/chat`, { ...selection, message: content, ...(matchesReview && { threadId: thread.id }) });
+      const { thread: next } = await stream.request(`${url}/chat`, { ...selection, message: content, ...(matchesReview && { threadId: thread.id }) });
       setThread(next);
       setThreads(current => [next, ...current.filter(item => item.id !== next.id)]);
       if (!matchesReview) setEdits({});
       setMessage('');
-    } catch (err) { setError(err.message); }
+    } catch (err) { if (!isAssistantStreamAbort(err)) setError(err.message); }
     finally { setBusy(''); }
   }
 
@@ -116,6 +120,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
   const conversation = matchesReview && !!thread.messages?.length && <ol className="pplan-messages" aria-live="polite">
     {thread.messages.map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>
       <strong>{item.role === 'user' ? '我' : '产品版本规划助手'}</strong><p>{item.content}</p>
+      {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta} text={item.content} />}
     </li>)}
   </ol>;
   return <section className="pplan" aria-label="产品能力与版本规划助手">
@@ -179,7 +184,8 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
         <section className="pplan-card" aria-label="能力核对对话">
           <h2><Sparkles size={18} />能力核对</h2>
           {conversation}
-          {busy && <p className="pplan-status" role="status"><LoaderCircle size={15} />{busy === 'check' ? '正在核对版本能力' : '正在保存版本范围规划'}</p>}
+          <AssistantStreamFeedback stream={stream} />
+          {busy === 'save' && <p className="pplan-status" role="status"><LoaderCircle size={15} />正在保存版本范围规划</p>}
           <form className="pplan-prompt" noValidate onSubmit={event => {
             event.preventDefault();
             chat(message.trim() || '请根据已确认需求核对对照版本的能力和缺口，拟订目标版本范围。');

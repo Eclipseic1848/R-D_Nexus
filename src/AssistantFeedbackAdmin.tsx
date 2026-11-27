@@ -1,0 +1,124 @@
+import { useEffect, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { api, dateText } from './api.js';
+import './assistant-feedback.css';
+
+type Entry = {
+  id: string; username: string; name: string; assistant: string; rating: 'up' | 'down';
+  hasReason: boolean; status: 'pending' | 'resolved'; updatedAt: string;
+};
+type Page = { items: Entry[]; page: number; total: number; pageSize: number };
+type Detail = { question: string; answer: string; reason: string };
+
+function FeedbackDetail({ item, onResolve }: { item: Entry; onResolve: () => void }) {
+  const [detail, setDetail] = useState<Detail>();
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const url = '/assistant/feedback-admin/' + encodeURIComponent(item.id);
+  useEffect(() => {
+    let active = true;
+    setError('');
+    api(url).then(value => { if (active) setDetail(value); },
+      (cause: Error) => { if (active) setError(cause.message); });
+    return () => { active = false; };
+  }, [url, retry]);
+
+  async function resolve() {
+    setSaving(true);
+    setError('');
+    try {
+      await api(url, { status: 'resolved' }, 'PUT');
+      onResolve();
+    } catch (cause) { setError((cause as Error).message); }
+    finally { setSaving(false); }
+  }
+  return <div className="feedback-context">
+    {!detail && !error && <p role="status">正在读取这条对话…</p>}
+    {detail && <>
+      <dl>
+        <div><dt>用户提问</dt><dd>{detail.question || '未记录'}</dd></div>
+        <div><dt>助手回复</dt><dd>{detail.answer || '未记录'}</dd></div>
+        {detail.reason && <div><dt>评价原因</dt><dd>{detail.reason}</dd></div>}
+      </dl>
+      {item.status === 'pending' && <button type="button" disabled={saving} onClick={() => void resolve()}>
+        {saving ? '正在保存…' : '标为已处理'}</button>}
+    </>}
+    {error && <div role="alert" className="error"><p>{error}</p>{!detail && <button type="button" onClick={() => setRetry(n => n + 1)}>重试</button>}</div>}
+  </div>;
+}
+
+export default function AssistantFeedbackAdmin() {
+  const [rating, setRating] = useState('');
+  const [status, setStatus] = useState('');
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<Page>();
+  const [expanded, setExpanded] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let active = true;
+    const query = new URLSearchParams({ page: String(page) });
+    if (rating) query.set('rating', rating);
+    if (status) query.set('status', status);
+    setData(undefined);
+    setError('');
+    api('/assistant/feedback-admin?' + query).then((value: Page) => {
+      if (!active) return;
+      const lastPage = Math.max(1, Math.ceil(value.total / value.pageSize));
+      if (page > lastPage) setPage(lastPage);
+      else setData(value);
+    }, (cause: Error) => { if (active) setError(cause.message); });
+    return () => { active = false; };
+  }, [rating, status, page, revision]);
+
+  function changeFilter(change: (value: string) => void, value: string) {
+    setExpanded('');
+    setNotice('');
+    setPage(1);
+    change(value);
+  }
+  function turnPage(target: number) {
+    setExpanded('');
+    setNotice('');
+    setPage(target);
+  }
+  return <section className="panel content-panel assistant-feedback-admin" aria-label="助手回复反馈">
+    <div className="feedback-filters">
+      <label>评价<select value={rating} onChange={e => changeFilter(setRating, e.target.value)}>
+        <option value="">全部评价</option><option value="up">点赞</option><option value="down">点踩</option>
+      </select></label>
+      <label>处理状态<select value={status} onChange={e => changeFilter(setStatus, e.target.value)}>
+        <option value="">全部状态</option><option value="pending">待处理</option><option value="resolved">已处理</option>
+      </select></label>
+      {data && <span className="muted">共 {data.total} 条</span>}
+    </div>
+    {notice && <p role="status">{notice}</p>}
+    {error && <div role="alert" className="error"><p>{error}</p><button type="button" onClick={() => setRevision(n => n + 1)}>重试</button></div>}
+    {!data && !error && <p role="status">正在读取反馈…</p>}
+    {data && (data.items.length ? <>
+      <ul className="feedback-entries" aria-label="反馈记录">{data.items.map(item =>
+        <li key={item.id}>
+          <button type="button" className="feedback-entry" aria-expanded={expanded === item.id}
+            onClick={() => setExpanded(expanded === item.id ? '' : item.id)}>
+            <span className="feedback-who"><strong>{item.name || item.username}</strong>
+              <span>{item.assistant}</span></span>
+            <span className="feedback-assessment">{item.rating === 'up' ? '点赞' : '点踩'}{item.hasReason ? ' · 有原因' : ''}</span>
+            <span className="feedback-state">{item.status === 'pending' ? '待处理' : '已处理'}</span>
+            <time dateTime={item.updatedAt}>{dateText(item.updatedAt).slice(0, 16)}</time>
+            <ChevronDown aria-hidden="true" size={16} />
+          </button>
+          {expanded === item.id && <FeedbackDetail item={item} onResolve={() => {
+            setNotice('反馈已标为已处理。');
+            setRevision(n => n + 1);
+          }} />}
+        </li>)}</ul>
+      {data.total > data.pageSize && <nav className="feedback-pagination" aria-label="反馈分页">
+        <button type="button" disabled={page <= 1} onClick={() => turnPage(page - 1)}>上一页</button>
+        <span>第 {page} / {Math.ceil(data.total / data.pageSize)} 页</span>
+        <button type="button" disabled={page * data.pageSize >= data.total} onClick={() => turnPage(page + 1)}>下一页</button>
+      </nav>}
+    </> : <p>{rating || status ? '没有符合条件的反馈。' : '暂无助手反馈。'}</p>)}
+  </section>;
+}

@@ -1,15 +1,32 @@
+import { readAssistantStream } from './assistant-stream.mjs';
 export { formatIndicatorValue } from '../shared/indicator-format.mjs';
 
 export async function api(path, body, method = 'POST') {
+  return requestApi(path, body, method);
+}
+
+export function streamApi(path, body, callbacks) {
+  return requestApi(path, body, 'POST', callbacks);
+}
+
+async function requestApi(path, body, method, stream) {
   const writing = body !== undefined;
   const unavailable = writing ? '暂未收到办理结果，请检查网络后重试。' : '暂时无法读取，请检查网络后重试。';
   let response;
   try {
     response = await fetch(`/api${path}`, writing ? {
-      method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', ...(stream && { Accept: 'text/event-stream' }) },
+      body: JSON.stringify(body), signal: stream?.signal,
     } : { credentials: 'same-origin' });
   } catch {
+    stream?.signal?.throwIfAborted();
     throw new Error(unavailable);
+  }
+  if (stream && response.ok) {
+    if (response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'text/event-stream' || !response.body) {
+      throw new Error('未收到助手的实时答复，请刷新页面后重试。');
+    }
+    return readAssistantStream(response.body, stream);
   }
   const data = await response.json().catch(() => null);
   if (!response.ok || data == null) {

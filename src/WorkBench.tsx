@@ -6,9 +6,11 @@ import { api, dateText, newRequestId, shanghaiDate } from './api.js';
 import { workbenchMessageLimit } from '../shared/workbench.ts';
 import type { WorkBenchData, WorkBenchItem, WorkBenchLink, WorkBenchTurn } from '../shared/workbench.ts';
 import ConversationHistory from './ConversationHistory.tsx';
+import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
+import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
 import './workbench.css';
 
-export type WorkBenchMessage = WorkBenchTurn & { items?: WorkBenchItem[]; links?: WorkBenchLink[]; memorySuggestion?: string };
+export type WorkBenchMessage = WorkBenchTurn & { items?: WorkBenchItem[]; links?: WorkBenchLink[]; memorySuggestion?: string; replyMeta?: ReplyMeta };
 type WorkBenchThread = { id: string; title: string; updatedAt: string; messages: WorkBenchMessage[] };
 type HistoryPage = { threads: WorkBenchThread[]; nextCursor: { id: string; updatedAt: string } | null };
 
@@ -52,6 +54,7 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
   const [loadError, setLoadError] = useState('');
   const [threads, setThreads] = useState<WorkBenchThread[]>([]);
   const [threadId, setThreadId] = useState('');
+  const stream = useAssistantStream(JSON.stringify([context?.id, threadId]));
   const messages = threads.find(thread => thread.id === threadId)?.messages ?? [];
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState('');
@@ -108,11 +111,12 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
     const answer = panel.querySelector('.workbench-assistant:last-child');
     if (answer) panel.scrollTop += answer.getBoundingClientRect().top - panel.getBoundingClientRect().top;
     else panel.scrollTop = panel.scrollHeight;
-  }, [messages, pending]);
+  }, [threadId, messages.length, pending]);
 
   const busy = Boolean(pending && !chatError);
 
   function select(id: string) {
+    stream.cancel();
     setThreadId(id);
     setPending('');
     setChatError('');
@@ -148,7 +152,7 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
     setChatError('');
     if (focusEditor) editor.current?.focus();
     try {
-      const { thread }: { thread: WorkBenchThread } = await api('/workbench/chat', {
+      const { thread }: { thread: WorkBenchThread } = await stream.request('/workbench/chat', {
         message, threadId: threadId || undefined, requestId: request.current.id, contextId: context?.id,
       });
       if (!active.current) return;
@@ -158,7 +162,11 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
       setDraft(current => current.trim() === message ? '' : current);
       setPending('');
     } catch (error) {
-      if (active.current) setChatError(error instanceof Error ? error.message : '工作助手暂时无法回复，请重试。');
+      if (!active.current) return;
+      if (isAssistantStreamAbort(error)) {
+        setPending('');
+        setDraft(current => current || message);
+      } else setChatError(error instanceof Error ? error.message : '工作助手暂时无法回复，请重试。');
     } finally {
       sending.current = false;
     }
@@ -208,9 +216,11 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
             <button type="button" key={link.id} className="text-button" {...assistantPurposeProps(link.reportDraft ? 'work-report.transfer' : link.route)} onClick={() => openLink(link)}>
               {link.label}<ArrowRight size={15} aria-hidden="true" />
             </button>)}</div>}
+          {entry.role === 'assistant' && <AssistantReplyActions meta={entry.replyMeta} text={[entry.message, entry.reportSupplement,
+            ...(entry.items?.map(item => [item.title, item.actionLabel, item.dueAt].filter(Boolean).join(' · ')) ?? [])].filter(Boolean).join('\n')} />}
         </article>)}
         {pending && <article className="workbench-message workbench-user"><span className="workbench-speaker">你</span><p>{pending}</p></article>}
-        {busy && <p className="workbench-progress"><LoaderCircle size={16} className="workbench-spinner" aria-hidden="true" />正在整理回复…</p>}
+        <AssistantStreamFeedback stream={stream} />
       </div>
       <div className="workbench-composer">
         {chatError && <div className="workbench-chat-error">

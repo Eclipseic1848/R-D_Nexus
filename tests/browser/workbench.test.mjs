@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { createApp } from '../../server/index.mjs';
+import { currentAssistantStream } from '../../server/assistant-stream.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
 test('成员从工作台咨询日报、追问自己的任务并打开办理入口', { timeout: 45_000 }, async t => {
@@ -27,9 +28,16 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   const revisedText = '完成三条接口验收记录复核，耗时一小时。';
   const followUp = '那我有哪些逾期任务可以写进日报？';
   const reportAnswer = '打开当天的填报页，把实际完成的工作写入工作原文，再核对工时。';
+  const firstPart = '打开当天的填报页，';
+  const finishAnswer = Promise.withResolvers();
+  const stopped = Promise.withResolvers();
   const run = async ({ input, tools }) => {
     if (input.问题 === reportQuestion) {
       const report = await tools.find(tool => tool.name === 'read_my_work_report').execute({});
+      const stream = currentAssistantStream();
+      stream.delta(firstPart);
+      await Promise.race([finishAnswer.promise, new Promise(resolve => stream.signal.addEventListener('abort', resolve, { once: true }))]);
+      if (stream.signal.aborted) { stopped.resolve(); stream.signal.throwIfAborted(); }
       return { value: { message: reportAnswer, itemIds: [], linkIds: report.linkIds, reportIntent: 'consult' } };
     }
     if (input.问题 === pastQuestion) {
@@ -93,9 +101,21 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   const history = page.getByRole('region', { name: '工作助手历史对话' }).locator('details[open]');
   const historyRow = history.locator('.conversation-history-open').filter({ hasText: reportQuestion });
   const resumeReport = () => history.getByText(reportQuestion, { exact: true }).click();
+  const question = page.getByRole('textbox', { name: '向工作助手提问' });
   await history.getByText('暂无历史对话', { exact: true }).waitFor();
   assert.ok((await history.boundingBox()).x > (await conversation.boundingBox()).x);
   await page.getByRole('button', { name: reportQuestion, exact: true }).click();
+  await conversation.getByText(firstPart, { exact: true }).waitFor();
+  assert.equal(await conversation.getByRole('button', { name: /日报/u }).count(), 0);
+  await conversation.getByRole('button', { name: '停止接收' }).click();
+  await stopped.promise;
+  await conversation.getByText('已停止接收', { exact: true }).waitFor();
+  assert.equal(await question.inputValue(), reportQuestion);
+  assert.equal(await historyRow.count(), 0);
+  await question.press('Enter');
+  await conversation.getByRole('button', { name: '停止接收' }).waitFor();
+  await conversation.getByText(firstPart, { exact: true }).waitFor();
+  finishAnswer.resolve();
   await conversation.getByText(reportAnswer, { exact: true }).waitFor();
   await conversation.getByRole('button', { name: /日报/u }).click();
   await page.getByRole('heading', { name: '帮我填日报', exact: true }).waitFor();
@@ -103,7 +123,6 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   await page.getByRole('button', { name: '返回我的工作台', exact: true }).click();
   await resumeReport();
   await conversation.getByText(reportAnswer, { exact: true }).waitFor();
-  const question = page.getByRole('textbox', { name: '向工作助手提问' });
   await question.fill(pastQuestion);
   await question.press('Enter');
   const transfer = conversation.getByRole('button', { name: '带入 ' + pastDate + ' 日报草稿', exact: true }).last();

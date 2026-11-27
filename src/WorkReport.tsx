@@ -5,8 +5,9 @@ import { assistantPurposeProps } from './assistant-purpose.js';
 import type { WorkReportRow, WorkReportView } from '../server/work-report.ts';
 import { api, newRequestId, shanghaiDate } from './api.js';
 import { readDraft, resolveWorkReportDate, writeDraft } from './report-draft.ts';
+import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import './WorkReport.css';
-import AssistantRunHistory from './AssistantRunHistory.tsx';
+import AssistantRunHistory, { RunReplyActions, type RunResult } from './AssistantRunHistory.tsx';
 
 type Props = {
   accountId: string;
@@ -71,7 +72,9 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
   changeDate: (date: string) => void;
 }) {
   const [view, setView] = useState<WorkReportView | null>(null);
-  const [proposal, setProposal] = useState<WorkReportRow[] | null>(null);
+  const stream = useAssistantStream(date);
+  const [organized, setOrganized] = useState<(Pick<RunResult, 'replyMeta'> & { rows: WorkReportRow[] }) | null>(null);
+  const proposal = organized?.rows;
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -153,7 +156,7 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
       const latest: WorkReportView | null = await api(url).catch(() => null);
       if (latest) {
         setConflict(latest);
-        setProposal(null);
+        setOrganized(null);
         return;
       }
     }
@@ -199,13 +202,13 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
     if (!draft) return;
     setBusy('organize'); setError(''); setMessage('');
     try {
-      const organized: { rows: WorkReportRow[] } = await api('/work-reports/organize', {
+      const result: Pick<RunResult, 'replyMeta'> & { rows: WorkReportRow[] } = await stream.request('/work-reports/organize', {
         date, version: draft.version, sourceText: draft.sourceText,
         ...(preferredWorkId && workNames.has(preferredWorkId) && { preferredWorkId }),
       });
-      if (!organized.rows.length) setMessage('工作原文暂未整理出可填写的事项');
-      setProposal(organized.rows.length ? organized.rows : null);
-    } catch (failure) { await showFailure(failure); }
+      setOrganized(result);
+      if (!result.rows.length) setMessage('工作原文暂未整理出可填写的事项');
+    } catch (failure) { if (!isAssistantStreamAbort(failure)) await showFailure(failure); }
     finally { setBusy(''); }
   }
 
@@ -213,7 +216,7 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
     if (!proposal) return;
     const remaining = rows.filter(row => row.description.trim() || row.hours != null || row.workId !== preferredWorkId);
     changeDraft({ rows: [...remaining, ...proposal] });
-    setProposal(null);
+    setOrganized(null);
   }
 
   async function submit() {
@@ -276,23 +279,26 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
         <div className="field">
           <label htmlFor="work-report-original">工作原文</label>
           <textarea id="work-report-original" rows={4} value={draft.sourceText} disabled={!!busy} onChange={event => {
-            setProposal(null);
+            setOrganized(null);
             changeDraft({ sourceText: event.target.value });
           }} />
         </div>
         <div className="button-row">
           <button type="button" {...assistantPurposeProps('work-report.organize')} disabled={!!busy || !draft.sourceText.trim()} onClick={organize}><Sparkles size={15} />{busy === 'organize' ? '正在整理…' : '整理工作原文'}</button>
-          <AssistantRunHistory capabilityId="work-report.organize" contextId={date} />
+          <AssistantRunHistory capabilityId="work-report.organize" contextId={date} latestResult={organized} />
         </div>
-        {proposal && <section className="work-report-proposal" aria-label="整理结果">
+        <AssistantStreamFeedback stream={stream} />
+        {organized && !proposal?.length && <RunReplyActions result={organized} />}
+        {proposal && proposal.length > 0 && <section className="work-report-proposal" aria-label="整理结果">
           <h2>整理结果</h2>
           <ul>{proposal.map(row => <li key={row.id}>
             <strong>{row.description}</strong>
             <span>{row.workId ? workNames.get(row.workId) || '待选择归属' : '待选择归属'} · {row.hours == null ? '待填写人时' : `${row.hours} 人时`}</span>
           </li>)}</ul>
+          <RunReplyActions result={organized} />
           <div className="button-row">
             <button type="button" disabled={!!busy} onClick={useProposal}>加入填报条目</button>
-            <button type="button" disabled={!!busy} onClick={() => setProposal(null)}>取消本次整理</button>
+            <button type="button" disabled={!!busy} onClick={() => setOrganized(null)}>取消本次整理</button>
           </div>
         </section>}
         <div className="work-report-list-heading">

@@ -12,6 +12,8 @@ import { VersionReleaseChecklist } from './VersionReleaseChecklist';
 import OperationsBrief from './OperationsBrief';
 import ConversationDelete from './ConversationDelete.tsx';
 import { readDraft, writeDraft } from './report-draft.ts';
+import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
+import AssistantReplyActions from './AssistantReplyActions.tsx';
 import './assistant-workspace.css';
 
 const active = record => record && !record.archived && !record.deleted && !record.deletedAt;
@@ -436,6 +438,12 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
   const isUser = message.role === 'user';
   const checkedVersion = releaseOnly && message.versionRelease?.version;
   const content = checkedVersion ? `${checkedVersion.title} · ${checkedVersion.status}` : message.content;
+  const brief = message.operationsBrief;
+  const replyText = [brief ? [brief.overview, ...brief.rows.map(row => row.text), brief.goals].filter(Boolean).join('\n') : content,
+    message.proposal?.summary, ...(message.proposal?.operations || []).map(operation =>
+      [operation.data?.nameZh, operation.data?.description, operation.data?.acceptanceCriteria].filter(Boolean).join('\n')),
+    ...(message.knowledgeCitations || []).map(source => [source.fileName || source.recordName, source.location, source.excerpt].filter(Boolean).join(' · ')),
+  ].filter(Boolean).join('\n\n');
   return <article className={`aw-message ${isUser ? 'aw-message-user' : 'aw-message-assistant'}`} data-message-id={message.id}>
     <div className={`aw-message-avatar ${isUser ? 'aw-avatar-user' : ''}`}>{isUser ? (user?.name || '我').slice(0, 1) : <SlidersHorizontal size={16} />}</div>
     <div className="aw-message-main"><div className="aw-message-byline"><b>{isUser ? user?.name || '我' : message.knowledgeCitations || message.knowledgeSources ? '知识检索助手' : message.costCheck ? costCheckTitle : message.deliveryCheck ? deliveryCheckTitle : message.inspectionRectification ? '质量巡检整改助手' : message.versionRelease ? '版本发布检查助手' : message.testDesign ? '测试设计助手' : message.changeImpact ? '需求变更影响助手' : message.execution ? '项目执行与风险助手' : '研发工作助手'}</b>{message.createdAt && <time dateTime={message.createdAt}>{dateText(message.createdAt)}</time>}</div>{!isUser && message.operationsBrief ? <OperationsBrief brief={message.operationsBrief} /> : <div className="aw-message-content">{content}</div>}
@@ -462,6 +470,7 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
       </a>)}
       {!isUser && !(releaseOnly && message.versionRelease) && !message.execution && !message.changeImpact && !message.testDesign && !message.inspectionRectification && !message.deliveryCheck && !message.costCheck && !message.knowledgeCitations && message.references?.length > 0 && <details className="aw-references" aria-label="业务资料引用" open={message.references.length <= 4}><summary><FolderOpen size={13} />引用资料 · {message.references.length}项<ChevronRight size={12} /></summary><div>{message.references.map(reference => <button key={reference.id} type="button" onClick={() => open(reference.id)}><FileText size={12} /><span>{reference.name || reference.id}</span><small>{catalog.classes[reference.type]?.name || '业务对象'}</small><ArrowUpRight size={11} /></button>)}</div></details>}
       {!isUser && message.proposal && <AssistantProposal proposal={message.proposal} execution={message.execution} changeImpact={message.changeImpact} testDesign={message.testDesign} inspectionRectification={message.inspectionRectification} catalog={catalog} records={records} open={open} {...proposalHandlers} busy={proposalBusy} error={proposalError?.[message.proposal.id]} readOnly={readOnly} canConfirm={!readOnly && user?.role !== 'viewer' && (message.proposal.kind !== inspectionCapability || canStartRectification) && (!message.costCheck || message.costCheck.canSave)} />}
+      {!isUser && <AssistantReplyActions meta={message.replyMeta} text={replyText} />}
     </div>
   </article>;
 }
@@ -469,6 +478,7 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
 export function AssistantWorkspace({ catalog, records, user, contextId, focusedCapability, comparisonType, testDesignRevisionIds, inspectionRectificationFindingIds, addDeliveryReceipt, costCheckContextIds, open, refresh, notify, startAnalysis }) {
   const [capabilities, setCapabilities] = useState([]), [threads, setThreads] = useState([]), [activeThreadId, setActiveThreadId] = useState(null);
   const [capabilityId, setCapabilityId] = useState(''), [selectedContext, setSelectedContext] = useState(contextId || '');
+  const stream = useAssistantStream(JSON.stringify([capabilityId, selectedContext, activeThreadId]));
   const [message, setMessage] = useState(''), [fields, setFields] = useState({}), [loading, setLoading] = useState(true), [submitting, setSubmitting] = useState(false), [proposalBusy, setProposalBusy] = useState(null);
   const [executionCandidates, setExecutionCandidates] = useState(null);
   const [deliveryCandidates, setDeliveryCandidates] = useState(null);
@@ -658,11 +668,13 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     node.scrollTop = result ? node.scrollTop + result.getBoundingClientRect().top - node.getBoundingClientRect().top - 10 : node.scrollHeight;
   }, [activeThreadId, thread?.messages?.length, scrollOnProposal, reviewOnly]);
   const startNew = () => {
+    stream.cancel();
     if (businessQuery) setSelectedContext(contextId || '');
     setActiveThreadId(null); setMessage(''); setFields({}); setInputError(''); setProposalError({}); setAdjustingProposalId('');
     inputRef.current?.focus();
   };
   const selectThread = item => {
+    stream.cancel();
     const saved = readDraft(adjustmentKey(user?.id, item.id));
     const adjustment = saved && item.messages.some(entry => entry.proposal?.id === saved.proposalId && entry.proposal.status === 'pending') ? saved : null;
     if (saved && !adjustment) writeDraft(adjustmentKey(user?.id, item.id));
@@ -700,7 +712,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     setSubmitting(true); setInputError('');
     try {
       const threadId = !discussing && ((businessQueries.includes(capabilityId) && capabilityId !== 'knowledge.search') || releaseOnly || delivery || cost || (execution && reviewedTask?.id !== taskId)) ? null : activeThreadId;
-      const data = await api('/assistant/chat', {
+      const data = await stream.request('/assistant/chat', {
         ...(reviewEntry && message.trim() && { reviewOf: reviewEntry.id, previousMessageId: thread.messages.at(-1).id,
           reviewFields: currentReviewFields(reviewEntry) }),
         ...(discussing && { discuss: true, previousMessageId: thread?.messages.at(-1)?.id }),
@@ -711,6 +723,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
       if (adjustingProposalId) writeDraft(adjustmentKey(user?.id, threadId));
       mergeThread(data.thread); setMessage(''); setFields(costDates || (comparing ? { counterpartId } : {})); setAdjustingProposalId('');
     } catch (error) {
+      if (isAssistantStreamAbort(error)) return;
       if ((capabilityId === 'knowledge.search' || reviewEntry) && [403, 404, 409].includes(error.status)) await load();
       setInputError(error.message);
     } finally { setSubmitting(false); }
@@ -763,7 +776,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
         {loading && <div className="aw-loading" role="status"><LoaderCircle size={19} className="aw-spin" /><span>正在读取对话…</span></div>}
         {!loading && !loadError && !thread?.messages?.length && <div className="aw-welcome"><span className="aw-welcome-icon"><SlidersHorizontal size={27} /></span><h2>{dailyHistoryOnly || !canStartRectification ? '选择一段历史对话' : draftOnly ? '整理需求草稿' : knowledgeOnly ? '想查什么研发知识？' : comparisonOnly ? '选择单据核对差异' : deadlinesOnly ? '申报期限' : briefOnly ? '本月经营简报' : periodOnly ? '项目期间成本' : focusedCapability ? titleOf(context) : '要办理哪项工作？'}</h2>{!focusedCapability && <div className="aw-starters">{capabilities.map(item => <button {...assistantPurposeProps(item.id)} type="button" key={item.id} className={item.id === capabilityId ? 'active' : ''} onClick={() => chooseCapability(item)}><span>{item.readOnly ? <FolderOpen size={16} /> : <ClipboardList size={16} />}</span><div><b>{item.label}</b></div><ArrowRight size={14} /></button>)}</div>}</div>}
         {thread?.messages?.map(entry => <AssistantMessage key={entry.id} message={entry} catalog={catalog} records={records} open={open} user={user} releaseOnly={releaseOnly} canStartRectification={canStartRectification} readOnly={dailyHistoryOnly} proposalBusy={busy} proposalError={proposalError} proposalHandlers={{ confirm: (proposal, input) => proposalAction(proposal, 'confirm', input), cancel: proposal => proposalAction(proposal, 'cancel'), adjust }} />)}
-        {submitting && <div className="aw-request-status" role="status"><LoaderCircle size={14} className="aw-spin" />{reviewAction ? `正在${reviewAction}…` : capability?.readOnly ? '正在查询…' : '正在整理草稿…'}</div>}
+        <AssistantStreamFeedback stream={stream} />
         {proposalBusy && <div className="aw-request-status" role="status"><LoaderCircle size={14} className="aw-spin" />{cost ? '正在保存核对结果…' : '正在更新草稿…'}</div>}
       </div>
       {canStartRectification && !dailyHistoryOnly && <form ref={formRef} className="aw-composer" onSubmit={send}>

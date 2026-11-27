@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, BookOpen, FileText, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api';
+import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
+import AssistantReplyActions from './AssistantReplyActions.tsx';
 import './analysis-learning.css';
 
 const path = '/requirement-analysis/learning';
@@ -23,6 +25,7 @@ function TextField({ label, value, onChange, rows, maxLength }) {
 }
 
 function LearningDialog({ thread, onClose }) {
+  const stream = useAssistantStream(thread.id);
   const dialog = useRef(null);
   const saved = Object.entries(thread.savedItems || {}).map(([itemId, value]) => ({
     id: value.recordId,
@@ -76,11 +79,11 @@ function LearningDialog({ thread, onClose }) {
     setError('');
     setBusy('正在整理知识和办理方法');
     try {
-      const result = await api(`${path}/draft`, { threadId: thread.id, recordId: base?.recordId || recordId, basedOnId: base?.id });
+      const result = await stream.request(`${path}/draft`, { threadId: thread.id, recordId: base?.recordId || recordId, basedOnId: base?.id });
       setSavedDraft(result.draft);
       editDraft(result.draft);
     } catch (err) {
-      setError(err.message);
+      if (!isAssistantStreamAbort(err)) setError(err.message);
     } finally {
       setBusy('');
     }
@@ -112,14 +115,14 @@ function LearningDialog({ thread, onClose }) {
     setBusy('正在按意见修改');
     setError('');
     try {
-      const { revision } = await api(path + '/revise', { ...edits, draftId: draft.id, instruction,
+      const { revision } = await stream.request(path + '/revise', { ...edits, draftId: draft.id, instruction,
         previousTurnId: draft.reviewTurns?.at(-1)?.id,
         keywords: edits.keywords.split(/[、，,\n]/u).map(word => word.trim()).filter(Boolean), revisionEvidence: edits.knowledge.evidence });
       setDraft(current => ({ ...current, reviewTurns: [...(current.reviewTurns || []), revision.turn] }));
-      setReview({ answer: revision.turn.answer, before: revision.changed ? edits : null });
+      setReview({ ...revision.turn, before: revision.changed ? edits : null });
       if (revision.changed) setEdits({ ...edits, knowledge: { ...revision.knowledge, evidence: revision.evidence }, skill: revision.skill });
       setInstruction('');
-    } catch (err) { setError(err.message); }
+    } catch (err) { if (!isAssistantStreamAbort(err)) setError(err.message); }
     finally { setBusy(''); }
   }
 
@@ -169,7 +172,8 @@ function LearningDialog({ thread, onClose }) {
           <button type="button" {...assistantPurposeProps('analysis.learn')} disabled={!recordId || !!busy} onClick={() => generate()}>{draft ? '重新提炼' : '生成草稿'}</button>
           {!draft && savedDraft && <button type="button" disabled={!!busy} onClick={() => editDraft(savedDraft)}>继续已有草稿</button>}
         </div>
-        {busy && <p className="muted" role="status">{busy}…</p>}
+        <AssistantStreamFeedback stream={stream} />
+        {busy && !stream.running && <p className="muted" role="status">{busy}…</p>}
         {error && <p className="rna-input-error" role="alert">{error}</p>}
         {edits && <fieldset className="aln-review" disabled={!!busy}>
           <div className="aln-fields">
@@ -193,14 +197,18 @@ function LearningDialog({ thread, onClose }) {
           <TextField label="复用关键词（用顿号分隔）" value={edits.keywords} onChange={keywords => {
             setReview(null); setEdits(current => ({ ...current, keywords }));
           }} maxLength={180} />
+          <AssistantReplyActions meta={draft.replyMeta} text={[draft.knowledge.title, draft.knowledge.body, draft.knowledge.scope,
+            draft.skill.name, draft.skill.description, draft.skill.body].filter(Boolean).join('\n\n')} />
           <label className="field"><span>修改意见或问题</span><textarea value={instruction} rows={2}
             onChange={event => setInstruction(event.target.value)} maxLength={6000} /></label>
           <div><button type="button" {...assistantPurposeProps('analysis.learn.revise')} disabled={!instruction.trim()} onClick={revise}>发送意见</button></div>
           {review && <div role="status"><p>{review.answer}</p>{review.before && <button type="button" onClick={() => {
             setEdits(review.before); setReview(null);
           }}>撤销本次修改</button>}</div>}
+          {review && <AssistantReplyActions meta={review.replyMeta} text={review.answer} />}
           {draft.reviewTurns?.length > 0 && <details className="aln-evidence"><summary>修改记录</summary>
-            {draft.reviewTurns.map(turn => <blockquote key={turn.id}><b>{turn.instruction}</b><p>{turn.answer}</p></blockquote>)}
+            {draft.reviewTurns.map(turn => <blockquote key={turn.id}><b>{turn.instruction}</b><p>{turn.answer}</p>
+              {turn.id !== review?.id && <AssistantReplyActions meta={turn.replyMeta} text={turn.answer} />}</blockquote>)}
           </details>}
         </fieldset>}
         {published.length > 0 && <section className="aln-published" aria-label="已发布">

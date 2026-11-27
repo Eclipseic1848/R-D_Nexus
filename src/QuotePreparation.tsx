@@ -6,8 +6,9 @@ import type { QuoteDraftLine, QuotePreparation as Preparation } from '../server/
 import { amountInCents, quoteLineAmount } from '../server/money.ts';
 import { api, newRequestId, shanghaiDate } from './api.js';
 import { formatQuoteDuration, parseQuoteDuration } from './quote-duration.ts';
+import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import './quote-preparation.css';
-import AssistantRunHistory from './AssistantRunHistory.tsx';
+import AssistantRunHistory, { RunReplyActions, type RunResult } from './AssistantRunHistory.tsx';
 
 type Props = {
   opportunityId?: string;
@@ -168,6 +169,7 @@ function quoteTotals(lines: Line[]) {
 
 export default function QuotePreparation({ opportunityId, quoteId, open, refresh, back }: Props) {
   const [selected, setSelected] = useState(opportunityId ?? '');
+  const stream = useAssistantStream(JSON.stringify([selected, quoteId]));
   const [view, setView] = useState<Preparation | null>(null);
   const [fields, setFields] = useState<DraftFields | null>(null);
   const [error, setError] = useState('');
@@ -175,6 +177,7 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
   const [busy, setBusy] = useState<'suggest' | 'save' | ''>('');
   const [stale, setStale] = useState(false);
   const [savedId, setSavedId] = useState('');
+  const [suggestion, setSuggestion] = useState<RunResult | null>(null);
   const [latest, setLatest] = useState<Preparation | null>(null);
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   const [notice, setNotice] = useState('');
@@ -214,6 +217,7 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
     setLatest(null);
     setNotice('');
     setLoading(true);
+    setSuggestion(null);
     setSelected(id);
   }
 
@@ -264,10 +268,11 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
     setError('');
     try {
       const revision = fields.description.trim() && instruction.trim() ? { current: fields.description, instruction } : undefined;
-      const result: { description: string } = await api(`${endpoint}/suggest`, { ...basis, revision });
+      const result: { description: string } = await stream.request(`${endpoint}/suggest`, { ...basis, revision });
+      setSuggestion(result);
       update({ description: result.description });
       setInstruction('');
-    } catch (failure) { handleFailure(failure); }
+    } catch (failure) { if (!isAssistantStreamAbort(failure)) handleFailure(failure); }
     finally { setBusy(''); }
   }
 
@@ -351,8 +356,10 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
           </div>
           <button type="button" {...assistantPurposeProps('quote.note')} onClick={suggest}><Sparkles size={16} aria-hidden="true" />{busy === 'suggest' ? '正在整理报价说明…' : fields.description.trim() && instruction.trim() ? '按意见修改报价说明' : '拟订报价说明'}</button>
         </fieldset>
+        <AssistantStreamFeedback stream={stream} />
+        {suggestion?.description === fields.description && <RunReplyActions result={suggestion} />}
         <h2>报价明细</h2>
-        {(quoteId || view.opportunity?.id) && <AssistantRunHistory capabilityId="quote.note" contextId={quoteId || view.opportunity?.id || ''} />}
+        {(quoteId || view.opportunity?.id) && <AssistantRunHistory capabilityId="quote.note" contextId={quoteId || view.opportunity?.id || ''} latestResult={suggestion} />}
         {fields.lines.map((line, index) => {
           const amount = quoteLineAmount(line.quantity, line.unitPrice);
           return <fieldset className="qp-line" key={line.key} disabled={!!busy || stale}>

@@ -1,5 +1,7 @@
 import { auditActionName } from '../src/audit-action.js';
 import { createServer as httpServer } from 'node:http';
+import { isAssistantInteraction, previewVersionReader, serveAssistantStream, wantsAssistantStream, withAssistantUsage } from './assistant-stream.mjs';
+import { createFeedback, feedbackAdmin } from './assistant-feedback.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
@@ -45,7 +47,7 @@ import { applicationReminders } from './application-reminders.ts';
 import { answerWorkbench, workbenchData } from './workbench.ts';
 import { createWorkbenchTools } from './workbench-tools.ts';
 import { createWence } from './wence.ts';
-import { canUseWence } from './wence-scope.ts';
+import { canUseWence, wenceScope } from './wence-scope.ts';
 import { knowledgeLibraryAccess, knowledgeLibraryWritable, ordinaryKnowledgeSources, readKnowledgeLibrary, writeKnowledgeLibrary } from './knowledge-library.ts';
 import { searchKnowledgePassages } from './knowledge-search.mjs';
 import { createPersonalMemory } from './personal-memory.ts';
@@ -616,6 +618,24 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     canReadSources: canReadAnalysisSources,
   });
   const analysisWorkspace = createAnalysisWorkspace(store, learning, canReadAnalysisSources, sourceAccess.dependencies);
+  const feedback = createFeedback(store, (actor, thread, turn) => {
+    const records = store.records(), byId = new Map(records.map(row => [row.id, row]));
+    const readable = id => {
+      const row = byId.get(id);
+      return row && !row.deleted && !row.archived && canRead(actor, row, records);
+    };
+    if (thread.kind === 'wence') {
+      if (!canUseWence(actor, administrator)) return false;
+      const scope = new Set(wenceScope(actor, records, row => readable(row.id)).records.map(row => row.id));
+      return (turn.dependencies || []).every(id => scope.has(id));
+    }
+    if (!canReadAnalysisSources(actor, thread, records)) return false;
+    const ids = [thread.requirementId, thread.recordId, ...(thread.sourceIds || []), ...(thread.basisIds || []),
+      ...(thread.accessIds || []), ...(thread.referenceIds || []), ...(turn.sourceIds || []), ...(turn.businessReadIds || []),
+      ...(turn.knowledgeReadIds || []), ...(turn.references || []).map(ref => ref.id), ...(turn.proposal?.preconditions || []).map(ref => ref.id)];
+    if (thread.contextId && byId.has(thread.contextId)) ids.push(thread.contextId);
+    return ids.filter(Boolean).every(readable);
+  }, kind => assistantCapabilities({ role: 'admin' }).find(item => item.id === kind)?.label);
   function commit(before, after, user, action, ids, requestId, message, importFile) {
     const account = store.accounts().find(item => item.username === user.id);
     if (!account?.active || account.role !== user.role || account.personId !== user.personId
@@ -743,11 +763,27 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       }
     };
   }
-  const server = httpServer(async (req, res) => {
+  const previewVersion = previewVersionReader(store.db);
+  const server = httpServer((req, res) => {
+    const path = req.url.split('?', 1)[0];
+    if (!wantsAssistantStream(req, path)) return isAssistantInteraction(req, path)
+      ? withAssistantUsage(() => handle(req, res)) : handle(req, res);
+    const token = tokenOf(req), before = previewVersion.get();
+    // 正文先于业务复核送达，只有本轮读取期间数据未变且会话仍有效时才展示增量。
+    const canPreview = () => {
+      const now = previewVersion.get();
+      return now.local === before.local && now.external === before.external && Boolean(store.session(token));
+    };
+    return serveAssistantStream(res, path, canPreview, stream => handle(req, res, stream));
+  });
+  async function handle(req, res, stream) {
     const started = performance.now();
     const elapsed = () => Number((performance.now() - started).toFixed(1));
     setResponseSecurityHeaders(res);
     const send = (status, data) => {
+      if (user && status < 400 && /assistant|workbench|wence|inquiry|planning|requirement-analysis|weekly-review|work-reports|preparation|governance-review/u.test(route))
+        feedback.ratings(user.id, data);
+      if (res.destroyed || stream?.finish(status, data)) return;
       const response = JSON.stringify(data);
       res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Server-Timing': `app;dur=${elapsed()}` });
       res.end(response);
@@ -790,6 +826,15 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         });
       }
       if (route.startsWith('/api/') && !user) fail(401, '请先登录');
+      if (route === '/api/assistant/reply-feedback' && req.method === 'PUT') return send(200, feedback.rate(user, await bodyOf(req)));
+      if (route === '/api/assistant/feedback-admin' || route.startsWith('/api/assistant/feedback-admin/')) {
+        if (!feedbackAdmin(user, administrator)) fail(403, '仅系统管理员可管理助手反馈');
+        const id = decodeURIComponent(route.slice('/api/assistant/feedback-admin/'.length));
+        if (!id && req.method === 'GET') return send(200, feedback.list(requestUrl.searchParams));
+        if (id && req.method === 'GET') return send(200, feedback.detail(user, id));
+        if (id && req.method === 'PUT') return send(200, feedback.resolve(user, id, await bodyOf(req)));
+        fail(405, '请选择有效的反馈操作');
+      }
       if (route === '/api/logout' && req.method === 'POST') {
         store.logout(token); res.setHeader('Set-Cookie', expiredSessionCookie); return send(200, { message: '已退出登录' });
       }
@@ -1782,6 +1827,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           && (previous.capabilityId !== input.capabilityId || (previous.contextId || null) !== (input.contextId || null));
         let thread = previous && !changedRecordContext ? previous : { id: randomUUID(), title: '', messages: [], createdAt: date() };
         const args = { records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, canRead, canWrite };
+        stream?.status('正在核对业务记录');
         const modelForCapability = options => ({ run: withModelAudit(user, input.capabilityId, options?.run) });
         const daily = input.capabilityId === 'daily.compose' && input.compose === true ? await composeDailyReply(args, modelForCapability(dailyRuntimeOptions)) : null;
         const priorRisk = input.capabilityId === projectExecutionCapability.id && previous?.capabilityId === input.capabilityId && previous.contextId === input.contextId
@@ -2004,6 +2050,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const inspectionHistory = isManagementRole(user.role) ? new Set(store.workflowContextIds(user.id, inspectionRectificationCapability.id)) : new Set();
         return send(200, { records, user, workDatabase, catalogVersion: catalog.version, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
           canUseWence: canUseWence(user, administrator),
+          canManageAssistantFeedback: feedbackAdmin(user, administrator),
           dailyTaskIds: dailyTaskIds(user, all, canWrite),
           workReportTaskIds: workReports.taskIds(user, all),
           dailyHistoryIds: [...new Set(store.workflowContextIds(user.id, 'daily.compose'))].filter(id => ids.has(id)),
@@ -2396,7 +2443,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       send(status, { error: message, ...(status !== 500 && error.details && { details: error.details }),
         ...(status !== 500 && error.recordId && { recordId: error.recordId, field: error.field }) });
     }
-  });
+  }
   const attemptExpiry = setInterval(() => pruneExpiredAttempts(attempts), attemptWindowMs);
   attemptExpiry.unref();
   server.once('close', () => clearInterval(attemptExpiry));

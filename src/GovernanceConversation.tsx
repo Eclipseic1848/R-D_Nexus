@@ -3,13 +3,15 @@ import type { FormEvent } from 'react';
 import { ArrowUpRight, SendHorizontal } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api.js';
+import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
+import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
 import ConversationHistory from './ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
 import type { ConversationCursor } from './OlderConversations.tsx';
 import type { GovernanceCandidate, GovernanceFinding } from '../server/governance-review.ts';
 
 type Saved = { id: string; title: string };
-type Thread = Saved & { messages: { id: string; role: string; content: string; references: { id: string; name: string }[] }[] };
+type Thread = Saved & { messages: { id: string; role: string; content: string; replyMeta?: ReplyMeta; references: { id: string; name: string }[] }[] };
 type Scope = { contextId?: string; catalogKind?: string; catalogId?: string; candidate?: GovernanceCandidate };
 
 export function GovernanceConversation({ scope, findings, recent, initialCursor }: {
@@ -18,6 +20,7 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
   const [history, setHistory] = useState(recent);
   const [nextCursor, setNextCursor] = useState(initialCursor);
   const [thread, setThread] = useState<Thread | null>(null);
+  const stream = useAssistantStream(JSON.stringify([scope, thread?.id]));
   const [selected, setSelected] = useState('');
   const [question, setQuestion] = useState('');
   const [busy, setBusy] = useState(false);
@@ -28,14 +31,15 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
     if (!question.trim() || busy) return;
     setError(''); setBusy(true);
     try {
-      const { thread: next }: { thread: Thread } = await api('/governance-review/chat', { ...scope, message: question.trim(),
+      const { thread: next }: { thread: Thread } = await stream.request('/governance-review/chat', { ...scope, message: question.trim(),
         findingId: selected || undefined, threadId: thread?.id, previousMessageId: thread?.messages.at(-1)?.id });
       setThread(next); setQuestion('');
       setHistory(prior => [{ id: next.id, title: next.title }, ...prior.filter(item => item.id !== next.id)]);
-    } catch (failure) { setError((failure as Error).message); }
+    } catch (failure) { if (!isAssistantStreamAbort(failure)) setError((failure as Error).message); }
     finally { setBusy(false); }
   }
   async function choose(threadId: string) {
+    stream.cancel();
     setError('');
     if (!threadId) { setThread(null); setSelected(''); setQuestion(''); return; }
     setBusy(true);
@@ -67,7 +71,9 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
       {!!item.references?.length && <div className="governance-pages" aria-label="回答出处">{item.references.map(ref => <a key={ref.id}
         className="text-button governance-link" href={`#${encodeURIComponent(`record/${ref.id}`)}`} target="_blank" rel="noreferrer">
         {ref.name}<ArrowUpRight size={13} aria-hidden="true" /></a>)}</div>}
+      {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta} text={item.content} />}
     </article>)}</div>}
+    <AssistantStreamFeedback stream={stream} />
     <form onSubmit={ask}>
       {findings.length > 0 && <label className="field"><span>提问范围</span><select disabled={busy} value={selected} onChange={event => setSelected(event.target.value)}>
         <option value="">本次核对</option>{findings.map(item => <option key={item.id} value={item.id}>{item.title} · {item.detail}</option>)}

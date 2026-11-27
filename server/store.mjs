@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 import { createHash, randomBytes, randomUUID, scrypt, scryptSync, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { migrateStoreSchema } from './store-schema.ts';
+import { replyMetadata } from './assistant-feedback.mjs';
 import { shanghaiDateTime } from './time.mjs';
 import { workDatabaseBootstrap } from './work-database.ts';
 
@@ -190,16 +191,17 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
         AND (? IS NULL OR (updatedAt, id) < (?, ?))
       ORDER BY updatedAt DESC, id DESC LIMIT ?`).all(username, kind, contextId, contextId, capabilityId, capabilityId,
       contextIds ? JSON.stringify(contextIds) : null, contextIds ? JSON.stringify(contextIds) : null,
-      requirementId, requirementId, before?.updatedAt ?? null, before?.updatedAt ?? null, before?.id ?? null, limit).map(row => JSON.parse(row.json)),
+      requirementId, requirementId, before?.updatedAt ?? null, before?.updatedAt ?? null, before?.id ?? null, limit).map(row => replyMetadata(JSON.parse(row.json))),
     workflowContextIds: (username, capabilityId) => db.prepare(`
       SELECT DISTINCT json_extract(json, '$.contextId') AS id FROM assistant_threads
       WHERE username=? AND COALESCE(json_extract(json, '$.kind'), 'workflow')='workflow'
         AND json_extract(json, '$.capabilityId')=?`).all(username, capabilityId).map(row => row.id),
     thread(username, id) {
       const row = db.prepare("SELECT json FROM assistant_threads WHERE username=? AND id=? AND json_extract(json, '$.kind') IS NOT 'deleted-thread'").get(username, id);
-      return row ? JSON.parse(row.json) : null;
+      return row ? replyMetadata(JSON.parse(row.json)) : null;
     },
     saveThread(username, thread) {
+      replyMetadata(thread, true);
       const result = db.prepare(`INSERT INTO assistant_threads(id,username,json,updatedAt) VALUES(?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET json=excluded.json,updatedAt=excluded.updatedAt
         WHERE assistant_threads.username=excluded.username AND json_extract(assistant_threads.json, '$.kind') IS NOT 'deleted-thread'`)

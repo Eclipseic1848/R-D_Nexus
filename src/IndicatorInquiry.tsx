@@ -8,11 +8,14 @@ import { api, dateText, formatIndicatorValue as valueText } from './api.js';
 import ConversationDelete from './ConversationDelete.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
 import type { ConversationCursor } from './OlderConversations.tsx';
+import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
+import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
 import './indicator-inquiry.css';
 
 type HistoryEntry = { id: string; question: string; askedAt: string };
 type View = Inquiry & { history: HistoryEntry[]; nextCursor?: ConversationCursor | null };
-type Reply = HistoryEntry & IndicatorTurn & { facts: IndicatorFacts; turns?: IndicatorTurn[]; selection?: Selection };
+type Turn = IndicatorTurn & { replyMeta?: ReplyMeta };
+type Reply = HistoryEntry & Turn & { facts: IndicatorFacts; turns?: Turn[]; selection?: Selection };
 type Selection = Inquiry['selected'];
 type Props = { contextId?: string; backLabel: string; back: () => void; embedded?: boolean };
 
@@ -78,6 +81,7 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
   const [reply, setReply] = useState<Reply | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const stream = useAssistantStream(JSON.stringify([contextId, filters, reply?.id]));
   const [error, setError] = useState('');
   const latest = useRef<HTMLHeadingElement>(null);
   const turns = reply?.turns || (reply ? [reply] : []);
@@ -99,6 +103,7 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
 
   const selected = view?.selected;
   function choose(key: keyof Selection, value: string) {
+    stream.cancel();
     setLoading(true);
     setError('');
     setReply(null);
@@ -115,16 +120,17 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
     setError('');
     setBusy(true);
     try {
-      const response: Reply = await api(endpoint, { contextId, ...selected, question: question.trim(), threadId: reply?.id, turnCount: turns.length });
+      const response: Reply = await stream.request(endpoint, { contextId, ...selected, question: question.trim(), threadId: reply?.id, turnCount: turns.length });
       setReply(response);
       setQuestion('');
       setView(current => current && { ...current, history: [{ id: response.id, askedAt: response.askedAt, question: response.turns?.[0].question || response.question },
         ...current.history.filter(item => item.id !== response.id)] });
-    } catch (failure) { setError((failure as Error).message); }
+    } catch (failure) { if (!isAssistantStreamAbort(failure)) setError((failure as Error).message); }
     finally { setBusy(false); }
   }
 
   async function readAnswer(id: string) {
+    stream.cancel();
     setError('');
     setReply(null);
     setBusy(true);
@@ -185,8 +191,10 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
             {!!turn.citations?.length && <div className="iq-citations" aria-label="回答出处">
               <span>出处</span>{turn.citations.map(item => <RecordLink key={item.id} item={item} />)}
             </div>}
+            <AssistantReplyActions meta={turn.replyMeta} text={turn.answer} />
           </article>)}
         </section>}
+        <AssistantStreamFeedback stream={stream} />
         <label className="field wide-field"><span>{reply ? '继续追问' : '经营问题'}</span>
           <textarea rows={3} maxLength={400} required value={question} disabled={unavailable} onChange={event => { setQuestion(event.target.value); setError(''); }}
             placeholder={reply ? '例如，哪几条原始记录能说明原因？' : '例如，本期进度离目标还有多少差距？'} />

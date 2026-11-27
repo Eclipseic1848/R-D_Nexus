@@ -26,7 +26,7 @@ async function legacyPath(t) {
 test('全新工作库记录迁移版本，真实附件查询和查重均可使用索引', async () => {
   const store = openStore(':memory:', undefined, password, { username: 'qa.admin', name: '验收管理员' });
   try {
-    assert.equal(schemaVersion(store.db), 2);
+    assert.equal(schemaVersion(store.db), 3);
     assert.equal((await store.authenticate('qa.admin', password)).role, 'admin');
     for (const [filter, bindings] of [
       ['recordId=?', ['FILE-RECORD']],
@@ -77,7 +77,7 @@ test('旧库升级和再次打开保留账户授权、附件内容、审计及�
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const store = openStore(filename);
     try {
-      assert.equal(schemaVersion(store.db), 2);
+      assert.equal(schemaVersion(store.db), 3);
       assert.equal(store.db.prepare("SELECT COUNT(*) AS count FROM sqlite_schema WHERE name='files_record_id'").get().count, 1);
       assert.deepEqual(store.records(), [record]);
       assert.deepEqual(await store.authenticate('old.manager', password), { id: 'old.manager', name: '旧经理', role: 'manager', personId: 'PERSON-1', expiresAt, managementOrgId: 'ORG-1' });
@@ -121,7 +121,7 @@ test('索引创建失败会回滚已执行的建表和补列，改正旧库后�
   }
   const retried = openStore(filename);
   try {
-    assert.equal(schemaVersion(retried.db), 2);
+    assert.equal(schemaVersion(retried.db), 3);
     assert.deepEqual(columns(retried.db, 'users').slice(-3), ['active', 'expiresAt', 'managementOrgId']);
     assert.equal(retried.accounts()[0].name, '旧经办人');
     assert.equal(retried.accounts()[0].active, true);

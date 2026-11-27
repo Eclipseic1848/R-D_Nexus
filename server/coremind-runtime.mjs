@@ -4,6 +4,8 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ChatSession, CoreMindRuntime, parseAndValidate } from 'coremind-ai';
+import { currentAssistantStream, currentAssistantUsage } from './assistant-stream.mjs';
+import { restoreModelText, streamedFields, subscribeModelStream } from './model-stream.mjs';
 
 const version = '1.4.0';
 export const coreMindModel = 'deepseek-flash';
@@ -74,7 +76,10 @@ function parsedReply(turn, assistantId) {
 
 export async function runCoreMindJson({
   assistantId, sessionId, systemPrompt, input, skills = [], tools = /** @type {import('coremind-ai').CoreMindToolDefinition[]} */ ([]),
+  previewText = /** @type {((value: Record<string, any>) => string | undefined) | undefined} */ (undefined),
 }, { apiKey = process.env.DEEPSEEK_API_KEY, baseUrl, dataRoot = stateRoot() } = {}) {
+  const stream = currentAssistantStream();
+  stream?.signal.throwIfAborted();
   if (!apiKey?.trim() && !baseUrl) throw runError(503, '助手服务暂不可用，请联系管理员。', new Error('DeepSeek API 密钥未配置'));
   const id = hash(`${assistantId}\0${sessionId || randomUUID()}`).slice(0, 32);
   const workspace = resolve(dataRoot, id);
@@ -83,10 +88,19 @@ export async function runCoreMindJson({
   const toolNames = new Set(tools.filter(tool => tool.effect?.operations.length === 1
     && tool.effect.operations[0] === 'read').map(tool => tool.name));
   if (tools.length !== toolNames.size) throw runError(500, '此助手的业务工具配置无效。');
-  const instructions = selectedSkills.size
+  let instructions = selectedSkills.size
     ? `${systemPrompt}\n已授权的办理方法通过 load_skill 按需读取。适用时必须先读取对应 Skill，再按其步骤办理。最终回复只返回一个 JSON 对象。`
     : systemPrompt;
-  let turn, resumed, value;
+  const fields = streamedFields(assistantId, previewText);
+  if (stream && fields.length) {
+    if (assistantId === 'workbench') instructions += '\n先给出 reportIntent，再填写对应正文。';
+    // CoreMind 对未闭合的凭据与引号内文本有缓冲，分句数组让已闭合的正文在生成期间送达。
+    instructions += '\n本轮采用流式 JSON 格式。上述顶层正文字段（' + fields.join('、') +
+      '）如需填写，请用字符串数组，按自然短句或语义短语分段，每个元素单独一行，逗号后换行。各段直接连成原文，所需段落换行写在字符串里。其余字段沿用原格式。';
+  } else if (stream) {
+    instructions += '\n以多行 JSON 输出，字段和数组条目分别换行，保留所要求的结构。';
+  }
+  let turn, resumed, value, subscription;
   const events = [];
   try {
     const config = parseAndValidate({
@@ -114,18 +128,28 @@ export async function runCoreMindJson({
     });
     resumed = runtime.resumedContextLength > 0;
     const session = new ChatSession(runtime, assistantId);
+    const meter = currentAssistantUsage();
+    if (meter) subscription = subscribeModelStream(session, stream, { assistantId, input, previewText }, meter);
     for (const message of [
       JSON.stringify(input),
       '请重新返回刚才那项业务结果。按原请求保留字段、结论和引用，只输出一个完整的 JSON 对象，核对每个数组和对象都已闭合。',
     ]) {
+      subscription?.start();
       turn = await session.chat(message);
+      stream?.signal.throwIfAborted();
       if (turn.run.outcome.status !== 'succeeded') break;
       events.push(...turn.events);
       value = parsedReply(turn, assistantId);
-      if (value) break;
+      if (value) {
+        if (stream) restoreModelText(value, fields);
+        break;
+      }
     }
   } catch (error) {
+    stream?.signal.throwIfAborted();
     throw failedRun({ error }, apiKey?.trim());
+  } finally {
+    subscription?.close();
   }
   if (turn.run.outcome.status !== 'succeeded') throw failedRun(turn.run.outcome, apiKey?.trim());
   if (!value) throw runError(502, '本轮结果不完整，请重试。');

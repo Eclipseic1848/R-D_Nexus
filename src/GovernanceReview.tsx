@@ -6,8 +6,9 @@ import { api, newRequestId } from './api.js';
 import { GovernanceConversation } from './GovernanceConversation.tsx';
 import type { ConversationCursor } from './OlderConversations.tsx';
 import type { GovernanceCandidate, GovernanceField, GovernanceReference, GovernanceReview as Review } from '../server/governance-review.ts';
+import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import './governance-review.css';
-import AssistantRunHistory from './AssistantRunHistory.tsx';
+import AssistantRunHistory, { RunReplyActions, type RunResult } from './AssistantRunHistory.tsx';
 
 type View = Review & { canSuggest: boolean; canSave: boolean; reviewToken: string; history: {id: string; title: string}[];
   nextCursor?: ConversationCursor | null };
@@ -43,8 +44,10 @@ function Fields({ fields }: { fields: GovernanceField[] }) {
 export default function GovernanceReview({ contextId, catalogKind, catalogId, candidate, backLabel, back, onSaved }: Props) {
   const [view, setView] = useState<View | null>(null);
   const [targetId, setTargetId] = useState('');
+  const stream = useAssistantStream(JSON.stringify([contextId, catalogKind, catalogId, candidate, targetId]));
   const [modification, setModification] = useState('');
   const [note, setNote] = useState('');
+  const [suggestion, setSuggestion] = useState<RunResult | null>(null);
   const [instruction, setInstruction] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<'suggest' | 'save' | ''>('');
@@ -69,14 +72,15 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
     setBusy('suggest');
     setError('');
     try {
-      const result: { note: string } = await api(`${endpoint}/suggest`, {
+      const result: { note: string } = await stream.request(`${endpoint}/suggest`, {
         contextId, catalogKind, catalogId, candidate, targetId: targetId || undefined,
         ...(note.trim() && instruction.trim() && { revision: { current: note, instruction } }),
         modification: modification.trim(), reviewToken: view.reviewToken,
       });
+      setSuggestion(result);
       setNote(result.note);
       setInstruction('');
-    } catch (failure) { setError((failure as Error).message); }
+    } catch (failure) { if (!isAssistantStreamAbort(failure)) setError((failure as Error).message); }
     finally { setBusy(''); }
   }
 
@@ -127,7 +131,7 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
       </section>}
       {view.canSuggest && <form className="panel content-panel" aria-label="治理核对结论" onSubmit={save}>
         <div className="panel-title"><h2>治理核对结论</h2></div>
-        <AssistantRunHistory capabilityId="governance.note" contextId={contextId || (catalogKind && catalogId ? catalogKind + ':' + catalogId : 'data')} />
+        <AssistantRunHistory capabilityId="governance.note" contextId={contextId || (catalogKind && catalogId ? catalogKind + ':' + catalogId : 'data')} latestResult={suggestion} />
         <div className="form-grid">
           {mapping && <label className="field wide-field"><span>拟映射对象</span>
             <select required value={targetId} disabled={!!busy} onChange={event => { setTargetId(event.target.value); setNote(''); setInstruction(''); }}>
@@ -147,6 +151,8 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
             <Sparkles size={15} aria-hidden="true" />{busy === 'suggest' ? '正在整理核对说明…' : note.trim() && instruction.trim() ? '按意见修改核对说明' : '拟订核对说明'}
           </button></div>
         </div>
+        <AssistantStreamFeedback stream={stream} />
+        {suggestion?.note === note && <RunReplyActions result={suggestion} />}
         {view.canSave && <div className="button-row"><button className="primary" type="submit" disabled={!canPrepare || !note.trim() || !!busy}>
           {busy === 'save' ? '正在保存…' : '保存核对结果'}
         </button></div>}

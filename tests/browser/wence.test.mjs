@@ -4,18 +4,38 @@ import test from 'node:test';
 import { chromium } from 'playwright';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
+import { currentAssistantStream } from '../../server/assistant-stream.mjs';
 
 test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
+  const firstAnswer = Promise.withResolvers();
+  const stopReceived = Promise.withResolvers();
+  const pendingQuestion = '核对下一版预算';
+  const partial = '正在核对的预算条目';
   const app = createApp({ filename: ':memory:', initialPassword: password, initialAdmin: { username: 'admin' }, seed: () => [
     ...seedRecords().map(item => item.id === 'ORG-RD' ? { ...item, data: { ...item.data, nameZh: '研发中心' } } : item),
     { id: 'WENCE-TEST-PROJECT', type: 'Project', version: 1, data: { nameZh: '巡检项目', belongsToOrg: 'ORG-RD', description: '发布前完成回归核对' } },
   ], wenceRuntimeOptions: { run: async ({ input, tools }) => {
+    const stream = currentAssistantStream();
+    if (input.问题 === pendingQuestion) {
+      stream.delta(partial);
+      await new Promise(resolve => stream.signal.addEventListener('abort', resolve, { once: true }));
+      stopReceived.resolve();
+      throw Object.assign(new Error('本轮已停止'), { status: 409 });
+    }
     const result = await tools.find(item => item.name === 'read_center_record').execute({ id: 'WENCE-TEST-PROJECT' }, { callId: 'browser-project' });
     const followUp = input.对话.some(item => item.message.includes('发布前完成回归核对'));
+    if (!followUp) {
+      stream.delta(result.title);
+      await firstAnswer.promise;
+    }
     return { value: { message: followUp ? '列入周会：发布前完成回归核对。' : result.title + '需要发布前完成回归核对。', referenceIds: ['WENCE-TEST-PROJECT'] } };
   } } });
-  t.after(() => app.close());
+  t.after(() => {
+    firstAnswer.resolve();
+    app.server.closeAllConnections();
+    return app.close();
+  });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());
@@ -57,6 +77,10 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   await question.fill('巡检交付有何风险？');
   await question.press('Enter');
   const dialogue = admin.getByRole('log', { name: '对话消息' });
+  await dialogue.getByText('巡检项目', { exact: true }).waitFor();
+  assert.equal(await dialogue.getByRole('button', { name: '巡检项目' }).count(), 0);
+  assert.equal(await dialogue.getByRole('button', { name: '停止接收' }).isVisible(), true);
+  firstAnswer.resolve();
   await dialogue.getByText('巡检项目需要发布前完成回归核对。').waitFor();
   await admin.getByRole('navigation').getByRole('button', { name: '问策Agent', exact: true }).click();
   await choices.waitFor();
@@ -83,6 +107,19 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   assert.equal(await choices.getByRole('button').count(), 6);
   const mobileSend = await checkComposer();
   assert.ok(mobileSend.y + mobileSend.height < (await history.boundingBox()).y);
+  await question.fill(pendingQuestion);
+  await question.press('Enter');
+  await dialogue.getByText(partial, { exact: true }).waitFor();
+  const stop = dialogue.getByRole('button', { name: '停止接收' });
+  await stop.focus();
+  await stop.press('Enter');
+  await stopReceived.promise;
+  await dialogue.getByText('已停止接收', { exact: true }).waitFor();
+  assert.equal(await question.inputValue(), pendingQuestion);
+  assert.equal(await admin.evaluate(() => document.documentElement.scrollWidth), 360);
+  await history.getByRole('button', { name: /^巡检交付有何风险/u }).click();
+  await dialogue.getByText('列入周会：发布前完成回归核对。').waitFor();
+  assert.equal(await dialogue.getByText(partial, { exact: true }).count(), 0);
   admin.once('dialog', dialog => dialog.accept());
   await history.getByRole('button', { name: '删除对话 · 巡检交付有何风险？', exact: true }).click();
   await history.getByText('暂无历史对话', { exact: true }).waitFor();
