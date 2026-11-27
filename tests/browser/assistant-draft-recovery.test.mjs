@@ -324,7 +324,9 @@ test('需求池开始新分析，两个客户的待发原话与附件分别保�
   await page.route('**/api/requirement-analysis/chat', route => {
     const submitted = route.request().postDataJSON();
     submissions.push(submitted);
-    return route.fulfill({ json: { thread: submitted.threadId ? thread : newThread } });
+    assert.equal(route.request().headers().accept, 'text/event-stream');
+    const value = { thread: submitted.threadId ? thread : newThread };
+    return route.fulfill({ contentType: 'text/event-stream', body: 'event: result\ndata: ' + JSON.stringify({ value }) + '\n\n' });
   });
   await button(page, '发送').click();
   const secondCustomer = page.getByRole('button', { name: /^客户乙的验收需求/u });

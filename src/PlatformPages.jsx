@@ -8,7 +8,6 @@ import { rosterPreviewKey } from './roster-preview-storage.js';
 import { auditActionName } from './audit-action.js';
 import { WorkspaceTabs } from './WorkspaceTabs';
 import { businessModules } from './management';
-import './platform.css';
 
 const GovernanceReview = lazy(() => import('./GovernanceReview'));
 

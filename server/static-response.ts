@@ -32,6 +32,25 @@ function encodingOf(accepted: string | undefined, text: boolean, size: number) {
   return identityWeight === 0 ? null : 'identity';
 }
 
+export async function sendWorkspaceJson(req: IncomingMessage, res: ServerResponse, json: string, elapsed: () => number, etag?: string) {
+  const encoding = encodingOf(req.headers['accept-encoding'], true, Buffer.byteLength(json));
+  if (!encoding) throw Object.assign(new Error('浏览器不支持此数据的传输格式'), { status: 406 });
+  res.setHeader('Vary', 'Accept-Encoding');
+  res.setHeader('Cache-Control', etag ? 'private, no-cache' : 'no-store');
+  if (etag) {
+    res.setHeader('ETag', etag);
+    const matches = (req.headers['if-none-match'] ?? '').split(',').map(tag => tag.trim().replace(/^W\//u, ''));
+    if (matches.includes('*') || matches.includes(etag.slice(2))) {
+      res.writeHead(304, { 'Server-Timing': `app;dur=${elapsed()}` });
+      return res.end();
+    }
+  }
+  const body = encoding === 'gzip' ? await gzipBytes(json, { level: 3 }) : Buffer.from(json);
+  res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': body.length,
+    'Server-Timing': `app;dur=${elapsed()}`, ...(encoding === 'gzip' && { 'Content-Encoding': 'gzip' }) });
+  res.end(body);
+}
+
 export async function serveStatic(req: IncomingMessage, res: ServerResponse, clientRoot: string, route: string) {
   let pathname: string;
   try { pathname = decodeURIComponent(route); } catch {

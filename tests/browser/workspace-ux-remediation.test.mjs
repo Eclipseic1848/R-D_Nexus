@@ -26,6 +26,52 @@ async function workspace(run) {
   }
 }
 
+test('需求池刷新一次取得首屏；切回窗口合并读取，保存后的新结果不被旧响应覆盖', { timeout: 45_000 }, () => workspace(async ({ app, page, url, login }) => {
+  const hits = [];
+  app.server.prependListener('request', req => hits.push(req.url));
+  await page.goto(url);
+  await login();
+  const pool = page.getByRole('heading', { name: '需求池', exact: true });
+  await pool.waitFor();
+  hits.length = 0;
+  await page.reload();
+  await pool.waitFor();
+  assert.deepEqual(hits.filter(path => path.startsWith('/api/')), ['/api/state?includeCatalog=1']);
+  assert.ok(!hits.some(path => path.includes('PlatformPages')));
+  assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').find(entry =>
+    entry.name.endsWith('/api/state?includeCatalog=1'))?.initiatorType), 'link');
+
+  const captured = Promise.withResolvers(), release = Promise.withResolvers(), delivered = Promise.withResolvers();
+  let requests = 0;
+  await page.route('**/api/state', async route => {
+    if (++requests > 1) return route.continue();
+    const old = await route.fetch();
+    captured.resolve();
+    await release.promise;
+    await route.fulfill({ response: old });
+    delivered.resolve();
+  });
+  const name = '窗口切回后新登记的需求';
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await captured.promise;
+    await page.evaluate(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    assert.equal(requests, 1);
+    await page.getByRole('button', { name: '新建需求', exact: true }).first().click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('textbox', { name: /需求标题/ }).fill(name);
+    await dialog.getByRole('button', { name: '保存需求', exact: true }).click();
+    await page.getByText(name, { exact: true }).first().waitFor();
+    assert.equal(requests, 2);
+  } finally { release.resolve(); }
+  await delivered.promise;
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByText(name, { exact: true }).first().isVisible(), true);
+}));
+
 test('商机关联候选可用方向键勾选，按一次 Tab 继续填写下一个字段', { timeout: 40_000 }, () => workspace(async ({ app, page, url, login }) => {
   await page.goto(url);
   await login();
@@ -140,12 +186,13 @@ test('查找需求、关表单、手机办理和归档回查保持完整流程',
 test('登录后重读、退出重试、操作审计回查和本体页签可从原入口办理', { timeout: 40_000 }, () => workspace(async ({ app, page, url, login }) => {
   for (let index = 0; index < 24; index++) app.store.audit('admin', 'record.update', 'REQ-017', '成功', '更新需求');
   let failed = false;
-  await page.route('**/api/state', route => {
+  await page.goto(url + '/#audit');
+  await page.getByRole('textbox', { name: '账号', exact: true }).waitFor();
+  await page.route('**/api/state?includeCatalog=1', route => {
     if (failed) return route.continue();
     failed = true;
     return route.abort();
   });
-  await page.goto(url + '/#audit');
   await login();
   await page.getByRole('button', { name: '重新读取工作区' }).click();
   const nav = page.getByRole('navigation', { name: '主导航' });

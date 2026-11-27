@@ -234,6 +234,7 @@ export function App() {
   }
   const cachedCatalog = useRef(null);
   const refreshGeneration = useRef(0);
+  const fetchingWhileVisible = useRef(false);
   const session = useRef({ username: null, generation: 0 });
   const sessionGeneration = state?.sessionGeneration;
   const sameSession = useCallback(() => sessionGeneration === session.current.generation, [sessionGeneration]);
@@ -253,10 +254,11 @@ export function App() {
     }
     setState(workspace && { ...workspace, sessionGeneration: session.current.generation });
   }, []);
-  const refresh = useCallback(async (checkSession = false) => {
+  const refresh = useCallback(async () => {
     const generation = ++refreshGeneration.current;
+    fetchingWhileVisible.current = true;
     try {
-      const result = await readWorkspace(cachedCatalog.current, checkSession);
+      const result = await readWorkspace(cachedCatalog.current);
       if (generation !== refreshGeneration.current) return;
       cachedCatalog.current = result.catalog;
       setCatalog(result.catalog); applyWorkspace(result.state); setFatal(''); setSyncError(''); setConnected(true);
@@ -264,9 +266,11 @@ export function App() {
       if (generation !== refreshGeneration.current) return;
       setConnected(false);
       throw failure;
+    } finally {
+      if (generation === refreshGeneration.current) fetchingWhileVisible.current = false;
     }
   }, [applyWorkspace]);
-  useEffect(() => { refresh(true).catch(err => setFatal(err.message)).finally(() => setLoading(false)); }, [refresh]);
+  useEffect(() => { refresh().catch(err => setFatal(err.message)).finally(() => setLoading(false)); }, [refresh]);
   useEffect(() => {
     const index = window.history.state?.workspaceIndex ?? 0;
     window.history.replaceState({ ...window.history.state, workspaceIndex: index }, '');
@@ -317,19 +321,27 @@ export function App() {
     };
   }, []);
   const username = state?.user?.id;
+  const previousView = useRef(route);
   useEffect(() => {
+    const enterInbox = route === 'inbox' && previousView.current !== route;
+    previousView.current = route;
     if (!username) return;
     let pending;
+    const leave = () => { fetchingWhileVisible.current = false; };
     const recheck = () => {
-      if (document.visibilityState === 'hidden') return;
+      if (document.visibilityState === 'hidden') { leave(); return; }
       cancelAnimationFrame(pending);
-      pending = requestAnimationFrame(() => refresh().catch(err => setToast(err.message)));
+      pending = requestAnimationFrame(() => {
+        if (!fetchingWhileVisible.current) refresh().catch(err => setToast(err.message));
+      });
     };
-    if (route === 'inbox') recheck();
+    if (enterInbox) recheck();
+    addEventListener('blur', leave);
     addEventListener('focus', recheck);
     document.addEventListener('visibilitychange', recheck);
     return () => {
       cancelAnimationFrame(pending);
+      removeEventListener('blur', leave);
       removeEventListener('focus', recheck);
       document.removeEventListener('visibilitychange', recheck);
     };
@@ -369,7 +381,8 @@ export function App() {
   const status = r => !r || !showsWorkflowStatus(r.type) ? '' : r.knowledgeLibrary
     ? ({ draft: '草稿', submitted: '待发布', published: '已发布' })[r.knowledgeLibrary.status]
     : byId[r.data.currentStatus] ? titleOf(byId[r.data.currentStatus]) : r?.frozen ? '已冻结' : '草稿';
-  const edges = useMemo(() => catalog ? edgesOf(records, catalog) : [], [records, catalog]);
+  const recordPage = routeRoot === 'record';
+  const edges = useMemo(() => recordPage && catalog ? edgesOf(records, catalog) : [], [recordPage, records, catalog]);
   const [, recordId, recordFocus] = route.split('/');
   const record = route.startsWith('record/') ? byId[recordId] : null;
   const actions = record && loadedActions?.id === record.id && loadedActions.version === record.version ? loadedActions.items : [];
@@ -556,7 +569,7 @@ export function App() {
   const loadAfterLogin = () => {
     setLoading(true);
     setPasswordNotice('');
-    return refresh(true).catch(err => setFatal(err.message)).finally(() => setLoading(false));
+    return refresh().catch(err => setFatal(err.message)).finally(() => setLoading(false));
   };
   const logout = async () => {
     if (logoutState === 'pending') return;
@@ -747,7 +760,7 @@ export function App() {
     addDeliveryReceipt={focusedCapability === 'delivery.check' && state.createTypes.includes('Document')
       ? () => openModal({ kind: 'edit', initialType: 'Document', initialData: { aboutEntity: [assistantContextId] }, lockType: true }) : undefined}
     open={open} refresh={refresh} notify={setToast} /></Suspense>}
-  <Suspense fallback={<p role="status" className="panel content-panel">正在打开页面…</p>}><PlatformPages route={route.split('/')[0] === 'assistant' ? '' : route} catalog={catalog} state={state} params={params} updateParams={updateParams} records={route === 'audit' ? records : visible} navigate={navigate} open={open} create={create} refresh={refresh} notify={setToast} status={status} resetPassword={account => openModal({ kind: 'password', account })} /></Suspense>
+  {['ontology', 'accounts', 'data', 'audit'].includes(routeRoot) && <Suspense fallback={<p role="status" className="panel content-panel">正在打开页面…</p>}><PlatformPages route={route} catalog={catalog} state={state} params={params} updateParams={updateParams} records={route === 'audit' ? records : visible} navigate={navigate} open={open} create={create} refresh={refresh} notify={setToast} status={status} resetPassword={account => openModal({ kind: 'password', account })} /></Suspense>}
   {route.split('/')[0] === 'feedback-analysis' && !feedbackSource && <section className="panel content-panel">
     <h2>暂时无法打开反馈</h2>
     <p>反馈可能已移除，或不在当前账号的访问范围内。</p>

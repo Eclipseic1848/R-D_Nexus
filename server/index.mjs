@@ -7,11 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { deploymentHoldPath } from './deployment-hold.mjs';
-import { setResponseSecurityHeaders, serveStatic } from './static-response.ts';
+import { setResponseSecurityHeaders, serveStatic, sendWorkspaceJson } from './static-response.ts';
 import { catalog, isA } from './catalog.mjs';
 import { validateAll, validDateTime } from './validate.mjs';
 import { seedRecords } from './seed.mjs';
-import { workflowCatalog, getActions, runAction, openFollowUp, inboxItem, linkInspectionRectification } from './workflows.mjs';
+import { workflowCatalog, getActions, runAction, openFollowUp, inboxItems, linkInspectionRectification } from './workflows.mjs';
 import { openStore, passwordCredentials } from './store.mjs';
 import { assistantCapabilities, assistantReply, composeDailyReply, dailyTaskIds, usesRecordHistory, visibleThread } from './assistant.mjs';
 import { createAnalysisWorkspace } from './analysis-workspace.mjs';
@@ -77,6 +77,8 @@ const date = () => new Date().toISOString();
 const fail = (status, message, details) => { throw Object.assign(new Error(message), { status, details }); };
 const canonical = value => JSON.stringify(value, (key, val) => val && typeof val === 'object' && !Array.isArray(val) ? Object.fromEntries(Object.keys(val).sort().map(k => [k, val[k]])) : val);
 const digest = value => createHash('sha256').update(typeof value === 'string' ? value : canonical(value)).digest('hex');
+const catalogJson = JSON.stringify(catalog);
+const catalogEtag = `W/"${digest(catalogJson)}"`;
 const importColumnKeys = new Map([['编号', 'id'], ['业务类型', 'type'], ['名称', 'nameZh']]);
 for (const [key, field] of [...Object.entries(catalog.attributes), ...Object.entries(catalog.relations)]) {
   if (!importColumnKeys.has(key)) importColumnKeys.set(key, key);
@@ -382,16 +384,15 @@ function visibleRecords(user, records) {
   });
 }
 function inboxNotifications(user, records, all) {
-  const live = all.filter(record => !record.deleted);
   const filing = user.role !== 'viewer' && user.personId
     ? applicationReminders(records).filter(item => item.followUp && item.application.data.ownedBy === user.personId) : [];
   const filedIds = new Set(filing.map(item => item.application.id));
-  const notifications = records.filter(record => !filedIds.has(record.id) && (record.canEdit
+  const candidates = records.filter(record => !filedIds.has(record.id) && (record.canEdit
     || (!record.frozen && !record.archived && !record.deleted && directorCanReviewPersonnel(user, record, all))
     || (record.type === 'TestRequest' && canRunRecordAction(user, record, all, 'test.request.accept'))
     || (record.frozen && ['ProcurementOrder', 'DeliveryBatch'].includes(record.type)
-    && !record.deleted && !record.archived && canWrite(user, record, all))))
-    .map(record => inboxItem(record, live, user)).filter(Boolean);
+    && !record.deleted && !record.archived && canWrite(user, record, all))));
+  const notifications = inboxItems(candidates, all, user);
   for (const { application, stage, replyDue } of filing) {
     notifications.push({ id: application.id, title: application.data.nameZh, status: stage, actionLabel: '跟进主办方办理进度',
       actionReason: replyDue ? '待答复轮次最近截止日：' + replyDue : '', actionEnabled: true, dueAt: replyDue ?? null });
@@ -875,7 +876,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           return send(200, { message: reset ? '密码已重置' : '密码已修改，请重新登录' });
         });
       }
-      if (route === '/api/catalog' && req.method === 'GET') return send(200, catalog);
+      if (route === '/api/catalog' && req.method === 'GET') return await sendWorkspaceJson(req, res, catalogJson, elapsed, catalogEtag);
       if (route === '/api/knowledge-library' && ['GET', 'POST'].includes(req.method)) {
         if (req.method === 'GET') return send(200, readKnowledgeLibrary(libraryContext(user)));
         const input = await bodyOf(req), actor = store.session(token);
@@ -2048,7 +2049,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           && (user.role === 'admin' || (!governanceRecords.has(type) && !isSensitivePersonnelRecord(type) && (!workDatabase || !isOrganizationAuthority(type)))));
         const planningRequirementIds = planning.eligibleRequirementIds(records);
         const inspectionHistory = isManagementRole(user.role) ? new Set(store.workflowContextIds(user.id, inspectionRectificationCapability.id)) : new Set();
-        return send(200, { records, user, workDatabase, catalogVersion: catalog.version, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
+        const state = { records, user, workDatabase, catalogVersion: catalog.version, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
           canUseWence: canUseWence(user, administrator),
           canManageAssistantFeedback: feedbackAdmin(user, administrator),
           dailyTaskIds: dailyTaskIds(user, all, canWrite),
@@ -2070,7 +2071,9 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           governanceReviewIds: records.filter(item => !item.deleted && !item.archived && governanceReviewTypes.has(item.type)
             && !isRegisteredRecordSource(item) && !isBuiltInSourceChannel(item)).map(item => item.id),
           audit: store.auditPage({ user, workDatabase, visibleIds: [...ids], size: 300 }).items,
-          notifications, workflowCatalog });
+          notifications, workflowCatalog };
+        if (requestUrl.searchParams.get('includeCatalog') === '1') state.catalog = catalog;
+        return await sendWorkspaceJson(req, res, JSON.stringify(state), elapsed);
       }
       if (route === '/api/export' && req.method === 'GET') {
         const records = visibleRecords(user, store.records()).map(({ canEdit, canDelete, canRestore, ...r }) => r);

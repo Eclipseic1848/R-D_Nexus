@@ -4,11 +4,10 @@ import { api } from './api.js';
 const readCatalog = () => api('/catalog').then(response => response.catalog || response);
 
 /** @param {{ version: string } | null} catalog */
-export async function readWorkspace(catalog, checkSession = false) {
+export async function readWorkspace(catalog) {
   try {
-    if (checkSession && !(await api('/session')).user) return { state: null, catalog };
     if (!catalog) {
-      const [state, firstCatalog] = await Promise.all([api('/state'), readCatalog()]);
+      const { catalog: firstCatalog, ...state } = await api('/state?includeCatalog=1');
       return { state, catalog: firstCatalog };
     }
     const state = await api('/state');

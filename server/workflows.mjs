@@ -28,9 +28,19 @@ const list = value => value == null ? [] : Array.isArray(value) ? value : [value
 const has = (record, key, id) => list(record?.data[key]).includes(id);
 const name = record => record?.data.nameZh || record?.id || '';
 const assert = (condition, message) => { if (!condition) throw Object.assign(new Error(message), { status: 422 }); };
+const inboxIndexes = new WeakMap();
 const active = records => records.filter(record => !record.archived);
-const get = (records, id) => records.find(record => record.id === id && !record.archived);
-const typed = (records, type) => active(records).filter(record => isA(record.type, type));
+function get(records, id) {
+  if (id == null) return undefined;
+  const index = inboxIndexes.get(records);
+  return index ? index.byId.get(id) : records.find(record => record.id === id && !record.archived);
+}
+function typed(records, type) {
+  const index = inboxIndexes.get(records);
+  if (!index) return active(records).filter(record => isA(record.type, type));
+  if (!index.byType.has(type)) index.byType.set(type, index.active.filter(record => isA(record.type, type)));
+  return index.byType.get(type);
+}
 const hasEvidence = (record, records) => [...list(record.data.supportedBy), ...list(record.data.sourcedFrom)]
   .some(id => !isRegisteredRecordSource(records.find(item => item.id === id)));
 const status = (record, records) => name(get(records, record?.data.currentStatus)) || '草稿';
@@ -1216,6 +1226,14 @@ export function inboxItem(record, records, user) {
     actionId: action.id, actionLabel: action.enabled ? action.label : '补齐发布材料',
     actionEnabled: action.enabled, actionReason: action.reason,
   };
+}
+
+export function inboxItems(candidates, all, user) {
+  // 每次生成待办都使用本次读取的快照，后续业务写入重新按最新状态判断。
+  const records = all.filter(record => !record.deleted);
+  const rows = active(records);
+  inboxIndexes.set(records, { active: rows, byId: new Map(rows.map(row => [row.id, row])), byType: new Map() });
+  return candidates.map(record => inboxItem(record, records, user)).filter(Boolean);
 }
 
 export function runAction(source, id, actionId, input = {}, user, signedPriceFile) {

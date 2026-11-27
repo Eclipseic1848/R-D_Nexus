@@ -7,16 +7,16 @@ test('工作区首次加载业务字典，后续聚焦只读取状态，字典�
   let catalog = { version: '1' };
   let state = { user, catalogVersion: '1', createTypes: [] };
   const responses = {
-    '/api/session': () => ({ user }),
+    '/api/state?includeCatalog=1': () => ({ ...state, catalog }),
     '/api/catalog': () => catalog,
     '/api/state': () => state,
   };
   const mock = t.mock.method(globalThis, 'fetch', async path => Response.json(responses[path]()));
   const requests = () => mock.mock.calls.map(call => call.arguments[0]);
 
-  const first = await readWorkspace(null, true);
+  const first = await readWorkspace(null);
   assert.deepEqual(first, { state, catalog });
-  assert.deepEqual(requests(), ['/api/session', '/api/state', '/api/catalog']);
+  assert.deepEqual(requests(), ['/api/state?includeCatalog=1']);
 
   mock.mock.resetCalls();
   state = { ...state, notifications: [{ id: 'TASK-1' }] };
@@ -34,9 +34,9 @@ test('工作区首次加载业务字典，后续聚焦只读取状态，字典�
 
 test('未登录时显示登录，状态读取的 401 让已登录页面返回登录，其他请求失败仍报错', async t => {
   const catalog = { version: '1' };
-  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ user: null }));
-  assert.deepEqual(await readWorkspace(null, true), { state: null, catalog: null });
-  assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), ['/api/session']);
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ error: '请先登录' }, { status: 401 }));
+  assert.deepEqual(await readWorkspace(null), { state: null, catalog: null });
+  assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), ['/api/state?includeCatalog=1']);
 
   fetch.mock.resetCalls();
   fetch.mock.mockImplementation(async () => Response.json({ error: '请先登录' }, { status: 401 }));

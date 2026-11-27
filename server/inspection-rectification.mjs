@@ -15,9 +15,9 @@ const text = value => typeof value === 'string' ? value.trim() : '';
 const summaryOf = record => ({ id: record.id, title: record.data.nameZh || record.id });
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 
-function sourceFor(finding, records, user, canRead, canWrite) {
+function sourceFor(finding, records, user, canRead, canWrite, scope = {}) {
   if (!active(finding) || finding.type !== 'InspectionFinding' || finding.frozen || !canWrite(user, finding, records)) return null;
-  const byId = new Map(records.map(record => [record.id, record]));
+  const byId = scope.byId ??= new Map(records.map(record => [record.id, record]));
   const statusOf = record => byId.get(record.data.currentStatus)?.data.nameZh || '草稿';
   if (!['草稿', '待处理'].includes(statusOf(finding)) || list(finding.data.resolvedBy).length) return null;
   const readable = record => active(record) && canRead(user, record, records);
@@ -32,10 +32,17 @@ function sourceFor(finding, records, user, canRead, canWrite) {
   });
   const affectedProjects = projectsOf(affected);
   const projectIds = new Set(affectedProjects.length ? affectedProjects : projectsOf(inspected));
-  const visible = records.filter(readable);
-  const projects = visible.filter(record => isA(record.type, 'Project') && !record.frozen
-    && (!projectIds.size || projectIds.has(record.id)) && canWrite(user, record, records))
-    .map(record => ({ ...summaryOf(record), owners: projectOwners(record, visible) }));
+  const visible = scope.visible ??= records.filter(readable);
+  const candidates = scope.projects ??= visible.filter(record => isA(record.type, 'Project') && !record.frozen);
+  const options = scope.options ??= new Map();
+  const projects = [];
+  for (const project of candidates) {
+    if (projectIds.size && !projectIds.has(project.id)) continue;
+    if (!options.has(project.id)) options.set(project.id, canWrite(user, project, records)
+      ? { ...summaryOf(project), owners: projectOwners(project, visible) } : null);
+    const option = options.get(project.id);
+    if (option) projects.push(option);
+  }
   if (!projects.some(project => project.owners.length)) return null;
   const evidence = list(finding.data.supportedBy).map(id => byId.get(id)).filter(readable);
   return { finding, inspection, affected: affected.filter(readable), evidence, projects, statusOf };
@@ -43,7 +50,8 @@ function sourceFor(finding, records, user, canRead, canWrite) {
 
 export function inspectionRectificationFindingIds(user, records, canRead, canWrite) {
   if (!isManagementRole(user.role)) return [];
-  return records.filter(record => record.type === 'InspectionFinding' && sourceFor(record, records, user, canRead, canWrite)).map(record => record.id);
+  const scope = {};
+  return records.filter(record => record.type === 'InspectionFinding' && sourceFor(record, records, user, canRead, canWrite, scope)).map(record => record.id);
 }
 
 function rectificationSource({ contextId, records, user, canRead, canWrite }) {
