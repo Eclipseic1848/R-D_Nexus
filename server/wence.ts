@@ -79,6 +79,7 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
   const { profile } = context, centerAccess = profile.role === 'center';
   const visible = new Map(records.map(row => [row.id, row]));
   const citations = new Map<string, Reference>();
+  const taskSources = new Set<string>();
   const dependencies = new Set<string>();
   function keepCitation(reference: Reference) {
     if (!visible.has(reference.id)) return;
@@ -134,6 +135,7 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
     const rows = results.slice(index, index + 15);
     if (!centerAccess) for (const row of results) dependencies.add(row.id);
     cite(rows.map(row => row.id));
+    if (dueOn && typeId === 'Task' && results.length <= 5) for (const row of rows) taskSources.add(row.id);
     return { count: results.length, nextOffset: index + rows.length < results.length ? index + rows.length : null,
       records: rows.map(row => ({ ...ref(row), type: catalog.classes[row.type]?.name, projectDuty: row.wenceProjectDuty, status: strings(row.data.currentStatus)
         .map(id => visible.has(id) ? label(visible.get(id)!) : '').filter(Boolean)[0],
@@ -164,6 +166,7 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
       if (!byId && matches.length > 1) return { found: false, message: '有多条同名记录，请核对业务编号' };
       const record = byId ?? matches[0];
       if (!record) return { found: false };
+      if (['algorithm', 'project'].includes(profile.role) && isA(record.type, 'Task')) taskSources.add(record.id);
       const related = searchRows.flatMap(row => {
         if (row.id === record.id) return [];
         const keys = Object.keys(catalog.relations).filter(key => strings(row.data[key]).includes(record.id)
@@ -294,7 +297,7 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
   const restrictedTools = new Set(['read_customer_evidence', 'read_center_finance', 'read_individual_compensation',
     ...(['knowledge', 'ip'].includes(profile.role) ? ['read_center_staffing', 'read_equipment_window'] : []),
     ...(profile.role === 'product' || !['manager', 'director'].includes(context.user.role) ? ['read_equipment_window'] : [])]);
-  return { center, visible, citations, keepCitation, dependencies, today, projectFinance, searchRows, customerEvidence,
+  return { center, visible, citations, taskSources, keepCitation, dependencies, today, projectFinance, searchRows, customerEvidence,
     tools: centerAccess ? tools : tools.filter(item => !restrictedTools.has(item.name)) };
 }
 
@@ -367,6 +370,7 @@ export function createWence(context: Custody) {
           const result = await authorized.execute(...args);
           for (const reference of live.citations.values()) scope.keepCitation(reference);
           for (const id of live.dependencies) scope.dependencies.add(id);
+          for (const id of live.taskSources) scope.taskSources.add(id);
           reads.push({ name: item.name, args, result: JSON.stringify(result) });
           return result;
         } }));
@@ -423,7 +427,9 @@ export function createWence(context: Custody) {
         const reference = earlier ? preferReference(current, earlier) : current;
         return reference && live.visible.has(id) ? [reference] : [];
       });
-      const references = selected.length ? selected : [...scope.citations.values()].slice(0, 8);
+      const datedTaskReferences = [...scope.taskSources].slice(0, 5)
+        .flatMap(id => live.visible.has(id) && scope.citations.has(id) ? [scope.citations.get(id)!] : []);
+      const references = selected.length || datedTaskReferences.length ? [...datedTaskReferences, ...selected] : [...scope.citations.values()].slice(0, 8);
       const unique = [...new Map(references.map(item => [item.id, item])).values()];
       const compensation = reads.some(read => read.name === 'read_individual_compensation');
       const dependencies = [...new Set([...scope.dependencies, ...history.filter(turn => !turn.compensation).flatMap(turn => turn.dependencies ?? [])])];
