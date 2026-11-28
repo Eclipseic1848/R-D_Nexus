@@ -43,7 +43,7 @@ const recordAssistantWorkspaces = [
   { path: 'feedback-analysis/', label: '从反馈整理需求', available: r => r.type === 'Feedback' && r.canEdit && !r.frozen },
   { path: 'project-weekly-review/', label: '整理项目周报', available: (r, s, c) => r.canEdit && isManagementRole(s.user.role) && isA(c, r.type, 'Project') },
   { path: 'product-version-planning/', label: '规划产品版本', readLabel: '查看版本范围', readPurpose: 'version.scope.view', readOnly: (r, s) => !(r.canEdit && (s.user.role === 'admin' || isManagementRole(s.user.role))), available: (r, s) => s.versionPlanningRequirementIds?.includes(r.id) },
-  { path: 'project-planning/', label: '拟订项目计划', readLabel: '查看计划建议', readPurpose: 'project-planning.view', readOnly: (_r, s) => s.user.role === 'viewer', available: (r, s) => s.projectPlanningRequirementIds?.includes(r.id) },
+  { path: 'project-planning/', label: (_r, s) => s.user.role === 'member' ? '讨论项目计划' : '拟订项目计划', readLabel: '查看计划建议', readPurpose: 'project-planning.view', readOnly: (_r, s) => s.user.role === 'viewer', available: (r, s) => s.projectPlanningRequirementIds?.includes(r.id) },
   { path: 'project-planning/', label: '按目标拆解任务', purpose: 'project-planning.goal', available: (r, s, c) => r.canEdit && !r.frozen && (s.user.role === 'admin' || isManagementRole(s.user.role)) && isA(c, r.type, 'Project') },
   { path: 'work-report/task/', label: '帮我填日报', available: (r, s) => s.user.role !== 'viewer' && s.workReportTaskIds?.includes(r.id) },
   { path: 'work-report/log/', label: '补写当天日报', available: (r, s) => r.type === 'WorkLog' && s.user.role !== 'viewer'
@@ -69,7 +69,8 @@ export function recordAssistantEntries(record, state, catalog) {
   return recordAssistantWorkspaces.filter(item => item.available?.(record, state, catalog)).map(item => {
     const readOnly = item.readOnly?.(record, state);
     return {
-      label: (record.frozen && item.frozenLabel) || (readOnly && item.readLabel) || item.label,
+      label: (record.frozen && item.frozenLabel) || (readOnly && item.readLabel)
+        || (typeof item.label === 'function' ? item.label(record, state) : item.label),
       purpose: (record.frozen && item.frozenPurpose) || (readOnly && item.readPurpose)
         || (typeof item.purpose === 'function' ? item.purpose(record, state) : item.purpose) || item.capability || item.path,
       route: item.path + (item.contextId ? item.contextId(record, state, catalog) : record.id),

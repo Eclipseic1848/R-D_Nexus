@@ -42,7 +42,7 @@ test('项目计划教程随实际可用操作变化，访客看建议、成员�
     if (manager) {
       await page.locator('[data-record-id="PRJ-A"]').getByRole('button', { name: '按目标拆解任务' }).click();
     } else {
-      const label = viewer ? '查看计划建议' : '拟订项目计划';
+      const label = viewer ? '查看计划建议' : '讨论项目计划';
       const row = page.locator('[data-record-id="REQ-017"]');
       await row.getByRole('button', { name: label, exact: true }).waitFor();
       await row.locator('.object-name').click();
