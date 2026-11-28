@@ -8,6 +8,72 @@ import { runCoreMindJson } from '../server/coremind-runtime.mjs';
 import { createWorkbenchTools } from '../server/workbench-tools.ts';
 import { answerWorkbench } from '../server/workbench.ts';
 
+test('真实 CoreMind 工具往返能区分两个任务并打开原件，风险编号、凭据脱敏和权限保持正确', async t => {
+  const ids = ['Task-00000000-0000-4000-8000-000000000001', 'Task-00000000-0000-4000-8000-000000000002'];
+  const riskId = 'Risk-f2ad235a-1973-4a4b-bdac-b7496319df32';
+  const hiddenId = 'Task-e71151a3-6e62-40d3-911a-aa5096631486';
+  const fakeKey = 'sk-' + 'x'.repeat(24);
+  const records = [
+    { id: ids[0], type: 'Task', data: { nameZh: '跟进 盘点周报原始回执', description: '确认补件时间。' } },
+    { id: ids[1], type: 'Task', data: { nameZh: '盘点周报原始回执', description: '核对回执原文。' } },
+    { id: riskId, type: 'Risk', data: { nameZh: '回执缺件', description: '凭据 ' + fakeKey } },
+  ];
+  const captured = [];
+  let found = [], details = [], instructions;
+  const provider = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const { messages } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    instructions = messages.find(row => row.role === 'system').content;
+    const content = messages.find(row => row.role === 'user').content;
+    const input = JSON.parse(typeof content === 'string' ? content : content.map(part => part.text).join(''));
+    captured.push(input);
+    const call = (name, args, index) => ({ index, id: 'call-' + captured.length + '-' + index, type: 'function',
+      function: { name, arguments: JSON.stringify(args) } });
+    let calls = [];
+    if (captured.length === 1) {
+      calls = [call('search_business_records', { query: '回执' }, 0)];
+    } else if (captured.length === 2) {
+      found = JSON.parse(messages.filter(row => row.role === 'tool').at(-1).content).itemIds;
+      calls = [...found, input.待查记录].map((id, i) => call('read_business_record', { id }, i));
+    } else {
+      details = messages.filter(row => row.role === 'tool').slice(1).map(row => JSON.parse(row.content));
+    }
+    const delta = calls.length ? { role: 'assistant', tool_calls: calls } : { role: 'assistant',
+      content: JSON.stringify({ message: '已核对。', itemIds: found, linkIds: ['staffing-match/task/' + found[0]] }) };
+    const frame = (part, reason) => 'data: ' + JSON.stringify({ id: 'workbench-ids', model: 'deepseek-flash',
+      choices: [{ index: 0, delta: part, finish_reason: reason }] }) + '\n\n';
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.end(frame(delta, null) + frame({}, calls.length ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n');
+  });
+  await new Promise(ready => provider.listen(0, '127.0.0.1', ready));
+  const dataRoot = await mkdtemp(join(tmpdir(), 'rd-workbench-ref-'));
+  t.after(async () => {
+    provider.closeAllConnections();
+    await new Promise(done => provider.close(done));
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+  const { tools } = createWorkbenchTools({ desk: { today: '2026-11-27', items: [], reminders: [] }, records });
+  const { value } = await runCoreMindJson({ assistantId: 'workbench', systemPrompt: '查询回执相关记录后按编号读取出处。关注 ' + ids[0] + '。',
+    input: { 上轮记录: ids[0], 待查记录: hiddenId, 治理出处: 'identity:import:' + ids[0],
+      上轮原文: 'Task receipt\n' + ids[0] + '，核对回执。', 业务编码: 'CheckTask-' + ids[0].slice(5) }, tools },
+  { dataRoot, baseUrl: 'http://127.0.0.1:' + provider.address().port + '/v1', apiKey: '' });
+  assert.equal(captured.length, 3);
+  assert.equal(new Set(found).size, 3);
+  assert.equal(captured[0].上轮记录, found[0]);
+  assert.ok(instructions.includes('关注 ' + found[0] + '。'));
+  assert.equal(captured[0].治理出处, 'identity:import:' + found[0]);
+  assert.equal(captured[0].上轮原文, 'Task receipt\n' + found[0] + '，核对回执。');
+  assert.equal(captured[0].业务编码, 'CheckTask-' + ids[0].slice(5));
+  assert.deepEqual(details.slice(0, 2).map(row => [row.record?.title, row.fields?.说明]),
+    records.slice(0, 2).map(row => [row.data.nameZh, row.data.description]));
+  assert.equal(details[2].record?.title, '回执缺件');
+  assert.equal(details[2].fields?.说明, '凭据 [REDACTED]');
+  assert.deepEqual(details[3], { found: false });
+  assert.deepEqual(value.itemIds, [...ids, riskId]);
+  assert.deepEqual(value.linkIds, ['staffing-match/task/' + ids[0]]);
+});
+
 test('工作台按本轮工具读到的具名任务补全出处，区分嵌套标题、重名和历史', async () => {
   const short = '盘点周报原始回执', long = '跟进 盘点周报原始回执';
   const records = [

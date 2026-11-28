@@ -221,6 +221,21 @@ test('出处编号尚未闭合、嵌套字段及未通过校验的正文不会�
   subscription.close();
 });
 
+test('核对流式正文前还原模型引用，使业务出处可校验且界面沿用原件编号', () => {
+  const uuid = '00000000-0000-4000-8000-000000000001';
+  const id = 'Task-' + uuid, wireId = 'rdref_Task_' + uuid;
+  let event;
+  const received = [];
+  const subscription = subscribeModelStream({ onEvent: fn => { event = fn; return () => {}; }, abort() {} },
+    { signal: new AbortController().signal, reset() {}, status() {}, delta: s => received.push(s) },
+    { assistantId: 'knowledge-search', previewText: value => value.sourceIds?.[0] === id ? value.answer : undefined });
+  subscription.start();
+  event({ type: 'text_delta', delta: JSON.stringify({ sourceIds: [wireId], answer: ['已核对 ', wireId, '。'] }) });
+  event({ type: 'turn_end' });
+  assert.equal(received.join(''), '已核对 ' + id + '。');
+  subscription.close();
+});
+
 test('测试设计从适用修订继续追问时，模型不再调工具也可在改稿完成前看到回复', { timeout: 30000 }, async t => {
   const quote = '可从任一需求定位对应版本', answer = '已补充重复提交的边界用例。';
   const generating = Promise.withResolvers(), remaining = Promise.withResolvers();

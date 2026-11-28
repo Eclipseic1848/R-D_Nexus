@@ -1,5 +1,6 @@
 import { parse as parsePartial, Allow } from 'partial-json';
 import { redactSensitiveText } from 'coremind-ai/internal';
+import { fromModelRefText, mapJsonRefs } from './coremind-record-refs.mjs';
 
 const narrativeFields = {
   wence: 'message', 'requirement-analysis': 'reply', 'project-planning': 'reply',
@@ -163,7 +164,7 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
       }
     } catch { return; }
     if (!value || Object.getPrototypeOf(value) !== Object.prototype) return;
-    restoreModelText(value, fields);
+    value = mapJsonRefs(restoreModelText(value, fields), fromModelRefText);
     const body = previewText ? previewText(value) : draftPreviews.has(assistantId)
       ? draftPreview(assistantId, value, input) : ordinaryText(assistantId, value, input);
     if (typeof body === 'string' && body) {

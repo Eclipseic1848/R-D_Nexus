@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { ChatSession, CoreMindRuntime, parseAndValidate } from 'coremind-ai';
 import { redactSensitiveText } from 'coremind-ai/internal';
 import { currentAssistantStream, currentAssistantUsage } from './assistant-stream.mjs';
+import { fromModelRefText, mapJsonRefs, toModelRefText } from './coremind-record-refs.mjs';
 import { restoreModelText, streamedFields, subscribeModelStream } from './model-stream.mjs';
 
 const { version } = JSON.parse(readFileSync(findPackageJSON('coremind-ai', import.meta.url), 'utf8'));
@@ -138,7 +139,7 @@ export async function runCoreMindJson({
         model: coreMindModel,
         ...(baseUrl ? { baseUrl, contextWindow: 128_000, maxTokens: 8000 } : { apiKeyEnv: 'DEEPSEEK_API_KEY' }),
       },
-      agents: { [assistantId]: { systemPrompt: instructions, tools: [], skills: [...selectedSkills.keys()] } },
+      agents: { [assistantId]: { systemPrompt: toModelRefText(instructions), tools: [], skills: [...selectedSkills.keys()] } },
       defaultAgent: assistantId,
       options: { maxTokens: 7000, temperature: 0.2, thinkingLevel: 'off' },
       permissions: { mode: 'ask', workspaceOnly: true, network: 'deny' },
@@ -150,14 +151,15 @@ export async function runCoreMindJson({
     const runtime = await CoreMindRuntime.create({
       config, configDir: workspace, cwd: workspace, sessionId: id,
       env: apiKey ? { DEEPSEEK_API_KEY: apiKey.trim() } : {}, toolEnv: {},
-      toolDefinitions: tools,
+      toolDefinitions: tools.map(tool => ({ ...tool, execute: async (args, context) =>
+        mapJsonRefs(await tool.execute(mapJsonRefs(args, fromModelRefText), context), toModelRefText) })),
       approveTool: async request => toolNames.has(request.tool) || request.tool === 'load_skill' ? 'allow' : 'deny',
     });
     resumed = runtime.resumedContextLength > 0;
     const session = new ChatSession(runtime, assistantId);
     if (meter) subscription = subscribeModelStream(session, stream, { assistantId, input, previewText }, meter);
     for (const message of [
-      JSON.stringify(input),
+      JSON.stringify(mapJsonRefs(input, toModelRefText)),
       '请重新返回刚才那项业务结果。按原请求保留字段、结论和引用，只输出一个完整的 JSON 对象，核对每个数组和对象都已闭合。',
     ]) {
       subscription?.start();
@@ -168,6 +170,7 @@ export async function runCoreMindJson({
       value = parsedReply(turn, assistantId);
       if (value) {
         if (stream) restoreModelText(value, fields);
+        value = mapJsonRefs(value, fromModelRefText);
         break;
       }
     }
