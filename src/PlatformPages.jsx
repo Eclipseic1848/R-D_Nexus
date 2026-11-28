@@ -162,8 +162,8 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
   const personRecords = records.filter(record => isA(catalog, record.type, 'Person') && !record.deleted && !record.archived);
   const people = personRecords.filter(record => editing || !state.workDatabase || !accounts.some(account => account.personId === record.id));
   const filteredAccounts = accounts.filter(account => {
-    const text = `${account.name} ${account.username || account.id} ${accountRoleNames[account.role] || ''} `
-      + `${account.active ? '已启用' : '已停用'} ${account.expiresAt ? dateText(account.expiresAt) : '长期有效'}`.toLowerCase();
+    const text = (`${account.name} ${account.username || account.id} ${accountRoleNames[account.role] || ''} `
+      + `${account.active ? '已启用' : '已停用'} ${account.expiresAt ? dateText(account.expiresAt) : '长期有效'}`).toLowerCase();
     return !query.trim() || query.trim().toLowerCase().split(/\s+/).every(term => text.includes(term));
   });
   const organizations = records.filter(record => !record.deleted && !record.archived

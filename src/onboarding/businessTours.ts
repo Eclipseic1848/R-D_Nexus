@@ -98,8 +98,10 @@ const pageSteps: Record<string, TourStep[]> = {
   ],
   'project-planning': [
     step('.pplan-source h2, .pplan-source-title', '核对计划依据', '先看需求或项目目标、交期和原始资料。'),
-    step('.pplan-prompt textarea', '说清任务和交付安排', '输入拆解要求；看过草稿后，可以继续调整负责人、时间或验收条件。'),
-    step('.pplan-draft h2', '核对任务和里程碑', '逐项对照草稿和完成标准，再决定是否确认。'),
+    step('.pplan-prompt textarea', '说清任务和交付安排', '写下你想了解的问题，也可以追问某项任务的顺序、预计工时或交付依据。'),
+    step('.pplan-draft h2', '核对任务和里程碑', '逐项核对计划建议中的交期与完成标准。有引用时，展开查看原文。'),
+    step('[data-tour="project-plan-add-task"]', '调整计划草稿', '可补充任务，也可展开已有任务调整负责人、交期与前置任务。'),
+    step('[data-tour="project-plan-confirm"]:enabled', '确认并保存项目计划', '确认后，任务和里程碑将写入承接项目。可以从保存结果打开记录。'),
   ],
   'product-version-planning': [
     step('.pplan-source-title', '核对本次规划的需求', '先读已确认需求和验收条件，再查看对应的产品版本。'),

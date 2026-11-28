@@ -16,6 +16,7 @@ export const assistantPurposes = {
   'requirement.impact': '从需求或修订查到相关的项目、任务和测试记录。',
   'requirement.change-impact': '比较变更前后的需求，找出受影响的任务、用例和交付事项。',
   'project-planning': '根据已确认的需求和交期拟订任务、里程碑及完成标准。',
+  'project-planning.view': '根据已确认的需求生成计划建议，可追问任务顺序、工时和交付依据。',
   'project-planning.goal': '按项目目标和交期拆解任务，结合已有安排核对依赖。',
   'project.tasks': '把要做的工作编排成项目任务草稿，核对后批量建任务。',
   'project.execution': '结合任务进度、日报和里程碑核对风险，拟订跟进措施。',

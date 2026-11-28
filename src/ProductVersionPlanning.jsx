@@ -38,7 +38,7 @@ function VersionScopeItem({ item, change, openRecord, first }) {
   </details>;
 }
 
-export default function ProductVersionPlanning({ requirementId, openRecord, openProjectPlanning, onSaved }) {
+export default function ProductVersionPlanning({ requirementId, openRecord, projectPlanningEntry, navigate, onSaved }) {
   const url = `/product-version-planning/${encodeURIComponent(requirementId)}`;
   const [context, setContext] = useState(null);
   const [thread, setThread] = useState(null);
@@ -147,7 +147,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, open
       <div className="pplan-source-title">
         <button type="button" className="primary" onClick={() => openRecord(savedPlan.id)}>查看版本范围规划<ArrowUpRight size={15} /></button>
         {savedVersion && <button type="button" className="text-button" onClick={() => openRecord(savedVersion.id)}>查看拟纳入版本<ArrowUpRight size={14} /></button>}
-        {openProjectPlanning && <button type="button" className="text-button" {...assistantPurposeProps('project-planning')} onClick={openProjectPlanning}>拟订项目计划<ArrowUpRight size={14} /></button>}
+        {projectPlanningEntry && <button type="button" className="text-button" {...assistantPurposeProps(projectPlanningEntry.purpose)} onClick={() => navigate(projectPlanningEntry.route)}>{projectPlanningEntry.label}<ArrowUpRight size={14} /></button>}
       </div>
     </section>}
     <ConversationHistory threads={threads} activeId={thread?.id} disabled={Boolean(busy)}

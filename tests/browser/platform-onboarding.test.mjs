@@ -24,7 +24,7 @@ test('按岗位进入数据管理、名册、知识起草和问策历史，各�
     } } });
   const { salt, hash } = await passwordCredentials(password);
   app.store.db.prepare('INSERT INTO users (username,name,role,personId,salt,hash,managementOrgId) VALUES (?,?,?,?,?,?,?)')
-    .run('product-director', '产品负责人', 'manager', 'TOUR-DIRECTOR', salt, hash, 'TOUR-DEPT');
+    .run('product-director', '产品负责人 RnD', 'manager', 'TOUR-DIRECTOR', salt, hash, 'TOUR-DEPT');
   t.after(() => app.close());
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const url = 'http://127.0.0.1:' + app.server.address().port;
@@ -87,6 +87,11 @@ test('按岗位进入数据管理、名册、知识起草和问策历史，各�
   await admin.nav.getByRole('button', { name: '账户管理', exact: true }).click();
   const accountsSteps = await finishTour(admin.page);
   assert.ok(accountsSteps.includes('核对已有账户') && accountsSteps.includes('核对账户角色'));
+  const searchAccounts = admin.page.getByRole('searchbox', { name: '查找账户' });
+  await searchAccounts.fill('rnd 产品');
+  await admin.page.locator('.account-list article').getByText('产品负责人 RnD', { exact: true }).waitFor();
+  assert.equal(await admin.page.locator('.account-list article').count(), 1);
+  await searchAccounts.fill('');
   const ownAccount = admin.page.locator('.account-list article').filter({ hasText: /admin ·/u });
   await ownAccount.getByRole('button', { name: '编辑', exact: true }).click();
   const ownSteps = await finishTour(admin.page);

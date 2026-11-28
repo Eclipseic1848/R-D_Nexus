@@ -657,6 +657,8 @@ export function App() {
   const isAnalysis = route === 'analysis' || !!analysisThreadId;
   const planningRequirementId = route.startsWith('project-planning/') ? route.slice('project-planning/'.length) : null;
   const versionRequirementId = route.startsWith('product-version-planning/') ? route.slice('product-version-planning/'.length) : null;
+  const nextProjectPlan = versionRequirementId && recordAssistantEntries(byId[versionRequirementId], state, catalog)
+    .find(entry => entry.route === 'project-planning/' + versionRequirementId);
   const valueRecordId = route.startsWith('value-measurement/') ? route.slice('value-measurement/'.length) : null;
   const [workReportRoute, workReportSource, workReportContextId] = route.split('/');
   const isWorkReport = workReportRoute === 'work-report';
@@ -754,7 +756,7 @@ export function App() {
   }} />}
 
   {versionRequirementId && <ProductVersionPlanning key={versionRequirementId} requirementId={versionRequirementId} openRecord={async id => { await refresh(); open(id); }}
-    openProjectPlanning={() => navigate('project-planning/' + versionRequirementId)} onSaved={async () => { await refresh(); setToast('已保存版本范围规划'); }} />}
+    projectPlanningEntry={nextProjectPlan} navigate={navigate} onSaved={async () => { await refresh(); setToast('已保存版本范围规划'); }} />}
   {planningRequirementId && <ProjectPlanning key={planningRequirementId} requirementId={planningRequirementId}
     onSaved={() => refresh().catch(failure => setToast(failure.message))} openRecord={async id => {
       await refresh();

@@ -8,6 +8,77 @@ import { assistantRecordTabs, businessModules } from '../../src/management.js';
 import { pageTourContext } from '../../src/onboarding/page-context.js';
 import { businessTourSteps } from '../../src/onboarding/businessTours.ts';
 
+test('项目计划教程随实际可用操作变化，访客看建议、成员编辑草稿、经理确认保存', { timeout: 65_000 }, async t => {
+  const run = async ({ input, tools }) => {
+    const { documents } = await tools[0].execute({});
+    const proof = documents.find(item => item.id === 'REV-017-2');
+    return { value: { reply: input.previousPlan ? '已核对交付顺序。' : '先核对验收范围。',
+      plan: { tasks: [{ key: 'verify', title: '复核交付范围', evidence: proof ? [{ sourceId: proof.id, quote: proof.text.slice(0, 10) }] : [] }], milestones: [] } } };
+  };
+  const app = createApp({ filename: ':memory:', seed: seedRecords, projectPlanningRuntimeOptions: { run } });
+  t.after(() => app.close());
+  const version = app.store.records().find(record => record.id === 'VER-012');
+  const planId = 'VersionPlan-guide';
+  app.store.save([{ ...version, id: planId, type: 'ProductPlan', frozen: true, data: { entityId: planId,
+    nameZh: '交付范围核对', plansFor: [version.id], aboutEntity: ['REQ-017', 'REV-017-2'] } }]);
+  const time = '2026-11-20T08:00:00Z';
+  app.store.saveThread('manager', { id: 'guide-version', kind: 'product-version-planning', requirementId: 'REQ-017',
+    revisionId: 'REV-017-2', updatedAt: time, selection: { productId: version.data.versionOf, targetVersionId: version.id, referenceVersionId: version.id },
+    items: [{ title: '验收范围', scope: '核对交付清单', acceptanceCriteria: '逐项核对', disposition: 'include' }],
+    receipt: { recordId: planId, targetVersionId: version.id, savedAt: time } });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + app.server.address().port;
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  for (const role of ['viewer', 'member', 'manager']) {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    page.setDefaultTimeout(6_000);
+    await page.context().addCookies([{ url: origin, name: 'rd_session', value: app.store.createSession({ id: role }) }]);
+    const button = name => page.getByRole('button', { name, exact: true });
+    const skip = () => page.locator('.tour-overlay:modal').getByRole('button', { name: '跳过', exact: true }).click();
+    const viewer = role === 'viewer', manager = role === 'manager';
+    await page.goto(origin + '/#' + (manager ? 'D04/projects' : 'D04/project-plans'));
+    await skip();
+    if (manager) {
+      await page.locator('[data-record-id="PRJ-A"]').getByRole('button', { name: '按目标拆解任务' }).click();
+    } else {
+      const label = viewer ? '查看计划建议' : '拟订项目计划';
+      const row = page.locator('[data-record-id="REQ-017"]');
+      await row.getByRole('button', { name: label, exact: true }).waitFor();
+      await row.locator('.object-name').click();
+      await skip();
+      await button(label).waitFor();
+      await button('查看版本范围').click();
+      await skip();
+      await button(label).click();
+    }
+    assert.ok(!(await completeTour(page)).includes('确认并保存项目计划'));
+    await button(viewer ? '生成计划建议' : '拟订计划').click();
+    await page.getByText('先核对验收范围。', { exact: true }).waitFor();
+    if (viewer) {
+      await page.getByRole('heading', { name: '项目计划建议' }).waitFor();
+      assert.equal(await page.locator('.pplan-draft input, .pplan-draft select, .pplan-draft textarea, .pplan-draft button').count(), 0);
+      await page.getByText('查看计划引用', { exact: true }).first().click();
+      assert.equal(await page.locator('.pplan-evidence a').first().getAttribute('href'), '#record%2FREV-017-2');
+      await page.getByLabel('给项目计划助手的消息').fill('这项建议应先做什么？');
+      await button('发送').click();
+      await page.getByText('已核对交付顺序。', { exact: true }).waitFor();
+    } else {
+      await page.getByLabel('任务名称').first().fill('复核交付清单');
+    }
+    await button('新手教程').click();
+    const steps = await completeTour(page);
+    assert.equal(steps.includes('调整计划草稿'), !viewer, role);
+    assert.equal(steps.includes('确认并保存项目计划'), manager, role);
+    if (manager) {
+      await button('确认并保存项目计划').click();
+      await page.getByRole('heading', { name: '已保存项目计划' }).waitFor();
+      await button('复核交付清单').waitFor();
+    } else assert.equal(await button('确认并保存项目计划').count(), 0);
+    await page.close();
+  }
+});
+
 async function completeTour(page) {
   const tutorial = page.locator('.tour-overlay:modal');
   const titles = [];

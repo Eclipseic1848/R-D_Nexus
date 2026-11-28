@@ -57,12 +57,12 @@ function PlanSource({ source, openRecord }) {
   </section>;
 }
 
-function PlanItem({ item, index, type, people, tasks, recordSources, change, remove, locked, saved }) {
+function PlanItem({ item, index, type, people, tasks, recordSources, change, remove, locked, editable }) {
   const isTask = type === 'tasks';
   const label = isTask ? '任务' : '里程碑';
   return <details className="pplan-item" open={index === 0 ? true : undefined}>
     <summary>{item.title || `待填写${label}`}</summary>
-    <fieldset disabled={locked} className="pplan-edit">
+    {editable ? <fieldset disabled={locked} className="pplan-edit">
       <label className="pplan-wide"><span>{label}名称</span><input maxLength={160} value={item.title} onChange={event => change('title', event.target.value)} /></label>
       <label className="pplan-wide"><span>说明与产出</span><textarea rows={2} maxLength={2000} value={item.description || ''} onChange={event => change('description', event.target.value)} /></label>
       <label className="pplan-wide"><span>完成标准</span><textarea rows={2} maxLength={2000} value={item.acceptanceCriteria || ''} onChange={event => change('acceptanceCriteria', event.target.value)} /></label>
@@ -85,15 +85,24 @@ function PlanItem({ item, index, type, people, tasks, recordSources, change, rem
           </label>)}</div>
         </div>}
       </>}
-      {!!item.evidence?.length && <details className="pplan-evidence pplan-wide">
-        <summary>查看计划引用</summary>
-        {item.evidence.map((proof, position) => <blockquote key={`${proof.sourceId}-${position}`}>
-          <strong>{recordSources.has(proof.sourceId) ? <a href={'#' + encodeURIComponent('record/' + proof.sourceId)}>{proof.sourceName}</a> : proof.sourceName}{proof.locator && ` · ${proof.locator}`}</strong>
-          <p>{proof.quote}</p>
-        </blockquote>)}
-      </details>}
-      {!saved && <button type="button" className="text-button pplan-remove" onClick={remove}><Trash2 size={14} />删除{label}</button>}
-    </fieldset>
+      <button type="button" className="text-button pplan-remove" onClick={remove}><Trash2 size={14} />删除{label}</button>
+    </fieldset> : <dl className="pplan-source-fields pplan-item-fields">
+      {[
+        ['说明与产出', item.description], ['完成标准', item.acceptanceCriteria],
+        ['计划开始', isTask && item.plannedStart], [isTask ? '计划完成' : '目标日期', item.plannedEnd],
+        ['预计人时', isTask && item.hours != null && String(item.hours)],
+        ['负责人', isTask && (people.find(person => person.id === item.ownerId)?.title || '待分派')],
+        ['建议岗位', isTask && item.ownerSuggestion],
+        ['前置任务', isTask && tasks.filter(task => item.dependsOn?.includes(task.key)).map(task => task.title).join('、')],
+      ].filter(([, value]) => value).map(([field, value]) => <div key={field}><dt>{field}</dt><dd>{value}</dd></div>)}
+    </dl>}
+    {!!item.evidence?.length && <details className="pplan-evidence pplan-wide">
+      <summary>查看计划引用</summary>
+      {item.evidence.map((proof, position) => <blockquote key={`${proof.sourceId}-${position}`}>
+        <strong>{recordSources.has(proof.sourceId) ? <a href={'#' + encodeURIComponent('record/' + proof.sourceId)}>{proof.sourceName}</a> : proof.sourceName}{proof.locator && ` · ${proof.locator}`}</strong>
+        <p>{proof.quote}</p>
+      </blockquote>)}
+    </details>}
   </details>;
 }
 
@@ -109,7 +118,8 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
   const [targetKey, setTargetKey] = useState('');
   const [project, setProject] = useState('');
   const [projectTitle, setProjectTitle] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState('');
+  const busy = Boolean(operation);
   const stream = useAssistantStream(requirementId);
   const [modified, setModified] = useState(false);
   const [newSuggestion, setNewSuggestion] = useState(false);
@@ -144,7 +154,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
     const content = input.trim();
     if (!content || busy || receipt) return;
     setError('');
-    setBusy(true);
+    setOperation('chat');
     try {
       const { thread: next } = await stream.request(`${url}/chat`, { message: content, ...(thread && { threadId: thread.id }),
         ...(targetKey && { targetKey }) });
@@ -162,14 +172,14 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
     } catch (err) {
       if (!isAssistantStreamAbort(err)) setError(err.message);
     } finally {
-      setBusy(false);
+      setOperation('');
     }
   }
 
   async function confirm() {
     if (!thread || !plan?.tasks?.length || !project || (project === newProject && !projectTitle.trim()) || busy || receipt) return;
     setError('');
-    setBusy(true);
+    setOperation('confirm');
     try {
       const result = await api(`${url}/confirm`, {
         threadId: thread.id, updatedAt: thread.updatedAt, plan,
@@ -185,7 +195,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
     } catch (err) {
       setError(err.message);
     } finally {
-      setBusy(false);
+      setOperation('');
     }
   }
 
@@ -204,11 +214,13 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
       : <p>正在读取需求交接资料…</p>}
   </section>;
 
-  const locked = busy || !!receipt || !(context.canConfirm || context.canEditDraft);
+  const editable = !receipt && (context.canConfirm || context.canEditDraft);
+  const planTitle = receipt ? '已确认项目计划' : editable ? '项目计划草稿' : '项目计划建议';
+  const purpose = context.source.project ? 'project-planning.goal' : editable ? 'project-planning' : 'project-planning.view';
   const tasks = plan?.tasks || [], milestones = plan?.milestones || [];
   const recordSources = new Set([context.source.project, context.source.requirement, context.source.revision, ...(context.source.records || [])].filter(Boolean).map(record => record.id));
   const entries = [{ type: 'tasks', title: '任务', items: tasks }, { type: 'milestones', title: '里程碑', items: milestones }];
-  const canConfirm = !locked && tasks.length > 0 && !!project && (project !== newProject || !!projectTitle.trim());
+  const canConfirm = context.canConfirm && !busy && tasks.length > 0 && !!project && (project !== newProject || !!projectTitle.trim());
   return <section className="pplan" aria-label="项目计划助手">
     <h1>项目计划助手</h1>
     <PlanSource source={context.source} openRecord={openRecord} />
@@ -228,8 +240,8 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
           }} />
         </ConversationHistory>
         {!receipt && !thread?.messages?.length && <div className="pplan-intro">
-          <p>按已确认的范围和验收条件拟订计划。交期、人员或外部依赖已明确时，可一并补充。</p>
-          <button type="button" className="primary" {...assistantPurposeProps(context.source.project ? 'project-planning.goal' : 'project-planning')} disabled={busy} onClick={() => chat(context.source.project ? '请按当前项目目标和交期拆解任务，并核对已有安排。' : '请按这条需求安排任务和里程碑。')}>拟订计划</button>
+          <p>{editable ? '按已确认的范围和验收条件拟订计划。交期、人员或外部依赖已明确时，可一并补充。' : '查看已确认需求的任务与里程碑建议，也可以直接提问，核对交期、依赖或工时。'}</p>
+          <button type="button" className="primary" {...assistantPurposeProps(purpose)} disabled={!!busy} onClick={() => chat(context.source.project ? '请按当前项目目标和交期拆解任务，并核对已有安排。' : '请按这条需求给出任务和里程碑建议。')}>{editable ? '拟订计划' : '生成计划建议'}</button>
         </div>}
         <ol className="pplan-messages" aria-live="polite">
           {(thread?.messages || []).map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>
@@ -239,23 +251,23 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
           </li>)}
         </ol>
         <AssistantStreamFeedback stream={stream} />
-        {busy && !stream.running && <p className="pplan-status" role="status"><LoaderCircle size={15} />正在保存项目计划</p>}
+        {operation === 'confirm' && <p className="pplan-status" role="status"><LoaderCircle size={15} />正在保存项目计划</p>}
         {!receipt && <form className="pplan-prompt" onSubmit={event => { event.preventDefault(); chat(message); }}>
-          {thread?.plan && <label><span>本轮调整范围</span><select value={targetKey} disabled={busy} onChange={event => setTargetKey(event.target.value)}>
-            <option value="">按对话要求调整</option>
+          {thread?.plan && <label><span>{editable ? '本轮调整范围' : '本轮追问范围'}</span><select value={targetKey} disabled={!!busy} onChange={event => setTargetKey(event.target.value)}>
+            <option value="">{editable ? '按对话要求调整' : '查看整份建议'}</option>
             {[...thread.plan.tasks, ...thread.plan.milestones].map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
           </select></label>}
           <FollowUpInput followUp={error ? undefined : thread?.messages.at(-1)?.replyMeta} onAccept={setMessage}
-            aria-label="给项目计划助手的消息" placeholder="补充交期、人员可用性或任务依赖" rows={3}
+            aria-label="给项目计划助手的消息" placeholder={editable ? '补充交期、人员可用性或任务依赖' : '想了解哪项任务、交期或依赖？'} rows={3}
             value={message} maxLength={12000} onChange={event => setMessage(event.target.value)} disabled={busy} />
-          <button type="submit" className="primary" {...assistantPurposeProps(context.source.project ? 'project-planning.goal' : 'project-planning')} disabled={!message.trim() || busy}><SendHorizontal size={15} />发送</button>
+          <button type="submit" className="primary" {...assistantPurposeProps(purpose)} disabled={!message.trim() || !!busy}><SendHorizontal size={15} />发送</button>
         </form>}
         {receipt && <p>计划已保存。交期或依赖变更请在承接项目办理。</p>}
       </section>
 
-      <section className="pplan-card pplan-draft" aria-label={receipt ? '已确认项目计划' : '项目计划草稿'}>
-        <h2><ClipboardList size={18} />{receipt ? '已确认项目计划' : '项目计划草稿'}</h2>
-        {!plan && !receipt && <p className="pplan-intro">拟订后，任务和里程碑会显示在这里。</p>}
+      <section className="pplan-card pplan-draft" aria-label={planTitle}>
+        <h2><ClipboardList size={18} />{planTitle}</h2>
+        {!plan && !receipt && <p className="pplan-intro">生成后，在这里核对任务和里程碑。</p>}
         {plan?.summary && <p>{plan.summary}</p>}
         {!!plan?.openQuestions?.length && <div className="pplan-questions">
           <strong>待确认</strong><ul>{plan.openQuestions.map((item, index) => <li key={index}>{item}</li>)}</ul>
@@ -280,23 +292,23 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
         {plan && <>
           {entries.map(({ type, title, items }) => <section className="pplan-items" key={type}>
             <header><h3>{type === 'tasks' ? <ClipboardList size={16} /> : <CalendarDays size={16} />}{title} <span>{items.length}</span></h3>
-              {!receipt && <button type="button" className="text-button" disabled={locked || items.length >= (type === 'tasks' ? 20 : 12)}
+              {editable && <button type="button" className="text-button" data-tour={type === 'tasks' ? 'project-plan-add-task' : undefined} disabled={!!busy || items.length >= (type === 'tasks' ? 20 : 12)}
                 onClick={() => updatePlan(type, [...items, { key: newRequestId(), title: '', dependsOn: [] }])}><Plus size={15} />添加{title}</button>}
             </header>
             {items.map((item, index) => <PlanItem key={item.key} item={item} index={index} type={type} people={context.people || []} tasks={tasks} recordSources={recordSources}
-              locked={locked || !!receipt} saved={!!receipt} change={(field, value) => updatePlan(type, items.map(existing => existing.key === item.key ? { ...existing, [field]: value } : existing))}
+              locked={!!busy} editable={editable} change={(field, value) => updatePlan(type, items.map(existing => existing.key === item.key ? { ...existing, [field]: value } : existing))}
               remove={() => updatePlan(type, items.filter(existing => existing.key !== item.key), item.key)} />)}
           </section>)}
-          {!receipt && <div className="pplan-confirm">
+          {!receipt && context.canConfirm && <div className="pplan-confirm">
             {context.planningHold && <p>{context.planningHold}</p>}
-            {context.canConfirm && !context.planningHold && <>
+            {!context.planningHold && <>
               {!context.source.project && <label><span>承接项目</span><select value={project} onChange={event => setProject(event.target.value)} disabled={busy}>
                 <option value="">请选择项目</option>
                 {(context.projects || []).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
                 <option value={newProject}>新建项目草稿</option>
               </select></label>}
               {project === newProject && <label><span>项目名称</span><input value={projectTitle} maxLength={160} onChange={event => setProjectTitle(event.target.value)} disabled={busy} /></label>}
-              <button type="button" className="primary" disabled={!canConfirm} onClick={confirm}>确认并保存项目计划</button>
+              <button type="button" className="primary" data-tour="project-plan-confirm" disabled={!canConfirm} onClick={confirm}>确认并保存项目计划</button>
             </>}
           </div>}
         </>}
