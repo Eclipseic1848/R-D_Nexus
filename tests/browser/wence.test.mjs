@@ -4,8 +4,69 @@ import test from 'node:test';
 import { chromium } from 'playwright';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
+import { passwordCredentials } from '../../server/store.mjs';
 import { currentAssistantStream } from '../../server/assistant-stream.mjs';
 import { staffingWeek } from '../fixtures/wence-staffing.mjs';
+
+test('问策打开登录后新登记的原件', { timeout: 25_000 }, async t => {
+  const password = randomBytes(18).toString('base64url');
+  const realId = 'WENCE-NEW-ALGORITHM-EVIDENCE';
+  const restrictedId = 'WENCE-RESTRICTED-ALGORITHM-EVIDENCE';
+  const title = '算法评测记录原文';
+  const body = '同一版本的输出数量与留存口径已核对。';
+  const row = (id, type, fields) => ({ id, type, version: 1, data: { entityId: id, nameZh: id, ...fields } });
+  const evaluation = row('WENCE-ALGORITHM-RESULT', 'TestResult', { resultOfExecution: 'WENCE-ALGORITHM-EXECUTION', resultCode: 'Pass' });
+  const app = createApp({ filename: ':memory:', initialPassword: password, initialAdmin: { username: 'admin' }, seed: () => [
+    ...seedRecords().map(item => item.id === 'ORG-RD' ? { ...item, data: { ...item.data, nameZh: '研发中心' } } : item),
+    row('WENCE-ALGORITHM-DEPT', 'OrganizationalUnit', { nameZh: '算法部', orgUnitOf: 'ORG-RD' }),
+    row('WENCE-ALGORITHM-LEAD', 'Person', { businessCode: ['A12719'], belongsToOrg: ['WENCE-ALGORITHM-DEPT'] }),
+    row('WENCE-ALGORITHM-POSITION', 'Position', { nameZh: '经理' }),
+    row('WENCE-ALGORITHM-EMPLOYMENT', 'Employment', { assignmentAgent: 'WENCE-ALGORITHM-LEAD', employmentUnit: 'WENCE-ALGORITHM-DEPT',
+      holdsPosition: 'WENCE-ALGORITHM-POSITION', effectiveFrom: '2024-01-01' }),
+    row('WENCE-ALGORITHM-EXECUTION', 'TestExecution', { participatedBy: ['WENCE-ALGORITHM-LEAD'] }),
+    evaluation,
+  ], wenceRuntimeOptions: { run: async ({ tools }) => {
+    const read = tools.find(item => item.name === 'read_center_record');
+    assert.equal((await read.execute({ id: restrictedId })).found, false);
+    const evidence = await read.execute({ id: realId });
+    assert.ok(Object.values(evidence.fields).includes(body));
+    return { value: { message: '已核对评测原文。', referenceIds: [evidence.id] } };
+  } } });
+  t.after(() => app.close());
+  const { salt, hash } = await passwordCredentials(password);
+  app.store.db.prepare('INSERT INTO users (username,name,role,personId,salt,hash,managementOrgId) VALUES (?,?,?,?,?,?,?)')
+    .run('wence-algorithm', '隔离算法负责人', 'manager', 'WENCE-ALGORITHM-LEAD', salt, hash, 'WENCE-ALGORITHM-DEPT');
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const origin = 'http://127.0.0.1:' + app.server.address().port;
+  const page = await browser.newPage();
+  await page.goto(origin);
+  await page.getByLabel('账号', { exact: true }).fill('wence-algorithm');
+  await page.getByLabel('密码', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await page.getByRole('navigation').getByRole('button', { name: '问策Agent', exact: true }).click();
+  await page.getByRole('list', { name: '提问示例' }).waitFor();
+  app.store.save([
+    row(realId, 'DocumentVersion', { nameZh: title, description: body }),
+    row(restrictedId, 'DocumentVersion', { nameZh: '受限的评测原文', securityLevel: 'restricted', ownedBy: 'PERSON-CHEN' }),
+    { ...evaluation, data: { ...evaluation.data, supportedBy: [realId, restrictedId] } },
+  ]);
+  assert.equal((await page.request.get(origin + '/api/records/' + realId)).status(), 200);
+  assert.equal((await page.request.get(origin + '/api/records/' + restrictedId)).status(), 404);
+  const question = page.getByLabel('向问策Agent 提问', { exact: true });
+  await question.fill('打开本部新登记的评测依据。');
+  await question.press('Enter');
+  let documentLoads = 0;
+  page.on('request', request => { if (request.resourceType() === 'document') documentLoads++; });
+  await page.getByRole('log', { name: '对话消息' }).getByRole('button', { name: title, exact: true }).click();
+  await page.getByRole('heading', { name: title, exact: true }).first().waitFor({ timeout: 3_000 });
+  await page.getByText(body, { exact: true }).first().waitFor({ timeout: 3_000 });
+  assert.equal(documentLoads, 0);
+  await page.goto(origin + '/#record/' + restrictedId);
+  await page.getByRole('heading', { name: '暂时无法打开此记录' }).waitFor();
+  assert.equal(await page.getByText('受限的评测原文').count(), 0);
+});
 
 test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000 }, async t => {
   const password = randomBytes(18).toString('base64url');

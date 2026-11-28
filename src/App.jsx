@@ -184,6 +184,7 @@ export function App() {
   const analysisFromDraft = useRef('');
   const [syncError, setSyncError] = useState('');
   const [existingRecordId, setExistingRecordId] = useState('');
+  const [unavailableRecord, setUnavailableRecord] = useState(null);
   const [state, setState] = useState(null), [catalog, setCatalog] = useState(null), [loading, setLoading] = useState(true), [fatal, setFatal] = useState('');
   const [connected, setConnected] = useState(null);
   const [logoutState, setLogoutState] = useState('');
@@ -426,6 +427,21 @@ export function App() {
   const edges = useMemo(() => recordPage && catalog ? edgesOf(records, catalog) : [], [recordPage, records, catalog]);
   const [, recordId, recordFocus] = route.split('/');
   const record = route.startsWith('record/') ? byId[recordId] : null;
+  const recordLookup = username && route.startsWith('record/') && recordId && !record
+    ? JSON.stringify([sessionGeneration, recordId]) : null;
+  useEffect(() => {
+    if (!recordLookup) return;
+    let active = true;
+    setUnavailableRecord(null);
+    const unavailable = () => { if (active && sameSession()) setUnavailableRecord(recordLookup); };
+    api('/records/' + encodeURIComponent(recordId)).then(({ record: receipt }) => {
+      if (!active || !sameSession()) return;
+      if (!receipt || receipt.deleted) { unavailable(); return; }
+      setState(current => !current || current.records.some(item => item.id === recordId && !item.deleted) ? current
+        : { ...current, records: [...current.records.filter(item => item.id !== recordId), receipt] });
+    }, unavailable);
+    return () => { active = false; };
+  }, [recordId, recordLookup, sameSession]);
   const actions = record && loadedActions?.id === record.id && loadedActions.version === record.version ? loadedActions.items : [];
   useEffect(() => {
     if (!record) return;
@@ -821,7 +837,8 @@ export function App() {
     <p>反馈可能已移除，或不在当前账号的访问范围内。</p>
     <button type="button" onClick={() => navigate('D02/feedback')}>返回客户反馈</button>
   </section>}
-  {!record && (route.startsWith('record/') || !activeGroup && !workspaceSections.has(route.split('/')[0])) && <section className="panel content-panel">
+  {recordLookup && unavailableRecord !== recordLookup && <p role="status" className="panel content-panel">正在打开记录…</p>}
+  {!record && (!recordLookup || unavailableRecord === recordLookup) && (route.startsWith('record/') || !activeGroup && !workspaceSections.has(route.split('/')[0])) && <section className="panel content-panel">
     <h2>{route.startsWith('record/') ? '暂时无法打开此记录' : '找不到这个页面'}</h2>
     <p>{route.startsWith('record/') ? '记录可能已移除，或不在当前账号的访问范围内。' : '请从业务列表重新打开，或核对链接地址。'}</p>
     <button type="button" onClick={() => navigate('D02')}>返回需求池</button>
