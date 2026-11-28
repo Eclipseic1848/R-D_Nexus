@@ -759,7 +759,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       const started = performance.now();
       let result = '失败';
       try {
-        const usePreferences = allowPreferences && ['workbench', 'wence', 'knowledge.search', 'indicator-inquiry', 'ops.brief', 'period.cost'].includes(context);
+        const usePreferences = allowPreferences && ['workbench', 'wence', 'knowledge.search', 'indicator-inquiry', 'ops.brief', 'cost.period'].includes(context);
         const reply = usePreferences ? await run(personalMemory.modelRequest(user.id, args[0]), ...args.slice(1)) : await run(...args);
         result = '成功';
         return reply;
@@ -1138,12 +1138,12 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         }
         if (weeklyProject[2] === 'organize') {
           if (!view.facts.length) fail(422, '这一周暂无可用于整理的项目记录');
-          const { run = runCoreMindJson, ...options } = weeklyReportRuntimeOptions || {};
-          const { value } = await run({ assistantId: 'project-weekly-review', sessionId: randomUUID(),
+          const { run, ...options } = weeklyReportRuntimeOptions || {};
+          const { value } = await withModelAudit(user, 'project-weekly-review', run)({ assistantId: 'project-weekly-review', sessionId: randomUUID(),
             systemPrompt: '依据所给项目事实改写周报。仅返回 JSON 对象 {"rows":[{"index":事实序号,"text":"一条可回查的周报陈述"}]}。按给定依据整理，保留日期、状态、数量和不确定性。不要新增验收、承诺、负责人或日期。没有把握时可省略该条，由系统保留原记录。每条不超过500字。',
             input: { project: view.project.title, period: view.period,
               facts: view.facts.slice(0, 30).map((item, index) => ({ index, category: item.category, text: item.text.slice(0, 700) })) },
-          }, options);
+          }, { ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...options });
           user = store.session(token);
           if (!user) fail(401, '请先登录');
           if (inspect().view.basisToken !== view.basisToken) fail(409, '整理期间周报依据已更新，请重新核对');

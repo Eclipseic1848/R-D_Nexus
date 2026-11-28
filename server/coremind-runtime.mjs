@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { findPackageJSON } from 'node:module';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +10,7 @@ import { redactSensitiveText } from 'coremind-ai/internal';
 import { currentAssistantStream, currentAssistantUsage } from './assistant-stream.mjs';
 import { restoreModelText, streamedFields, subscribeModelStream } from './model-stream.mjs';
 
-const version = '1.4.0';
+const { version } = JSON.parse(readFileSync(findPackageJSON('coremind-ai', import.meta.url), 'utf8'));
 export const coreMindModel = 'deepseek-flash';
 // 此 Windows 环境的 AppData 不允许 CoreMind 会话所需的同卷硬链接。
 const previewStateRoot = process.platform === 'win32' ? resolve(homedir(), '.rd-center-preview', 'coremind')

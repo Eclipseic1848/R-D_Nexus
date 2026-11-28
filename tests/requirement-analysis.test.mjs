@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { defineTool } from 'coremind-ai';
+import manifest from '../package.json' with { type: 'json' };
 import { runCoreMindJson } from '../server/coremind-runtime.mjs';
 import { analyzeRequirement } from '../server/requirement-analysis.mjs';
 import { serveAssistantStream } from '../server/assistant-stream.mjs';
@@ -169,6 +170,7 @@ test('CoreMind 保留工具结果和会话，并在本轮恢复不完整的 JSON
   const second = await runCoreMindJson({ ...request, input: { message: '第二轮' } }, options);
   assert.equal(first.value.reply, '继续分析');
   assert.equal(first.runtime.framework, 'CoreMind');
+  assert.equal(first.runtime.version, manifest.dependencies['coremind-ai']);
   assert.deepEqual(first.runtime.skillLoads, [{ id: skill.id, name: skill.name, version: skill.version }]);
   assert.equal(first.runtime.toolResults[0].name, 'read_fixture');
   assert.equal(reads, 1);

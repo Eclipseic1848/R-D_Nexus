@@ -17,6 +17,9 @@ test('个人记忆服从明确指令，跨登录沿用，账号隔离，可纠�
     } }, knowledgeRuntimeOptions: { run: async modelRequest => {
       prompts.push(modelRequest.systemPrompt);
       return { value: { answer: '请说明要查的对象。', status: 'clarify', sourceIds: [] } };
+    } }, businessDiscussionRuntimeOptions: { run: async modelRequest => {
+      prompts.push(modelRequest.systemPrompt);
+      return { value: { answer: '请核对本期项目成本。', sourceIds: ['PRJ-A'] } };
     } } });
   t.after(() => app.close());
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
@@ -68,6 +71,12 @@ test('个人记忆服从明确指令，跨登录沿用，账号隔离，可纠�
   const { payload: { thread: knowledge } } = await request('/assistant/chat', me,
     { capabilityId: 'knowledge.search', message: '项目交付文档应该先看什么？' });
   assert.match(prompts.at(-1), /先展示交付风险/u);
+  const costQuery = { capabilityId: 'cost.period', discuss: true, contextId: 'PRJ-A', message: '本月成本如何？',
+    fields: { periodStart: '2026-11-01', periodEnd: '2026-11-30' } };
+  await request('/assistant/chat', me, costQuery);
+  assert.match(prompts.at(-1), /先展示交付风险/u);
+  await request('/assistant/chat', other, costQuery);
+  assert.doesNotMatch(prompts.at(-1), /先展示交付风险/u);
   await ask(other, '总结一下我的项目');
   assert.doesNotMatch(prompts.at(-1), /先展示交付风险/u);
   await request('/personal-memory', me, { action: 'update', id: memory.id, text: '看项目时先展示本月里程碑' });
