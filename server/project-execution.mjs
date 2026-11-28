@@ -3,6 +3,7 @@ import { defineTool } from 'coremind-ai';
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
+import { modelReplyExample } from './coremind-runtime.mjs';
 
 export const projectExecutionCapability = {
   id: 'project.execution', label: '项目执行与风险助手', description: '核对任务进展、交期和里程碑，安排风险跟进。', contextTypes: ['Project'], fields: [],
@@ -72,7 +73,11 @@ export async function reviewProjectExecution(args, { run } = {}) {
     id: randomUUID(), role: 'assistant', steps: [],
     content: `已核对「${risk.title}」的进展和风险。`,
   };
-  const evidenceIds = new Set([project.id, risk.id, ...logs.map(log => log.id), ...milestones.map(item => item.id), ...issues.slice(0, 5).map(item => item.id)]);
+  const task = byId.get(risk.id);
+  const findings = [...byId.values()].filter(item => item.type === 'InspectionFinding'
+    && (list(task.data.aboutEntity).includes(item.id) || list(item.data.resolvedBy).includes(task.id)))
+    .map(item => ({ ...summaryOf(item), description: (item.data.description || '').slice(0, 2000) }));
+  const evidenceIds = new Set([project.id, risk.id, ...findings.map(item => item.id), ...logs.map(log => log.id), ...milestones.map(item => item.id), ...issues.slice(0, 5).map(item => item.id)]);
   const execute = run ?? (await import('./coremind-runtime.mjs')).runCoreMindJson;
   const deliveries = [...byId.values()].filter(item => item.type === 'Deliverable'
     && list(item.data.deliverableOf).includes(project.id)).map(item => ({ ...summaryOf(item), status: statusOf(item), plannedEnd: item.data.plannedEnd }));
@@ -89,13 +94,15 @@ export async function reviewProjectExecution(args, { run } = {}) {
     } });
   const { value, runtime } = await execute({
     assistantId: 'project-execution', sessionId: reply.id,
-    systemPrompt: '你是研发项目执行助手。结合用户问题、前文和最新补充解释原因与交期影响，可调用 read_project_progress 核对任务日报、关联里程碑及本项目交付。以当前业务事实为准，区分用户报告、已确认进展和待确认内容；依据不足时指出最需要核对的事项。具体跟进人和日期由经理决定。直接给出自然中文答复，以及供确认的风险判断和跟进措施。只返回 JSON 对象 {"answer":"本轮回答","assessment":"风险判断","suggestion":"具体跟进措施"}。',
+    systemPrompt: '你是研发项目执行助手。结合用户问题、前文和最新补充解释原因与交期影响，可调用 read_project_progress 核对任务日报、关联里程碑及本项目交付。以当前业务事实为准，区分用户报告、已确认进展和待确认内容；依据不足时指出最需要核对的事项。具体跟进人和日期由经理决定。直接给出自然中文答复，以及供确认的风险判断和跟进措施。只返回 JSON 对象 {"answer":'
+      + modelReplyExample('先说明任务现状。', '指出登记的依据，', '再说明交期影响，', '以及待核实事项。') + ',"assessment":"风险判断","suggestion":"具体跟进措施"}。',
     tools: [readProgress],
     input: {
       question: args.message, history: args.history || [],
       asOf, project: summaryOf(project),
       task: {
         id: risk.id, title: risk.title, status: risk.status, plannedEnd: risk.plannedEnd, delayed: risk.delayed, blocked: risk.blocked,
+        description: (task.data.description || '').slice(0, 6000), findings,
         issues: issues.slice(0, 5),
         logs: logs.slice(0, 5).map(({ description, ...log }) => ({ ...log, description: description.slice(0, 1200) })),
         milestones: milestones.filter(milestone => risk.milestoneIds.includes(milestone.id)),

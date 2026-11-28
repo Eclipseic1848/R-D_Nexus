@@ -389,7 +389,8 @@ test('项目经理核对延期、阻塞与进展，确认后跟进任务进入�
     const issue = records.find(record => record.type === 'Issue');
     Object.assign(issue.data, { affects: [task.id], description: '原始回执缺少登记日期。', ownedBy: 'PERSON-CHEN' });
     for (const item of records.filter(record => record.type === 'Task')) item.data.plannedEnd = '2026-11-30';
-    Object.assign(task.data, { currentStatus: 'STATUS-BLOCKED', plannedEnd: '2026-11-19', aboutEntity: [milestoneId] });
+    Object.assign(task.data, { currentStatus: 'STATUS-BLOCKED', plannedEnd: '2026-11-19',
+      aboutEntity: [milestoneId, 'REC-INSPECTION-FINDING-001'], description: '整改来自出库签收时间缺失的巡检发现。' });
     for (const [id, title, currentStatus, projectId, plannedEnd] of [
       ['TASK-RISK-DUE-TODAY', '当天截止的项目任务', 'STATUS-ACTIVE', 'PRJ-A', '2026-11-20'],
       ['TASK-RISK-FINISHED', '已完成的项目任务', 'STATUS-DONE', 'PRJ-A', '2026-11-19'],
@@ -412,6 +413,8 @@ test('项目经理核对延期、阻塞与进展，确认后跟进任务进入�
       return { value: { assessment: '历史修订回归验证受阻。', suggestion: '核对跨版本筛选缺陷。' } };
     }
     assert.equal(input.task.id, 'TASK-031');
+    assert.equal(input.task.description, '整改来自出库签收时间缺失的巡检发现。');
+    assert.ok(input.task.findings.some(item => item.id === 'REC-INSPECTION-FINDING-001' && item.title === '部署回执缺少客户签收时间'));
     assert.ok(input.task.issues.some(issue => issue.description === '原始回执缺少登记日期。'));
     assert.equal(input.task.delayed, true);
     assert.equal(input.task.logs.find(log => log.id === 'LOG-CHEN-1110').status, '待评审');

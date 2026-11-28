@@ -31,7 +31,7 @@ function sourceDocuments(source, messages = []) {
   }
   if (source.project) for (const item of [source.project, ...source.records]) {
     add(item.id, item.title, item === source.project ? '项目目标与交期' : '项目已有安排',
-      [item.title, item.description, item.acceptanceCriteria, item.plannedStart, item.plannedEnd].filter(Boolean).join('\n'));
+      [item.title, item.ownerName && '负责人：' + item.ownerName, item.description, item.acceptanceCriteria, item.plannedStart, item.plannedEnd].filter(Boolean).join('\n'));
   }
   if (source.versionPlan) {
     const { id, title, targetVersionTitle, scope, acceptanceCriteria } = source.versionPlan;
@@ -186,7 +186,7 @@ export async function generateProjectPlan({ source, thread, sessionId, targetKey
   });
   const { value, runtime } = await execute({
     assistantId: 'project-planning', sessionId, systemPrompt: (source.project ? prompt.replaceAll('read_requirement_source', 'read_project_source')
-      .replace('角色建议仅写岗位，不指定真实人员。', '用户明确指名时填写 ownerName 和对应的逐字引文，没有指名时仅建议岗位。')
+      .replace('角色建议仅写岗位，不指定真实人员。', '核对已有任务时引用原件登记的负责人。安排新任务时，用户明确指名才填写 ownerName 和对应的逐字引文，其余仅建议岗位。')
       + '\n本次由项目发起。先读取无关键词的项目资料。查询无匹配时，回查已有资料后再指出哪些具体信息待补。以项目目标、交期和经办人的原话为准。用户给的任务日期、人时和负责人直接填在任务字段里，中文日期转换为 YYYY-MM-DD，用该回合真实 id 和逐字原句作为 evidence。' : prompt)
       + '\n追问只调整部分工作时，保留稳定 key，返回本轮改动的 changedKeys 数组及改变的字段；其余草稿原样保留。指定 targetKey 时只调整该项。仅用户要求清空具体字段时，在该条目 clearFields 中列出字段名。',
     input: {

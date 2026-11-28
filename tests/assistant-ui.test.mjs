@@ -357,7 +357,11 @@ test('投入成本核对展示预算差额、日报与费率版本，并回查�
 
 test('项目风险核对使用选定任务，跟进表单保留该任务并可回查证据', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-19T09:00:00Z') });
-  const projectRecords = records.map(item => item.type === 'Milestone' ? { ...item, data: { ...item.data, milestoneOf: 'PRJ-A' } } : item);
+  const findingId = 'REC-INSPECTION-FINDING-001';
+  const projectRecords = records.map(item => {
+    if (item.id === findingId) return { ...item, data: { ...item.data, resolvedBy: ['TASK-033'] } };
+    return item.type === 'Milestone' ? { ...item, data: { ...item.data, milestoneOf: 'PRJ-A' } } : item;
+  });
   const fields = { taskId: 'TASK-033' };
   const result = await reviewProjectExecution({ records: projectRecords, user, contextId: 'PRJ-A', fields, canRead: () => true, canWrite: () => true }, {
     run: async ({ input }) => {
@@ -381,7 +385,7 @@ test('项目风险核对使用选定任务，跟进表单保留该任务并可�
   assert.doesNotMatch(html, /<select aria-label="风险任务"/u);
   const detail = find(AssistantMessage(props), node => node.props?.execution === result.execution && !node.props?.proposal);
   const evidence = detail.type(detail.props);
-  const evidenceIds = ['TASK-033', 'LOG-LI-1110', result.execution.milestones[0].id];
+  const evidenceIds = ['TASK-033', 'LOG-LI-1110', findingId, result.execution.milestones[0].id];
   for (const id of evidenceIds) find(evidence, node => node.type === 'button' && node.props.children[0] === record(id).data.nameZh).props.onClick();
   assert.deepEqual(clicked, evidenceIds);
   const applied = { ...result.proposal, status: 'applied', recordIds: ['TASK-033'] };

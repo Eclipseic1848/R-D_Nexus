@@ -169,7 +169,7 @@ export function proposalAdjustment(proposal, priorMessage = '') {
   return null;
 }
 
-function ExecutionEvidence({ execution, open }) {
+function ExecutionEvidence({ execution, findings, open }) {
   if (!execution.risks.length && !execution.milestones.length) return null;
   const link = record => <button type="button" className="aw-execution-link" onClick={() => open(record.id)}>{record.title}<ArrowUpRight size={12} /></button>;
   return <section className="aw-execution" aria-label="项目进展与风险">
@@ -178,6 +178,7 @@ function ExecutionEvidence({ execution, open }) {
       <div className="aw-execution-record">{link(risk)}<span>{[risk.delayed && '已延期', risk.status].filter(Boolean).join(' · ')}</span></div>
       {risk.plannedEnd && <small>计划完成 · {risk.plannedEnd}</small>}
       {risk.assessment && <AssistantReplyBody text={risk.assessment} />}
+      {findings.map(finding => <div className="aw-execution-record" key={finding.id}><span>巡检发现</span>{link({ id: finding.id, title: finding.name })}</div>)}
       {!!risk.logs.length && <details className="aw-execution-logs" open={risk.logs.length === 1}>
         <summary>实际进展</summary>
         <ul>{risk.logs.map(log => <li key={log.id}>
@@ -486,7 +487,7 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
     <div className="aw-message-main"><div className="aw-message-byline"><b>{isUser ? user?.name || '我' : message.knowledgeCitations || message.knowledgeSources ? '知识检索助手' : message.costCheck ? costCheckTitle : message.deliveryCheck ? deliveryCheckTitle : message.inspectionRectification ? '质量巡检整改助手' : message.versionRelease ? '版本发布检查助手' : message.testDesign ? '测试设计助手' : message.changeImpact ? '需求变更影响助手' : message.execution ? '项目执行与风险助手' : '研发工作助手'}</b>{message.createdAt && <time dateTime={message.createdAt}>{dateText(message.createdAt)}</time>}</div>{!isUser && message.operationsBrief ? <OperationsBrief brief={message.operationsBrief} /> : <div className="aw-message-content">{isUser ? content : <AssistantReplyBody text={content} />}</div>}
       {!isUser && message.personalLinks?.length > 0 && <div className="inline-links">{message.personalLinks.map(link =>
         <a className="text-button" key={link.id} href={'#' + link.route}>{link.label}<ArrowUpRight size={12} aria-hidden="true" /></a>)}</div>}
-      {!isUser && message.execution && <ExecutionEvidence execution={message.execution} open={open} />}
+      {!isUser && message.execution && <ExecutionEvidence execution={message.execution} findings={(message.references || []).filter(item => item.type === 'InspectionFinding')} open={open} />}
       {!isUser && message.changeImpact && <ChangeImpactEvidence impact={message.changeImpact} references={message.references || []} message={message.content} open={open} />}
       {!isUser && message.testDesign && <TestDesignSource design={message.testDesign} open={open} />}
       {!isUser && message.versionRelease && <VersionReleaseChecklist release={message.versionRelease} references={message.references || []} open={open} />}

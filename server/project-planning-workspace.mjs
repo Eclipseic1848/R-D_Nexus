@@ -40,14 +40,16 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
     const project = readable.find(record => record.id === requirementId && isA(record.type, 'Project'));
     if (project) {
       if (!canConfirm(user) || project.frozen || !canWrite(user, project, records)) fail(403, '请从本人可办理的项目拟订计划');
+      const people = readable.filter(record => record.type === 'Person').map(record => ({ id: record.id, title: titleOf(record) }));
+      const names = new Map(people.map(person => [person.id, person.title]));
       const describe = record => ({ id: record.id, title: titleOf(record), description: record.data.description || '',
+        ownerName: names.get(record.data.ownedBy),
         plannedStart: record.data.plannedStart, plannedEnd: record.data.plannedEnd, acceptanceCriteria: record.data.acceptanceCriteria || '' });
       const related = readable.filter(record => (isA(record.type, 'Task') && record.data.taskInProject === project.id)
         || (record.type === 'Milestone' && record.data.milestoneOf === project.id)
         || (['Objective', 'BusinessGoal', 'Deliverable'].includes(record.type) && [record.data.aboutEntity, record.data.deliverableOf].flat().includes(project.id)));
       const source = { project: describe(project), records: related.map(describe) };
-      return { source, fingerprint: digest(source), projects: [{ id: project.id, title: titleOf(project) }],
-        people: readable.filter(record => record.type === 'Person').map(record => ({ id: record.id, title: titleOf(record) })) };
+      return { source, fingerprint: digest(source), projects: [{ id: project.id, title: titleOf(project) }], people };
     }
     const requirement = readable.find(record => record.id === requirementId && isA(record.type, 'Requirement'));
     if (!requirement) fail(404, '没有找到可以访问的需求');

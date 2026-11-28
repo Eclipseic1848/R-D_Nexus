@@ -176,7 +176,8 @@ test('从产品版本查回较早的发布检查，并继续查看同版本的�
 });
 
 test('项目风险资料读取中断后原页能重试并选中风险任务', { timeout: 45_000 }, async t => {
-  const runModel = async ({ input, tools }) => {
+  const runModel = async ({ input, tools, systemPrompt }) => {
+    assert.match(systemPrompt, /"answer":\[\r?\n"[^"\n]+",\r?\n"[^"\n]+"/u);
     const report = await tools.find(tool => tool.name === 'read_project_progress').execute({ category: 'logs' });
     assert.ok(report.rows.some(log => log.id === 'LOG-LI-1110'));
     if (input.question.includes('两天')) {
@@ -221,9 +222,11 @@ test('项目负责人从目标拆任务，只调整一项并确认到原项目',
   const run = async ({ input, tools }) => {
     const source = await tools.find(tool => tool.name === 'read_project_source').execute({});
     assert.equal(source.projectId, 'PRJ-A');
-    assert.ok(source.documents.some(item => item.id === 'TASK-033'));
+    assert.match(source.documents.find(item => item.id === 'TASK-033').text, /负责人：李晨/u);
+    assert.match(source.documents.find(item => item.id === 'TASK-031').text, /负责人：陈昱/u);
     const tasks = input.targetKey ? [{ key: input.targetKey, title: '核对第二批巡检资料' }]
-      : [{ key: 'first', title: '复核第一批巡检' }, { key: 'second', title: '复核第二批巡检', dependsOn: ['first'] }];
+      : [{ key: 'first', title: '复核第一批巡检', evidence: [{ sourceId: 'TASK-033', quote: '负责人：李晨' }] },
+        { key: 'second', title: '复核第二批巡检', dependsOn: ['first'] }];
     return { value: { reply: input.targetKey ? '已调整第二项。' : '按两批安排复核。', plan: { tasks, milestones: [] } } };
   };
   const { app, login } = await start(t, { projectPlanningRuntimeOptions: { run } });
@@ -236,6 +239,9 @@ test('项目负责人从目标拆任务，只调整一项并确认到原项目',
   await text.fill('月底前完成两批巡检资料复核，请拆解。');
   await button(page, '发送').click();
   await page.getByText('按两批安排复核。', { exact: true }).waitFor();
+  await page.getByText('查看计划引用', { exact: true }).first().click();
+  const basis = page.getByRole('link', { name: '完成历史修订回归验证', exact: true });
+  assert.equal(await basis.getAttribute('href'), '#record%2FTASK-033');
   await page.getByLabel('本轮调整范围').selectOption('second');
   await text.fill('只把它改成核对第二批巡检资料。'); await button(page, '发送').click();
   await page.getByText('已调整第二项。', { exact: true }).waitFor();

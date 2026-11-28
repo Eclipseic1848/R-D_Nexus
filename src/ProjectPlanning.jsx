@@ -57,7 +57,7 @@ function PlanSource({ source, openRecord }) {
   </section>;
 }
 
-function PlanItem({ item, index, type, people, tasks, change, remove, locked, saved }) {
+function PlanItem({ item, index, type, people, tasks, recordSources, change, remove, locked, saved }) {
   const isTask = type === 'tasks';
   const label = isTask ? '任务' : '里程碑';
   return <details className="pplan-item" open={index === 0 ? true : undefined}>
@@ -88,7 +88,7 @@ function PlanItem({ item, index, type, people, tasks, change, remove, locked, sa
       {!!item.evidence?.length && <details className="pplan-evidence pplan-wide">
         <summary>查看计划引用</summary>
         {item.evidence.map((proof, position) => <blockquote key={`${proof.sourceId}-${position}`}>
-          <strong>{proof.sourceName}{proof.locator && ` · ${proof.locator}`}</strong>
+          <strong>{recordSources.has(proof.sourceId) ? <a href={'#' + encodeURIComponent('record/' + proof.sourceId)}>{proof.sourceName}</a> : proof.sourceName}{proof.locator && ` · ${proof.locator}`}</strong>
           <p>{proof.quote}</p>
         </blockquote>)}
       </details>}
@@ -206,6 +206,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
 
   const locked = busy || !!receipt || !(context.canConfirm || context.canEditDraft);
   const tasks = plan?.tasks || [], milestones = plan?.milestones || [];
+  const recordSources = new Set([context.source.project, context.source.requirement, context.source.revision, ...(context.source.records || [])].filter(Boolean).map(record => record.id));
   const entries = [{ type: 'tasks', title: '任务', items: tasks }, { type: 'milestones', title: '里程碑', items: milestones }];
   const canConfirm = !locked && tasks.length > 0 && !!project && (project !== newProject || !!projectTitle.trim());
   return <section className="pplan" aria-label="项目计划助手">
@@ -282,7 +283,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
               {!receipt && <button type="button" className="text-button" disabled={locked || items.length >= (type === 'tasks' ? 20 : 12)}
                 onClick={() => updatePlan(type, [...items, { key: newRequestId(), title: '', dependsOn: [] }])}><Plus size={15} />添加{title}</button>}
             </header>
-            {items.map((item, index) => <PlanItem key={item.key} item={item} index={index} type={type} people={context.people || []} tasks={tasks}
+            {items.map((item, index) => <PlanItem key={item.key} item={item} index={index} type={type} people={context.people || []} tasks={tasks} recordSources={recordSources}
               locked={locked || !!receipt} saved={!!receipt} change={(field, value) => updatePlan(type, items.map(existing => existing.key === item.key ? { ...existing, [field]: value } : existing))}
               remove={() => updatePlan(type, items.filter(existing => existing.key !== item.key), item.key)} />)}
           </section>)}
