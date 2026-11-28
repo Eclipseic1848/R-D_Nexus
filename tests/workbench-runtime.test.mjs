@@ -225,6 +225,26 @@ test('修改日报从本人重新核对历史日期，改写到其他日期时�
   assert.equal(invalid.reply.links.length, 0);
 });
 
+test('日报办理步骤按当天可关联工作判断能否提交', async () => {
+  const today = '2026-11-28', meetingDay = '2026-11-27';
+  const meeting = { id: 'review-meeting', type: 'Activity', name: '缺陷复盘' };
+  const { tools } = createWorkbenchTools({
+    desk: { today, items: [], reminders: [] }, personId: 'tester',
+    records: [{ id: meeting.id, type: meeting.type, data: { nameZh: meeting.name, participatedBy: ['tester'] } }],
+    readReport: date => ({ date, person: { id: 'tester' }, candidates: date === meetingDay ? [meeting] : [],
+      submitted: [], draft: { sourceText: '', rows: [] } }),
+  });
+  const report = tools.find(item => item.name === 'read_my_work_report');
+  const empty = await report.execute({});
+  assert.match(empty.steps.join(' '), /保存草稿/);
+  assert.doesNotMatch(empty.steps.join(' '), /提交齐备条目/);
+  assert.match(empty.arrangement, /主管.*工作安排.*再提交/);
+  const available = await report.execute({ date: meetingDay });
+  assert.equal(available.candidateCount, 1);
+  assert.match(available.steps.join(' '), /提交齐备条目/);
+  assert.equal(available.arrangement, undefined);
+});
+
 test('从本人实际工时修复漏字段的日报答复，只在已核对的成稿日期提供带入按钮', async () => {
   const today = '2026-11-26', earlier = '2026-11-25';
   const question = '我今天核对了两份巡检工单，用了半小时。只写这句事实，给我一份不超过 32 字、能直接带入的日报；怎么把它放进草稿？';
