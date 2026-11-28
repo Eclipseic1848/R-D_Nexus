@@ -129,7 +129,7 @@ test('项目周报沿用验收和日报依据，部门及中心投入按权限�
     const organized = await a.client(base + '/organize', 200, { date: current, basisToken: fresh.basisToken });
     assert.match(organized.description, /已按验收记录完成接口联调/);
     assert.equal(modelCalls, 1);
-    const modelAudits = app.store.audits().filter(row => row.action === 'assistant.model.run');
+    const modelAudits = app.store.audits().filter(audit => audit.action === 'assistant.model.run');
     assert.deepEqual(modelAudits.map(({ actor, subject, result }) => [actor, subject, result]),
       [['weekly.lead-a', 'project-weekly-review', '成功']]);
     const saved = await a.client(base + '/save', 200, { date: current, basisToken: fresh.basisToken, description: organized.description });

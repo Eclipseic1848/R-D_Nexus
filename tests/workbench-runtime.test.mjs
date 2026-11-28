@@ -8,6 +8,33 @@ import { runCoreMindJson } from '../server/coremind-runtime.mjs';
 import { createWorkbenchTools } from '../server/workbench-tools.ts';
 import { answerWorkbench } from '../server/workbench.ts';
 
+test('工作台按本轮工具读到的具名任务补全出处，区分嵌套标题、重名和历史', async () => {
+  const short = '盘点周报原始回执', long = '跟进 盘点周报原始回执';
+  const records = [
+    ['short', short], ['long', long], ['same1', '核验周报'], ['same2', '核验周报'],
+    ['old', '上周排期核对'], ['explicit', '整理月报（v2.0）'],
+  ].map(([id, nameZh]) => ({ id, type: 'Task', data: { nameZh } }));
+  const today = '2026-11-27';
+  async function ask(message, itemIds = []) {
+    const context = createWorkbenchTools({ desk: { today, items: [], reminders: [] }, records });
+    const reply = await answerWorkbench({ message: '请给我上述任务的出处。', history: [
+      { role: 'assistant', message: '上周排期核对', itemIds: ['old'] },
+    ] }, { ...context, today, visibleIds: new Set(records.map(row => row.id)) }, { run: async ({ tools }) => {
+      const read = tools.find(tool => tool.name === 'read_business_record');
+      for (const { id } of records.filter(row => row.id !== 'old')) await read.execute({ id }, { callId: id });
+      return { value: { message, itemIds } };
+    } });
+    assert.deepEqual(reply.items.map(item => item.id), reply.itemIds);
+    return reply.itemIds;
+  }
+  assert.deepEqual(await ask('先看「' + long + '」。'), ['long']);
+  assert.deepEqual(await ask('先核对「' + short + '」，再办「' + long + '」。'), ['short', 'long']);
+  assert.deepEqual(await ask('核对「跟进盘点周报原始回执」。'), ['long']);
+  assert.deepEqual(await ask('查看核验周报和上周排期核对。'), []);
+  assert.deepEqual(await ask('查看核验周报及「' + long + '」。', ['explicit', 'same2', 'old']), ['explicit', 'same2', 'long']);
+  assert.deepEqual(await ask('整理月报（v2.0）和「' + long + '」。', ['long']), ['long', 'explicit']);
+});
+
 test('问策跨模块查询能核对超过八条记录后，再给出业务答复', async t => {
   let turns = 0;
   let reads = 0;
