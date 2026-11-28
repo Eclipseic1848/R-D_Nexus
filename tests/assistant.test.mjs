@@ -408,11 +408,13 @@ test('项目经理核对延期、阻塞与进展，确认后跟进任务进入�
     assert.ok(!JSON.stringify(input).includes(unrelatedMilestoneId));
     assert.equal(input.task.blocked, true);
     if (input.task.id === 'TASK-033') {
+      assert.deepEqual(input.task.owner, { id: 'PERSON-LI', title: '李晨' });
       assert.deepEqual(input.task.logs.map(log => log.id), ['LOG-LI-1110']);
       assert.deepEqual(input.task.milestones, []);
       return { value: { assessment: '历史修订回归验证受阻。', suggestion: '核对跨版本筛选缺陷。' } };
     }
     assert.equal(input.task.id, 'TASK-031');
+    assert.deepEqual(input.task.owner, { id: 'PERSON-CHEN', title: '陈昱' });
     assert.equal(input.task.description, '整改来自出库签收时间缺失的巡检发现。');
     assert.ok(input.task.findings.some(item => item.id === 'REC-INSPECTION-FINDING-001' && item.title === '部署回执缺少客户签收时间'));
     assert.ok(input.task.issues.some(issue => issue.description === '原始回执缺少登记日期。'));
@@ -494,9 +496,11 @@ test('项目经理核对延期、阻塞与进展，确认后跟进任务进入�
     await login(admin, 'admin');
     const person = (await admin('/records/PERSON-LI')).body.record;
     assert.equal((await admin('/records/PERSON-LI', { version: person.version, data: { ...person.data, securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN' } }, 'PUT')).status, 200);
-    const history = (await manager('/assistant')).body.threads.find(thread => thread.id === secondThread.id).messages.find(message => message.execution);
+    const histories = (await manager('/assistant')).body.threads;
+    assert.ok(!histories.find(thread => thread.id === secondThread.id).messages.some(message => message.execution));
+    const history = histories.find(thread => thread.id === threadId).messages.find(message => message.execution);
     assert.ok(!history.execution.owners.some(owner => owner.id === person.id));
-    assert.equal(history.execution.risks.find(risk => risk.id === 'TASK-033').ownerId, '');
+    assert.equal(history.execution.risks.find(risk => risk.id === 'TASK-031').ownerId, 'PERSON-CHEN');
   } finally { await running.app.close(); }
 });
 
