@@ -29,7 +29,10 @@ test('需求可打开本人原会话并下载原件，删除对话后正式采�
   app.store.saveThread('manager', {
     id: threadId, kind: 'requirement-analysis', title: '巡检设备需求原文', updatedAt: '2026-11-24T00:00:00.000Z',
     messages: [{ id: 'customer-msg', role: 'user', content: '请核对巡检需求定稿' }], materials: [material],
-    analysis: { requirements: [{ id: 'inspection-requirement', title: '巡检设备需求' }] },
+    analysis: { requirements: [{ id: 'inspection-requirement', title: '巡检设备需求', evidence: [
+      { sourceId: 'customer-msg', sourceName: '客户原话', locator: '第 1 次输入', quote: '核对巡检需求', fields: ['scope'] },
+      { sourceId: 'paragraph', sourceName: '客户需求原件.txt', locator: '第 1 行', quote: '需求定稿', fields: ['scope'] },
+    ] }] },
     savedItems: { 'inspection-requirement': { recordId: 'REQ-017' } },
   });
   app.store.saveAnalysisMaterial(threadId, fileId, bytes);
@@ -62,6 +65,13 @@ test('需求可打开本人原会话并下载原件，删除对话后正式采�
   await previous.click();
   assert.equal(await previous.getAttribute('aria-current'), 'true');
   assert.ok(await previous.isVisible());
+  const assessment = page.getByRole('region', { name: '当前评估' });
+  await assessment.getByText(/查看依据/u).click();
+  await assessment.getByRole('button', { name: '定位对话原文' }).click();
+  assert.equal(await page.evaluate(() => document.activeElement?.querySelector('p')?.textContent), '请核对巡检需求定稿');
+  const cited = assessment.getByRole('link', { name: '打开原件' });
+  const [citedFile] = await Promise.all([page.waitForEvent('download'), cited.click()]);
+  assert.deepEqual(await readFile(await citedFile.path()), bytes);
   await page.getByText('本次资料', { exact: false }).click();
   const original = page.getByRole('link', { name: '客户需求原件.txt' });
   const chatAttachment = await original.getAttribute('href');

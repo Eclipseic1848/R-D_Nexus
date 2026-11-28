@@ -67,6 +67,7 @@ test('真实 CoreMind 工具往返能区分两个任务并打开原件，风险�
   assert.equal(captured[0].业务编码, 'CheckTask-' + ids[0].slice(5));
   assert.deepEqual(details.slice(0, 2).map(row => [row.record?.title, row.fields?.说明]),
     records.slice(0, 2).map(row => [row.data.nameZh, row.data.description]));
+  assert.ok(details.slice(0, 2).every(row => row.record.actionLabel === '查看详情' && row.record.actionEnabled));
   assert.equal(details[2].record?.title, '回执缺件');
   assert.equal(details[2].fields?.说明, '凭据 [REDACTED]');
   assert.deepEqual(details[3], { found: false });

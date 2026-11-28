@@ -401,6 +401,11 @@
   white-space: pre-wrap;
 }
 
+.rna-message:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 .rna-review-dialog[open] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isA } from './catalog.mjs';
 import { amountInCents } from './money.ts';
 import { validCalendarDate } from './time.mjs';
+import { isLaborBudget } from '../shared/labor-budget.ts';
 
 type CostRecord = {
   id: string;
@@ -54,7 +55,6 @@ const active = (record: CostRecord) => !record.deleted && !record.archived;
 const brief = ({ id, type, version, data }: CostRecord) => ({ id, title: data.nameZh || id, type, version });
 const nonnegative = (value?: number | null): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const calendarDate = (value?: string | null): value is string => validCalendarDate(value);
-const laborBudget = (label: string) => /^(?:研发|项目)?(?:人工|人员|人力|工时)(?:成本|投入|费用|费|支出)?(?:预算)?$/u.test(label);
 
 function fail(status: number, message: string): never { throw Object.assign(new Error(message), { status }); }
 
@@ -67,7 +67,7 @@ function costSource({ contextId, records, user, canRead }: CostSourceArgs) {
   if (!readable(scope) || !costCheckCapability.contextTypes.includes(scope.type)) fail(404, '请选择可查看的项目或需求');
   const confirmed = (record: CostRecord) => record.frozen && get(record.data.currentStatus)?.data.nameZh === '已确认';
   const laborBudgets = live.filter(record => record.type === 'Budget' && record.data.amountFor === scope.id
-    && laborBudget(record.data.amountKind?.trim() || '') && readable(record));
+    && isLaborBudget(record.data.amountKind) && readable(record));
   const pendingBudgets = laborBudgets.filter(record => ['草稿', '待核对', '待确认'].includes(get(record.data.currentStatus)?.data.nameZh || '草稿'))
     .map(record => ({ ...brief(record), status: get(record.data.currentStatus)?.data.nameZh || '草稿' }));
   const budgets = laborBudgets.filter(confirmed).map(record => {

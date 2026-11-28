@@ -52,7 +52,7 @@ export function createWorkbenchTools({ desk, records, personId, readReport, sche
   }
   function recordItem(record: WorkspaceRecord) {
     return remember({ id: record.id, title: title(record), type: record.type, typeLabel: typeLabel(record.type),
-      status: status(record), actionLabel: '查看详情', actionEnabled: false, updatedAt: record.updatedAt || '' });
+      status: status(record), actionLabel: '查看详情', actionEnabled: true, updatedAt: record.updatedAt || '' });
   }
   function link(route: string, label: string) {
     const entry = { id: route, route, label };

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { costCheckCandidates, reviewCost } from '../server/cost-check.ts';
+import { recordAssistantEntries } from '../src/management.js';
+import { catalog } from '../server/catalog.mjs';
 
 const record = (id, type, data = {}, frozen = false) => ({ id, type, version: 1, data: { nameZh: id, ...data }, frozen });
 const confirmed = { currentStatus: 'confirmed' };
@@ -39,6 +41,10 @@ test('项目按同期确认日报和生效费率版本核对，不计混合预�
   ];
   const input = check(records);
   assert.equal(costCheckCandidates(input).defaultBudgetId, 'budget');
+  const state = { user, records, costCheckContextIds: ['project'] };
+  const entries = row => recordAssistantEntries(row, state, catalog).map(item => item.route);
+  assert.ok(entries(records.find(row => row.id === 'budget')).includes('assistant/cost-check/project'));
+  assert.deepEqual(entries(combined), ['assistant/period-cost/project']);
   const { costCheck, references } = reviewCost(input);
   assert.deepEqual(costCheck.rows.map(row => [row.log.id, row.rate?.id, row.amount]), [['day1', 'old', 500], ['day2', 'new', 300]]);
   assert.equal(costCheck.rows[1].rate.revisionId, '11月修订');

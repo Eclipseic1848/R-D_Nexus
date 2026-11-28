@@ -28,6 +28,7 @@ const assessmentLabels = {
 const estimates = ['people', 'hours', 'cost'];
 const reviewFields = ['title', 'description', 'scope', 'acceptanceCriteria', ...estimates, 'estimateBasis', 'capability', 'feasibility', 'missingInformation'];
 const fileKey = file => `${file.name}:${file.size}:${file.lastModified}`;
+const materialUrl = material => material.feedbackId ? '/api/files/' + encodeURIComponent(material.id) : material.downloadUrl;
 
 function encodeMaterial(file) {
   return new Promise((resolve, reject) => {
@@ -43,21 +44,30 @@ function AssessmentField({ label, value }) {
   return <div className="rna-field"><dt>{label}</dt><dd>{Array.isArray(value) ? <ul>{value.map((line, index) => <li key={index}>{line}</li>)}</ul> : value}</dd></div>;
 }
 
-function Evidence({ evidence }) {
+function Evidence({ evidence, thread, inline = false }) {
   if (!evidence?.length) return null;
   return <div className="rna-evidence" aria-label="判断依据">
     <details>
       <summary><FileText size={14} />查看依据 <span>{evidence.length} 条</span><ChevronRight size={14} /></summary>
-      <ul>{evidence.map((item, index) => <li key={`${item.sourceId}-${index}`}>
-        <strong>{item.sourceName}</strong>
-        <small>{[item.locator, ...(item.fields || []).map(field => assessmentLabels[field])].filter(Boolean).join(' · ')}</small>
-        <blockquote>{item.quote}</blockquote>
-      </li>)}</ul>
+      <ul>{evidence.map((item, index) => {
+        const message = thread?.messages?.find(row => row.role === 'user' && row.id === item.sourceId);
+        const material = thread?.materials?.find(file => file.excerpts?.some(part => part.id === item.sourceId));
+        const href = material && materialUrl(material);
+        return <li key={`${item.sourceId}-${index}`}>
+          <strong>{item.sourceName}</strong>
+          <small>{[item.locator, ...(item.fields || []).map(field => assessmentLabels[field])].filter(Boolean).join(' · ')}</small>
+          <blockquote>{item.quote}</blockquote>
+          {message && (inline ? <details><summary>查看对话原文</summary><blockquote>{message.content}</blockquote></details>
+            : <button className="text-button" type="button" onClick={() => document.getElementById('rna-message-' + message.id)?.focus()}>
+              定位对话原文<ArrowUpRight size={14} /></button>)}
+          {href && <a className="text-button" href={href} download>打开原件<ArrowUpRight size={14} /></a>}
+        </li>;
+      })}</ul>
     </details>
   </div>;
 }
 
-function Assessment({ analysis, busy, savedItems, lastReplyAt, canSave, edit, openRecord }) {
+function Assessment({ analysis, thread, busy, savedItems, lastReplyAt, canSave, edit, openRecord }) {
   const requirements = analysis?.requirements || [];
   return <section className="rna-panel rna-assessment" aria-label="当前评估" aria-busy={busy}>
     <header className="rna-panel-header">
@@ -86,7 +96,7 @@ function Assessment({ analysis, busy, savedItems, lastReplyAt, canSave, edit, op
         <dl className="rna-estimates">
           {estimates.map(field => <AssessmentField key={field} label={assessmentLabels[field]} value={requirement[field] || '待补充'} />)}
         </dl>
-        <Evidence evidence={requirement.evidence} />
+        <Evidence evidence={requirement.evidence} thread={thread} />
         <dl className="rna-fields">
           {['acceptanceCriteria', 'capability', 'feasibility'].map(field => <AssessmentField key={field} label={assessmentLabels[field]} value={requirement[field]} />)}
           <AssessmentField label={assessmentLabels.estimateBasis} value={requirement.estimateBasis} />
@@ -97,7 +107,7 @@ function Assessment({ analysis, busy, savedItems, lastReplyAt, canSave, edit, op
   </section>;
 }
 
-function ReviewDialog({ item, changes, saved, saving, error, onChange, onClose, onSave, onReload }) {
+function ReviewDialog({ item, thread, changes, saved, saving, error, onChange, onClose, onSave, onReload }) {
   const dialog = useRef(null);
   const values = { ...item, ...changes };
   const needsBasis = estimates.some(field => values[field]?.trim() && values[field].trim() !== (item[field] || '').trim());
@@ -128,7 +138,7 @@ function ReviewDialog({ item, changes, saved, saving, error, onChange, onClose, 
                   onChange={event => onChange(field, event.target.value)} />}
           </label>)}
         </fieldset>
-        <Evidence evidence={item.evidence} />
+        <Evidence evidence={item.evidence} thread={thread} inline />
         {error && <p className="rna-input-error" role="alert">{error.message}</p>}
       </div>
       <footer className="form-footer rna-review-footer">
@@ -315,7 +325,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
         </div>}
         {messages.map(item => {
           const names = (item.materialIds || []).map(id => materialNames.get(id)).filter(Boolean);
-          return <article key={item.id} className={`rna-message rna-message-${item.role}`}>
+          return <article key={item.id} id={'rna-message-' + item.id} tabIndex={-1} className={`rna-message rna-message-${item.role}`}>
             <strong>{item.role === 'user' ? '你' : '需求助手'}</strong>
             {item.content && (item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>)}
             {names.length > 0 && <small>{names.join('、')}</small>}
@@ -332,7 +342,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
       {thread?.materials?.length > 0 && <details className="rna-material-history">
         <summary><Paperclip size={14} />本次资料 <span>{thread.materials.length} 份</span></summary>
         <ul>{thread.materials.map(material => {
-          const href = material.feedbackId ? '/api/files/' + encodeURIComponent(material.id) : material.downloadUrl;
+          const href = materialUrl(material);
           return <li key={material.id}>{href ? <a href={href} download>{material.name}</a> : material.name}
             {material.originalOnly && <small> · 查看原件</small>}
             {material.truncated && <small> · 已读取部分内容</small>}
@@ -358,7 +368,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
       </form>
     </section>
     <div className="rna-sidebar">
-      <Assessment analysis={thread?.analysis} savedItems={thread?.savedItems} lastReplyAt={messages.at(-1)?.createdAt} busy={submitting || loading || saving}
+      <Assessment analysis={thread?.analysis} thread={thread} savedItems={thread?.savedItems} lastReplyAt={messages.at(-1)?.createdAt} busy={submitting || loading || saving}
         canSave={user?.role !== 'viewer'} edit={setEditingId} openRecord={openRecord} />
       {(threads.length > 0 || nextCursor) && <div className="rna-panel rna-history">
         <ConversationHistory threads={threads} activeId={activeId}
@@ -381,7 +391,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
     </div>
     </div>
     {thread && <AnalysisLearning thread={thread} user={user} openRecord={openRecord} />}
-    {editing && !loading && <ReviewDialog item={editing} changes={drafts[editingId]} saved={thread.savedItems?.[editingId]} saving={saving} error={reviewError}
+    {editing && !loading && <ReviewDialog item={editing} thread={thread} changes={drafts[editingId]} saved={thread.savedItems?.[editingId]} saving={saving} error={reviewError}
       onChange={updateDraft} onClose={closeReview} onSave={saveReview} onReload={reloadReview} />}
   </>;
 }

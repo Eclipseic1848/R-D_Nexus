@@ -1,4 +1,5 @@
 import { isManagementRole } from '../shared/account-roles.mjs';
+import { isLaborBudget } from '../shared/labor-budget.ts';
 import { isA, shanghaiDate } from './api.js';
 
 const tab = (id, label, types, createType, columns = ['nameZh', 'ownedBy', 'currentStatus', 'plannedEnd']) => ({ id, label, types, createType, columns });
@@ -32,7 +33,9 @@ export const assistantWorkspaces = [
   { path: 'assistant/inspection-rectification/', capability: 'inspection.rectify', title: '质量巡检整改助手', back: '返回巡检发现', module: 'D05', label: '拟订整改与复验', available: (r, s) => s.inspectionRectificationFindingIds?.includes(r.id) },
   { path: 'assistant/delivery-check/', capability: 'delivery.check', title: '交付验收与合同义务助手', back: '返回交付批次', module: 'D04', label: '核对交付验收', available: r => r.type === 'DeliveryBatch' },
   { path: 'assistant/cost-check/', capability: 'cost.check', title: '投入成本核对助手', back: '返回业务详情', module: 'D09', label: '核对投入成本', contextId: r => r.type === 'Budget' ? r.data.amountFor : r.id,
-    available: (r, s) => s.costCheckContextIds?.includes(r.type === 'Budget' ? r.data.amountFor : r.id) },
+    available: (r, s) => r.type === 'Budget'
+      ? isLaborBudget(r.data.amountKind) && s.costCheckContextIds?.includes(r.data.amountFor)
+      : s.costCheckContextIds?.includes(r.id) },
   { path: 'assistant/daily/', capability: 'daily.compose', purpose: 'daily.history', title: '日报整理记录', back: '返回任务详情', module: 'work', label: '查看日报整理记录', available: (r, s) => s.dailyHistoryIds?.includes(r.id) },
 ];
 
