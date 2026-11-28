@@ -9,7 +9,7 @@ import { ChatSession, CoreMindRuntime, parseAndValidate } from 'coremind-ai';
 import { redactSensitiveText } from 'coremind-ai/internal';
 import { currentAssistantStream, currentAssistantUsage } from './assistant-stream.mjs';
 import { fromModelRefText, mapJsonRefs, toModelRefText } from './coremind-record-refs.mjs';
-import { restoreModelText, streamedFields, subscribeModelStream } from './model-stream.mjs';
+import { changeMarkdownField, changeMarkdownReply, restoreModelText, streamedFields, subscribeModelStream } from './model-stream.mjs';
 
 const { version } = JSON.parse(readFileSync(findPackageJSON('coremind-ai', import.meta.url), 'utf8'));
 export const coreMindModel = 'deepseek-flash';
@@ -68,7 +68,7 @@ function failedRun(outcome, secret) {
   return error(502, '本轮处理未完成，请重试。');
 }
 
-function parsedReply(turn, assistantId) {
+function parsedReply(turn, assistantId, markdownField) {
   const messages = turn.run.messages.get(assistantId) ?? [];
   const lastInput = messages.findLastIndex(item => item.role === 'user');
   const content = messages.slice(lastInput + 1).findLast(item => item.role === 'assistant')?.content;
@@ -76,10 +76,12 @@ function parsedReply(turn, assistantId) {
     : Array.isArray(content) ? content.filter(part => part.type === 'text').map(part => part.text).join('')
       : '';
   try {
-    const source = text.trim();
+    const markdown = markdownField && changeMarkdownReply(text, markdownField);
+    if (markdown && (!markdown.result || !markdown.value[markdownField])) return null;
+    const source = markdown ? markdown.result : text.trim();
     const fenced = /^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/iu.exec(source);
     const value = JSON.parse(fenced?.[1] ?? source);
-    if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+    if (value && typeof value === 'object' && !Array.isArray(value)) return markdown ? { ...value, ...markdown.value } : value;
   } catch {
     // 完成状态之外仍要检查业务产物格式。
   }
@@ -102,19 +104,25 @@ export async function runCoreMindJson({
   const toolNames = new Set(tools.filter(tool => tool.effect?.operations.length === 1
     && tool.effect.operations[0] === 'read').map(tool => tool.name));
   if (tools.length !== toolNames.size) throw runError(500, '此助手的业务工具配置无效。');
-  let instructions = selectedSkills.size
-    ? `${systemPrompt}\n已授权的办理方法通过 load_skill 按需读取。适用时必须先读取对应 Skill，再按其步骤办理。最终回复只返回一个 JSON 对象。`
-    : systemPrompt;
+  const markdownField = stream && changeMarkdownField(assistantId);
+  let instructions = systemPrompt;
+  if (selectedSkills.size) {
+    instructions += '\n已授权的办理方法通过 load_skill 按需读取。适用时必须先读取对应 Skill，再按其步骤办理。';
+    if (!markdownField) instructions += '最终回复只返回一个 JSON 对象。';
+  }
   const fields = streamedFields(assistantId, previewText);
   const prose = fields.length ? '面向经办人的正文（' + fields.join('、') + '）' : '草稿中面向经办人的说明正文';
-  instructions += '\n' + prose + '按内容排版：简短回答直接说清。较长解释按话题分段，段落之间留一个空行（JSON 字符串写作 \\n\\n）。'
+  instructions += '\n' + prose + '按内容排版：简短回答直接说清。较长解释按话题分段，段落之间留一个空行'
+    + (markdownField ? '。' : '（JSON 字符串写作 \\n\\n）。')
     + '并列事项可用 Markdown 列表分行，有先后顺序的步骤可用编号；需要区分主题时才用短小标题。'
     + '业务字段、原文引文和出处顺序遵循原要求。';
-  if (meter) instructions += '\n在最终 JSON 的最后可加 composerPrediction 字符串。根据本轮用户原话和已经呈现的答复或草稿，'
+  if (meter) instructions += '\n在' + (markdownField ? '[办理结果] 的 JSON' : '最终 JSON') + '的最后可加 composerPrediction 字符串。根据本轮用户原话和已经呈现的答复或草稿，'
     + '预判用户下一步最值得追问或请助手做的一件事，写成一句简短的提问或请求。'
     + '当本轮需要用户补充事实时，不能猜测用户会如何回答，也不能把举例当成实际情况。可以询问怎样核对缺项；合适的下一步只能由用户提供时返回空串。'
     + '不替用户陈述做过的工作、用时或支出。只写这句话，不加标题、引号或选项。';
-  if (stream && fields.length) {
+  if (markdownField) {
+    instructions += '\n请按示例独占一行填写各段标记。[答复] 后直接写 Markdown 正文，每个要点单独换行。[办理结果] 段只放指定的 JSON 对象。';
+  } else if (stream && fields.length) {
     if (assistantId === 'workbench') instructions += '\n先给出 reportIntent，再填写对应正文。';
     // CoreMind 对未闭合的凭据与引号内文本有缓冲，分句数组让已闭合的正文在生成期间送达。
     instructions += '\n本轮采用流式 JSON 格式。上述顶层正文字段（' + fields.join('、') +
@@ -160,14 +168,15 @@ export async function runCoreMindJson({
     if (meter) subscription = subscribeModelStream(session, stream, { assistantId, input, previewText }, meter);
     for (const message of [
       JSON.stringify(mapJsonRefs(input, toModelRefText)),
-      '请重新返回刚才那项业务结果。按原请求保留字段、结论和引用，只输出一个完整的 JSON 对象，核对每个数组和对象都已闭合。',
+      markdownField ? '请按原请求的分段格式重新输出本轮答复。补全标记、实际出处和正文，末尾 [办理结果] 段须为完整 JSON 对象。'
+        : '请重新返回刚才那项业务结果。按原请求保留字段、结论和引用，只输出一个完整的 JSON 对象，核对每个数组和对象都已闭合。',
     ]) {
       subscription?.start();
       turn = await session.chat(message);
       stream?.signal.throwIfAborted();
       if (turn.run.outcome.status !== 'succeeded') break;
       events.push(...turn.events);
-      value = parsedReply(turn, assistantId);
+      value = parsedReply(turn, assistantId, markdownField);
       if (value) {
         if (stream) restoreModelText(value, fields, assistantId);
         value = mapJsonRefs(value, fromModelRefText);

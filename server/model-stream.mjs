@@ -26,6 +26,34 @@ const draftFields = {
 const draftPreviews = new Set(['analysis-learning', 'analysis-learning-review', 'project-weekly-review',
   'employee-work-report', 'test-design', 'inspection-rectification']);
 
+export function changeMarkdownField(assistantId) {
+  if (assistantId === 'requirement-change-impact') return 'summary';
+  if (assistantId === 'requirement-change-impact-review') return 'answer';
+}
+
+// 正文先随已脱敏事件送达，办理结果只在整轮结束后解析。追问沿用业务层的出处校验。
+export function changeMarkdownReply(source, field) {
+  const text = source.trimStart().replace(/\r\n/gu, '\n');
+  const header = field === 'answer' ? /^\[出处\][ \t]*\n([\s\S]*?)\n\[答复\][ \t]*\n/u.exec(text)
+    : /^\[答复\][ \t]*\n/u.exec(text);
+  if (!header) return;
+  let sourceIds;
+  if (field === 'answer') {
+    try { sourceIds = JSON.parse(header[1]).sourceIds; } catch { return; }
+    if (!Array.isArray(sourceIds) || !sourceIds.every(id => typeof id === 'string')) return;
+  }
+  const content = text.slice(header[0].length);
+  const footer = /^[ \t]*\[办理结果\][ \t]*(?:\n|$)/mu.exec(content);
+  let body = footer ? content.slice(0, footer.index) : content;
+  if (!footer) {
+    const lineStart = body.lastIndexOf('\n') + 1;
+    if ('[办理结果]'.startsWith(body.slice(lineStart).trimStart())) body = body.slice(0, lineStart);
+  }
+  body = redactSensitiveText(body.trim());
+  const value = field === 'answer' ? { sourceIds, answer: body } : { summary: body.slice(0, 1200) };
+  return { value, result: footer ? content.slice(footer.index + footer[0].length).trim() : undefined };
+}
+
 export function streamedFields(assistantId, previewText) {
   if (previewText) return ['answer'];
   if (assistantId === 'workbench') return ['message'];
@@ -132,6 +160,7 @@ function draftStatus(value) {
 
 export function subscribeModelStream(session, stream, { assistantId, input, previewText }, meter = stream) {
   const fields = streamedFields(assistantId, previewText);
+  const markdownField = changeMarkdownField(assistantId);
   let source = '', sent = '', timer, lastFlush = 0, stage = '';
   let pendingRequest;
   function recordUsage(event) {
@@ -161,18 +190,20 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
     timer = undefined;
     lastFlush = performance.now();
     if (!source || stream.signal.aborted) return;
-    let value;
-    try {
-      const json = source.trimStart().replace(/^\x60\x60\x60(?:json)?\s*/iu, '');
-      // 引用型回答只接受已经闭合的数组，避免把编号的前半段当成有效出处。
-      const partial = parsePartial(json);
-      if (!partial || Object.getPrototypeOf(partial) !== Object.prototype) return;
-      value = draftPreviews.has(assistantId) ? parsePartial(json, Allow.OBJ | Allow.ARR) : partial;
-      if (previewText) {
-        value = parsePartial(json, Allow.OBJ | Allow.STR);
-        if (Object.hasOwn(partial, 'answer')) value.answer = partial.answer;
-      }
-    } catch { return; }
+    let value = markdownField && changeMarkdownReply(source, markdownField)?.value;
+    if (!value) {
+      try {
+        const json = source.trimStart().replace(/^\x60\x60\x60(?:json)?\s*/iu, '');
+        // 引用型回答只接受已经闭合的数组，避免把编号的前半段当成有效出处。
+        const partial = parsePartial(json);
+        if (!partial || Object.getPrototypeOf(partial) !== Object.prototype) return;
+        value = draftPreviews.has(assistantId) ? parsePartial(json, Allow.OBJ | Allow.ARR) : partial;
+        if (previewText) {
+          value = parsePartial(json, Allow.OBJ | Allow.STR);
+          if (Object.hasOwn(partial, 'answer')) value.answer = partial.answer;
+        }
+      } catch { return; }
+    }
     if (!value || Object.getPrototypeOf(value) !== Object.prototype) return;
     value = mapJsonRefs(restoreModelText(value, fields, assistantId), fromModelRefText);
     const body = previewText ? previewText(value) : draftPreviews.has(assistantId)

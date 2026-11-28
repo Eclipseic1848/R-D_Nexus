@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
 import { projectOwners } from './project-execution.mjs';
 import { validCalendarDate } from './time.mjs';
-import { modelReplyExample } from './coremind-runtime.mjs';
+import { currentAssistantStream } from './assistant-stream.mjs';
 import { restoreModelText } from './model-stream.mjs';
 
 export const changeImpactCapability = {
@@ -94,13 +94,19 @@ export async function reviewRequirementChange(args, { run } = {}) {
   const comparison = { change: { ...summaryOf(change), status: statusOf(change) }, requirement: summaryOf(requirement),
     baseline: revisionOf(baseline), candidate: revisionOf(candidate), impacts, projects };
   const types = [...new Set(impacts.map(item => item.type))];
+  const suggestionsExample = Object.fromEntries(types.map(type => [type, '填写本类对象的跟进建议']));
+  const format = currentAssistantStream()
+    ? '先按下列行结构直接写答复。每句单独换行，较长句按语意分开，空行分段。正文用业务名称和中文引号。\n'
+      + '[答复]\n概括范围变化。\n列出新增的验收条件。\n说明仍沿用的要求。\n\n解释对任务和用例的影响。\n'
+      + '[办理结果]\n' + JSON.stringify({ suggestions: suggestionsExample }, null, 2)
+    : '返回一个 JSON 对象：\n' + JSON.stringify({
+      summary: '概括范围、验收条件和影响。', suggestions: suggestionsExample,
+    }, null, 2);
   const id = randomUUID();
   const execute = run ?? (await import('./coremind-runtime.mjs')).runCoreMindJson;
   const { value, runtime } = await execute({
     assistantId: 'requirement-change-impact', sessionId: id,
-    systemPrompt: '你是需求变更影响助手。根据两版文字说明范围和验收条件的实际变化，文字缺失时说明该版未填写。为实际受影响的每种对象写一条可执行建议。suggestions 的键逐字沿用示例给出的类别标识，保留所有键。负责人、期限和审批结论由经办人确定。输出一个 JSON 对象，按以下结构和换行顺序写：\n{\n"summary":'
-      + modelReplyExample('概括已确认的范围变化。\n\n', '说明变更后的验收条件。\n\n', '说明仍沿用的要求及受影响事项。')
-      + ',\n"suggestions":' + JSON.stringify(Object.fromEntries(types.map(type => [type, '填写本类对象的跟进建议'])), null, 2) + '\n}。',
+    systemPrompt: '你是需求变更影响助手。根据两版文字说明范围和验收条件的实际变化，文字缺失时说明该版未填写。为实际受影响的每种对象写一条可执行建议。suggestions 的键逐字沿用示例给出的类别标识，保留所有键。负责人、期限和审批结论由经办人确定。\n' + format,
     input: { baseline: comparison.baseline, candidate: comparison.candidate, reason: text(change.data.description), impactTypes: types,
       impacts: impacts.map(({ id, type, title }) => ({ id, type, title })) },
   });

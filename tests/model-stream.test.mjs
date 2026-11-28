@@ -329,6 +329,98 @@ test('核对流式正文前还原模型引用，使业务出处可校验且界�
   subscription.close();
 });
 
+test('需求变更正文要求完整且可见的出处，切开的标记和办理结果不会进入答复', () => {
+  let event;
+  const shown = [];
+  const sub = subscribeModelStream({ onEvent: fn => { event = fn; return () => {}; }, abort() {} },
+    { signal: new AbortController().signal, reset() { shown.length = 0; }, status() {}, delta: value => shown.push(value) },
+    { assistantId: 'requirement-change-impact-review', previewText: value => value.sourceIds?.[0] === '可见修订' ? value.answer : undefined });
+  function push(value) { event({ type: 'text_delta', delta: value }); event({ type: 'turn_end' }); }
+  try {
+    for (const invalid of ['{"sourceIds":["不可见修订"]}', '{"sourceIds":["可见修订"']) {
+      sub.start();
+      push('[出处]\n' + invalid + '\n[答复]\n正文。\n[办理结果]\n{}');
+      assert.deepEqual(shown, []);
+    }
+    sub.start();
+    push('[出处]\r\n{"sourceIds":["可见修订"]}\r\n[答复]\r\n正文。\r\n  [办理结');
+    assert.equal(shown.join(''), '正文。');
+    push('果]\r\n{"changes":{"summary":"草稿字段"}}');
+    assert.equal(shown.join(''), '正文。');
+  } finally { sub.close(); }
+});
+
+for (const phase of ['初轮', '追问']) test('需求变更' + phase + '的两段模型正文分别送达，最后核对办理结果', { timeout: 20000 }, async t => {
+  const review = phase === '追问';
+  const sourceId = '修订-03';
+  const first = '先核对当前验收条件。\n- 打开修订。\n- 比对原文。\n- 记录变化。\n- 核实影响。\n';
+  const second = '再安排复验。\n- 复核变更。\n- 检查修订。\n- 记录时间。\n- 汇总结果。\n';
+  const sent = [Promise.withResolvers(), Promise.withResolvers()];
+  let calls = 0, read = false;
+  const provider = createServer(async (req, res) => {
+    await req.toArray();
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const send = (delta, finish_reason = null) => res.write('data: ' + JSON.stringify({ id: 'change', model: 'deepseek-flash',
+      choices: [{ index: 0, delta, finish_reason }] }) + '\n\n');
+    calls++;
+    if (review && calls === 1) {
+      send({ tool_calls: [{ index: 0, id: 's', type: 'function', function: { name: 'read_revision', arguments: '{}' } }] });
+      send({}, 'tool_calls');
+    } else {
+      send({ content: (review ? '[出处]\n{"sourceIds":["修订-03"]}\n' : '') + '[答复]\n' + first });
+      await sent[0].promise;
+      send({ content: second });
+      await sent[1].promise;
+      const result = review ? { changes: {} } : { suggestions: { Task: '安排复验。' } };
+      send({ content: '[办理结果]\n' + JSON.stringify({ ...result, composerPrediction: '我该先跟哪项？' }) }, 'stop');
+    }
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise(done => provider.listen(0, '127.0.0.1', done));
+  const dataRoot = await mkdtemp(join(tmpdir(), 'rd-change-markdown-'));
+  t.after(async () => {
+    provider.closeAllConnections();
+    await new Promise(done => provider.close(done));
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+  const displayed = [Promise.withResolvers(), Promise.withResolvers()];
+  const frames = [];
+  const response = Object.assign(new EventEmitter(), { writeHead() {}, write(frame) {
+    if (!frame.startsWith('event: delta\n')) return;
+    frames.push(JSON.parse(frame.split('\n')[1].slice(6)).text);
+    if (frames.join('').includes('先核对当前验收条件。')) displayed[0].resolve();
+    if (frames.join('').includes('再安排复验。')) displayed[1].resolve();
+  } });
+  const run = serveAssistantStream(response, '/api/assistant/chat', () => true, () => runCoreMindJson({
+    assistantId: review ? 'requirement-change-impact-review' : 'requirement-change-impact', systemPrompt: '核对原文，给出影响判断。', input: {},
+    tools: review ? [{ name: 'read_revision', description: '核对修订', effect: { operations: ['read'], reversible: true },
+      parameters: { type: 'object', properties: {} }, execute() { read = true; return { id: sourceId }; } }] : [],
+    previewText: review ? value => read && value.sourceIds?.[0] === sourceId ? value.answer : undefined : undefined,
+  }, { apiKey: '', dataRoot, baseUrl: 'http://127.0.0.1:' + provider.address().port + '/v1' }));
+  let completed;
+  try {
+    for (const [index, reached] of displayed.entries()) {
+      let timer;
+      try {
+        await Promise.race([reached.promise, run.then(() => assert.fail('正文未在办理结果之前到达')), new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('源模型输出下一部分前未收到业务正文 ' + (index + 1))), 5000);
+        })]);
+      } finally { clearTimeout(timer); }
+      if (index === 0) assert.ok(!frames.join('').includes('再安排复验'));
+      sent[index].resolve();
+    }
+  } finally {
+    for (const gate of sent) gate.resolve();
+    completed = await run;
+  }
+  assert.equal(calls, review ? 2 : 1);
+  const body = (first + second).trim();
+  assert.deepEqual(completed.value, review ? { answer: body, sourceIds: [sourceId], changes: {} }
+    : { summary: body, suggestions: { Task: '安排复验。' } });
+  assert.equal(frames.join(''), body);
+  assert.doesNotMatch(frames.join(''), /\[出处\]|\[答复\]|\[办理结果\]|修订-03|changes|composerPrediction/u);
+});
+
 test('测试设计从适用修订继续追问时，模型不再调工具也可在改稿完成前看到回复', { timeout: 30000 }, async t => {
   const quote = '可从任一需求定位对应版本', answer = '已补充重复提交的边界用例。';
   const generating = Promise.withResolvers(), remaining = Promise.withResolvers();
