@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
@@ -21,7 +22,7 @@ test('需求池进入空白分析，长历史独立于对话，电脑与手机�
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(async () => { await browser.close(); await app.close(); });
-  const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+  const page = await returningUserPage(browser, app, { viewport: { width: 1366, height: 768 } });
   page.setDefaultTimeout(8_000);
   await page.goto('http://127.0.0.1:' + app.server.address().port);
   await page.getByLabel('账号', { exact: true }).fill('manager');

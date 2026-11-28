@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 import { shanghaiDate } from '../../server/time.mjs';
@@ -39,7 +40,7 @@ test('从客户工单关单日期计算并发布业务指标', { timeout: 60_000
   const origin = 'http://127.0.0.1:' + app.server.address().port;
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await returningUserPage(browser, app);
   const button = name => page.getByRole('button', { name, exact: true });
   const modal = page.getByRole('dialog');
   const submit = name => modal.getByRole('button', { name, exact: true }).click();

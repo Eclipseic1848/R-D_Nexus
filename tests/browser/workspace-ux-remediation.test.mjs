@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
@@ -14,7 +15,7 @@ async function workspace(run) {
     await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
     const url = 'http://127.0.0.1:' + app.server.address().port;
     browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
-    const page = await browser.newPage({ viewport: { width: 1366, height: 840 } });
+    const page = await returningUserPage(browser, app, { viewport: { width: 1366, height: 840 } });
     const login = async (name = 'admin') => {
       await page.getByLabel('账号', { exact: true }).fill(name);
       await page.getByLabel('密码', { exact: true }).fill(password);

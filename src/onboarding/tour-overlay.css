@@ -1,0 +1,65 @@
+/* 向上回看步骤时，给工作区吸顶导航留出位置。 */
+html:has(.tour-overlay[open]) { scroll-padding-block-start: 72px; }
+.tour-overlay {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  color: var(--ink);
+  background: transparent;
+}
+.tour-overlay::backdrop { background: transparent; }
+.tour-highlight {
+  position: absolute;
+  border: 2px solid var(--focus, #3977c3);
+  border-radius: 6px;
+  box-shadow: 0 0 0 2px white, 0 0 0 200vmax rgb(17 36 61 / 62%);
+  pointer-events: none;
+}
+.tour-note {
+  position: absolute;
+  width: min(342px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 18px;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgb(14 37 70 / 22%);
+}
+.tour-page-number { margin-bottom: 6px; color: var(--muted); font-size: 12px; }
+.tour-note h2 { margin: 0; font-size: 17px; font-weight: 650; line-height: 1.5; }
+.tour-note p { margin: 7px 0 16px; color: var(--ink-soft); font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.tour-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tour-controls .text-button { margin-inline-end: auto; }
+.tour-note button { min-height: 36px; }
+.tour-skip-all {
+  display: block;
+  margin: 8px 0 -6px;
+  padding: 2px 0;
+  color: var(--muted);
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+}
+.tour-skip-all:hover { color: var(--primary); text-decoration: underline; }
+.tour-note button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (pointer: coarse) {
+  .tour-note button { min-height: 44px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tour-highlight { transition: top 160ms ease, left 160ms ease, width 160ms ease, height 160ms ease; }
+  .tour-note { transition: top 160ms ease, left 160ms ease; }
+}
+@media (forced-colors: active) {
+  .tour-overlay::backdrop { background: Canvas; opacity: .55; }
+  .tour-highlight { border-color: Highlight; }
+}

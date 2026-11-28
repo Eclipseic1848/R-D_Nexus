@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { answerFromRetrievedPassage } from './knowledge-model.mjs';
 
@@ -15,7 +16,7 @@ test('员工从平台能力的知识库起草中心规则，管理员发布后�
   const origin = `http://127.0.0.1:${app.server.address().port}`;
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());
-  const admin = await browser.newPage();
+  const admin = await returningUserPage(browser, app);
   await admin.addInitScript(() => {
     window.addEventListener('hashchange', event => {
       if (!window.delayKnowledgeNavigation) return;
@@ -42,7 +43,7 @@ test('员工从平台能力的知识库起草中心规则，管理员发布后�
   const { record: center } = await post('records', { type: 'OrganizationalUnit', data: { nameZh: '研发中心' } });
   const { record: person } = await post('records', { type: 'Person', data: { nameZh: '测试员工', belongsToOrg: [center.id] } });
   await post('accounts', { username: 'library.member', name: '测试员工', role: 'member', personId: person.id, password });
-  const employee = await browser.newPage();
+  const employee = await returningUserPage(browser, app);
   await login(employee, 'library.member');
   async function enterLibrary(page) {
     const navigation = page.getByRole('navigation', { name: '主导航' });

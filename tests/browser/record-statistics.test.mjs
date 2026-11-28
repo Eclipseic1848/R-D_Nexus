@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
@@ -20,7 +21,7 @@ test('从预算详情的统计查看同项目、同期间的所有成本组成�
     ]);
     await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
     browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const page = await returningUserPage(browser, app, { viewport: { width: 390, height: 844 } });
     page.setDefaultTimeout(10_000);
     await page.goto('http://127.0.0.1:' + app.server.address().port);
     await page.getByLabel('账号', { exact: true }).fill('admin');

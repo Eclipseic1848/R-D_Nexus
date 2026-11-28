@@ -244,7 +244,7 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
       <button className="back-link" type="button" disabled={!!busy || !!conflict} onClick={() => { void leaveDay(back); }}><ArrowLeft size={14} />{backLabel}</button>
       <h1>帮我填日报</h1>
     </div></header>
-    <section className="panel content-panel work-report-date">
+    <section className="panel content-panel work-report-date" data-tour-page={!conflict && view && draft ? 'work-report' : undefined}>
       <div className="field">
         <label htmlFor="work-report-date">工作日期</label>
         <input id="work-report-date" type="date" value={date} disabled={!!busy || !!conflict} onChange={event => {
@@ -259,7 +259,7 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
     </div>}
     {message && <p className="work-report-message" role="status">{message}</p>}
     {!view && !error && <p role="status">正在读取当天日报…</p>}
-    {conflict && draft && <section className="panel content-panel" aria-labelledby="work-report-conflict">
+    {conflict && draft && <section className="panel content-panel" aria-labelledby="work-report-conflict" data-tour-page="work-report/conflict">
       <h2 id="work-report-conflict">核对当天草稿更新</h2>
       <p>合并时，未改动的内容沿用已保存版本，双方都改过的内容采用我这页的填写。已提交的条目可在当天已填查看。</p>
       <div className="work-report-layout">

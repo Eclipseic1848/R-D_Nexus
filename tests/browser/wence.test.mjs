@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 import { passwordCredentials } from '../../server/store.mjs';
@@ -40,7 +41,7 @@ test('问策打开登录后新登记的原件', { timeout: 25_000 }, async t => 
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());
   const origin = 'http://127.0.0.1:' + app.server.address().port;
-  const page = await browser.newPage();
+  const page = await returningUserPage(browser, app);
   await page.goto(origin);
   await page.getByLabel('账号', { exact: true }).fill('wence-algorithm');
   await page.getByLabel('密码', { exact: true }).fill(password);
@@ -117,7 +118,7 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   t.after(() => browser.close());
   const origin = 'http://127.0.0.1:' + app.server.address().port;
   async function login(username) {
-    const page = await browser.newPage();
+    const page = await returningUserPage(browser, app);
     await page.goto(origin);
     await page.getByLabel('账号', { exact: true }).fill(username);
     await page.getByLabel('密码', { exact: true }).fill(password);

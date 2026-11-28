@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
@@ -30,7 +31,7 @@ test('平台入口恢复导入、账户、审计和旧记录的办理上下文',
   const url = 'http://127.0.0.1:' + app.server.address().port;
   browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   async function login(name, width) {
-    const page = await browser.newPage({ viewport: { width, height: 844 } });
+    const page = await returningUserPage(browser, app, { viewport: { width, height: 844 } });
     page.setDefaultTimeout(8500);
     await page.goto(url);
     await page.getByLabel('账号', { exact: true }).fill(name);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
@@ -61,7 +62,7 @@ test('任务及设备的对话可连续查证并带入原确认表，成员只�
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + app.server.address().port;
   async function login(user) {
-    const page = await browser.newPage(); page.setDefaultTimeout(8000);
+    const page = await returningUserPage(browser, app); page.setDefaultTimeout(8000);
     await page.goto(origin);
     await page.getByLabel('账号', { exact: true }).fill(user); await page.getByLabel('密码', { exact: true }).fill(password);
     await page.getByRole('button', { name: '登录', exact: true }).click();

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { currentAssistantStream } from '../../server/assistant-stream.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -27,7 +28,7 @@ test('工作台在输入框预测一个追问，支持 Tab、触屏采用和自�
   t.after(async () => { finish.resolve(); await browser?.close(); app.server.closeAllConnections(); await app.close(); });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
-  const page = await browser.newPage({ hasTouch: true });
+  const page = await returningUserPage(browser, app, { hasTouch: true });
   page.setDefaultTimeout(8_000);
   await page.goto('http://127.0.0.1:' + app.server.address().port);
   await page.getByLabel('账号', { exact: true }).fill('member');

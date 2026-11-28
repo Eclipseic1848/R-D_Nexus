@@ -37,7 +37,7 @@ function WenceEvidence({ id, back }: { id: string; back: () => void }) {
     });
     return () => { live = false; };
   }, [id, attempt]);
-  return <section className="panel wence-dialogue wence-evidence" aria-label="业务依据">
+  return <section data-tour-page={record ? 'wence/evidence' : undefined} className="panel wence-dialogue wence-evidence" aria-label="业务依据">
     <button type="button" className="back-link" onClick={back}><ArrowLeft size={14} aria-hidden="true" />返回对话</button>
     <h2 ref={heading} tabIndex={-1}>{record?.title || '业务依据'}</h2>
     {error ? <p role="alert">{error} <button type="button" className="text-button" onClick={() => { setError(''); setAttempt(n => n + 1); }}>重新读取</button></p>
@@ -152,7 +152,7 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
     }
   }
   const lastTurn = thread?.messages.at(-1);
-  return <div className="wence-shell">
+  return <div className="wence-shell" data-tour-page={!evidenceId && profile && !reading && !error ? 'wence' : undefined} data-tour-tab={profile?.role}>
     {evidenceId ? <WenceEvidence key={evidenceId} id={evidenceId} back={() => navigate(dialogueRoute())} />
     : <section className="panel wence-dialogue" aria-label="问策对话">
       {threadId || stream.status ? <div className="wence-messages" role="log" aria-label="对话消息">

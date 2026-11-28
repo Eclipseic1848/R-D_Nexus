@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { currentAssistantStream } from '../../server/assistant-stream.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -70,7 +71,7 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${app.server.address().port}`;
   browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
-  const page = await browser.newPage({ viewport: { width: 1366, height: 840 } });
+  const page = await returningUserPage(browser, app, { viewport: { width: 1366, height: 840 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
 
@@ -193,7 +194,7 @@ test('工作台右栏内容增多时输入框仍在首屏', { timeout: 30_000 },
   });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
-  const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+  const page = await returningUserPage(browser, app, { viewport: { width: 1366, height: 768 } });
   const updatedAt = '2026-11-26T09:00:00.000Z';
   const rows = (kind, count) => Array.from({ length: count }, (_, index) => ({
     id: kind + index, title: kind + ' · 核对交付进度、设备编号、验收材料与办理记录 ' + (index + 1),

@@ -150,7 +150,7 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
 
   const facts = reply?.facts || view?.facts;
   const unavailable = loading || busy;
-  return <div className="indicator-inquiry">
+  return <div className="indicator-inquiry" data-tour-ready={view && !loading ? 'indicator' : undefined}>
     {embedded ? <header className="iq-dialogue-heading"><h3>经营问数</h3><button type="button" className="text-button" onClick={back}>{backLabel}</button></header>
     : <header className="page-heading"><div>
       <button className="back-link" type="button" onClick={back}><ArrowLeft size={15} aria-hidden="true" />{backLabel}</button>

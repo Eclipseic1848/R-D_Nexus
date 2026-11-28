@@ -328,7 +328,7 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
   const title = quoteId ? '调整报价草稿' : '准备报价';
   const selectedId = view?.opportunity?.id || '';
   const editable = view?.opportunity && fields && !loading && !savedId;
-  return <div className="quote-preparation">
+  return <div className="quote-preparation" data-tour-ready={view && !loading ? 'quote' : undefined}>
     <header className="page-heading"><div>
       <button className="back-link" type="button" onClick={back}><ArrowLeft size={15} aria-hidden="true" />
         {quoteId ? '返回报价详情' : opportunityId ? '返回商机详情' : '返回报价'}

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { answerFromRetrievedPassage } from './knowledge-model.mjs';
 
@@ -46,7 +47,7 @@ test('两名获授权的运维人员查询同一份手册，撤回授权后收�
   }
 
   const login = async username => {
-    const page = await browser.newPage();
+    const page = await returningUserPage(browser, app);
     await page.goto(origin);
     await page.getByLabel('账号', { exact: true }).fill(username);
     await page.getByLabel('密码', { exact: true }).fill(password);

@@ -146,7 +146,9 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
   const retry = <div className="knowledge-notice"><p className="error" role="alert">{loadError}</p>
     <button type="button" onClick={() => setLoadAttempt(value => value + 1)}>重新读取</button></div>;
   if (!library) return loadError ? retry : <p role="status">正在读取知识库…</p>;
-  return <div className="knowledge-library">
+  return <div className="knowledge-library" data-tour-page={editing ? 'knowledge-library/editor'
+    : item ? item.canPublish ? 'knowledge-library/review' : item.canEdit ? 'knowledge-library/draft' : 'knowledge-library/detail'
+    : !entryId ? 'knowledge-library' : undefined}>
     <div className="heading-actions">
       <button type="button" {...assistantPurposeProps('knowledge.search')} disabled={busy} onClick={() => void askSource()}><Search size={16} aria-hidden="true" />查研发知识</button>
       {library?.canDraft && <button className="primary" type="button" disabled={busy} onClick={() => edit()}>
@@ -188,10 +190,10 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
       })}
       <div className="button-row">
         {item.canEdit && <button type="button" onClick={() => edit(item)} disabled={busy}>修改草稿</button>}
-        {item.canEdit && <button className="primary" type="button" onClick={() => void act('submit')} disabled={busy}>提交发布确认</button>}
-        {item.canPublish && <button className="primary" type="button" onClick={() => void act('publish')} disabled={busy}>确认发布</button>}
+        {item.canEdit && <button className="primary" type="button" data-tour="knowledge-submit" onClick={() => void act('submit')} disabled={busy}>提交发布确认</button>}
+        {item.canPublish && <button className="primary" type="button" data-tour="knowledge-publish" onClick={() => void act('publish')} disabled={busy}>确认发布</button>}
         {item.canPublish && <button type="button" onClick={() => void act('return')} disabled={busy}>退回草稿</button>}
-        {item.canRevise && <button type="button" onClick={() => void act('revise')} disabled={busy}>起草修订</button>}
+        {item.canRevise && <button type="button" data-tour="knowledge-revise" onClick={() => void act('revise')} disabled={busy}>起草修订</button>}
         {(!item.managed || item.status === 'published') && <button type="button" {...assistantPurposeProps('knowledge.search')} disabled={busy} onClick={() => void askSource(item.id)}>查这份资料</button>}
         {!item.managed && <button type="button" onClick={() => open(item.id)}>打开原业务记录</button>}
       </div>

@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { MAX_BUSINESS_SPREADSHEET_BYTES } from '../../shared/business-import.mjs';
 
@@ -15,7 +16,7 @@ test('管理员换文件后只提交本次预检，并可用实下载的 Excel �
     await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
     const url = `http://127.0.0.1:${app.server.address().port}`;
     browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
-    const page = await browser.newPage();
+    const page = await returningUserPage(browser, app);
     await page.goto(url + '/#data');
     await page.getByLabel('账号', { exact: true }).fill('rd.admin');
     await page.getByLabel('密码', { exact: true }).fill(password);
@@ -106,7 +107,7 @@ test('账户编辑在窄屏可见，写入后的读取失败可单独重试', { 
     await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
     const url = `http://127.0.0.1:${app.server.address().port}`;
     browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
-    const page = await browser.newPage({ viewport: { width: 390, height: 667 } });
+    const page = await returningUserPage(browser, app, { viewport: { width: 390, height: 667 } });
     await page.goto(url + '/#accounts');
     await page.getByLabel('账号', { exact: true }).fill('rd.admin');
     await page.getByLabel('密码', { exact: true }).fill(password);

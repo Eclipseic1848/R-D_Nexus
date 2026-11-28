@@ -77,7 +77,7 @@ export function PersonalMemory({ startPreference }: { startPreference: () => voi
     if (!busy && draft.trim()) void save('update', id);
   }
 
-  return <section className="panel content-panel memory-settings" aria-labelledby="personal-memory-heading">
+  return <section className="panel content-panel memory-settings" aria-labelledby="personal-memory-heading" data-tour-page={memories ? current ? 'personal-memory/edit' : 'personal-memory' : undefined}>
     <div className="panel-title"><h2 id="personal-memory-heading"><Brain size={18} aria-hidden="true" /> 已记住的偏好</h2></div>
     <p>在助手里说“以后汇报项目先讲风险”，下次提问时会沿用这条偏好。</p>
     {!!notice && <p role="status">{notice}</p>}

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 import { shanghaiDate } from '../../src/api.js';
@@ -18,7 +19,7 @@ test('业务列表按类显示结论、金额、预约和工时，手机保留�
     }));
     await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
     browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await returningUserPage(browser, app, { viewport: { width: 1440, height: 900 } });
     page.setDefaultTimeout(10_000);
     await page.goto('http://127.0.0.1:' + app.server.address().port);
     await page.getByLabel('账号', { exact: true }).fill('admin');
@@ -76,7 +77,7 @@ test('手填日报带入本人和上海日期，风险跟踪间隔用中文单�
     app.store.save([{ ...risk, data: { ...risk.data, trackingInterval: 'P1M2DT3H' } }]);
     await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
     browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, timezoneId: 'America/Los_Angeles' });
+    const page = await returningUserPage(browser, app, { viewport: { width: 1440, height: 900 }, timezoneId: 'America/Los_Angeles' });
     page.setDefaultTimeout(10_000);
     const login = async name => {
       await page.getByLabel('账号', { exact: true }).fill(name);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
@@ -37,8 +38,8 @@ test('报价冲突保留不同字段的填写，并逐项核对相同字段和�
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   const context = await browser.newContext();
-  const mine = await context.newPage();
-  const colleague = await context.newPage();
+  const mine = await returningUserPage(context, app);
+  const colleague = await returningUserPage(context, app);
   const root = 'http://127.0.0.1:' + app.server.address().port;
   const button = (page, name) => page.getByRole('button', { name, exact: true });
   const field = (page, name) => page.getByLabel(name, { exact: true }).first();

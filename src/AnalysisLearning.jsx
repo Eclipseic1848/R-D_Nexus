@@ -150,12 +150,14 @@ function LearningDialog({ thread, onClose }) {
     return value => { setReview(null); setEdits(current => ({ ...current, [group]: { ...current[group], [field]: value } })); };
   }
 
-  return <dialog ref={dialog} className="dialog aln-dialog" aria-labelledby="aln-title" onCancel={event => {
+  const guidePage = source ? 'source' : review ? 'revision' : edits ? 'draft' : 'start';
+  return <dialog ref={dialog} data-tour-page={!busy && !error ? 'analysis/learning/' + guidePage : undefined} className="dialog aln-dialog" aria-labelledby="aln-title" onCancel={event => {
     event.preventDefault();
     if (!busy) close();
   }}>
     <header>
       <h2 id="aln-title">整理知识与办理方法</h2>
+      <span data-tour-replay-slot="" />
       <button type="button" className="icon-button" aria-label="关闭" disabled={!!busy} onClick={close}><X size={19} /></button>
     </header>
     <form onSubmit={publish}>

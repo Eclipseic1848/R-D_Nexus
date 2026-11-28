@@ -30,7 +30,7 @@ export function FeedbackAnalysis({ record, records, catalog, navigate, refresh }
   }
   return <section className="panel content-panel">
     <button type="button" className="text-button" onClick={() => navigate('record/' + record.id)}>返回客户反馈</button>
-    <form onSubmit={proceed}>
+    <form data-tour-ready={feedback.some(item => item.id === record.id) ? 'feedback' : undefined} onSubmit={proceed}>
       <fieldset disabled={busy}><legend>选择客户反馈</legend>
         <label className="field"><span>查找客户反馈</span><input type="search" value={feedbackQuery} onChange={event => setFeedbackQuery(event.target.value)}
           placeholder="反馈名称、客户、涉及对象或日期" /></label>

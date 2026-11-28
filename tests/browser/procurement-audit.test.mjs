@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
@@ -26,7 +27,7 @@ test('采购申请保留人工录入，换标的解除旧询价，历史和审�
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await returningUserPage(browser, app);
   page.setDefaultTimeout(7000);
   const button = name => page.getByRole('button', { name, exact: true });
   const line = index => page.getByRole('group', { name: '明细 ' + index, exact: true });

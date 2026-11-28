@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
@@ -74,7 +75,7 @@ test('问策从交付风险续谈到签约范围、人员安排和周会材料�
   const original = app.store.records().map(({ id, version }) => [id, version]);
   const origin = 'http://127.0.0.1:' + app.server.address().port;
   async function login(username) {
-    const page = await browser.newPage();
+    const page = await returningUserPage(browser, app);
     page.setDefaultTimeout(8_000);
     await page.goto(origin);
     await page.getByLabel('账号', { exact: true }).fill(username);

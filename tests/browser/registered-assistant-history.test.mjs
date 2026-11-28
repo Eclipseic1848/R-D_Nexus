@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { saveAssistantRun } from '../../server/conversation-history.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -17,7 +18,7 @@ async function workspace(t, options = {}) {
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + app.server.address().port;
   async function login(username, client) {
-    const page = await client.newPage();
+    const page = await returningUserPage(client, app);
     page.setDefaultTimeout(5000);
     await page.goto(origin);
     await page.getByLabel('账号', { exact: true }).fill(username);

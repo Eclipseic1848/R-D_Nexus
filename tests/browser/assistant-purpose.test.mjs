@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
@@ -21,7 +22,7 @@ test('同一助手在列表、记录和详情说明一致，键盘和窄屏滚�
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const page = await returningUserPage(browser, app, { viewport: { width: 1280, height: 800 } });
   page.setDefaultTimeout(10_000);
   const button = (scope, name) => scope.getByRole('button', { name, exact: true });
   const tooltip = page.getByRole('tooltip');

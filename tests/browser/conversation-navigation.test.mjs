@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 import { currentAssistantStream } from '../../server/assistant-stream.mjs';
@@ -30,7 +31,7 @@ test('问策原会话读取、切页后的答复与两个助手的草稿隔离',
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(async () => { read.resolve(); finish.resolve(); await browser.close(); await app.close(); });
-  const page = await browser.newPage();
+  const page = await returningUserPage(browser, app);
   page.setDefaultTimeout(5000);
   const origin = 'http://127.0.0.1:' + app.server.address().port;
   const nav = page.getByRole('navigation', { name: '主导航' });

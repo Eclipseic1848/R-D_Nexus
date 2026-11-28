@@ -118,12 +118,13 @@ function ReviewDialog({ item, thread, changes, saved, saving, error, onChange, o
     return () => element.close();
   }, []);
 
-  return <dialog className="dialog rna-review-dialog" ref={dialog} aria-labelledby="rna-review-title" onCancel={event => {
+  return <dialog className="dialog rna-review-dialog" ref={dialog} data-tour-page="analysis/confirm" aria-labelledby="rna-review-title" onCancel={event => {
     event.preventDefault();
     if (!saving) onClose();
   }}>
     <header>
       <h2 id="rna-review-title">修改并确认需求</h2>
+      <span data-tour-replay-slot="" />
       <button type="button" className="icon-button" aria-label="关闭编辑" disabled={saving} onClick={onClose}><X size={20} /></button>
     </header>
     <form onSubmit={onSave}>
@@ -311,7 +312,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
 
   return <>
     <header className="page-heading"><div className="heading-line"><h1>分析需求</h1></div></header>
-    <div className="rna-workspace">
+    <div className="rna-workspace" data-tour-page={!loading && !loadError ? 'analysis' : undefined}>
     <section className="rna-panel rna-conversation" aria-label="需求分析对话">
       <header className="rna-panel-header">
         <h2><Sparkles size={17} />对话</h2>
@@ -356,7 +357,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
           </span>)}
         </div>}
         <FollowUpInput followUp={inputError || loadError || materials.length ? undefined : messages.at(-1)?.replyMeta}
-          onAccept={message => updateComposer({ message })} ref={input} aria-label="需求或追问" value={message} onChange={event => updateComposer({ message: event.target.value })} disabled={loading || submitting} rows={3} placeholder={thread ? '回答助手的问题，或继续追问人数、工期和成本…' : '粘贴客户原话，或说明要分析的需求…'} onKeyDown={event => {
+          onAccept={prediction => updateComposer({ message: prediction })} ref={input} aria-label="需求或追问" value={message} onChange={event => updateComposer({ message: event.target.value })} disabled={loading || submitting} rows={3} placeholder={thread ? '回答助手的问题，或继续追问人数、工期和成本…' : '粘贴客户原话，或说明要分析的需求…'} onKeyDown={event => {
           if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); form.current.requestSubmit(); }
         }} />
         {inputError && <p className="rna-input-error" role="alert">{inputError}</p>}

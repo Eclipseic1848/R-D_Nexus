@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { currentAssistantUsage } from '../../server/assistant-stream.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -49,7 +50,7 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());
-  const page = await browser.newPage({ hasTouch: true });
+  const page = await returningUserPage(browser, app, { hasTouch: true });
   await page.goto('http://127.0.0.1:' + app.server.address().port);
   const button = name => page.getByRole('button', { name, exact: true });
   await page.getByLabel('账号', { exact: true }).fill('admin');

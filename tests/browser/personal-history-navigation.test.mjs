@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
@@ -21,7 +22,7 @@ test('工作台与问策历史的长标题、移动定位、翻页和键盘删�
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(async () => { older.resolve(); await browser.close(); await app.close(); });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const page = await returningUserPage(browser, app, { viewport: { width: 1280, height: 720 } });
   page.setDefaultTimeout(5000);
   await page.goto('http://127.0.0.1:' + app.server.address().port);
   await page.getByLabel('账号', { exact: true }).fill('admin');

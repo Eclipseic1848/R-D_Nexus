@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
@@ -13,7 +14,7 @@ test('业务成员从工作台记住偏好，再从个人入口更正和忘掉',
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await returningUserPage(browser, app);
   await page.goto('http://127.0.0.1:' + app.server.address().port);
   await page.getByLabel('账号', { exact: true }).fill('member');
   await page.getByLabel('密码', { exact: true }).fill(password);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
@@ -28,7 +29,7 @@ test('测试经办人从已批准修订发现遗漏情形、补写用例并回�
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await returningUserPage(browser, app);
   await page.goto('http://127.0.0.1:' + app.server.address().port);
   const button = name => page.getByRole('button', { name, exact: true });
   await page.getByLabel('账号', { exact: true }).fill('member');

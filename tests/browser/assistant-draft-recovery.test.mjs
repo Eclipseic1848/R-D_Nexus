@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 import { nextCalendarDate } from '../../server/time.mjs';
@@ -21,7 +22,7 @@ async function start(t, options = {}) {
   const origin = 'http://127.0.0.1:' + app.server.address().port;
   async function login(username) {
     const context = await browser.newContext();
-    const page = await context.newPage();
+    const page = await returningUserPage(context, app);
     page.setDefaultTimeout(9_000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -451,7 +452,7 @@ test('采购回读最新申请并合并不同字段，同一字段由经办人�
   const { app, login } = await start(t);
   const order = app.store.records().find(item => item.type === 'ProcurementOrder');
   const first = await login('admin');
-  const second = await first.context().newPage();
+  const second = await returningUserPage(first.context(), app);
   second.setDefaultTimeout(9_000);
   await second.goto(new URL(first.url()).origin);
   await second.getByRole('navigation', { name: '主导航' }).waitFor();

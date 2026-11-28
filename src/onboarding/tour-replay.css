@@ -1,0 +1,21 @@
+.topbar-right .tour-replay, [data-tour-replay-slot] .tour-replay {
+  min-height: 36px;
+  gap: 6px;
+  padding: 5px 8px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+.tour-replay:hover, .tour-replay:focus-visible { color: var(--primary); }
+.dialog > header [data-tour-replay-slot] { margin-inline-start: auto; }
+@media (max-width: 700px) {
+  .topbar-right .tour-replay { min-height: 44px; min-width: 44px; }
+  .topbar-right .tour-replay span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}

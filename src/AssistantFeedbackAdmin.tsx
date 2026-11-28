@@ -34,7 +34,7 @@ function FeedbackDetail({ item, onResolve }: { item: Entry; onResolve: () => voi
     } catch (cause) { setError((cause as Error).message); }
     finally { setSaving(false); }
   }
-  return <div className="feedback-context">
+  return <div className="feedback-context" data-tour-page={detail ? 'feedback-admin/detail' : undefined}>
     {!detail && !error && <p role="status">正在读取这条对话…</p>}
     {detail && <>
       <dl>
@@ -85,7 +85,7 @@ export default function AssistantFeedbackAdmin() {
     setNotice('');
     setPage(target);
   }
-  return <section className="panel content-panel assistant-feedback-admin" aria-label="助手回复反馈">
+  return <section className="panel content-panel assistant-feedback-admin" aria-label="助手回复反馈" data-tour-page={data && !expanded ? 'feedback-admin' : undefined}>
     <div className="feedback-filters">
       <label>评价<select value={rating} onChange={e => changeFilter(setRating, e.target.value)}>
         <option value="">全部评价</option><option value="up">点赞</option><option value="down">点踩</option>

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { currentAssistantStream } from '../../server/assistant-stream.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -29,7 +30,7 @@ test('工作助手生成中及历史均保留答复层级，评价仍可回查�
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(async () => { await browser.close(); app.server.closeAllConnections(); await app.close(); });
   async function login(username) {
-    const page = await browser.newPage();
+    const page = await returningUserPage(browser, app);
     page.setDefaultTimeout(8_000);
     await page.goto('http://127.0.0.1:' + app.server.address().port);
     await page.getByLabel('账号', { exact: true }).fill(username);

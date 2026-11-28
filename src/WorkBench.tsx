@@ -215,7 +215,7 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
     : context?.kind === 'own' ? ['我这周计划和实际投入分别是多少？', '有哪些安排还没填日报？']
     : context?.kind === 'resource' ? ['这台设备本周有哪些预约和校准安排？'] : questions;
 
-  return <div className="workbench">
+  return <div className="workbench" data-tour-page={data && !loadError ? context ? `workbench/${context.kind}` : 'workbench' : undefined}>
     {openError && <p className="workbench-open-error" role="alert">{openError}</p>}
     <section className="workbench-dialogue" aria-labelledby="workbench-assistant-heading">
       <h2 id="workbench-assistant-heading" {...assistantPurposeProps(purpose)}><Sparkles size={18} aria-hidden="true" />工作助手</h2>
