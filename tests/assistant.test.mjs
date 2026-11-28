@@ -545,8 +545,8 @@ test('核对需求新旧修订及明确影响关系，批准后沿用提案分�
     assert.deepEqual(input.impactTypes, ['Task', 'TestCase', 'Deliverable', 'ContractObligation']);
     const example = JSON.parse(systemPrompt.slice(systemPrompt.indexOf('\n{') + 1, systemPrompt.lastIndexOf('}') + 1));
     assert.deepEqual(Object.keys(example.suggestions), input.impactTypes);
-    return { value: { summary: '导出文件新增修订编号。', suggestions: {
-      Task: '调整导出字段清单。', TestCase: '验证文件标注的修订编号。', Deliverable: '更新验收材料中的导出文件。', ContractObligation: '复核对应验证材料的提交范围。',
+    return { value: { summary: ['导出文件', '新增修订编号。'], suggestions: {
+      Task: ['调整导出', '字段清单。'], TestCase: ['验证文件标注的修订编号。'], Deliverable: '更新验收材料中的导出文件。', ContractObligation: '复核对应验证材料的提交范围。',
     } }, runtime: { framework: 'CoreMind', model: 'deepseek-flash', sessionId: 'change-impact-fixture' } };
   };
   const running = await start(':memory:', { seed, changeImpactRuntimeOptions: { run } });

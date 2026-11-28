@@ -4,6 +4,7 @@ import { catalog, isA } from './catalog.mjs';
 import { projectOwners } from './project-execution.mjs';
 import { validCalendarDate } from './time.mjs';
 import { modelReplyExample } from './coremind-runtime.mjs';
+import { restoreModelText } from './model-stream.mjs';
 
 export const changeImpactCapability = {
   id: 'requirement.change-impact', label: '需求变更影响助手', description: '对比需求修订，核对受影响的任务、用例与交付承诺。',
@@ -103,8 +104,10 @@ export async function reviewRequirementChange(args, { run } = {}) {
     input: { baseline: comparison.baseline, candidate: comparison.candidate, reason: text(change.data.description), impactTypes: types,
       impacts: impacts.map(({ id, type, title }) => ({ id, type, title })) },
   });
-  const summary = text(value?.summary);
-  const suggestions = Object.fromEntries(types.map(type => [type, text(value?.suggestions?.[type]).slice(0, 1200)]));
+  const { summary: modelSummary } = restoreModelText(value ?? {}, ['summary']);
+  const modelSuggestions = restoreModelText(value?.suggestions ?? {}, types);
+  const summary = text(modelSummary);
+  const suggestions = Object.fromEntries(types.map(type => [type, text(modelSuggestions[type]).slice(0, 1200)]));
   if (!summary || Object.values(suggestions).some(value => !value)) fail(502, '变更影响未整理完成，请重新核对');
   const referenceIds = new Set([change.id, requirement.id, baseline.id, candidate.id, ...projects.map(project => project.id),
     ...impacts.flatMap(item => [item.id, ...item.evidence.flatMap(link => [link.fromId, link.toId])])]);
