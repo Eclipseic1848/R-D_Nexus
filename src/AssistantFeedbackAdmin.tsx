@@ -69,7 +69,10 @@ export default function AssistantFeedbackAdmin() {
       if (!active) return;
       const lastPage = Math.max(1, Math.ceil(value.total / value.pageSize));
       if (page > lastPage) setPage(lastPage);
-      else setData(value);
+      else {
+        setData(value);
+        setExpanded(id => value.items.some(item => item.id === id) ? id : '');
+      }
     }, (cause: Error) => { if (active) setError(cause.message); });
     return () => { active = false; };
   }, [rating, status, page, revision]);
