@@ -8,13 +8,13 @@ import { hasSeenTour, rememberTour, type TourClose } from './progress.ts';
 import type { TourContext, TourStep } from './types.ts';
 import './tour-replay.css';
 
-function stepsFor(context: TourContext): TourStep[] {
+function stepsFor(context: TourContext, scope: ParentNode): TourStep[] {
   if (context.modalKind === 'password') return [
     { target: 'input[name=newPassword]', title: '设置新密码', body: '输入 10 至 200 个字符的新密码，再在下方输入一次确认。' },
     { target: 'input[name=currentPassword]', title: '核对账号身份', body: '修改本人的密码时，还要填写当前密码。' },
     { target: 'form .form-footer button[type=submit]', title: '保存密码', body: '核对输入后保存，下次登录时使用新密码。' },
   ];
-  const business = businessTourSteps(context);
+  const business = businessTourSteps(context, scope);
   return business.length ? business : platformTourSteps(context);
 }
 
@@ -33,7 +33,7 @@ function readFeature(context: TourContext): Feature | null {
   if (!marker && !context.modalKind && platformNeedsMarker.has(context.route.split('/')[0])) return null;
   const pageKey = marker?.dataset.tourPage || context.pageKey;
   const tab = marker?.dataset.tourTab || context.tab;
-  const candidates = stepsFor({ ...context, pageKey, tab });
+  const candidates = stepsFor({ ...context, pageKey, tab }, scope);
   if (!candidates.length || (!marker && !getTourTarget(candidates[0].target))) return null;
   const steps = candidates.filter(step => getTourTarget(step.target));
   if (!steps.length) return null;

@@ -8,6 +8,22 @@ import { assistantRecordTabs, businessModules } from '../../src/management.js';
 import { pageTourContext } from '../../src/onboarding/page-context.js';
 import { businessTourSteps } from '../../src/onboarding/businessTours.ts';
 
+async function completeTour(page) {
+  const tutorial = page.locator('.tour-overlay:modal');
+  const titles = [];
+  for (let i = 0; i < 20; i++) {
+    titles.push(await tutorial.getByRole('heading').innerText());
+    const finish = tutorial.getByRole('button', { name: '完成', exact: true });
+    if (await finish.count()) {
+      await finish.click();
+      await tutorial.waitFor({ state: 'detached' });
+      return titles;
+    }
+    await tutorial.getByRole('button', { name: '下一步', exact: true }).click();
+  }
+  assert.fail('引导未结束');
+}
+
 test('业务管理每个分类有独立教程，模块首页与首个分类共用完成状态', () => {
   const keys = new Set();
   for (const [id, module] of Object.entries({ ...businessModules, work: { tabs: [{ id: 'logs', label: '工作日报' }, { id: 'allocations', label: '工作安排' }] } })) {
@@ -91,17 +107,9 @@ test('手机从已批准修订打开测试设计教程，记录表单可重播�
   await form.waitFor({ state: 'hidden' });
 
   const viewer = await login('viewer', 'D02/requirements');
-  const tutorial = viewer.locator('.tour-overlay:modal');
-  const titles = [];
-  do {
-    titles.push(await tutorial.getByRole('heading').innerText());
-    const finish = tutorial.getByRole('button', { name: '完成', exact: true });
-    if (await finish.count()) { await finish.click(); break; }
-    await tutorial.getByRole('button', { name: '下一步', exact: true }).click();
-  } while (titles.length < 8);
-  await tutorial.waitFor({ state: 'detached' });
+  const titles = await completeTour(viewer);
   assert.ok(titles.includes('打开一条记录'));
-  assert.ok(!titles.includes('新建业务记录') && !titles.includes('从客户原话分析需求'));
+  assert.ok(!titles.includes('新建需求') && !titles.includes('开始分析新需求'));
   assert.equal(await viewer.locator('.management-buttons [data-create-type]').count(), 0);
 
   const admin = await login('admin', 'record/REQ-017');
@@ -115,4 +123,47 @@ test('手机从已批准修订打开测试设计教程，记录表单可重播�
   await admin.locator('[data-submit-action="requirement.change"]').waitFor();
   await admin.keyboard.press('Escape');
   await admin.locator('dialog.dialog:modal').waitFor({ state: 'hidden' });
+});
+
+test('列表按按钮顺序讲解当前岗位的全部助手，访客只看自己能用的入口', { timeout: 60_000 }, async t => {
+  const password = randomBytes(18).toString('base64url');
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password });
+  t.after(() => app.close());
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + app.server.address().port;
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const cases = {
+    member: [['D01/worklogs', ['帮我填日报']], ['D02/requirements', ['整理需求草稿', '开始分析新需求']]],
+    manager: [['D01/worklogs', ['核对本周人员投入', '帮我填日报']], ['D01/allocations', ['核对本周人员投入', '匹配人员与排期']]],
+    viewer: [['D01/worklogs', []], ['D10/observations', ['查看本月经营简报', '经营问数']]],
+  };
+  const knownActions = new Set(Object.values(cases).flatMap(items => items.flatMap(([, actions]) => actions)));
+  for (const [user, routes] of Object.entries(cases)) {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    page.setDefaultTimeout(6_000);
+    await page.goto(url + '/#' + routes[0][0]);
+    await page.getByLabel('账号', { exact: true }).fill(user);
+    await page.getByLabel('密码', { exact: true }).fill(password);
+    await page.getByRole('button', { name: '登录', exact: true }).click();
+    for (const [index, [route, expected]] of routes.entries()) {
+      if (index) await page.goto(url + '/#' + route);
+      const titles = await completeTour(page);
+      const buttons = await page.locator('.management-buttons [data-assistant-purpose]:visible:enabled').allTextContents();
+      assert.deepEqual(buttons, expected, user + ' ' + route);
+      assert.deepEqual(titles.filter(title => knownActions.has(title)), buttons, user + ' ' + route);
+      assert.ok(titles.includes('导出筛选结果'));
+      if (route === 'D01/worklogs') assert.equal(titles.includes('填写日报'), user !== 'viewer');
+    }
+    if (user === 'viewer') {
+      await page.goto(url + '/#D11/sources');
+      await completeTour(page);
+      await page.locator('.management-buttons [data-assistant-purpose="governance.review"]').click();
+      const titles = await completeTour(page);
+      assert.ok(titles.includes('向治理助手提问'));
+      assert.ok(!titles.includes('保存核对结果'));
+      await page.locator('#governance-question').fill('哪些字段有冲突？');
+    }
+    await page.close();
+  }
 });

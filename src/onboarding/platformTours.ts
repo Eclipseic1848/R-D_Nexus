@@ -8,6 +8,7 @@ const conversationHistory = step('.conversation-history summary', '接着上次�
 const knowledgeText = step('.knowledge-detail .panel-title', '核对来源和版本', '这里显示资料名称、状态和版本。引用结论前，先核对适用范围，再向下看原文。');
 const knowledgeAsk = step('.knowledge-detail [data-assistant-purpose="knowledge.search"]', '围绕这份资料提问', '点「查这份资料」，可以请助手寻找原文并标出出处。');
 const accountScope = step('#account-management-org', '指定管理范围', '选择这个账户负责的组织，下面会显示管理范围。');
+const accountRole = step('#account-role', '核对账户角色', '按岗位选择角色，角色决定这个账户可以办理哪些事项。');
 
 export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
   switch (pageKey) {
@@ -117,16 +118,19 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
     case 'accounts':
       return [
         step('.account-permissions summary', '了解角色与授权范围', '展开对照各角色能办理的事务和可见范围。'),
-        step('.account-search', '按人查账户', '输入姓名、账号或角色，找到对应人员后可以编辑授权。'),
+        step('.account-search', '按人查账户', '输入姓名、账号或角色，找到要查看的账户。'),
+        step('[data-tour="account-edit"]', '核对已有账户', '找到对应人员后，点这一行的「编辑」查看姓名、角色和授权期限。'),
         step('.account-form input[autocomplete="username"]', '填写新账号和姓名', '按姓名拼音填写登录名，再填写员工姓名。账号支持字母、数字、点、横线和下划线。'),
-        step('#account-person', '关联人员并设置角色', '选择这个员工的人员档案，根据岗位设置角色。管理岗位还要核对负责的组织。'),
+        accountRole,
+        step('#account-person', '关联人员档案', '选中与账号对应的员工。还没有档案时，可以在下方新建人员。'),
+        accountScope,
         step('.account-form input[autocomplete="new-password"]', '设置初始密码', '填写至少 10 个字符的初始密码。限期授权时再填写截止时间。'),
         step('.account-form [type="submit"]', '创建账户', '核对人员、岗位授权和有效期，再创建账户。'),
       ];
     case 'accounts/edit':
       return [
-        step('.account-form h3', '核对正在修改的账户', '先确认账户姓名和人员档案，再调整授权。'),
-        step('.account-form select', '核对账户角色', '对照岗位职责选择可办理的事项。'),
+        step('.account-form h3', '核对正在修改的账户', '先确认正在编辑的账号和人员档案。'),
+        accountRole,
         accountScope,
         step('.account-form input[type="datetime-local"]', '设置授权截止时间', '需要限期授权时选择日期和时间，核对后点「保存授权」。'),
       ];
@@ -138,9 +142,11 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
     case 'data':
       return [
         ...(role === 'admin' ? [
+          step('[data-tour="roster-preview"]', '核对人员名册', '打开「预览人员名册」，按工号比对 Excel 里的人员和平台档案。'),
           step('.platform-data-layout input[accept=".xlsx"]', '选择要导入的业务文件', '选择业务对象类型和 Excel 文件，或在下方载入 JSON。'),
           step('.button-row:has(> [data-tour="check-import"])', '先检查导入文件', '查看重复、变更和校验问题，再决定哪些记录可以入库。'),
         ] : []),
+        step('.data-sidebar [data-assistant-purpose="governance.review"]', '核对治理影响', '查看术语或字段映射有哪些差异，再沿关联记录核对原始字段。'),
         step('[data-tour="export"]', '导出可见业务档案', '下载当前账号有权查看的 JSON 档案。'),
         step('[data-tour="template"]', '获取业务模板', '选择对象类型，再下载相应格式的模板查看字段要求。'),
       ];

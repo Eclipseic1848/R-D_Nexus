@@ -252,7 +252,7 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
       const expired = account.expiresAt && Date.parse(account.expiresAt) <= Date.now();
       return <article key={account.username || account.id}><div><b>{account.name}</b><small>{account.username || account.id} · {accountRoleNames[account.role]}</small><small>{!account.active ? '已停用' : expired ? '授权已到期' : '已启用'} · {account.expiresAt ? `至 ${dateText(account.expiresAt)}` : '长期有效'}</small>
         {state.workDatabase && isManagementRole(account.role) && <small>管理范围 · {managementScope(account)}</small>}
-      </div><div className="button-row"><button type="button" className="text-button" disabled={busy} onClick={event => edit(account, event.currentTarget)}>编辑</button>{(account.username || account.id) !== state.user.id && <button type="button" className="text-button" disabled={busy} onClick={() => resetPassword(account)}>重置密码</button>}<button type="button" className="text-button" disabled={busy || (account.username || account.id) === state.user.id} onClick={event => {
+      </div><div className="button-row"><button type="button" className="text-button" data-tour="account-edit" disabled={busy} onClick={event => edit(account, event.currentTarget)}>编辑</button>{(account.username || account.id) !== state.user.id && <button type="button" className="text-button" disabled={busy} onClick={() => resetPassword(account)}>重置密码</button>}<button type="button" className="text-button" disabled={busy || (account.username || account.id) === state.user.id} onClick={event => {
         if (!account.active) return toggle(account);
         disableSource.current = event.currentTarget;
         setDisableError('');
@@ -272,7 +272,7 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
     <form className="account-form" onSubmit={save}><h3 ref={formTitle} tabIndex={-1}>{editing ? `编辑 ${editingName} 的账户授权` : '新增账户'}</h3>
       <label className="field"><span>账号</span><input value={form.username} disabled={editing || busy} required minLength={3} maxLength={40} pattern={"[a-zA-Z0-9_.\\-]{3,40}"} autoComplete="username" onChange={event => change('username', event.target.value)} /><small>3至40位字母、数字、点、横线或下划线</small></label>
       <label className="field"><span>姓名</span><input value={form.name} disabled={busy} required maxLength={80} onChange={event => change('name', event.target.value)} /></label>
-      <label className="field"><span>角色</span><select value={form.role} disabled={busy || editing && form.username === state.user.id} onChange={event => change('role', event.target.value)}>{Object.entries(accountRoleNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      <label className="field"><span>角色</span><select id="account-role" value={form.role} disabled={busy || editing && form.username === state.user.id} onChange={event => change('role', event.target.value)}>{Object.entries(accountRoleNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <div className="field"><label htmlFor="account-person">关联人员档案</label><select id="account-person" value={form.personId} required disabled={busy || editing && state.workDatabase} onChange={event => change('personId', event.target.value)}><option value="">选择人员</option>{people.map(record => <option key={record.id} value={record.id}>{titleOf(record)} · {record.id}</option>)}</select>{!editing && <div><button type="button" className="text-button" disabled={busy} onClick={createPerson}><Plus size={14} />新建人员</button></div>}</div>
       {state.workDatabase && isManagementRole(form.role) && <div className="field">
         <label htmlFor="account-management-org">{form.role === 'director' ? '管理中心' : '管理组织'}</label>
@@ -415,7 +415,7 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
   const knownInvalid = new Set((preview?.errors || []).map(item => item.id).filter(Boolean));
   return <div className={allowed ? "platform-data-layout" : "data-export-layout"} data-tour-page={candidate ? 'data/row-review' : preview ? 'data/preview' : 'data'}>
     {allowed && <section className="panel content-panel"><div className="panel-title"><h2>数据导入</h2><Upload size={23} /></div>
-        <div className="button-row"><button type="button" onClick={() => navigate('data/roster')}>预览人员名册<ArrowUpRight size={15} aria-hidden="true" /></button></div>
+        <div className="button-row"><button type="button" data-tour="roster-preview" onClick={() => navigate('data/roster')}>预览人员名册<ArrowUpRight size={15} aria-hidden="true" /></button></div>
         {importType}
         <label className="field"><span>Excel 业务导入（.xlsx）</span><input type="file" accept=".xlsx" disabled={busy || !allowed} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) readExcel(file); }} />
           <small>使用导入模板填写，最大 {maxBusinessSpreadsheetMB} MB。多项编号用顿号、逗号、分号或换行分隔。</small></label>

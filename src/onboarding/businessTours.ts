@@ -18,37 +18,27 @@ const listTopics: Record<string, string> = {
   work: '按日期查日报；要核对某项工作的安排，可切换到对应分类。',
 };
 
-const listActions: Record<string, [keyof typeof assistantPurposes, string]> = {
-  'D01/allocations': ['department-weekly-review', '核对本周人员投入'],
-  'D01/worklogs': ['department-weekly-review', '核对本周人员投入'],
-  'D02/requirements': ['analysis', '从客户原话分析需求'],
-  'D06/resources': ['resource-scheduling', '查设备空档'],
-  'D06/reservations': ['resource-scheduling', '核对预约时段'],
-  'D06/procurement': ['procurement.prepare', '核对采购依据'],
-  'D07/knowledge': ['knowledge.search', '查知识原文'],
-  'D07/documents': ['knowledge.search', '从资料中查找答案'],
-  'D07/applications': ['application.deadlines', '查下一项申报期限'],
-  'D08/quotes': ['quote.prepare', '从商机准备报价'],
-  'D08/contracts': ['contract.quote-diff', '核对合同与报价'],
-  'D09/budgets': ['cost.period', '核对期间成本'],
-  'D09/costs': ['cost.period', '核对期间成本'],
-  'D10/observations': ['indicator-inquiry', '询问指标变化'],
-  'work/logs': ['work-report', '从当天工作整理日报'],
-  'work/allocations': ['staffing-match', '按任务匹配人员'],
-};
-
 const purposeText = (key: string) => Object.hasOwn(assistantPurposes, key)
   ? assistantPurposes[key as keyof typeof assistantPurposes] : undefined;
 
-function listSteps(domain: string, context: TourContext): TourStep[] {
-  const action = listActions[domain + '/' + context.tab];
+const exportList = step('[data-tour="list-export"]', '导出筛选结果', '点「导出」下载 CSV，包含当前分类下符合筛选条件、你有权查看的全部记录。');
+
+function listSteps(domain: string, context: TourContext, scope?: ParentNode): TourStep[] {
+  const create = '.management-buttons .create-menu > button[data-create-type]';
+  const buttons = scope?.querySelectorAll<HTMLButtonElement>('.management-buttons button[data-assistant-purpose]') ?? [];
+  // 工具栏已经按岗位、当前分类和业务数据筛选过可用的助手。
+  const actions = Array.from(buttons).flatMap(button => {
+    const key = button.dataset.assistantPurpose || '';
+    const body = purposeText(key);
+    const label = button.textContent?.trim();
+    return body && label ? [step('.management-buttons [data-assistant-purpose="' + key + '"]', label, body)] : [];
+  });
   return [
     step('.management-tabs [aria-selected="true"]', context.title, listTopics[domain]),
     step('.management-filters .search-input', '先找到要办的记录', '输入名称或编号查找。需要缩小范围时，再用筛选条件选择负责人。'),
-    step('.management-buttons [data-create-type]', '新建业务记录', '从这里开始填写。保存后，可以打开记录继续补充资料。'),
-    ...(action ? [step('.management-buttons [data-assistant-purpose="' + action[0] + '"]', action[1], assistantPurposes[action[0]])] : [
-      step('.management-buttons [data-assistant-purpose]', '从这里请助手协助', '按钮写明可以办理的事项。打开后，按提示选范围或补充资料。'),
-    ]),
+    step(create, scope?.querySelector(create)?.textContent?.trim() || '新建业务记录', '从这里开始填写。保存后，可以打开记录继续补充资料。'),
+    ...actions,
+    exportList,
     step('.management-table .object-name', '打开一条记录', '点名称查看详情，核对这条记录的业务信息和关联对象。'),
     step('.record-assistant-actions', '针对这条记录办理', '这些入口会带上本行记录。先看清对象，再选择要做的事。'),
   ];
@@ -167,6 +157,7 @@ const pageSteps: Record<string, TourStep[]> = {
   ],
   'governance-review': [
     step('.governance-review [aria-label="核对发现"] h2', '核对原始字段', '先看本条发现涉及的术语、来源字段或映射，再点击关联记录核对。'),
+    step('.governance-review #governance-question', '向治理助手提问', '可以问“哪些字段有冲突”，再追问会影响哪条业务记录，并打开回答里的依据。'),
     step('.governance-review [aria-label="影响范围"] h2', '确认影响范围', '查看受影响的对象与页面，核对修改会涉及哪些业务。'),
     step('.governance-review [aria-label="治理核对结论"] textarea', '填写拟修改内容', '说明打算如何调整，并起草本次核对说明。'),
     step('.governance-review [aria-label="治理核对结论"] button[type="submit"]', '保存核对结果', '确认说明与当前字段一致，再保存本次结论。'),
@@ -174,14 +165,15 @@ const pageSteps: Record<string, TourStep[]> = {
   recycle: [
     step('.management-panel[data-module="recycle"] .management-toolbar h2', '查看已删除记录', '这里按记录列出删除时间，可以按名称或编号查找。'),
     step('.management-filters .search-input', '查找原记录', '输入名称或编号，核对负责人和删除时间。'),
+    exportList,
     step('.management-panel[data-module="recycle"] .row-operations button', '恢复记录', '先核对选中的名称，确认后它会回到原业务列表。'),
   ],
 };
 
-export function businessTourSteps(context: TourContext): TourStep[] {
+export function businessTourSteps(context: TourContext, scope?: ParentNode): TourStep[] {
   if (context.modalKind) return modalSteps(context);
   const [domain] = context.route.split('/');
-  if (Object.hasOwn(listTopics, domain)) return listSteps(domain, context);
+  if (Object.hasOwn(listTopics, domain)) return listSteps(domain, context, scope);
   if (domain === 'record') return context.recordType ? detailSteps[context.tab || '业务信息'] ?? [] : [];
   if (domain !== 'assistant') return Object.hasOwn(pageSteps, domain) ? pageSteps[domain] : [];
   const purpose = context.capability && purposeText(context.capability);
