@@ -130,9 +130,11 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
     case 'accounts/edit':
       return [
         step('.account-form h3', '核对正在修改的账户', '先确认正在编辑的账号和人员档案。'),
+        step('#account-name', '核对账户显示姓名', '这里的姓名会显示在工作区。需要更正时，填写正确姓名。'),
         accountRole,
         accountScope,
-        step('.account-form input[type="datetime-local"]', '设置授权截止时间', '需要限期授权时选择日期和时间，核对后点「保存授权」。'),
+        step('.account-form input[type="datetime-local"]', '设置授权截止时间', '需要限期授权时，选择日期和时间。'),
+        step('.account-form [type="submit"]', '保存账户修改', '核对后点「保存授权」。点「取消编辑」可放弃本次修改。'),
       ];
     case 'accounts/disable':
       return [

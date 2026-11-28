@@ -95,7 +95,7 @@ test('按岗位进入数据管理、名册、知识起草和问策历史，各�
   const ownAccount = admin.page.locator('.account-list article').filter({ hasText: /admin ·/u });
   await ownAccount.getByRole('button', { name: '编辑', exact: true }).click();
   const ownSteps = await finishTour(admin.page);
-  assert.ok(!ownSteps.includes('核对账户角色'));
+  assert.deepEqual(ownSteps, ['核对正在修改的账户', '核对账户显示姓名', '保存账户修改']);
   assert.ok(await admin.page.locator('#account-role').isDisabled());
 
   const manager = await enter('product-director', '问策Agent');
