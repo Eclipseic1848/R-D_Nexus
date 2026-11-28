@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
 import { approvedRevision } from './project-planning-workspace.mjs';
 import { verifiedCaseEvidence } from '../shared/test-design-coverage.ts';
+import { modelReplyExample } from './coremind-runtime.mjs';
 
 export const testDesignCapability = {
   id: 'test.design', label: '测试设计助手', description: '根据已确认修订的验收条件拟订用例。',
@@ -85,7 +86,11 @@ export async function generateTestDesign(args, { run } = {}) {
   const execute = run ?? (await import('./coremind-runtime.mjs')).runCoreMindJson;
   const { value, runtime } = await execute({
     assistantId: 'test-design', sessionId: id,
-    systemPrompt: '你是研发测试设计助手。按需求修订和列出的验收情形拟订 1 至 8 条可执行用例。并列条件分别设计操作和输入，steps 中每行只写一种具体操作和输入。只输出 JSON 对象 {"cases":[{"title":"用例标题","quote":"验收条件的连续原文片段","steps":"具体操作和输入","expected":"可观察的预期结果","coverage":[{"scenarioId":1,"step":"逐字摘录 steps 的对应整行","expected":"摘自该用例 expected 的对应结果"}]}]}。quote 逐字摘自 acceptanceCriteria，最长 160 字。coverage 的每条对应 scenarios 中一个情形，expected 必须是本用例预期结果的连续原文，两个情形分别关联不同的具体操作或输入。缺少独立步骤或对应预期时省略该条。',
+    systemPrompt: '你是研发测试设计助手。按需求修订和列出的验收情形拟订 1 至 8 条可执行用例。并列条件分别设计操作和输入，steps 中每行只写一种具体操作和输入。每条用例先逐字引用 acceptanceCriteria 的连续原文，最长 160 字，再写标题、步骤和预期。coverage 的每条对应 scenarios 中一个情形，expected 必须是本用例预期结果的连续原文，两个情形分别关联不同的具体操作或输入。缺少独立步骤或对应预期时省略该条。按下列字段顺序和换行格式输出 JSON：\n'
+      + JSON.stringify({ cases: [{ quote: '验收条件的连续原文片段', title: '用例标题',
+        steps: JSON.parse(modelReplyExample('填入这个情形的测试数据。\n', '执行相应操作。')),
+        expected: JSON.parse(modelReplyExample('说明可观察到的结果，', '以及对应的处理状态。')),
+        coverage: [{ scenarioId: 1, step: '逐字摘录 steps 的对应整行', expected: '摘自该用例 expected 的对应结果' }] }] }, null, 2),
     input: source,
   });
   const cases = (Array.isArray(value?.cases) ? value.cases : []).flatMap(input => {

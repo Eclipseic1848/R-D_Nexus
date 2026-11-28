@@ -31,7 +31,8 @@ test('普通追问和结构化草稿在模型输出结束前显示已核对的�
       { title: '不可用的用例。', quote: '不存在的条件', steps: '提交。', expected: '显示失败。' },
     ] }, '显示必填提示。'],
     ['test-design', { revision: { acceptanceCriteria: '不得为空。' } }, { cases: [
-      { quote: '不得为空', title: '必填检查', steps: '1. 清空输入框。' },
+      { quote: '不得为空', title: '必填检查', steps: ['1. 清空输入框。', '额外需要999小时。'] },
+      { quote: '不存在的条件', steps: ['未核对的原文。'] },
     ] }, '1. 清空输入框。'],
     ['inspection-rectification', { finding: { id: 'finding-internal', description: '巡检发现流程遗漏。' } },
       { title: '补齐流程', requirements: '请复核流程。', verification: '补充999人时。' }, '请复核流程。'],
@@ -50,7 +51,7 @@ test('普通追问和结构化草稿在模型输出结束前显示已核对的�
       handle({ type: 'text_delta', delta: JSON.stringify(value).slice(0, -1) + ',' });
       const answer = deltas.join('');
       assert.ok(answer.includes(expected), id + ' 在收到最后一个字段前显示已核对的文字');
-      assert.doesNotMatch(answer, /内部编号|编造了测试|未登记的周报|不可用的用例|999|sourceId|finding-internal/);
+    assert.doesNotMatch(answer, /内部编号|编造了测试|未登记的周报|不可用的用例|未核对的原文|999|sourceId|finding-internal/);
     } finally { sub.close(); }
   }
 });
@@ -219,6 +220,98 @@ test('出处编号尚未闭合、嵌套字段及未通过校验的正文不会�
   event({ type: 'turn_end', inputTokens: 0, outputTokens: 7 });
   assert.deepEqual(usage, [{ model: 'deepseek-flash', inputTokens: null, outputTokens: 7 }]);
   subscription.close();
+});
+
+test('长步骤与知识正文在同一字段生成期间分两次到达，最终还原为原业务字符串', { timeout: 30000 }, async t => {
+  const first = ['先打开原记录。', '核实当前状态。', '查看关联条目。', '确认适用范围。', '保留原始编号。'];
+  const next = ['再核对办理依据。', '打开适用版本。', '比对原件。', '复核原文。', '更新办理进度。'];
+  const last = '最后登记结果。';
+  const quote = '核对办理依据';
+  const sample = {
+    'test-design': { cases: [{ quote, title: '有效原件', steps: [...first, ...next, last], expected: ['能够打开。', '\n可见原文。'] }] },
+    'analysis-learning': { knowledge: { evidence: [{ sourceId: 'customer', quote }], title: '原件办理', body: [...first, ...next, last] },
+      skill: { body: ['打开来源。', '\n核对原文。'] } },
+  };
+  const dataRoot = await mkdtemp(join(tmpdir(), 'rd-draft-deltas-'));
+  t.after(() => rm(dataRoot, { recursive: true, force: true }));
+  for (const [assistantId, value] of Object.entries(sample)) await t.test(assistantId, async t => {
+    const seen = [Promise.withResolvers(), Promise.withResolvers()];
+    const release = [Promise.withResolvers(), Promise.withResolvers()];
+    const wire = JSON.stringify(value, null, 2);
+    const split = [wire.indexOf(JSON.stringify(next[0])), wire.indexOf(JSON.stringify(last))];
+    const provider = createServer(async (req, res) => {
+      await req.toArray();
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      function send(content, finish_reason = null) {
+        res.write('data: ' + JSON.stringify({ id: 'draft', model: 'deepseek-flash',
+          choices: [{ index: 0, delta: { content }, finish_reason }] }) + '\n\n');
+      }
+      send(wire.slice(0, split[0]));
+      await release[0].promise;
+      send(wire.slice(split[0], split[1]));
+      await release[1].promise;
+      send(wire.slice(split[1]), 'stop');
+      res.end('data: [DONE]\n\n');
+    });
+    await new Promise(done => provider.listen(0, '127.0.0.1', done));
+    t.after(async () => {
+      provider.closeAllConnections();
+      await new Promise(done => provider.close(done));
+    });
+    const shown = [];
+    const response = Object.assign(new EventEmitter(), { writeHead() {}, write(frame) {
+      if (!frame.startsWith('event: delta\n')) return;
+      shown.push(JSON.parse(frame.split('\n')[1].slice(6)).text);
+      if (shown.join('').includes(first[0])) seen[0].resolve();
+      if (shown.join('').includes(next[0])) seen[1].resolve();
+    } });
+    const run = serveAssistantStream(response, '/api/assistant/chat', () => true, () => runCoreMindJson({
+      assistantId, systemPrompt: '按依据整理。', input: { revision: { acceptanceCriteria: quote }, sources: [{ id: 'customer', text: quote }] },
+    }, { apiKey: '', dataRoot, baseUrl: 'http://127.0.0.1:' + provider.address().port + '/v1' }));
+    let completed;
+    try {
+      for (const [index, arrived] of seen.entries()) {
+        let timer;
+        try {
+          await Promise.race([arrived.promise, run.then(() => assert.fail('正文到达前已结束')), new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('下一批模型输出前未收到第 ' + (index + 1) + ' 段业务正文')), 4000);
+          })]);
+        } finally { clearTimeout(timer); }
+        assert.ok(!shown.join('').includes(index === 0 ? next[0] : last));
+        release[index].resolve();
+      }
+    } finally {
+      for (const gate of release) gate.resolve();
+      completed = (await run).value;
+    }
+    assert.ok(shown.length >= 2);
+    const body = first.join('') + next.join('') + last;
+    if (assistantId === 'test-design') {
+      assert.equal(completed.cases[0].steps, body);
+      assert.equal(completed.cases[0].expected, '能够打开。\n可见原文。');
+    } else {
+      assert.equal(completed.knowledge.body, body);
+      assert.equal(completed.skill.body, '打开来源。\n核对原文。');
+    }
+  });
+});
+
+test('知识正文仅展示已闭合分句，跨句拼接的凭据仍被遮盖', () => {
+  let event;
+  const shown = [];
+  const sub = subscribeModelStream({ onEvent: fn => { event = fn; return () => {}; }, abort() {} },
+    { signal: new AbortController().signal, reset() { shown.length = 0; }, status() {}, delta: text => shown.push(text) },
+    { assistantId: 'analysis-learning', input: { sources: [{ id: '原文', text: '先检查附件。' }] } });
+  const secret = randomBytes(16).toString('hex');
+  try {
+    sub.start();
+    event({ type: 'text_delta', delta: '{"knowledge":{"evidence":[{"sourceId":"原文","quote":"检查附件"}],"body":["先检查附件。","输入尚未' });
+    assert.equal(shown.join(''), '先检查附件。');
+    event({ type: 'text_delta', delta: '完成。","sk-","' + secret + '","。"]}}' });
+    event({ type: 'turn_end' });
+    assert.match(shown.join(''), /输入尚未完成。/u);
+    assert.ok(!shown.join('').includes(secret));
+  } finally { sub.close(); }
 });
 
 test('核对流式正文前还原模型引用，使业务出处可校验且界面沿用原件编号', () => {

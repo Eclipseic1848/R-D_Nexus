@@ -521,7 +521,7 @@ test('核对需求新旧修订及明确影响关系，批准后沿用提案分�
     return records;
   };
   const acceptanceCriteria = '按当前需求修订导出时，文件内带上修订编号，并保留原有验收证据查询。';
-  const run = async ({ assistantId, input, tools, previewText }) => {
+  const run = async ({ assistantId, input, tools, previewText, systemPrompt }) => {
     if (assistantId === 'requirement-change-impact-review') {
       const task = input.facts.impacts.find(item => item.id === 'TASK-031');
       assert.equal(previewText({ answer: task.title, sourceIds: [task.id] }), task.title);
@@ -543,6 +543,8 @@ test('核对需求新旧修订及明确影响关系，批准后沿用提案分�
     assert.notEqual(input.baseline.acceptanceCriteria, acceptanceCriteria);
     assert.equal(input.candidate.acceptanceCriteria, acceptanceCriteria);
     assert.deepEqual(input.impactTypes, ['Task', 'TestCase', 'Deliverable', 'ContractObligation']);
+    const example = JSON.parse(systemPrompt.slice(systemPrompt.indexOf('\n{') + 1, systemPrompt.lastIndexOf('}') + 1));
+    assert.deepEqual(Object.keys(example.suggestions), input.impactTypes);
     return { value: { summary: '导出文件新增修订编号。', suggestions: {
       Task: '调整导出字段清单。', TestCase: '验证文件标注的修订编号。', Deliverable: '更新验收材料中的导出文件。', ContractObligation: '复核对应验证材料的提交范围。',
     } }, runtime: { framework: 'CoreMind', model: 'deepseek-flash', sessionId: 'change-impact-fixture' } };
@@ -630,7 +632,7 @@ test('测试经办人从已确认修订核对原文、编辑用例并保持适�
     return records;
   };
   let calls = 0;
-  const run = async ({ assistantId, input }) => {
+  const run = async ({ assistantId, input, systemPrompt }) => {
     calls++;
     if (assistantId === 'test-design-review') {
       const sourceIds = [input.facts.revision.id];
@@ -645,6 +647,8 @@ test('测试经办人从已确认修订核对原文、编辑用例并保持适�
       return { value: { answer: '已调整该条预期。', sourceIds, changes: [{ id: input.facts.cases.at(-1).id, expected: '两次返回相同修订编号' }] } };
     }
     assert.equal(assistantId, 'test-design');
+    const schema = JSON.parse(systemPrompt.slice(systemPrompt.indexOf('{\n')));
+    assert.deepEqual(Object.keys(schema.cases[0]), ['quote', 'title', 'steps', 'expected', 'coverage']);
     assert.equal(input.requirement.id, 'REQ-017');
     assert.equal(input.revision.id, 'REV-017-2');
     assert.ok(input.revision.acceptanceCriteria.includes(quote));

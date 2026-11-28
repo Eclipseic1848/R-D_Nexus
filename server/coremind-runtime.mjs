@@ -169,7 +169,7 @@ export async function runCoreMindJson({
       events.push(...turn.events);
       value = parsedReply(turn, assistantId);
       if (value) {
-        if (stream) restoreModelText(value, fields);
+        if (stream) restoreModelText(value, fields, assistantId);
         value = mapJsonRefs(value, fromModelRefText);
         break;
       }

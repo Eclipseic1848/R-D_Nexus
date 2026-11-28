@@ -48,6 +48,8 @@ function fixture(t, runResult) {
     canReadRecord: user => [owner.id, reviewer.id].includes(user.id),
     run: async request => {
       assert.equal(request.assistantId, 'analysis-learning');
+      const schema = JSON.parse(request.systemPrompt.slice(request.systemPrompt.indexOf('{\n')));
+      assert.deepEqual(Object.keys(schema.knowledge), ['evidence', 'title', 'body', 'scope']);
       assert.equal(request.input.analysis.title, '视频标注');
       assert.equal(request.input.sources.find(item => item.id === 'evidence-2').locator, '第 2 页');
       return { value: runResult, runtime: { runId: 'run-verified' } };

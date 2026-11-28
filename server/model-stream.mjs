@@ -33,12 +33,22 @@ export function streamedFields(assistantId, previewText) {
   return Object.hasOwn(narrativeFields, assistantId) ? [narrativeFields[assistantId]] : [];
 }
 
-export function restoreModelText(value, fields) {
+function joinTextFields(value, fields) {
   for (const key of fields) {
-    const parts = value[key];
+    const parts = value?.[key];
     if (Array.isArray(parts) && parts.every(part => typeof part === 'string')) {
       value[key] = redactSensitiveText(parts.join(''));
     }
+  }
+}
+
+export function restoreModelText(value, fields, assistantId) {
+  joinTextFields(value, fields);
+  if (assistantId === 'test-design' && Array.isArray(value.cases)) {
+    for (const item of value.cases) joinTextFields(item, ['steps', 'expected']);
+  } else if (assistantId === 'analysis-learning') {
+    joinTextFields(value.knowledge, ['body']);
+    joinTextFields(value.skill, ['body']);
   }
   return value;
 }
@@ -164,7 +174,7 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
       }
     } catch { return; }
     if (!value || Object.getPrototypeOf(value) !== Object.prototype) return;
-    value = mapJsonRefs(restoreModelText(value, fields), fromModelRefText);
+    value = mapJsonRefs(restoreModelText(value, fields, assistantId), fromModelRefText);
     const body = previewText ? previewText(value) : draftPreviews.has(assistantId)
       ? draftPreview(assistantId, value, input) : ordinaryText(assistantId, value, input);
     if (typeof body === 'string' && body) {

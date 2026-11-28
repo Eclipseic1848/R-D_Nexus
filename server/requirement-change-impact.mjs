@@ -97,9 +97,9 @@ export async function reviewRequirementChange(args, { run } = {}) {
   const execute = run ?? (await import('./coremind-runtime.mjs')).runCoreMindJson;
   const { value, runtime } = await execute({
     assistantId: 'requirement-change-impact', sessionId: id,
-    systemPrompt: '你是需求变更影响助手。根据两版文字说明范围和验收条件的实际变化，并为输入中存在的对象类别各写一条具体跟进建议。对象类别 Task 是任务、TestCase 是测试用例、Deliverable 是交付成果、ContractObligation 是合同义务。文字缺失时说明该版未填写。输出 JSON 对象 {"summary":'
-      + modelReplyExample('先概括已确认的范围变化。', '再逐项说明验收条件和影响。')
-      + ',"suggestions":{"类别英文键":"跟进建议"}}。按输入类别给建议，各段控制在 400 字内。负责人、期限和审批结论由业务经办人确定。',
+    systemPrompt: '你是需求变更影响助手。根据两版文字说明范围和验收条件的实际变化，文字缺失时说明该版未填写。为实际受影响的每种对象写一条可执行建议。suggestions 的键逐字沿用示例给出的类别标识，保留所有键。负责人、期限和审批结论由经办人确定。输出一个 JSON 对象，按以下结构和换行顺序写：\n{\n"summary":'
+      + modelReplyExample('概括已确认的范围变化。\n\n', '说明变更后的验收条件。\n\n', '说明仍沿用的要求及受影响事项。')
+      + ',\n"suggestions":' + JSON.stringify(Object.fromEntries(types.map(type => [type, '填写本类对象的跟进建议'])), null, 2) + '\n}。',
     input: { baseline: comparison.baseline, candidate: comparison.candidate, reason: text(change.data.description), impactTypes: types,
       impacts: impacts.map(({ id, type, title }) => ({ id, type, title })) },
   });
