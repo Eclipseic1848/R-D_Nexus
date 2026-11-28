@@ -254,14 +254,15 @@ test('从本人实际工时修复漏字段的日报答复，只在已核对的�
     date, person: { id: 'member' }, candidates: [], submitted: [], draft: { sourceText: '', rows: [] },
   }) });
   let turns = 0;
-  const reply = await answerWorkbench({ message: question }, { ...context, today, visibleIds: new Set() }, { run: async ({ input, tools }) => {
+  const reply = await answerWorkbench({ message: question }, { ...context, today, visibleIds: new Set() }, { run: async ({ input, tools, systemPrompt }) => {
     turns++;
     assert.equal(input.问题, question);
     if (!input.上次回答) {
       const tool = tools.find(item => item.name === 'read_my_work_report');
       await tool.execute({ date: earlier });
       const result = await tool.execute({ date: today });
-      assert.match(result.steps.join(' '), /成稿自动追加到所选日期的「工作原文」/);
+      assert.doesNotMatch(result.steps.join(' '), /带入/);
+      assert.match(systemPrompt, /拟稿[^\n]*成稿自动追加到所选日期的「工作原文」/);
       return { value: { message: text + '进入填报页后点击带入。', linkIds: result.linkIds } };
     }
     assert.equal(input.本轮已核对的日报入口.length, 2);
@@ -276,6 +277,7 @@ test('从本人实际工时修复漏字段的日报答复，只在已核对的�
     run: async () => ({ value: { message: '打开当天日报。', reportIntent: 'consult', linkIds: ['work-report/workbench?date=' + today] } }),
   });
   assert.equal(consultation.links[0].reportDraft, undefined);
+  assert.equal(consultation.links[0].label, '填写 ' + today + ' 日报');
   assert.equal(consultation.message, '打开当天日报。');
 });
 

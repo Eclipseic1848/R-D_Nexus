@@ -135,7 +135,7 @@ export function createWorkbenchTools({ desk, records, personId, readReport, sche
       const report = readReport(day);
       if (report.person.id !== personId) return { date: day, canReport: false, steps: [], itemIds: [], linkIds: [] };
       const choices = page(report.candidates.filter(item => searchableById.has(item.id)), offset);
-      const steps = ['从工作台点击「带入」时，成稿自动追加到所选日期的「工作原文」。从「工作填报 → 帮我填日报」自行进入时，选择日期并填写工作原文', '点「整理工作原文」，核对后点「加入填报条目」，也可直接添加填报条目',
+      const steps = ['从「工作填报 → 帮我填日报」进入，选择日期并填写工作原文', '点「整理工作原文」，核对后点「加入填报条目」，也可直接添加填报条目',
         choices.total ? '每条核对关联工作、工作内容和实际人时，点「提交齐备条目」；尚未确定归属可先保存草稿'
           : '当天没有可关联工作。核对工作内容和实际人时后，目前只能点「保存草稿」。'];
       const logs = page(report.submitted.filter(item => searchableById.get(item.id)?.data.workAssignee === personId), offset);
