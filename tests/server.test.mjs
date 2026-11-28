@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { createApp, canWrite } from '../server/index.mjs';
@@ -240,11 +240,35 @@ test('新建回执丢失后，本人用同一提交标识可回查且只产生�
 
 test('研发从版本提交提测，测试部门受理后按原范围执行并回查结果', async () => {
   const initialAdmin = { username: 'rd.admin', name: '系统管理员' };
-  const running = await listen(createApp({ filename: ':memory:', initialAdmin, initialPassword: fixturePassword }));
+  let jointCheck;
+  const running = await listen(createApp({ filename: ':memory:', initialAdmin, initialPassword: fixturePassword,
+    wenceRuntimeOptions: { run: async ({ input, tools }) => {
+      const read = (name, args) => tools.find(tool => tool.name === name).execute(args);
+      const { requestId, defectId, qaResultId, qaDocumentId, algorithmExecutionId, algorithmResultId } = jointCheck;
+      const version = await read('read_center_record', { id: 'VER-012' });
+      assert.equal(version.id, 'VER-012');
+      if (input.问题 === '核对本版本失败用例和阻塞缺陷。') {
+        const progress = await read('read_test_request_progress', { requestId });
+        assert.equal(progress.counts.Fail, 1);
+        assert.equal(progress.cases.find(item => item.id === 'CASE-017-2').result.id, qaResultId);
+        assert.ok((await read('read_center_record', { id: defectId })).related.some(row => row.id === 'VER-012'));
+        assert.match(JSON.stringify(await read('read_center_record', { id: qaDocumentId })), /验证发现与预期不符/u);
+        assert.equal((await read('read_center_record', { id: algorithmResultId })).found, false);
+        return { value: { message: '本版本有一条失败用例，已核对缺陷和执行原文。', referenceIds: ['VER-012', defectId, qaDocumentId] } };
+      }
+      assert.equal(input.问题, '核对同一版本由算法部实际执行的结果。');
+      assert.ok((await read('read_center_record', { id: algorithmExecutionId })).related.some(row => row.id === 'VER-012'));
+      assert.ok(Object.values((await read('read_center_record', { id: algorithmResultId })).fields).includes('Pass'));
+      assert.equal((await read('read_center_record', { id: defectId })).found, false);
+      return { value: { message: '已核对算法部在本版本的执行记录及结果。', referenceIds: ['VER-012', algorithmExecutionId, algorithmResultId] } };
+    } },
+  }));
   try {
-    const admin = running.client(), developer = running.client(), developmentLead = running.client(), testLead = running.client(), tester = running.client();
+    const admin = running.client(), developer = running.client(), developmentLead = running.client();
+    const testLead = running.client(), tester = running.client(), algorithmLead = running.client();
     const seed = seedRecords();
     const record = id => seed.find(item => item.id === id);
+    record('ORG-RD').data.nameZh = '研发中心';
     record('PERSON-CHEN').data.belongsToOrg = ['DEV-DEPARTMENT'];
     record('PERSON-ZHOU').data.belongsToOrg = ['DEV-DEPARTMENT'];
     record('PERSON-LI').data.belongsToOrg = ['TEST-DEPARTMENT'];
@@ -253,8 +277,19 @@ test('研发从版本提交提测，测试部门受理后按原范围执行并�
     }
     const plan = record('PLAN-017');
     running.app.store.transaction(() => running.app.store.save([
-      ...seed, row('OrganizationalUnit', 'DEV-DEPARTMENT'), row('OrganizationalUnit', 'TEST-DEPARTMENT'),
-      row('Person', 'PERSON-QA-LEAD', { belongsToOrg: ['TEST-DEPARTMENT'] }),
+      ...seed, row('OrganizationalUnit', 'DEV-DEPARTMENT', { orgUnitOf: 'ORG-RD' }),
+      row('OrganizationalUnit', 'TEST-DEPARTMENT', { orgUnitOf: 'ORG-RD', nameZh: '测试部' }),
+      row('OrganizationalUnit', 'ALGORITHM-DEPARTMENT', { orgUnitOf: 'ORG-RD', nameZh: '算法部' }),
+      row('Person', 'PERSON-QA-LEAD', { belongsToOrg: ['TEST-DEPARTMENT'], businessCode: ['A01665'] }),
+      row('Person', 'PERSON-ALGORITHM-LEAD', { belongsToOrg: ['ALGORITHM-DEPARTMENT'], businessCode: ['A12719'] }),
+      row('Position', 'DEPARTMENT-LEAD-POSITION', { nameZh: '经理' }),
+      ...[['PERSON-QA-LEAD', 'TEST-DEPARTMENT'], ['PERSON-ALGORITHM-LEAD', 'ALGORITHM-DEPARTMENT']].map(([personId, department]) =>
+        row('Employment', personId + '-EMPLOYMENT', { assignmentAgent: personId, employmentUnit: department,
+          holdsPosition: 'DEPARTMENT-LEAD-POSITION', effectiveFrom: '2024-01-01' })),
+      row('TestCase', 'ALGORITHM-CASE', { ownedBy: 'PERSON-ALGORITHM-LEAD', coversRequirement: ['REV-017-2'], testCaseKey: 'ALG-01' }, true),
+      row('TestPlan', 'ALGORITHM-PLAN', { ownedBy: 'PERSON-ALGORITHM-LEAD', targetsVersion: ['VER-012'],
+        plannedEnvironment: ['ENV-UAT'], planRequirement: ['REV-017-2'], planCase: ['ALGORITHM-CASE'],
+        testScope: '算法输出完整性', entryCriteria: '读取固定版本数据', exitCriteria: '核对算法结果完整' }, true),
       row('Environment', 'ENV-UNPLANNED', { ...record('ENV-UAT').data, entityId: 'ENV-UNPLANNED', nameZh: '备用测试环境' }),
       row('ProductVersion', 'VER-OTHER', { versionOf: 'PRODUCT-RD' }),
     ]));
@@ -262,6 +297,7 @@ test('研发从版本提交提测，测试部门受理后按原范围执行并�
     for (const [client, username, personId, role] of [
       [developer, 'rd.developer', 'PERSON-CHEN', 'member'], [developmentLead, 'rd.dev-lead', 'PERSON-ZHOU', 'manager'],
       [testLead, 'rd.qa-lead', 'PERSON-QA-LEAD', 'manager'], [tester, 'rd.tester', 'PERSON-LI', 'member'],
+      [algorithmLead, 'rd.algorithm-lead', 'PERSON-ALGORITHM-LEAD', 'manager'],
     ]) {
       const result = await admin('/api/accounts', 'POST', { username, personId, name: username, role, password: fixturePassword });
       assert.equal(result.status, 201, JSON.stringify(result.body));
@@ -375,9 +411,43 @@ test('研发从版本提交提测，测试部门受理后按原范围执行并�
     const nextVersion = nextAccepted.body.record.version;
     assert.match((await actionOf(testLead, nextId, 'test.request.complete')).reason, /2 条用例待执行/);
     assert.equal((await submit(tester, nextId, 'test.request.execute', executeInput, 'request-next-pass', nextVersion)).status, 200);
-    assert.equal((await submit(tester, nextId, 'test.request.execute', {
+    const failed = await submit(tester, nextId, 'test.request.execute', {
       caseId: 'CASE-017-2', resultCode: 'Fail', evidence: '验证发现与预期不符，已登记缺陷。',
-    }, 'request-next-fail', nextVersion)).status, 200);
+    }, 'request-next-fail', nextVersion);
+    assert.equal(failed.status, 200, JSON.stringify(failed.body));
+    const qaFailure = await get(testLead, failed.body.details.resultId);
+    assert.equal(qaFailure.data.resultCode, 'Fail');
+    const [defectId] = qaFailure.data.revealsDefect;
+    const [qaDocumentId] = qaFailure.data.supportedBy;
+    const defect = await get(testLead, defectId);
+    assert.deepEqual(defect.data.blocks, ['VER-012']);
+    assert.deepEqual(defect.data.supportedBy, [qaFailure.id]);
+
+    const algorithmRequest = await submit(developer, 'VER-012', 'test.request.submit', { ...submitInput, planId: 'ALGORITHM-PLAN' }, 'algorithm-request-for-wence');
+    assert.equal(algorithmRequest.status, 200, JSON.stringify(algorithmRequest.body));
+    const algorithmRequestId = algorithmRequest.body.details.requestId;
+    const algorithmAccept = await submit(algorithmLead, algorithmRequestId, 'test.request.accept', acceptInput, 'algorithm-accept-for-wence');
+    assert.equal(algorithmAccept.status, 200, JSON.stringify(algorithmAccept.body));
+    const algorithmRun = await submit(algorithmLead, algorithmRequestId, 'test.request.execute', {
+      caseId: 'ALGORITHM-CASE', resultCode: 'Pass', evidence: '评测环境的相同版本输出符合指标。',
+    }, 'algorithm-execution-for-wence', algorithmAccept.body.record.version);
+    assert.equal(algorithmRun.status, 200, JSON.stringify(algorithmRun.body));
+    const { executionId: algorithmExecutionId, resultId: algorithmResultId } = algorithmRun.body.details;
+    assert.deepEqual((await get(algorithmLead, algorithmExecutionId)).data.targetsVersion, ['VER-012']);
+    jointCheck = { requestId: nextId, qaResultId: qaFailure.id, defectId, qaDocumentId, algorithmExecutionId, algorithmResultId };
+    for (const [client, question, ownEvidenceId, otherEvidenceId] of [
+      [testLead, '核对本版本失败用例和阻塞缺陷。', defectId, algorithmResultId],
+      [algorithmLead, '核对同一版本由算法部实际执行的结果。', algorithmResultId, defectId],
+    ]) {
+      const answer = await client('/api/wence/chat', 'POST', { message: question, requestId: randomUUID() });
+      assert.equal(answer.status, 200, JSON.stringify(answer.body));
+      const references = answer.body.thread.messages.at(-1).references.map(item => item.id);
+      assert.ok(references.includes('VER-012') && references.includes(ownEvidenceId));
+      assert.ok(!references.includes(otherEvidenceId));
+      assert.equal((await client('/api/wence?evidenceId=' + ownEvidenceId)).status, 200);
+      assert.equal((await client('/api/wence?evidenceId=' + otherEvidenceId)).status, 404);
+    }
+    assert.equal((await get(testLead, qaDocumentId)).type, 'DocumentVersion');
     assert.equal((await actionOf(testLead, nextId, 'test.request.complete')).enabled, true);
     assert.equal((await submit(tester, nextId, 'test.request.complete', {}, 'request-complete-denied', nextVersion)).status, 403);
     const finished = await submit(testLead, nextId, 'test.request.complete', {}, 'request-complete-valid', nextVersion);
