@@ -28,10 +28,12 @@ test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播�
   });
   browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   const url = 'http://127.0.0.1:' + app.server.address().port;
+  const invalidEndpoints = [];
 
   async function enter(role, width = 1440) {
     const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: 'reduce' });
     page.setDefaultTimeout(6500);
+    page.on('console', message => { if (/Edge .* has invalid endpoints/u.test(message.text())) invalidEndpoints.push(message.text()); });
     await page.addInitScript(({ origin, keys }) => {
       if (location.origin !== origin) return;
       for (const key of keys) localStorage.setItem(key, 'complete');
@@ -139,7 +141,7 @@ test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播�
       await scene.waitFor();
       assert.equal(await scene.inputValue(), 'implementation');
       const details = session.panel.getByRole('complementary', { name: '图中对象与关系' });
-      await details.getByRole('button', { name: /任务所属项目.*部署活动.*项目/u }).press('Enter');
+      await details.getByRole('button', { name: /任务所属项目.*部署任务.*项目/u }).press('Enter');
       await details.getByText('此场景沿用父类的关系声明。', { exact: true }).waitFor();
     }
     if (role === 'viewer') {
@@ -152,4 +154,5 @@ test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播�
     }
     await session.page.close();
   }
+  assert.deepEqual(invalidEndpoints, []);
 });
