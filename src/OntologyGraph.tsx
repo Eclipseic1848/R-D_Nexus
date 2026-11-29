@@ -1,5 +1,6 @@
-import { lazy, Suspense, useLayoutEffect, useMemo, useRef } from 'react';
-import { ArrowUpRight, Search } from 'lucide-react';
+import { lazy, Suspense, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
+import { ArrowUpRight, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import OntologyGraphOverview from './OntologyGraphOverview.tsx';
 import { buildOntologyGraph } from './ontologyGraphModel.ts';
 import type { GraphEdge, GraphNode, OntologyCatalog } from './ontologyGraphModel.ts';
@@ -20,10 +21,87 @@ function matches(query: string, ...parts: string[]) {
   return parts.some(part => part.normalize('NFKC').toLowerCase().includes(query));
 }
 
+function SheetTabs({ items, name, active, id, select }: {
+  items: { id: string; label: string }[]; name: string; active: string; id: string; select: (itemId: string) => void;
+}) {
+  const navigation = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const [focused, setFocused] = useState<string | null>(null);
+  const [scroll, setScroll] = useState({ overflow: false, left: false, right: false });
+
+  function measure() {
+    const container = strip.current, wrapper = navigation.current;
+    if (!container || !wrapper) return;
+    const next = {
+      overflow: container.scrollWidth > wrapper.clientWidth + 1,
+      left: container.scrollLeft > 1,
+      right: container.scrollLeft + container.clientWidth < container.scrollWidth - 1,
+    };
+    setScroll(current => current.overflow === next.overflow && current.left === next.left && current.right === next.right
+      ? current : next);
+  }
+
+  function reveal(tab: HTMLElement) {
+    const container = strip.current;
+    if (!container) return;
+    const visible = container.getBoundingClientRect();
+    const item = tab.getBoundingClientRect();
+    if (item.left < visible.left) container.scrollLeft += item.left - visible.left;
+    else if (item.right > visible.right) container.scrollLeft += item.right - visible.right;
+  }
+
+  useLayoutEffect(() => {
+    const container = strip.current;
+    if (!container) return;
+    const revealActive = () => {
+      const tab = container.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (tab) reveal(tab);
+      measure();
+    };
+    revealActive();
+    const observer = new ResizeObserver(revealActive);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [active]);
+
+  function moveFocus(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    let next: number;
+    if (event.key === 'ArrowLeft') next = (index - 1 + items.length) % items.length;
+    else if (event.key === 'ArrowRight') next = (index + 1) % items.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = items.length - 1;
+    else return;
+    event.preventDefault();
+    strip.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus({ preventScroll: true });
+  }
+
+  function scrollTabs(direction: number) {
+    const container = strip.current;
+    if (container) container.scrollBy({ left: direction * Math.max(120, container.clientWidth * .75) });
+  }
+
+  return <div ref={navigation} className="ontology-graph-sheet-navigation">
+    {scroll.overflow && <button type="button" className="ontology-graph-sheet-arrow" aria-label="向左滚动标签" aria-controls={id + '-tabs'}
+      disabled={!scroll.left} onClick={() => scrollTabs(-1)}><ChevronLeft size={15} aria-hidden="true" /></button>}
+    <div ref={strip} id={id + '-tabs'} className="ontology-graph-sheet-tabs" role="tablist" aria-label={name} onScroll={measure}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null); }}>
+      {items.map((item, index) => <button key={item.id} id={id + '-' + item.id} type="button" role="tab"
+        aria-controls={id} aria-selected={active === item.id} tabIndex={(focused ?? active) === item.id ? 0 : -1}
+        onFocus={event => { setFocused(item.id); reveal(event.currentTarget); }}
+        onKeyDown={event => moveFocus(event, index)} onClick={() => { if (active !== item.id) select(item.id); }}>
+        {item.label}
+      </button>)}
+    </div>
+    {scroll.overflow && <button type="button" className="ontology-graph-sheet-arrow" aria-label="向右滚动标签" aria-controls={id + '-tabs'}
+      disabled={!scroll.right} onClick={() => scrollTabs(1)}><ChevronRight size={15} aria-hidden="true" /></button>}
+  </div>;
+}
+
 export default function OntologyGraph({ catalog, params, updateParams, navigate }: Props) {
   const graph = useMemo(() => buildOntologyGraph(catalog), [catalog]);
   const heading = useRef<HTMLHeadingElement>(null);
   const focusDetail = useRef(false);
+  const graphPanelId = useId();
   const view = params.get('graphView') || 'overview';
   const scene = view === 'scene' ? graph.scenes.find(row => row.id === params.get('graphScene')) || graph.scenes[0] : undefined;
   const domain = view === 'all' ? graph.groups.find(row => row.id === params.get('graphDomain')) : undefined;
@@ -129,6 +207,9 @@ export default function OntologyGraph({ catalog, params, updateParams, navigate 
   const label = overview ? '领域总览' : scene ? scene.name : domain?.label || (focus ? '关系探索' : '全部类型');
   const inheritanceCount = visibleEdges.filter(edge => edge.kind === 'inheritance').length;
   const visibleRelationCount = new Set(visibleEdges.flatMap(edge => edge.relation ? [edge.relation] : [])).size;
+  const sheetItems = scene ? graph.scenes.map(({ id, name: label }) => ({ id, label }))
+    : view === 'all' ? [{ id: '', label: '全部领域' }, ...graph.groups] : undefined;
+  const activeSheet = scene?.id || domain?.id || '';
   return <div className="ontology-graph-page">
     <div className="ontology-graph-toolbar">
       <div className="ontology-graph-views" role="group" aria-label="模型图视图">
@@ -139,9 +220,6 @@ export default function OntologyGraph({ catalog, params, updateParams, navigate 
         <input aria-label="搜索模型图" type="search" placeholder="搜索对象或关系" value={search}
           onChange={event => updateParams({ graphQ: event.target.value || null })} />
       </label>
-      {scene && <select aria-label="选择业务场景" value={scene.id} onChange={event => choose({ graphScene: event.target.value, graphQ: null })}>
-        {graph.scenes.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
-      </select>}
     </div>
     <div className="ontology-graph-scope">
       <div className="ontology-graph-counts" role="status">{overview
@@ -153,34 +231,36 @@ export default function OntologyGraph({ catalog, params, updateParams, navigate 
           onChange={event => updateParams({ graphInheritance: event.target.checked ? null : 'off', graphEdge: null })} />继承关系</label>}
         <label><input type="checkbox" checked={relationships}
           onChange={event => updateParams({ graphRelationships: event.target.checked ? null : 'off', graphEdge: null, graphRelation: null })} />对象关系</label>
-        {view === 'all' && <select aria-label="筛选模型图领域" value={domain?.id || ''}
-          onChange={event => choose({ graphDomain: event.target.value || null, graphQ: null })}>
-          <option value="">全部领域</option>{graph.groups.map(group => <option value={group.id} key={group.id}>{group.label}</option>)}
-        </select>}
       </div>}
     </div>
     <div className="ontology-graph-workspace">
       <div className="ontology-graph-figure">
-        {overview ? <OntologyGraphOverview groups={graph.groups} edges={graph.groupEdges} selectedEdge={edgeId}
-          onNode={id => choose({ graphView: 'all', graphDomain: id, graphQ: null })}
-          onEdge={id => choose({ graphEdge: id, graphQ: null })} />
-          : <Suspense fallback={<div className="ontology-graph-viewport ontology-graph-loading" role="status">正在打开关系图…</div>}>
-            <OntologyGraphCanvas nodes={nodes} edges={visibleEdges}
-              selectedNode={selected?.id} selectedEdge={edgeId} selectedEdges={related.map(edge => edge.id)}
-              selectedNodes={related.flatMap(edge => [edge.source, edge.target])}
-              layout={scene ? 'scene' : focus ? 'focus' : 'types'}
-              layoutKey={[catalog.sourceVersion, scene?.id || domain?.id || view].join('/')}
-              viewportKey={currentUrl} onNode={id => chooseNode(id, true)}
-              onEdge={id => {
-                const edge = visibleEdges.find(item => item.id === id);
-                if (edge) chooseEdge(edge);
-              }} />
-          </Suspense>}
-        <div className="ontology-graph-legend">
-          {overview ? <span><i />跨领域关系</span>
-            : <><span><i className="inheritance" />继承 · 是一种</span><span><i />对象关系 · 来源指向目标</span></>}
-          {(focus || domain) && <button type="button" className="text-button" onClick={() => chooseView('all')}>查看完整模型</button>}
+        <div className="ontology-graph-figure-content" role={sheetItems ? 'tabpanel' : undefined}
+          id={sheetItems ? graphPanelId : undefined} aria-labelledby={sheetItems ? graphPanelId + '-' + activeSheet : undefined}>
+          {overview ? <OntologyGraphOverview groups={graph.groups} edges={graph.groupEdges} selectedEdge={edgeId}
+            onNode={id => choose({ graphView: 'all', graphDomain: id, graphQ: null })}
+            onEdge={id => choose({ graphEdge: id, graphQ: null })} />
+            : <Suspense fallback={<div className="ontology-graph-viewport ontology-graph-loading" role="status">正在打开关系图…</div>}>
+              <OntologyGraphCanvas nodes={nodes} edges={visibleEdges}
+                selectedNode={selected?.id} selectedEdge={edgeId} selectedEdges={related.map(edge => edge.id)}
+                selectedNodes={related.flatMap(edge => [edge.source, edge.target])}
+                layout={scene ? 'scene' : focus ? 'focus' : 'types'}
+                layoutKey={[catalog.sourceVersion, scene?.id || domain?.id || view].join('/')}
+                viewportKey={currentUrl} onNode={id => chooseNode(id, true)}
+                onEdge={id => {
+                  const edge = visibleEdges.find(item => item.id === id);
+                  if (edge) chooseEdge(edge);
+                }} />
+            </Suspense>}
+          <div className="ontology-graph-legend">
+            {overview ? <span><i />跨领域关系</span>
+              : <><span><i className="inheritance" />继承 · 是一种</span><span><i />对象关系 · 来源指向目标</span></>}
+            {focus && <button type="button" className="text-button" onClick={() => chooseView('all')}>查看完整模型</button>}
+          </div>
         </div>
+        {sheetItems && <SheetTabs key={scene ? 'scene' : 'domain'} items={sheetItems} name={scene ? '业务场景' : '筛选模型图领域'} active={activeSheet}
+          id={graphPanelId} select={id => choose(scene ? { graphScene: id, graphQ: null }
+            : { graphDomain: id || null, graphQ: null })} />}
       </div>
       <aside className="ontology-graph-detail" aria-label="图中对象与关系">
         <h3 ref={heading} tabIndex={-1}>{title}</h3>

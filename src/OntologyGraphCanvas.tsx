@@ -196,6 +196,7 @@ const GraphMarks = memo(function GraphMarks({ nodes, edges, points, layout, sele
     {indexed.flatMap(group => group.map((edge, index) => {
       const a = points.get(edge.source), b = points.get(edge.target);
       if (!a || !b) return null;
+      if (edge.source !== edge.target && Math.abs(a.x - b.x) < width && Math.abs(a.y - b.y) < height) return null;
       const { path, label, angle } = edgeGeometry(a, b, index, group.length, edge.source > edge.target, width, height);
       const active = activeEdges.has(edge.id), inheritance = edge.kind === 'inheritance';
       const muted = hasSelection && !active && edge.source !== selectedNode && edge.target !== selectedNode;
