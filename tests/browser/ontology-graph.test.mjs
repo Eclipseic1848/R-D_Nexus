@@ -119,6 +119,7 @@ test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播�
   await button(panel, '全屏查看').click();
   await button(panel, '退出全屏').waitFor();
   assert.ok(await admin.evaluate(() => document.fullscreenElement?.matches('.ontology-graph-page')));
+  assert.equal(await admin.evaluate(() => getComputedStyle(document.fullscreenElement).backgroundColor), 'rgb(255, 255, 255)');
   await panel.getByLabel('搜索模型图', { exact: true }).waitFor();
   await button(panel.getByLabel('模型图视图', { exact: true }), '全部类型').press('Enter');
   await panel.locator('.ontology-graph-viewport canvas').first().waitFor();

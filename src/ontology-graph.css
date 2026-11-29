@@ -52,7 +52,7 @@
   padding: 6px 10px;
   border: 1px solid var(--border);
   border-radius: 5px;
-  background: var(--surface);
+  background: #fff;
   color: var(--ink);
 }
 
@@ -63,7 +63,7 @@
   margin: 0;
   padding: clamp(10px, 2vw, 24px);
   overflow: auto;
-  background: var(--surface);
+  background: #fff;
 }
 .ontology-graph-page:fullscreen .ontology-graph-workspace { flex: 1; min-height: 0; }
 .ontology-graph-page:fullscreen .ontology-graph-figure { display: flex; flex-direction: column; min-height: 0; }
