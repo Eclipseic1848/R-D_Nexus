@@ -1,0 +1,49 @@
+.ontology-graph-canvas {
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-soft);
+}
+
+.ontology-graph-viewport {
+  position: relative;
+  width: 100%;
+  height: clamp(360px, 57vh, 690px);
+  border-radius: inherit;
+  overflow: hidden;
+  background-image: radial-gradient(var(--primary-border) 0.7px, transparent 0.7px);
+  background-size: 18px 18px;
+  cursor: grab;
+}
+
+.ontology-graph-viewport:active { cursor: grabbing; }
+.ontology-graph-viewport:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -3px;
+}
+
+.ontology-graph-controls {
+  position: absolute;
+  z-index: 1;
+  bottom: 10px;
+  right: 10px;
+  display: flex;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #fff;
+  box-shadow: 0 2px 8px #24385212;
+}
+
+.ontology-graph-controls button {
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+}
+
+@media (max-width: 700px) {
+  .ontology-graph-viewport { height: clamp(285px, 46svh, 400px); }
+  .ontology-graph-controls button { width: 44px; height: 44px; }
+}
