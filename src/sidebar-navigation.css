@@ -10,7 +10,7 @@
 .sidebar-navigation button {
   display: flex; width: 100%; align-items: center; justify-content: flex-start; gap: 15px;
   min-height: 40px; padding: 8px 16px; border: 0; border-radius: 5px;
-  background: transparent; color: var(--nav-ink); font-size: 16px; text-align: start;
+  background: transparent; color: var(--nav-ink); font-size: 14px; text-align: start;
 }
 .sidebar-navigation button svg { flex-shrink: 0; }
 .sidebar-navigation button:hover { background: var(--nav-hover); color: white; }
@@ -22,17 +22,17 @@
   background: var(--nav-accent); content: '';
 }
 .sidebar-navigation .sidebar-group-toggle { min-height: 42px; }
-.sidebar-group-toggle[aria-expanded="true"] { color: white; font-weight: 650; }
+.sidebar-group-toggle[aria-expanded="true"] { color: white; font-weight: 500; }
 .sidebar-chevron { margin-inline-start: auto; }
 .sidebar-children { margin: 2px 0 7px 12px; padding-inline-start: 8px; border-inline-start: 1px solid var(--nav-line); }
-.sidebar-children .sidebar-link { min-height: 37px; padding: 6px 16px; font-size: 15px; }
+.sidebar-children .sidebar-link { min-height: 37px; padding: 6px 16px; font-size: 13px; }
 .sidebar-account {
   flex: none; display: flex; flex-direction: column-reverse;
   margin: 0 12px; padding: 6px 0; border-top: 1px solid var(--nav-line);
 }
 .sidebar-navigation .sidebar-account-toggle { min-height: 56px; padding: 6px 10px; }
 .sidebar-account-label { min-width: 0; display: grid; gap: 2px; }
-.sidebar-account-label strong { font-weight: 550; }
+.sidebar-account-label strong { font-weight: 500; }
 .sidebar-account-label small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--nav-muted); font-size: 11px; }
 .sidebar-account-toggle[aria-expanded="true"] .sidebar-chevron { transform: rotate(180deg); }
 .sidebar-account-actions .sidebar-link { min-height: 36px; }
@@ -40,5 +40,5 @@
   .sidebar .brand { gap: 8px; }
   .sidebar .brand img { width: 42px; }
   .sidebar .brand strong { font-size: 18px; }
-  .sidebar-navigation button { gap: 10px; padding-inline: 10px; font-size: 14px; }
+  .sidebar-navigation button { gap: 10px; padding-inline: 10px; }
 }
