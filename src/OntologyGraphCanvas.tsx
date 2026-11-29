@@ -2,14 +2,13 @@ import { useEffectEvent, useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent } from 'react';
 import cytoscape from 'cytoscape';
 import type { Core, Position, StylesheetJson } from 'cytoscape';
-import { LocateFixed, Minus, Plus, RotateCcw } from 'lucide-react';
-import './ontology-graph.css';
+import OntologyGraphControls from './OntologyGraphControls.tsx';
 
 export type CanvasNode = { id: string; label: string; group?: string; position?: Position };
 export type CanvasEdge = {
   id: string; source: string; target: string; kind: 'inheritance' | 'relation'; label: string;
 };
-type Layout = 'overview' | 'types' | 'focus' | 'scene';
+type Layout = 'types' | 'focus' | 'scene';
 type Props = {
   nodes: readonly CanvasNode[];
   edges: readonly CanvasEdge[];
@@ -24,14 +23,7 @@ type Props = {
   onEdge: (id: string) => void;
 };
 
-function positions(nodes: readonly CanvasNode[], width: number, layout?: Layout, focus?: string): Map<string, Position> {
-  if (layout === 'overview') {
-    const compact = width < 500;
-    const columns = compact ? 3 : 4;
-    return new Map(nodes.map((node, index) => [node.id, {
-      x: index % columns * (compact ? 165 : 220), y: Math.floor(index / columns) * (compact ? 84 : 154),
-    }]));
-  }
+function positions(nodes: readonly CanvasNode[], layout?: Layout, focus?: string): Map<string, Position> {
   if (layout === 'focus' && focus) {
     const other = nodes.filter(node => node.id !== focus);
     const result = new Map([[focus, { x: 0, y: 0 }]]);
@@ -75,9 +67,6 @@ const style: StylesheetJson = [
     'text-valign': 'center', 'text-halign': 'center', 'text-wrap': 'wrap', 'text-overflow-wrap': 'anywhere',
     'text-max-width': '112px', 'min-zoomed-font-size': 8,
   } },
-  { selector: 'node.overview-node', style: {
-    width: 150, height: 50, 'text-max-width': '134px', 'border-color': '#789aca', 'min-zoomed-font-size': 5,
-  } },
   { selector: 'node.scene-node', style: {
     width: 152, height: 55, 'font-size': 21, 'text-max-width': '140px',
   } },
@@ -94,7 +83,6 @@ const style: StylesheetJson = [
   { selector: 'edge.self-loop', style: {
     'loop-direction': '0deg', 'loop-sweep': '-75deg', 'control-point-step-size': 48,
   } },
-  { selector: 'edge.overview-edge', style: { opacity: 0.7 } },
   { selector: '.muted-element', style: { opacity: 0.22 } },
   { selector: 'node.active-element', style: {
     'background-color': '#eaf2ff', 'border-color': '#275cb2', 'border-width': 2, 'min-zoomed-font-size': 5,
@@ -170,7 +158,7 @@ export default function OntologyGraphCanvas({
     const saved = changed && previousViewport?.key === viewportKey && previousViewport.layout === layoutKey
       ? previousViewport : undefined;
     if (changed) points.current = new Map(saved?.points);
-    const next = positions(nodes, cy.width(), layout, selectedNode);
+    const next = positions(nodes, layout, selectedNode);
     const wanted = new Set([...nodes.map(node => node.id), ...edges.map(edge => edge.id)]);
     const previouslyEmpty = cy.nodes().empty();
     cy.batch(() => {
@@ -184,13 +172,13 @@ export default function OntologyGraphCanvas({
           const preferred = points.current.get(id) ?? next.get(id)!;
           const point = !changed && layout === 'focus' ? openPosition(preferred, occupied) : preferred;
           cy.add({ group: 'nodes', data: { id, label }, position: point,
-            classes: layout === 'overview' ? 'overview-node' : layout === 'scene' ? 'scene-node' : '' });
+            classes: layout === 'scene' ? 'scene-node' : '' });
           occupied.push(point);
         } else if (changed) cy.getElementById(id).position(points.current.get(id) ?? next.get(id)!);
       }
       cy.add(edges.filter(edge => cy.getElementById(edge.id).empty())
         .map(edge => ({ group: 'edges', data: edge,
-          classes: [layout === 'overview' ? 'overview-edge' : edge.kind, edge.source === edge.target ? 'self-loop' : '']
+          classes: [edge.kind, edge.source === edge.target ? 'self-loop' : '']
             .filter(Boolean).join(' ') })));
     });
     if (changed || previouslyEmpty) {
@@ -254,7 +242,7 @@ export default function OntologyGraphCanvas({
   function reset() {
     const cy = graph.current;
     if (!cy) return;
-    points.current = positions(nodes, cy.width(), layout, selectedNode);
+    points.current = positions(nodes, layout, selectedNode);
     cy.batch(() => { cy.nodes().forEach(node => { node.position(points.current.get(node.id())!); }); });
     fit();
   }
@@ -262,13 +250,6 @@ export default function OntologyGraphCanvas({
   return <div className="ontology-graph-canvas">
     <div className="ontology-graph-viewport" ref={viewport} tabIndex={0} role="region"
       aria-label="模型画布，可用方向键平移" onKeyDown={move} />
-    <div className="ontology-graph-controls" role="group" aria-label="画布操作">
-      <button type="button" title="放大" aria-label="放大" onClick={() => zoom(1.25)}><Plus size={17} aria-hidden="true" /></button>
-      <button type="button" title="缩小" aria-label="缩小" onClick={() => zoom(0.8)}><Minus size={17} aria-hidden="true" /></button>
-      <button type="button" title="适应画布" aria-label="适应画布" onClick={fit}>
-        <LocateFixed size={17} aria-hidden="true" />
-      </button>
-      <button type="button" title="还原画布" aria-label="还原画布" onClick={reset}><RotateCcw size={17} aria-hidden="true" /></button>
-    </div>
+    <OntologyGraphControls zoomIn={() => zoom(1.25)} zoomOut={() => zoom(0.8)} fit={fit} reset={reset} />
   </div>;
 }

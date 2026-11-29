@@ -42,6 +42,13 @@
   overflow: clip;
 }
 .ontology-graph-figure { min-width: 0; }
+.ontology-graph-loading {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
 .ontology-graph-legend {
   min-height: 38px;
   padding: 4px 12px;

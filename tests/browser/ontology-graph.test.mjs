@@ -58,6 +58,11 @@ test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播�
     const panel = page.getByRole('tabpanel', { name: '模型图' });
     await panel.getByLabel('搜索模型图', { exact: true }).waitFor();
     assert.ok(assets.some(asset => asset.includes('OntologyGraph')));
+    const firstGraphScriptBytes = await page.evaluate(() => performance.getEntriesByType('resource')
+      .filter(entry => /\/assets\/OntologyGraph[^/]*\.js$/u.test(entry.name))
+      .reduce((bytes, entry) => bytes + entry.decodedBodySize, 0));
+    assert.ok(firstGraphScriptBytes > 0 && firstGraphScriptBytes < 60_000,
+      '领域总览应独立加载，首屏图形脚本解压后小于 60 KB，实际 ' + firstGraphScriptBytes + ' 字节');
     return { page, panel, dialog: page.locator('[data-onboarding-overlay]:modal') };
   }
 
@@ -102,7 +107,28 @@ test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播�
   await replay.click();
   await finishTutorial(dialog);
   assert.ok(await replay.evaluate(element => document.activeElement === element));
+  const overview = panel.locator('.ontology-graph-viewport svg');
+  await overview.waitFor();
+  assert.equal(await overview.locator('[data-overview-group]').count(), 12);
+  const zoomLayer = overview.locator(':scope > g');
+  const initialView = await zoomLayer.getAttribute('transform');
+  await button(panel, '放大').click();
+  assert.notEqual(await zoomLayer.getAttribute('transform'), initialView);
+  await button(panel, '还原画布').click();
+  assert.equal(await zoomLayer.getAttribute('transform'), initialView);
+  await button(panel, '全屏查看').click();
+  await button(panel, '退出全屏').waitFor();
+  assert.ok(await admin.evaluate(() => document.fullscreenElement?.matches('.ontology-graph-page')));
+  await panel.getByLabel('搜索模型图', { exact: true }).waitFor();
   await button(panel.getByLabel('模型图视图', { exact: true }), '全部类型').press('Enter');
+  await panel.locator('.ontology-graph-viewport canvas').first().waitFor();
+  await button(panel, '退出全屏').click();
+  await button(panel, '全屏查看').waitFor();
+  assert.equal(await admin.evaluate(() => document.fullscreenElement), null);
+  await button(panel, '全屏查看').press('Enter');
+  await button(panel, '退出全屏').waitFor();
+  await admin.keyboard.press('Escape');
+  await button(panel, '全屏查看').waitFor();
   await panel.getByText('160 个类型', { exact: true }).waitFor();
   await panel.getByText('159 条继承', { exact: true }).waitFor();
   await panel.getByText('332 条关系连接', { exact: true }).waitFor();

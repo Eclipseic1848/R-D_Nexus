@@ -1,6 +1,6 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef } from 'react';
 import { ArrowUpRight, Search } from 'lucide-react';
-import OntologyGraphCanvas from './OntologyGraphCanvas.tsx';
+import OntologyGraphOverview from './OntologyGraphOverview.tsx';
 import { buildOntologyGraph } from './ontologyGraphModel.ts';
 import type { GraphEdge, GraphNode, OntologyCatalog } from './ontologyGraphModel.ts';
 import './ontology-graph-page.css';
@@ -13,7 +13,13 @@ type Props = {
 };
 
 const views = [['overview', '领域总览'], ['all', '全部类型'], ['scene', '业务场景']] as const;
+const loadCanvas = () => import('./OntologyGraphCanvas.tsx');
+const OntologyGraphCanvas = lazy(loadCanvas);
 let definitionReturn = '';
+
+function warmCanvas() {
+  void loadCanvas().catch(() => {});
+}
 
 function matches(query: string, ...parts: string[]) {
   return parts.some(part => part.normalize('NFKC').toLowerCase().includes(query));
@@ -84,13 +90,11 @@ export default function OntologyGraph({ catalog, params, updateParams, navigate 
   const activeNodes = scene ? graph.nodes.filter(node => sceneIds.has(node.id))
     : focus ? graph.nodes.filter(node => focusedIds.has(node.id))
     : domain ? graph.nodes.filter(node => node.group === domain.id) : graph.nodes;
-  const nodes = overview ? graph.groups.map(group => ({ id: group.id, label: group.label + '\n' + group.members.length + ' 类' }))
-    : activeNodes.map(node => ({ ...node, position: scenePositions.get(node.id) }));
+  const nodes = activeNodes.map(node => ({ ...node, position: scenePositions.get(node.id) }));
   const nodeIds = new Set(nodes.map(node => node.id));
   const visibleEdges = (scene ? sceneLinks : focus ? [...new Set([...incoming, ...outgoing, ...related])] : graph.edges)
     .filter(edge => nodeIds.has(edge.source) && nodeIds.has(edge.target)
       && (edge.kind === 'inheritance' ? inheritance : relationships || edge.relation === relation?.id));
-  const canvasEdges = overview ? graph.groupEdges.map(edge => ({ ...edge, kind: 'relation' as const })) : visibleEdges;
   const groupEdge = overview ? graph.groupEdges.find(edge => edge.id === edgeId) : undefined;
   const selectedEdge = overview ? undefined : (scene ? sceneLinks : graph.edges).find(edge => edge.id === edgeId);
   const relationDetails = relation || (selectedEdge?.relation ? catalog.relations[selectedEdge.relation] : undefined);
@@ -134,11 +138,16 @@ export default function OntologyGraph({ catalog, params, updateParams, navigate 
     <div className="ontology-graph-toolbar">
       <div className="ontology-graph-views" role="group" aria-label="模型图视图">
         {views.map(([key, text]) => <button type="button" key={key} aria-pressed={view === key || focus && key === 'all'}
+          onPointerEnter={key === 'overview' ? undefined : warmCanvas} onFocus={key === 'overview' ? undefined : warmCanvas}
           onClick={() => chooseView(key)}>{text}</button>)}
       </div>
       <label className="search-input"><Search size={16} aria-hidden="true" />
         <input aria-label="搜索模型图" type="search" placeholder="搜索对象或关系" value={search}
-          onChange={event => updateParams({ graphQ: event.target.value || null })} />
+          onChange={event => {
+            const text = event.target.value;
+            if (text.trim()) warmCanvas();
+            updateParams({ graphQ: text || null });
+          }} />
       </label>
       {scene && <select aria-label="选择业务场景" value={scene.id} onChange={event => choose({ graphScene: event.target.value, graphQ: null })}>
         {graph.scenes.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
@@ -162,21 +171,21 @@ export default function OntologyGraph({ catalog, params, updateParams, navigate 
     </div>
     <div className="ontology-graph-workspace">
       <div className="ontology-graph-figure">
-        <OntologyGraphCanvas nodes={nodes} edges={canvasEdges}
-          selectedNode={selected?.id} selectedEdge={edgeId} selectedEdges={related.map(edge => edge.id)}
-          selectedNodes={related.flatMap(edge => [edge.source, edge.target])}
-          layout={overview ? 'overview' : scene ? 'scene' : focus ? 'focus' : 'types'}
-          layoutKey={[catalog.sourceVersion, overview ? 'overview' : scene?.id || domain?.id || view].join('/')}
-          viewportKey={currentUrl} onNode={id => overview
-            ? choose({ graphView: 'all', graphDomain: id, graphQ: null })
-            : chooseNode(id, true)}
-          onEdge={id => {
-            if (overview) choose({ graphEdge: id, graphQ: null });
-            else {
-              const edge = visibleEdges.find(item => item.id === id);
-              if (edge) chooseEdge(edge);
-            }
-          }} />
+        {overview ? <OntologyGraphOverview groups={graph.groups} edges={graph.groupEdges} selectedEdge={edgeId}
+          onNode={id => choose({ graphView: 'all', graphDomain: id, graphQ: null })}
+          onEdge={id => choose({ graphEdge: id, graphQ: null })} />
+          : <Suspense fallback={<div className="ontology-graph-viewport ontology-graph-loading" role="status">正在打开关系图…</div>}>
+            <OntologyGraphCanvas nodes={nodes} edges={visibleEdges}
+              selectedNode={selected?.id} selectedEdge={edgeId} selectedEdges={related.map(edge => edge.id)}
+              selectedNodes={related.flatMap(edge => [edge.source, edge.target])}
+              layout={scene ? 'scene' : focus ? 'focus' : 'types'}
+              layoutKey={[catalog.sourceVersion, scene?.id || domain?.id || view].join('/')}
+              viewportKey={currentUrl} onNode={id => chooseNode(id, true)}
+              onEdge={id => {
+                const edge = visibleEdges.find(item => item.id === id);
+                if (edge) chooseEdge(edge);
+              }} />
+          </Suspense>}
         <div className="ontology-graph-legend">
           {overview ? <span><i />跨领域关系</span>
             : <><span><i className="inheritance" />继承 · 是一种</span><span><i />对象关系 · 来源指向目标</span></>}

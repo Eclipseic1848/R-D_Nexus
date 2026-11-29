@@ -43,6 +43,40 @@
   border: 0;
 }
 
+.ontology-graph-fullscreen-error {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  width: max-content;
+  max-width: min(230px, 85vw);
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.ontology-graph-page:fullscreen {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  margin: 0;
+  padding: clamp(10px, 2vw, 24px);
+  overflow: auto;
+  background: var(--surface);
+}
+.ontology-graph-page:fullscreen .ontology-graph-workspace { flex: 1; min-height: 0; }
+.ontology-graph-page:fullscreen .ontology-graph-figure { display: flex; flex-direction: column; min-height: 0; }
+.ontology-graph-page:fullscreen .ontology-graph-canvas { flex: 1; min-height: 0; }
+.ontology-graph-page:fullscreen .ontology-graph-viewport { height: 100%; }
+.ontology-graph-page:fullscreen .ontology-graph-detail { max-height: none; }
+.ontology-graph-page:fullscreen .ontology-graph-legend { flex-shrink: 0; }
+
+@media (max-width: 1000px) {
+  .ontology-graph-page:fullscreen .ontology-graph-workspace { display: block; flex: none; }
+  .ontology-graph-page:fullscreen .ontology-graph-viewport { height: clamp(245px, 53dvh, 520px); }
+}
+
 @media (max-width: 700px) {
   .ontology-graph-viewport { height: clamp(285px, 46svh, 400px); }
   .ontology-graph-controls button { width: 44px; height: 44px; }
