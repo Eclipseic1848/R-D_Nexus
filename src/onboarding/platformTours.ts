@@ -232,6 +232,11 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
         step('[aria-labelledby="work-report-conflict"] .button-row', '选择如何保留修改', '选择采用最新草稿，或合并并保留自己的修改。'),
       ];
   }
+  if (pageKey === 'ontology/graph') return [
+    step('[aria-label="模型图视图"]', '选择查看范围', '先看领域之间的连接，再切到全部类型或一条业务场景。'),
+    step('[aria-label="搜索模型图"]', '查找对象或关系', '输入“测试用例”或“覆盖需求修订”，从结果定位到图中。'),
+    step('[aria-label="图中对象与关系"]', '沿关系查看定义', '选中一个对象或一条连线，在这里查看关系的方向、数量和定义，也可沿着相关对象继续查看。'),
+  ];
   if (!pageKey.startsWith('ontology/')) return [];
   const sections: Record<string, TourStep> = {
     classes: step('.class-list', '从业务对象开始', '选择对象类型，查看字段、关系与约束；向下可查看本类型的业务记录。'),
@@ -242,7 +247,7 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
   };
   const area = sections[pageKey.slice('ontology/'.length)];
   return area ? [
-    step('[aria-label="本体内容"]', '选择本体内容', '对象、关系、属性、规则和应用可以分别查阅。'),
+    step('[aria-label="本体内容"]', '选择本体内容', '可以查阅对象、关系、属性、规则和应用，也可以打开模型图看各对象怎样关联。'),
     step('[aria-label="搜索本体模型"]', '检索名称或定义', '输入业务名称、标识或关键词，在当前类别中查找。'),
     area,
   ] : [];

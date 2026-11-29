@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import test from 'node:test';
+import { chromium } from 'playwright';
+import { createApp } from '../../server/index.mjs';
+import { seedRecords } from '../../server/seed.mjs';
+import { progressKey } from '../../src/onboarding/progress.ts';
+
+const graphPage = 'ontology/graph';
+const tourTitles = ['选择查看范围', '查找对象或关系', '沿关系查看定义'];
+const button = (scope, name) => scope.getByRole('button', { name, exact: true });
+const privateName = '需管理员授权的巡检需求';
+
+test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播独立教程', { timeout: 75_000 }, async t => {
+  const password = randomBytes(16).toString('hex');
+  const app = createApp({ filename: ':memory:', initialPassword: password, seed: () => {
+    const records = seedRecords();
+    const requirement = records.find(record => record.id === 'REQ-017');
+    Object.assign(requirement.data, { nameZh: privateName, securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN' });
+    return records;
+  } });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  let browser;
+  t.after(async () => {
+    await browser?.close();
+    app.server.closeAllConnections();
+    await app.close();
+  });
+  browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  const url = 'http://127.0.0.1:' + app.server.address().port;
+
+  async function enter(role, width = 1440) {
+    const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(6500);
+    await page.addInitScript(({ origin, keys }) => {
+      if (location.origin !== origin) return;
+      for (const key of keys) localStorage.setItem(key, 'complete');
+    }, { origin: url, keys: ['D02/requirements', 'ontology/classes'].map(key => progressKey(role, role, key)) });
+    const assets = [];
+    page.on('request', request => { if (request.resourceType() === 'script') assets.push(request.url()); });
+    await page.goto(url);
+    await page.getByLabel('账号', { exact: true }).fill(role);
+    await page.getByLabel('密码', { exact: true }).fill(password);
+    await button(page, '登录').click();
+    if (width < 600) await button(page, '打开导航').click();
+    await button(page.getByRole('navigation', { name: '主导航' }), '本体中心').click();
+    const tabs = page.getByRole('tablist', { name: '本体内容' });
+    const defaultTab = tabs.getByRole('tab', { name: /^业务对象/u });
+    await defaultTab.waitFor();
+    assert.equal(await defaultTab.getAttribute('aria-selected'), 'true');
+    assert.ok(!assets.some(asset => asset.includes('OntologyGraph')));
+    const graph = tabs.getByRole('tab', { name: '模型图', exact: true });
+    await defaultTab.press('End');
+    assert.ok(await graph.evaluate(element => document.activeElement === element));
+    await graph.press('Enter');
+    const panel = page.getByRole('tabpanel', { name: '模型图' });
+    await panel.getByLabel('搜索模型图', { exact: true }).waitFor();
+    assert.ok(assets.some(asset => asset.includes('OntologyGraph')));
+    return { page, panel, dialog: page.locator('[data-onboarding-overlay]:modal') };
+  }
+
+  async function finishTutorial(dialog, keyboard = false) {
+    for (const [index, title] of tourTitles.entries()) {
+      await dialog.getByRole('heading', { name: title, exact: true }).waitFor();
+      if (index === tourTitles.length - 1) await button(dialog, '完成').click();
+      else if (keyboard) await dialog.press('ArrowRight');
+      else await button(dialog, '下一步').click();
+    }
+    await dialog.waitFor({ state: 'hidden' });
+  }
+
+  async function selectGraphMatch(panel, query, match) {
+    await panel.getByLabel('搜索模型图', { exact: true }).fill(query);
+    const item = panel.getByRole('button', { name: match });
+    await item.press('Enter');
+    return panel.getByRole('complementary', { name: '图中对象与关系' });
+  }
+
+  async function verifyRecordAccess(page, panel, role) {
+    const details = await selectGraphMatch(panel, 'Requirement', /^需求(?:\s+)Requirement$/u);
+    assert.equal(await details.getByText(privateName).count(), 0);
+    await button(details, '查看对象定义').press('Enter');
+    const classPage = page.getByRole('tabpanel', { name: /^业务对象/u });
+    await classPage.getByRole('heading', { name: '需求', exact: true }).waitFor();
+    assert.equal(await classPage.getByText(privateName, { exact: true }).count(), role === 'admin' ? 1 : 0);
+    await page.goBack();
+    const backHeading = details.getByRole('heading', { name: '需求', exact: true });
+    await backHeading.waitFor();
+    await details.locator('h3:focus').filter({ hasText: /^需求$/u }).waitFor();
+  }
+
+  const { page: admin, panel, dialog } = await enter('admin');
+  await finishTutorial(dialog, true);
+  assert.equal(await admin.evaluate(key => localStorage.getItem(key), progressKey('admin', 'admin', graphPage)), 'complete');
+  await admin.reload();
+  const replay = button(admin, '新手教程');
+  await panel.getByLabel('搜索模型图', { exact: true }).waitFor();
+  await replay.waitFor();
+  assert.equal(await dialog.count(), 0);
+  await replay.click();
+  await finishTutorial(dialog);
+  assert.ok(await replay.evaluate(element => document.activeElement === element));
+  await button(panel.getByLabel('模型图视图', { exact: true }), '全部类型').press('Enter');
+  await panel.getByText('160 个类型', { exact: true }).waitFor();
+  await panel.getByText('159 条继承', { exact: true }).waitFor();
+  await panel.getByText('332 条关系连接', { exact: true }).waitFor();
+  await panel.getByLabel('继承关系', { exact: true }).uncheck();
+  await panel.getByText('0 条继承', { exact: true }).waitFor();
+  await panel.getByText('332 条关系连接', { exact: true }).waitFor();
+  await panel.getByLabel('继承关系', { exact: true }).check();
+  await panel.getByLabel('对象关系', { exact: true }).uncheck();
+  await panel.getByText('159 条继承', { exact: true }).waitFor();
+  await panel.getByText('0 条关系连接', { exact: true }).waitFor();
+  await panel.getByLabel('对象关系', { exact: true }).check();
+  await verifyRecordAccess(admin, panel, 'admin');
+  await admin.close();
+
+  for (const role of ['manager', 'member', 'viewer']) {
+    const width = role === 'viewer' ? 390 : 1440;
+    const session = await enter(role, width);
+    if (role === 'viewer') {
+      const note = session.dialog.locator('.tour-note');
+      await note.waitFor();
+      const box = await note.boundingBox();
+      assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= 844);
+    }
+    await finishTutorial(session.dialog);
+    const graphViews = session.panel.getByLabel('模型图视图', { exact: true });
+    await button(graphViews, '全部类型').press('Enter');
+    await session.panel.getByLabel('继承关系', { exact: true }).waitFor();
+    await session.panel.getByLabel('对象关系', { exact: true }).waitFor();
+    if (role === 'manager') {
+      await button(graphViews, '业务场景').press('Enter');
+      const scene = session.panel.getByLabel('选择业务场景', { exact: true });
+      assert.equal(await scene.locator('option').count(), 9);
+      await scene.selectOption('implementation');
+      assert.equal(await scene.inputValue(), 'implementation');
+      await session.page.reload();
+      await scene.waitFor();
+      assert.equal(await scene.inputValue(), 'implementation');
+      const details = session.panel.getByRole('complementary', { name: '图中对象与关系' });
+      await details.getByRole('button', { name: /任务所属项目.*部署活动.*项目/u }).press('Enter');
+      await details.getByText('此场景沿用父类的关系声明。', { exact: true }).waitFor();
+    }
+    if (role === 'viewer') {
+      assert.equal(await session.page.evaluate(() => document.documentElement.scrollWidth), width);
+      const relationships = await selectGraphMatch(session.panel, '覆盖需求修订', /^覆盖需求修订.*coversRequirement$/u);
+      await relationships.getByRole('heading', { name: '覆盖需求修订', exact: true }).waitFor();
+      assert.match(await relationships.ariaSnapshot(), /测试用例.*需求修订.*1\.\.\*/su);
+      assert.equal(await session.panel.getByRole('button', { name: /新增|编辑/u }).count(), 0);
+      await verifyRecordAccess(session.page, session.panel, role);
+    }
+    await session.page.close();
+  }
+});
