@@ -78,6 +78,9 @@ const style: StylesheetJson = [
   { selector: 'node.overview-node', style: {
     width: 150, height: 50, 'text-max-width': '134px', 'border-color': '#789aca', 'min-zoomed-font-size': 5,
   } },
+  { selector: 'node.scene-node', style: {
+    width: 152, height: 55, 'font-size': 21, 'text-max-width': '140px',
+  } },
   { selector: 'edge', style: {
     'curve-style': 'bezier', 'line-color': '#8a9db8', 'target-arrow-color': '#7288a6',
     'target-arrow-shape': 'triangle', width: 1.25, label: 'data(label)', color: '#3e5674',
@@ -181,7 +184,7 @@ export default function OntologyGraphCanvas({
           const preferred = points.current.get(id) ?? next.get(id)!;
           const point = !changed && layout === 'focus' ? openPosition(preferred, occupied) : preferred;
           cy.add({ group: 'nodes', data: { id, label }, position: point,
-            classes: layout === 'overview' ? 'overview-node' : '' });
+            classes: layout === 'overview' ? 'overview-node' : layout === 'scene' ? 'scene-node' : '' });
           occupied.push(point);
         } else if (changed) cy.getElementById(id).position(points.current.get(id) ?? next.get(id)!);
       }
