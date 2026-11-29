@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -74,7 +75,7 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
   await login.fill('viewer');
   await page.getByLabel('密码', { exact: true }).fill(password);
   await button('登录').click();
-  await button('成本价值').click();
+  await openSidebarItem(page, '经营管理', '成本价值');
   await page.getByRole('tab', { name: /^预算/u }).click();
   const search = page.getByPlaceholder('搜索预算名称、编号');
   await search.fill('计算平台');

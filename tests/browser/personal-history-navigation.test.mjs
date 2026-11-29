@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -50,7 +51,7 @@ test('工作台与问策历史的长标题、移动定位、翻页和键盘删�
   }
   await nav.getByRole('button', { name: '我的工作台' }).click();
   await checkTitles();
-  await nav.getByRole('button', { name: '问策Agent' }).click();
+  await openSidebarItem(page, '平台能力', '问策Agent');
   await checkTitles();
   assert.equal(await rows.count(), 30);
   await page.setViewportSize({ width: 390, height: 844 });

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -28,12 +29,12 @@ test('业务列表按类显示结论、金额、预约和工时，手机保留�
     const tab = name => page.getByRole('tab', { name });
     const table = page.locator('.management-table');
     const row = id => table.locator('tr[data-record-id="' + id + '"]');
-    const open = async (menu, name) => {
+    const open = async (group, menu, name) => {
       if ((await page.viewportSize()).width < 700) await page.getByRole('button', { name: '打开导航' }).click();
-      await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: menu, exact: true }).click();
+      await openSidebarItem(page, group, menu);
       if (name) await tab(name).click();
     };
-    await open('测试质量', /^执行与结果/);
+    await open('研发交付', '测试质量', /^执行与结果/);
     const headers = await table.getByRole('columnheader').allTextContents();
     assert.equal(headers[0], '名称');
     const conclusion = headers.indexOf('执行结论');
@@ -41,11 +42,11 @@ test('业务列表按类显示结论、金额、预约和工时，手机保留�
     assert.equal(await row('RESULT-017-1').getByRole('cell').nth(conclusion).innerText(), '通过');
     assert.equal(await row('TEST-RESULT-FAIL').getByRole('cell').nth(conclusion).innerText(), '未通过');
     assert.equal(await row('TEST-RESULT-BLOCKED').getByRole('cell').nth(conclusion).innerText(), '受阻');
-    await open('资源采购', /^采购申请与订单/);
+    await open('组织与资源', '资源采购', /^采购申请与订单/);
     await row('REC-PROCUREMENT-LINE-001').getByRole('cell', { name: '800 CNY', exact: true }).waitFor();
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await open('成本价值', /^实际成本/);
+    await open('经营管理', '成本价值', /^实际成本/);
     const compact = id => row(id).locator('.management-mobile-fields');
     await compact('REC-COST-RECORD-001').getByText('126,000 CNY', { exact: true }).waitFor();
     await compact('REC-COST-RECORD-001').getByRole('button', { name: '2026年11月' }).waitFor();
@@ -57,9 +58,9 @@ test('业务列表按类显示结论、金额、预约和工时，手机保留�
     assert.match(await filter.innerText(), /1/);
     await filter.click();
     await compact('REC-COST-RECORD-001').getByText('126,000 CNY', { exact: true }).waitFor();
-    await open('资源采购', /^资源预约/);
+    await open('组织与资源', '资源采购', /^资源预约/);
     await compact('REC-RESOURCE-ALLOCATION-001').getByText('2026-11-12 至 2026-11-13', { exact: true }).waitFor();
-    await open('工作填报', /^工作日报/);
+    await open(null, '工作填报', /^工作日报/);
     await compact('LOG-CHEN-1110').getByText('6.5 人时', { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   } finally {
@@ -96,10 +97,10 @@ test('手填日报带入本人和上海日期，风险跟踪间隔用中文单�
     assert.equal(await unit.inputValue(), 'person-hour');
     assert.equal(await unit.locator('option:checked').innerText(), '人时');
     await dialog.getByRole('button', { name: '关闭弹窗' }).click();
-    await page.getByRole('button', { name: '退出登录', exact: true }).click();
+    await openSidebarItem(page, '我的账户', '退出登录');
 
     await login('admin');
-    await nav.getByRole('button', { name: '项目管理', exact: true }).click();
+    await openSidebarItem(page, '研发交付', '项目管理');
     await page.getByRole('tab', { name: /^风险/ }).click();
     const row = page.locator('tr[data-record-id="' + risk.id + '"]');
     await row.getByRole('button', { name: '编辑', exact: true }).click();

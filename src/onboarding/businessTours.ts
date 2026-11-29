@@ -23,6 +23,13 @@ const purposeText = (key: string) => Object.hasOwn(assistantPurposes, key)
 
 const exportList = step('[data-tour="list-export"]', '导出筛选结果', '点「导出」下载 CSV，包含当前分类下符合筛选条件、你有权查看的全部记录。');
 
+const sidebarSteps = [
+  step('[data-tour="sidebar-shortcuts"]', '进入日常工作', '我的工作台、我的待办和工作填报固定在顶部。从工作填报可以查看工作日报和工作安排。'),
+  step('[data-tour="sidebar-delivery"]', '按业务分组找功能', '点分组名称展开或收起菜单。需求、项目和测试都在「研发交付」里；打开业务页面后，所在分组会自动展开。'),
+  step('[data-tour="sidebar-account"]', '打开我的账户', '点底部的账户入口，查看我的记忆、修改密码或退出登录。'),
+  step('.mobile-menu', '从导航进入业务', '点这里打开菜单。顶部可直接进入工作台、待办和工作填报；点分组名称查找业务，底部账户里可以查看我的记忆或修改密码。'),
+];
+
 function listSteps(domain: string, context: TourContext, scope?: ParentNode): TourStep[] {
   const create = '.management-buttons .create-menu > button[data-create-type]';
   const buttons = scope?.querySelectorAll<HTMLButtonElement>('.management-buttons button[data-assistant-purpose]') ?? [];
@@ -35,6 +42,7 @@ function listSteps(domain: string, context: TourContext, scope?: ParentNode): To
   });
   return [
     step('.management-tabs [aria-selected="true"]', context.title, listTopics[domain]),
+    ...(context.pageKey === 'D02/requirements' ? sidebarSteps : []),
     step('.management-filters .search-input', '先找到要办的记录', '输入名称或编号查找。需要缩小范围时，再用筛选条件选择负责人。'),
     step(create, scope?.querySelector(create)?.textContent?.trim() || '新建业务记录', '从这里开始填写。保存后，可以打开记录继续补充资料。'),
     ...actions,

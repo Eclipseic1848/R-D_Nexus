@@ -28,8 +28,15 @@ test('首访、重播、跳过全部和变更岗位分别保留正确进度', { 
   await login('member');
   await dialog.waitFor();
   const first = await dialog.getByRole('heading').innerText();
+  async function expectHighlight(title, selector) {
+    await dialog.getByRole('heading', { name: title, exact: true }).waitFor();
+    const target = await page.locator(selector).boundingBox();
+    const ring = await dialog.locator('.tour-highlight').boundingBox();
+    assert.ok(target && ring && Math.abs(ring.x - target.x) <= 5 && Math.abs(ring.y - target.y) <= 5
+      && Math.abs(ring.width - target.width) <= 9 && Math.abs(ring.height - target.height) <= 9, title);
+  }
   await page.keyboard.press('ArrowRight');
-  assert.notEqual(await dialog.getByRole('heading').innerText(), first);
+  await expectHighlight('从导航进入业务', '.mobile-menu');
   await dialog.getByRole('button', { name: '上一步' }).click();
   assert.ok(await dialog.getByRole('button', { name: '下一步' }).evaluate(button => document.activeElement === button));
   await page.keyboard.press('ArrowRight');
@@ -51,6 +58,14 @@ test('首访、重播、跳过全部和变更岗位分别保留正确进度', { 
   await dialog.waitFor({ state: 'hidden' });
   assert.ok(await help.evaluate(button => document.activeElement === button));
   assert.equal(await page.evaluate(key => localStorage.getItem(key), firstPage), 'complete');
+  await page.setViewportSize({ width: 1280, height: 768 });
+  await help.click();
+  for (const [title, target] of [['进入日常工作', 'sidebar-shortcuts'], ['按业务分组找功能', 'sidebar-delivery'], ['打开我的账户', 'sidebar-account']]) {
+    await dialog.getByRole('button', { name: '下一步' }).click();
+    await expectHighlight(title, '[data-tour="' + target + '"]');
+  }
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
   await page.goto(url + '#D04');
   await dialog.getByRole('button', { name: '跳过全部引导' }).click();
   await page.goto(url + '#data');

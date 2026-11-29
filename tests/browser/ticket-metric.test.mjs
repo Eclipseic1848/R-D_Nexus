@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -52,7 +53,7 @@ test('从客户工单关单日期计算并发布业务指标', { timeout: 60_000
   await page.getByLabel('账号', { exact: true }).fill('manager');
   await page.getByLabel('密码', { exact: true }).fill(password);
   await button('登录').click();
-  await button('客户经营').click();
+  await openSidebarItem(page, '经营管理', '客户经营');
   await page.getByRole('tab', { name: /客户工单/u }).click();
   await button('凭证复核工单').click();
   await button('登记客户确认并关闭工单').first().click();

@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -32,6 +33,69 @@ async function downloadListCsv(page) {
   const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '导出', exact: true }).click()]);
   return (await readFile(await file.path(), 'utf8')).split('\r\n');
 }
+
+test('工作填报固定在顶部，分组可用键盘折叠，详情、刷新和后退跟随业务位置', { timeout: 40_000 }, () => workspace(async ({ page, url, login }) => {
+  await page.setViewportSize({ width: 1280, height: 480 });
+  await page.goto(url);
+  await login('member');
+  await page.getByRole('heading', { name: '需求池', exact: true }).waitFor();
+  const nav = page.getByRole('navigation', { name: '主导航' });
+  const item = name => nav.getByRole('button', { name, exact: true });
+  const research = item('研发交付'), governance = item('数据与治理');
+  const pinned = [item('我的工作台'), nav.getByRole('button', { name: /^我的待办/u }), item('工作填报')];
+  const positions = () => Promise.all(pinned.map(async link => (await link.boundingBox()).y));
+  const top = await positions();
+  assert.ok(top[0] < top[1] && top[1] < top[2]);
+  assert.equal(await item('需求管理').getAttribute('aria-current'), 'page');
+  assert.equal(await research.getAttribute('aria-expanded'), 'true');
+  assert.equal(await governance.getAttribute('aria-expanded'), 'false');
+  const groupY = (await research.boundingBox()).y;
+  await governance.scrollIntoViewIfNeeded();
+  assert.ok((await research.boundingBox()).y < groupY, '滚动分组列表可以找到末组');
+  assert.deepEqual(await positions(), top);
+  await governance.press('Enter');
+  assert.equal(await research.getAttribute('aria-expanded'), 'false');
+  assert.equal(await governance.getAttribute('aria-expanded'), 'true');
+  assert.equal(await item('账户管理').count(), 0);
+  assert.equal(await item('需求管理').count(), 0);
+  await governance.press('Space');
+  assert.equal(await governance.getAttribute('aria-expanded'), 'false');
+  assert.equal(await item('数据治理').count(), 0);
+  await page.getByRole('heading', { name: '需求池', exact: true }).waitFor();
+
+  await openSidebarItem(page, '平台能力', '知识库');
+  await page.getByRole('heading', { name: '知识库', exact: true }).waitFor();
+  await page.goBack();
+  await page.getByRole('heading', { name: '需求池', exact: true }).waitFor();
+  assert.equal(await research.getAttribute('aria-expanded'), 'true');
+  await page.goForward();
+  await page.getByRole('heading', { name: '知识库', exact: true }).waitFor();
+  assert.equal(await item('知识库').getAttribute('aria-current'), 'page');
+  await page.goto(url + '/#record/REQ-017');
+  await page.reload();
+  await page.getByRole('tab', { name: '业务信息', exact: true }).waitFor();
+  assert.equal(await item('需求管理').getAttribute('aria-current'), 'page');
+
+  await page.setViewportSize({ width: 390, height: 650 });
+  const toggle = page.getByRole('button', { name: '打开导航', exact: true });
+  await toggle.press('Enter');
+  await nav.waitFor();
+  assert.equal(await research.getAttribute('aria-expanded'), 'true');
+  await item('组织与资源').press('Enter');
+  await page.keyboard.press('Tab');
+  assert.ok(await item('组织人才').evaluate(button => button === document.activeElement));
+  await page.keyboard.press('Enter');
+  await page.getByRole('heading', { name: '组织人才', exact: true }).waitFor();
+  await page.getByRole('button', { name: '打开导航', exact: true, expanded: false }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await toggle.press('Enter');
+  await openSidebarItem(page, '我的账户', '修改密码');
+  const passwordDialog = page.getByRole('dialog', { name: '修改密码', exact: true });
+  await passwordDialog.getByLabel('当前密码').waitFor();
+  await passwordDialog.press('Escape');
+  await passwordDialog.waitFor({ state: 'hidden' });
+  await nav.locator('button:focus').filter({ hasText: '修改密码' }).waitFor();
+}));
 
 test('手机需求台账在 390 与 320 宽度展示完整标题、状态、三个助手和独立编辑行', { timeout: 45_000 }, () => workspace(async ({ app, page, url, login }) => {
   const record = app.store.records().find(row => row.id === 'REQ-017');
@@ -97,7 +161,7 @@ test('价格与费率的月末和次月首日在列表、详情和 CSV 显示同
   app.store.save(examples.map(([id, nameZh, effectiveTo]) => ({ ...original, id, data: { ...original.data, entityId: id, nameZh, effectiveTo } })));
   await page.goto(url);
   await login();
-  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '成本价值' }).click();
+  await openSidebarItem(page, '经营管理', '成本价值');
   await page.getByRole('tab', { name: /^价格与费率/ }).click();
   const columns = await page.locator('.management-table th').allTextContents();
   const index = columns.indexOf('有效截止日');
@@ -197,7 +261,7 @@ test('需求池刷新一次取得首屏；切回窗口合并读取，保存后�
 test('商机关联候选可用方向键勾选，按一次 Tab 继续填写下一个字段', { timeout: 40_000 }, () => workspace(async ({ app, page, url, login }) => {
   await page.goto(url);
   await login();
-  await page.getByRole('button', { name: '客户经营', exact: true }).click();
+  await openSidebarItem(page, '经营管理', '客户经营');
   await page.getByRole('button', { name: '新建商机', exact: true }).first().click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('商机名称').fill('无障碍键盘路径');
@@ -251,8 +315,8 @@ test('查找需求、关表单、手机办理和归档回查保持完整流程',
   await dialog.getByRole('button', { name: '取消', exact: true }).click();
   await dialog.getByRole('button', { name: '放弃修改' }).click();
   await dialog.waitFor({ state: 'hidden' });
-  await nav.getByRole('button', { name: '管理统计', exact: true }).click();
-  await nav.getByRole('button', { name: '需求管理', exact: true }).click();
+  await openSidebarItem(page, '平台能力', '管理统计');
+  await openSidebarItem(page, '研发交付', '需求管理');
   await page.getByRole('button', { name: '新建需求', exact: true }).first().click();
   await name.fill('后退前输入的需求');
   await page.evaluate(() => window.history.back());
@@ -281,7 +345,7 @@ test('查找需求、关表单、手机办理和归档回查保持完整流程',
   await dialog.getByRole('button', { name: '确认归档' }).click();
   await page.getByRole('heading', { name: '历史与追溯' }).waitFor();
   await page.getByRole('tabpanel', { name: '历史记录' }).getByText('归档客户进度推送', { exact: true }).waitFor();
-  await nav.getByRole('button', { name: '需求管理', exact: true }).click();
+  await openSidebarItem(page, '研发交付', '需求管理');
   await page.getByRole('textbox', { name: '搜索当前记录' }).fill('REQ-UX-710');
   await page.getByRole('checkbox', { name: '包含已归档' }).check();
   await page.getByRole('button', { name: '客户进度推送', exact: true }).waitFor();
@@ -298,7 +362,7 @@ test('查找需求、关表单、手机办理和归档回查保持完整流程',
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await page.setViewportSize({ width: 320, height: 568 });
   await page.getByRole('button', { name: '打开导航' }).click();
-  await page.getByRole('button', { name: '退出登录' }).click();
+  await openSidebarItem(page, '我的账户', '退出登录');
   const loginButton = page.getByRole('button', { name: '登录', exact: true });
   await loginButton.waitFor();
   const buttonBox = await loginButton.boundingBox();
@@ -328,7 +392,7 @@ test('登录后重读、退出重试、操作审计回查和本体页签可从�
   await page.getByRole('button', { name: '返回操作审计' }).click();
   await page.getByText('2 / 2', { exact: true }).waitFor();
   assert.equal(await query.inputValue(), 'REQ-017');
-  await nav.getByRole('button', { name: '本体中心' }).click();
+  await openSidebarItem(page, '平台能力', '本体中心');
   const classes = page.getByRole('tab', { name: /^业务对象/ });
   const relations = page.getByRole('tab', { name: /^对象关系/ });
   await classes.focus();
@@ -337,10 +401,10 @@ test('登录后重读、退出重试、操作审计回查和本体页签可从�
   await relations.press('Enter');
   assert.equal(await relations.getAttribute('aria-selected'), 'true');
   await page.route('**/api/logout', route => route.abort());
-  await page.getByRole('button', { name: '退出登录' }).click();
+  await openSidebarItem(page, '我的账户', '退出登录');
   await page.getByRole('alert').filter({ hasText: '当前仍已登录' }).waitFor();
   await page.unroute('**/api/logout');
-  await page.getByRole('button', { name: '退出登录' }).click();
+  await openSidebarItem(page, '我的账户', '退出登录');
   await page.getByRole('button', { name: '登录', exact: true }).waitFor();
 }));
 
@@ -383,7 +447,7 @@ test('操作审计连续输入只读最终查询，旧查询迟到时保留当�
 test('人员编号可逐行填报，同一标签切换账号后清空编辑窗口', { timeout: 40_000 }, () => workspace(async ({ app, page, url, login }) => {
   await page.goto(url);
   await login();
-  await page.getByRole('button', { name: '组织人才', exact: true }).click();
+  await openSidebarItem(page, '组织与资源', '组织人才');
   await page.getByRole('button', { name: '新建人员', exact: true }).first().click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('姓名').fill('多编号核对人员');
@@ -410,7 +474,7 @@ test('人员编号可逐行填报，同一标签切换账号后清空编辑窗�
   assert.equal(await dialog.count(), 0);
   assert.equal(await page.getByText('管理员未保存表单', { exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: '编辑人员', exact: true }).count(), 0);
-  await page.getByRole('button', { name: '退出登录' }).click();
+  await openSidebarItem(page, '我的账户', '退出登录');
   await page.getByLabel('账号', { exact: true }).waitFor();
   await login();
   await page.getByRole('button', { name: '编辑人员', exact: true }).waitFor();

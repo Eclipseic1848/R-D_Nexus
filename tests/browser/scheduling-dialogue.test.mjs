@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -86,7 +87,7 @@ test('任务及设备的对话可连续查证并带入原确认表，成员只�
     await saved.click();
     assert.equal(await manager.getByRole('log').getByText(question, { exact: true }).count(), 1);
   }
-  await button('项目管理').click(); await manager.getByRole('tab', { name: /^任务/u }).click();
+  await openSidebarItem(manager, '研发交付', '项目管理'); await manager.getByRole('tab', { name: /^任务/u }).click();
   const row = manager.getByRole('row').filter({ hasText: '修复跨版本证据筛选' });
   await row.getByRole('button', { name: '询问任务排期' }).click();
   await button('这项任务适合安排谁？为什么？').click();
@@ -105,7 +106,7 @@ test('任务及设备的对话可连续查证并带入原确认表，成员只�
   await button('查看已确认的工作安排').click();
   await manager.waitForURL(url => decodeURIComponent(url.hash).includes('record/WorkAllocation-'));
 
-  await button('资源采购').click(); await manager.getByRole('tab', { name: /^设备与环境/u }).click();
+  await openSidebarItem(manager, '组织与资源', '资源采购'); await manager.getByRole('tab', { name: /^设备与环境/u }).click();
   await manager.getByRole('row').filter({ hasText: '信号调试仪' }).getByRole('button', { name: '询问预约时段' }).click();
   await ask(manager, '这台设备十号的占用呢？'); await manager.getByText(/十号已有一台预约/).waitFor();
   await restoreForFollowUp(resourceId, '这台设备十号的占用呢？');

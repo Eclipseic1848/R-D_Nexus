@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -43,7 +44,7 @@ test('问策原会话读取、切页后的答复与两个助手的草稿隔离',
   }
   await page.goto(origin);
   await login('admin');
-  await nav.getByRole('button', { name: '问策Agent' }).click();
+  await openSidebarItem(page, '平台能力', '问策Agent');
   const question = page.getByLabel('向问策Agent 提问', { exact: true });
   await question.fill('问策新对话的草稿');
   const wenceEntry = page.getByRole('button', { name: new RegExp('^' + original) });
@@ -80,7 +81,7 @@ test('问策原会话读取、切页后的答复与两个助手的草稿隔离',
   assert.equal(await working.inputValue(), '工作台新对话的草稿');
   await deskEntry.click();
   assert.equal(await working.inputValue(), '工作台历史的草稿');
-  await nav.getByRole('button', { name: '问策Agent' }).click();
+  await openSidebarItem(page, '平台能力', '问策Agent');
   assert.equal(await question.inputValue(), '问策新对话的草稿');
   await wenceEntry.click();
   await page.getByRole('log').getByText(reply, { exact: true }).waitFor();
@@ -91,7 +92,7 @@ test('问策原会话读取、切页后的答复与两个助手的草稿隔离',
   assert.equal(await question.inputValue(), '问策新对话的草稿');
   await wenceEntry.click();
   assert.equal(await question.inputValue(), '问策历史的草稿');
-  await page.getByRole('button', { name: '退出登录', exact: true }).click();
+  await openSidebarItem(page, '我的账户', '退出登录');
   await login('member');
   await nav.getByRole('button', { name: '我的工作台' }).click();
   assert.equal(await working.inputValue(), '');

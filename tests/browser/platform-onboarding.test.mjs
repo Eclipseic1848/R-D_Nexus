@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 import { passwordCredentials } from '../../server/store.mjs';
@@ -31,7 +32,7 @@ test('按岗位进入数据管理、名册、知识起草和问策历史，各�
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());
 
-  async function enter(role, module = '数据管理') {
+  async function enter(role, group = '数据与治理', module = '数据管理') {
     const page = await browser.newPage();
     page.setDefaultTimeout(6000);
     await page.goto(url);
@@ -40,7 +41,7 @@ test('按岗位进入数据管理、名册、知识起草和问策历史，各�
     await page.getByRole('button', { name: '登录', exact: true }).click();
     await page.locator('.tour-overlay').getByRole('button', { name: '跳过', exact: true }).click();
     const nav = page.getByRole('navigation', { name: '主导航' });
-    await nav.getByRole('button', { name: module, exact: true }).click();
+    await openSidebarItem(page, group, module);
     return { page, nav };
   }
 
@@ -64,7 +65,7 @@ test('按岗位进入数据管理、名册、知识起草和问策历史，各�
   const employeeSteps = await finishTour(employee.page);
   assert.equal(await employee.page.getByRole('button', { name: '核对治理影响', exact: true }).isEnabled(), true);
   assert.deepEqual(employeeSteps, ['核对治理影响', '导出可见业务档案', '获取业务模板']);
-  await employee.nav.getByRole('button', { name: '知识库', exact: true }).click();
+  await openSidebarItem(employee.page, '平台能力', '知识库');
   assert.ok((await finishTour(employee.page)).includes('按原文找资料'));
   await employee.page.getByRole('button', { name: '起草知识', exact: true }).click();
   assert.ok((await finishTour(employee.page)).includes('写下可复用的原文'));
@@ -98,7 +99,7 @@ test('按岗位进入数据管理、名册、知识起草和问策历史，各�
   assert.deepEqual(ownSteps, ['核对正在修改的账户', '核对账户显示姓名', '保存账户修改']);
   assert.ok(await admin.page.locator('#account-role').isDisabled());
 
-  const manager = await enter('product-director', '问策Agent');
+  const manager = await enter('product-director', '平台能力', '问策Agent');
   const wence = manager.nav.getByRole('button', { name: '问策Agent', exact: true });
   assert.ok((await finishTour(manager.page)).includes('从你的岗位问题开始'));
   assert.equal(await manager.page.locator('[data-tour-page="wence"]').getAttribute('data-tour-tab'), 'product');

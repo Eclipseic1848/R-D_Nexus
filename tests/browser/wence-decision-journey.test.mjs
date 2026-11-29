@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -85,7 +86,7 @@ test('问策从交付风险续谈到签约范围、人员安排和周会材料�
     return page;
   }
   const page = await login('admin');
-  await page.getByRole('button', { name: '问策Agent', exact: true }).click();
+  await openSidebarItem(page, '平台能力', '问策Agent');
   const field = page.getByRole('textbox', { name: '向问策Agent 提问' });
   const dialogue = page.getByRole('log', { name: '对话消息' });
   for (const [index, question] of questions.entries()) {

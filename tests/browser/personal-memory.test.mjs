@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -38,7 +39,7 @@ test('业务成员从工作台记住偏好，再从个人入口更正和忘掉',
   await question.fill('以后' + preferred);
   await send.click();
   await dialogue.getByText('已记住「' + preferred + '」。', { exact: true }).waitFor();
-  await navigation.getByRole('button', { name: '我的记忆', exact: true }).click();
+  await openSidebarItem(page, '我的账户', '我的记忆');
   const memory = page.getByRole('article', { name: preferred, exact: true });
   await memory.getByRole('button', { name: '更正' }).click();
   await memory.getByLabel('记忆内容').fill(updated);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 import { progressKey } from '../../src/onboarding/progress.ts';
@@ -43,7 +44,7 @@ test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播�
     await page.getByLabel('密码', { exact: true }).fill(password);
     await button(page, '登录').click();
     if (width < 600) await button(page, '打开导航').click();
-    await button(page.getByRole('navigation', { name: '主导航' }), '本体中心').click();
+    await openSidebarItem(page, '平台能力', '本体中心');
     const tabs = page.getByRole('tablist', { name: '本体内容' });
     const defaultTab = tabs.getByRole('tab', { name: /^业务对象/u });
     await defaultTab.waitFor();

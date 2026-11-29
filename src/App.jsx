@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BookOpen, Box, BriefcaseBusiness, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Clock3, Database, FileText, Flag, FolderKanban, History, KeyRound, Layers, LayoutDashboard, LogOut, Menu, MessageSquare, Network, Plus, Search, Settings2, ShieldCheck, Users, Wallet, X, Trash2, Sparkles } from 'lucide-react';
+import { ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BookOpen, Box, BriefcaseBusiness, CheckCircle2, ChevronLeft, ChevronRight, Database, FileText, Flag, FolderKanban, History, Layers, Menu, Network, Plus, Search, Settings2, ShieldCheck, Users, Wallet, X, Trash2, Sparkles } from 'lucide-react';
 import { accountRoleNames as roles } from '../shared/account-roles.mjs';
 import { validCalendarDate } from '../server/time.mjs';
 import { api, csv, dateText, download, edgesOf, formatMappingStatus, isA, newRequestId, shanghaiDate, showsWorkflowStatus, titleOf, workflowStatus } from './api';
@@ -10,6 +10,7 @@ import { AssistantReplyFeedbackScope } from './AssistantReplyActions';
 import { auditActionName } from './audit-action.js';
 import { Badge } from './Badge';
 import { readWorkspace } from './workspace-refresh.js';
+import { SidebarNavigation } from './SidebarNavigation.tsx';
 import { RecordForm, ActionForm } from './RecordForm';
 import { RecordAttachments } from './RecordAttachments';
 import { WorkspaceErrorBoundary } from './WorkspaceErrorBoundary';
@@ -79,9 +80,14 @@ const order = ['D02', 'D04', 'D03', 'D05', 'D01', 'D06', 'D07', 'D08', 'D09', 'D
 const preferred = { D01: 'WorkLog', D02: 'Requirement', D03: 'ProductVersion', D04: 'Project', D05: 'TestPlan', D06: 'ResourceAllocation', D07: 'ApplicationCase', D08: 'Opportunity', D09: 'CostRecord', D10: 'Objective', D11: 'SourceRecord' };
 export { Badge };
 export function Empty({ text = '没有符合条件的记录' }) { return <div className="empty"><Layers size={32} /><b>{text}</b></div>; }
-function Modal({ title, children, close, wide, busy, onFocusCapture }) {
+function Modal({ title, children, close, wide, busy, onFocusCapture, restoreOpener = false }) {
   const ref = useRef();
-  useEffect(() => { const el = ref.current; el.showModal(); return () => el.close(); }, []);
+  useEffect(() => {
+    const el = ref.current;
+    const opener = restoreOpener ? document.activeElement : null;
+    el.showModal();
+    return () => { el.close(); if (opener?.isConnected) opener.focus({ preventScroll: true }); };
+  }, [restoreOpener]);
   return <dialog ref={ref} aria-label={title} className={`dialog ${wide ? 'wide-dialog' : ''}`} onFocusCapture={onFocusCapture} onCancel={e => { e.preventDefault(); if (!busy) close(); }}><header><h2>{title}</h2><span data-tour-replay-slot="" /><button className="icon-button" aria-label="关闭弹窗" disabled={busy} onClick={close}><X size={20} /></button></header><div className="dialog-content">{children}</div></dialog>;
 }
 function WorkspaceTitle({ title }) {
@@ -230,7 +236,11 @@ export function App() {
     const mobile = matchMedia('(max-width: 700px)');
     const closeOnDesktop = () => { if (!mobile.matches) setNavOpen(false); };
     closeOnDesktop();
-    if (mobile.matches) drawer.current.querySelector('nav > .active, nav > button').focus();
+    if (mobile.matches) {
+      const selected = drawer.current.querySelector('nav [aria-current="page"]');
+      const first = selected?.getClientRects().length ? selected : drawer.current.querySelector('nav button');
+      first?.focus();
+    }
     mobile.addEventListener('change', closeOnDesktop);
     return () => mobile.removeEventListener('change', closeOnDesktop);
   }, [navOpen]);
@@ -245,7 +255,7 @@ export function App() {
       closeDrawer();
     }
     if (event.key !== 'Tab') return;
-    const controls = drawer.current.querySelectorAll('a[href], button:not([disabled])');
+    const controls = [...drawer.current.querySelectorAll('a[href], button:not([disabled])')].filter(control => control.getClientRects().length);
     const end = event.shiftKey ? controls[0] : controls[controls.length - 1];
     if (document.activeElement === end) {
       event.preventDefault();
@@ -693,14 +703,18 @@ export function App() {
   const assistantReturnLabel = assistantReturn && (listLabel(parseWorkspaceRoute(assistantReturn).route) || '记录详情');
   const focusedTitle = weeklyProjectId ? '项目周报' : isDepartmentWeekly ? '部门人员投入复核' : focusedAssistant?.title;
   const group = record ? catalog.groups.find(g => g.members.includes(record.type)) : activeGroup;
-  const activeDomain = (weeklyProjectId ? 'D04' : isDepartmentWeekly ? 'D01' : group?.id) || focusedAssistant?.module || (isWorkReport ? workReportSource === 'organization' ? 'D01' : 'work' : (isResourceScheduling || isProcurementPreparation) ? 'D06' : preparationCaseId ? 'D07' : isQuotePreparation ? 'D08' : isIndicatorInquiry ? (inquirySource === 'home' ? 'home' : 'D10') : isGovernanceReview ? (['ontology', 'data'].includes(governanceEntry) ? governanceEntry : 'D11') : isStaffing ? staffingTaskId ? 'D04' : staffingFromWork ? 'work' : 'D01' : valueRecordId ? 'D09' : versionRequirementId ? 'D03' : planningRequirementId ? 'D04' : isAnalysis || feedbackSource ? 'D02' : route.split('/')[0]);
+  const activeDomain = (weeklyProjectId ? 'D04' : isDepartmentWeekly ? 'D01' : group?.id) || (record && homeRouteFor(record.type, catalog)) || focusedAssistant?.module || (isWorkReport ? workReportSource === 'organization' ? 'D01' : 'work' : (isResourceScheduling || isProcurementPreparation) ? 'D06' : preparationCaseId ? 'D07' : isQuotePreparation ? 'D08' : isIndicatorInquiry ? (inquirySource === 'home' ? 'home' : 'D10') : isGovernanceReview ? (['ontology', 'data'].includes(governanceEntry) ? governanceEntry : 'D11') : isStaffing ? staffingTaskId ? 'D04' : staffingFromWork ? 'work' : 'D01' : valueRecordId ? 'D09' : versionRequirementId ? 'D03' : planningRequirementId ? 'D04' : isAnalysis || feedbackSource ? 'D02' : route.split('/')[0]);
   const title = routeRoot === 'feedback-admin' && !state.canManageAssistantFeedback ? '工作空间' : record ? titleOf(record) : focusedTitle || names[routeRoot] || listLabels[routeRoot] || { 'feedback-analysis': '从反馈整理需求', recycle: '回收站', home: '管理统计', inbox: '我的待办', work: '工作填报', 'work-report': '工作填报', ontology: '本体中心', data: '数据管理', accounts: '账户管理', audit: '操作审计', assistant: '研发工作助手', 'value-measurement': '研发价值测算', 'staffing-match': '匹配人员与排期', 'resource-scheduling': '核对可用时段', 'procurement-preparation': '准备采购申请', 'application-preparation': '核对申报材料', 'quote-preparation': '准备报价', 'indicator-inquiry': '经营问数', 'governance-review': '核对治理影响', analysis: '需求分析', 'project-planning': '项目计划助手', 'product-version-planning': '产品能力与版本规划助手', search: '全局搜索' }[route.split('/')[0]] || '工作空间';
   const returnRoute = record && (source || recordHome(record.type, catalog));
   const related = record ? edges.filter(e => e.source === record.id || e.target === record.id) : [];
   const recentlyUpdated = route === 'home' ? visible.filter(item => ['D02', 'D03', 'D04'].includes(homeRouteFor(item.type, catalog)))
     .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).slice(0, 4) : [];
   const tour = pageTourContext({ route, title, state, catalog, byId, record, tab, modal, focusedCapability });
-  return <AssistantReplyFeedbackScope key={state.user.id}><div className="app-shell"><WorkspaceTitle title={title} /><a className="skip-link" href="#workspace-main" onClick={event => { event.preventDefault(); main.current?.focus(); }}>跳到正文</a><aside id="navigation-drawer" ref={drawer} onKeyDown={drawerKeys} className={`sidebar ${navOpen ? 'mobile-open' : ''}`}><a className="brand" href="#D02"><img src="/rd-center-mark.png" alt="" /><div><strong>研发管理</strong><small>HOWSO WORKSPACE</small></div></a><nav aria-label="主导航"><button {...assistantPurposeProps('workbench')} className={routeRoot === 'workbench' ? 'active' : ''} aria-current={routeRoot === 'workbench' ? 'page' : undefined} onClick={() => navigate('workbench')}><LayoutDashboard size={18} />我的工作台</button><button className={route === 'inbox' ? 'active' : ''} aria-current={route === 'inbox' ? 'page' : undefined} onClick={() => navigate('inbox')}><ClipboardCheck size={18} />我的待办<span className="nav-count">{pending.length}</span></button><p className="nav-section">业务管理</p>{order.map(id => { const Icon = icons[id]; return <button key={id} className={activeDomain === id ? 'active' : ''} aria-current={activeDomain === id ? 'page' : undefined} onClick={() => navigate(id)}><Icon size={18} />{names[id]}</button>; })}<button className={activeDomain === 'work' ? 'active' : ''} aria-current={activeDomain === 'work' ? 'page' : undefined} onClick={() => navigate('work')}><Clock3 size={18} />工作填报</button><p className="nav-section">平台能力</p>{state.canUseWence && <button {...assistantPurposeProps('wence')} className={route === 'wence' ? 'active' : ''} aria-current={route === 'wence' ? 'page' : undefined} onClick={() => navigate('wence')}><Sparkles size={18} />问策Agent</button>}{[['knowledge-library', '知识库', BookOpen], ['home', '管理统计', Activity], ['ontology', '本体中心', Network], ['data', '数据管理', Database], ['audit', '操作审计', History], ['recycle', '回收站', Trash2], ['accounts', '账户管理', Users], ['feedback-admin', '反馈管理', MessageSquare]].filter(([id]) => (id !== 'accounts' || state.user.role === 'admin') && (id !== 'feedback-admin' || state.canManageAssistantFeedback)).map(([id, name, Icon]) => <button key={id} className={activeDomain === id ? 'active' : ''} aria-current={activeDomain === id ? 'page' : undefined} onClick={() => navigate(id)}><Icon size={18} />{name}</button>)}<button className={route === 'personal-memory' ? 'active' : ''} aria-current={route === 'personal-memory' ? 'page' : undefined} onClick={() => navigate('personal-memory')}><BookOpen size={18} />我的记忆</button><button type="button" onClick={() => openModal({ kind: 'password' })}><KeyRound size={16} />修改密码</button></nav><div className="sidebar-user"><span className="avatar">{state.user.name?.slice(0, 1)}</span><div><b>{state.user.name}</b><small>{currentPositionTitle(state.user.personId, records, byId) || roles[state.user.role]}</small></div><button aria-label="退出登录" disabled={logoutState === 'pending'} onClick={logout}><LogOut size={17} /></button></div>{['active', 'unknown'].includes(logoutState) && <p role="alert" className="logout-error">{logoutState === 'active' ? '当前仍已登录。请重试退出。' : '暂时无法确认退出结果。连接恢复后请重试。'}</p>}</aside>{navOpen && <button type="button" tabIndex={-1} className="nav-backdrop" onClick={closeDrawer} aria-label="关闭导航" />}
+  return <AssistantReplyFeedbackScope key={state.user.id}><div className="app-shell"><WorkspaceTitle title={title} /><a className="skip-link" href="#workspace-main" onClick={event => { event.preventDefault(); main.current?.focus(); }}>跳到正文</a><aside id="navigation-drawer" ref={drawer} onKeyDown={drawerKeys} className={`sidebar ${navOpen ? 'mobile-open' : ''}`}><a className="brand" href="#D02"><img src="/rd-center-mark.png" alt="" /><div><strong>研发管理</strong><small>HOWSO WORKSPACE</small></div></a><SidebarNavigation
+    route={route} activeDomain={activeDomain} domainNames={names} domainIcons={icons} state={state}
+    position={currentPositionTitle(state.user.personId, records, byId) || roles[state.user.role]}
+    pendingCount={pending.length} navigate={navigate} openPassword={() => openModal({ kind: 'password' })}
+    logout={logout} logoutState={logoutState} /></aside>{navOpen && <button type="button" tabIndex={-1} className="nav-backdrop" onClick={closeDrawer} aria-label="关闭导航" />}
   <div className="workspace" inert={navOpen || undefined}><header className="topbar"><button type="button" ref={drawerToggle} className="icon-button mobile-menu" onClick={() => setNavOpen(!navOpen)} aria-label="打开导航" aria-controls="navigation-drawer" aria-expanded={navOpen}><Menu size={20} /></button><div className="breadcrumb">工作空间<ChevronRight size={14} /><span>{record ? names[group?.id] || '业务管理' : title}</span>{record && <><ChevronRight size={14} /><span>{businessName(record.type)}详情</span></>}</div><div className="topbar-right">{tour && !navOpen && <Suspense fallback={null}><TourGuide key={JSON.stringify([state.user.id, state.user.role, route, tour.pageKey])} user={state.user.id} context={tour} /></Suspense>}<button className="search-trigger" onClick={() => route === 'search' ? searchField.current?.focus() : navigate('search')}><Search size={15} />搜索业务对象<span>全局</span></button><button className="icon-button notification-button" aria-label="查看待办" onClick={() => navigate('inbox')}><Bell size={19} />{pending.length > 0 && <i />}</button><span className="topbar-avatar">{state.user.name?.slice(0, 1)}</span></div></header><main id="workspace-main" ref={main} tabIndex={-1}><WorkspaceErrorBoundary key={JSON.stringify([sessionGeneration, route])} back={() => navigate('D02')}>{!isAnalysis && !isWorkReport && !planningRequirementId && !versionRequirementId && !valueRecordId && !isStaffing && !isResourceScheduling && !isProcurementPreparation && !preparationCaseId && !isQuotePreparation && !isIndicatorInquiry && !isGovernanceReview && <div className="page-heading"><div>{focusedCapability && <button className="back-link" onClick={() => assistantReturn ? navigate(assistantReturn) : assistantContextId ? open(assistantContextId) : navigate('D02/requirements')}><ArrowLeft size={14} />{assistantReturn ? '返回' + assistantReturnLabel : focusedAssistant.back}</button>}{record && <button className="back-link" onClick={() => navigate(returnRoute)}><ArrowLeft size={14} />返回{listLabel(parseWorkspaceRoute(returnRoute).route)}</button>}<div className="heading-line"><h1>{title}</h1>{record && showsWorkflowStatus(record.type) && <Badge>{status(record)}</Badge>}</div>{record && <p>{catalog.classes[record.type]?.name} · {record.id}{record.archived ? ' · 已归档' : ''}</p>}</div><div className="heading-actions">{(routeRoot === 'workbench' || route === 'wence' && state.canUseWence) && <button type="button" className="personal-history-jump" aria-controls="personal-chat-history" onClick={() => {
       const conversationHistory = document.getElementById('personal-chat-history');
       if (!conversationHistory) return;
@@ -851,7 +865,7 @@ export function App() {
   </WorkspaceErrorBoundary>
   {syncError && <div className="panel content-panel" role="status">{syncError} <button type="button" onClick={() => refreshAfterWrite(recordId)}>重新读取</button></div>}
   <footer className="workspace-footer"><span><i className={`online-dot${connected === false ? ' offline' : ''}`} />{connected === false ? '等待重新连接' : syncError ? '等待重新读取' : '已连接'} · {records.length} 项可见记录</span><span>华苏科技 · 研发中心管理平台</span></footer></main></div>
-  {modal?.kind === 'password' && <Modal title={modal.account ? '重置密码' : '修改密码'} busy={busy} close={() => setModal(null)}>
+  {modal?.kind === 'password' && <Modal title={modal.account ? '重置密码' : '修改密码'} restoreOpener={!modal.account} busy={busy} close={() => setModal(null)}>
     <PasswordForm account={modal.account} username={state.user.id} busy={busy} error={error} clearError={() => setError('')} cancel={() => setModal(null)} save={async data => {
       const result = await perform(() => api(modal.account ? '/accounts/password' : '/account/password', data));
       if (result && !modal.account && !session.current.username) {

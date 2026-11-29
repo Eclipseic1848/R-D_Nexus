@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { expandSidebarGroup, openSidebarItem } from './sidebar.mjs';
 import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -46,7 +47,7 @@ test('问策打开登录后新登记的原件', { timeout: 25_000 }, async t => 
   await page.getByLabel('账号', { exact: true }).fill('wence-algorithm');
   await page.getByLabel('密码', { exact: true }).fill(password);
   await page.getByRole('button', { name: '登录', exact: true }).click();
-  await page.getByRole('navigation').getByRole('button', { name: '问策Agent', exact: true }).click();
+  await openSidebarItem(page, '平台能力', '问策Agent');
   await page.getByRole('list', { name: '提问示例' }).waitFor();
   app.store.save([
     row(realId, 'DocumentVersion', { nameZh: title, description: body }),
@@ -127,12 +128,13 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
     return page;
   }
   const member = await login('member');
+  await expandSidebarGroup(member, '平台能力');
   assert.equal(await member.getByRole('navigation').getByRole('button', { name: '问策Agent', exact: true }).count(), 0);
   await member.goto(origin + '/#wence');
   await member.getByText('当前账号无法打开此页面').waitFor();
   const admin = await login('admin');
   await admin.setViewportSize({ width: 1366, height: 768 });
-  await admin.getByRole('navigation').getByRole('button', { name: '问策Agent', exact: true }).click();
+  await openSidebarItem(admin, '平台能力', '问策Agent');
   const choices = admin.getByRole('list', { name: '提问示例' });
   await choices.waitFor();
   assert.equal(await choices.getByRole('button').count(), 6);
@@ -159,7 +161,7 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   assert.equal(await dialogue.getByRole('button', { name: '停止接收' }).isVisible(), true);
   firstAnswer.resolve();
   await dialogue.getByText('巡检项目需要发布前完成回归核对。').waitFor();
-  await admin.getByRole('navigation').getByRole('button', { name: '问策Agent', exact: true }).click();
+  await openSidebarItem(admin, '平台能力', '问策Agent');
   await choices.waitFor();
   const historyPanel = admin.getByRole('complementary', { name: '历史对话' });
   const history = historyPanel.locator('details[open]');

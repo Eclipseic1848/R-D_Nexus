@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 import { assistantRecordTabs, businessModules } from '../../src/management.js';
@@ -128,8 +129,10 @@ test('从侧栏逐个进入全部业务分类并播放对应教程', { timeout: 
   const skip = guide.getByRole('button', { name: '跳过', exact: true });
   await skip.click();
   const modules = { ...businessModules, work: { label: '工作填报', tabs: [{ label: '工作日报' }, { label: '工作安排' }] } };
+  const groups = { D01: '组织与资源', D02: '研发交付', D03: '研发交付', D04: '研发交付', D05: '研发交付',
+    D06: '组织与资源', D07: '研发交付', D08: '经营管理', D09: '经营管理', D10: '经营管理', D11: '数据与治理' };
   for (const [id, module] of Object.entries(modules)) {
-    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: module.label, exact: true }).click();
+    await openSidebarItem(page, groups[id], module.label);
     for (const [index, tab] of [...module.tabs, assistantRecordTabs[id]].filter(Boolean).entries()) {
       if (index) await page.getByRole('tab', { name: new RegExp('^' + tab.label + '(?:\\s|$)') }).click();
       await guide.getByRole('heading', { name: tab.label, exact: true }).waitFor();

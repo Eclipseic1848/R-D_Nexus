@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { currentAssistantUsage } from '../../server/assistant-stream.mjs';
@@ -56,7 +57,7 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
   await page.getByLabel('账号', { exact: true }).fill('admin');
   await page.getByLabel('密码', { exact: true }).fill(password);
   await button('登录').click();
-  await button('数据治理').click();
+  await openSidebarItem(page, '数据与治理', '数据治理');
   await page.getByPlaceholder(/搜索.*名称、编号/u).fill('治理核对映射甲');
   await page.locator('[data-record-id="GOV-ONE"]').getByRole('button', { name: '核对治理影响' }).click();
   await page.getByLabel('治理问题').fill('为什么显示映射冲突？');

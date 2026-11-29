@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -42,7 +43,7 @@ test('平台入口恢复导入、账户、审计和旧记录的办理上下文',
   }
 
   const member = await login('member', 1366);
-  await button(member, '数据管理').click();
+  await openSidebarItem(member, '数据与治理', '数据管理');
   await member.route('**/api/export', route => route.fulfill({
     status: 503, json: { error: '档案暂时无法导出，请重试。' },
   }), { times: 1 });
@@ -52,11 +53,11 @@ test('平台入口恢复导入、账户、审计和旧记录的办理上下文',
   assert.match(download.suggestedFilename(), /^研发管理档案_/u);
 
   const admin = await login('admin', 390);
-  const nav = async name => {
+  const nav = async (group, name) => {
     await button(admin, '打开导航').click();
-    await admin.getByRole('navigation', { name: '主导航' }).getByRole('button', { name, exact: true }).click();
+    await openSidebarItem(admin, group, name);
   };
-  await nav('数据管理');
+  await nav('数据与治理', '数据管理');
   await heading(admin, '数据导入').waitFor();
   await admin.locator('main').focus();
   await admin.keyboard.press('Tab');
@@ -93,7 +94,7 @@ print(base64.b64encode(f.getvalue()).decode("ascii"))
   await person.and(admin.locator(':focus')).waitFor();
   const rosterFocus = await person.evaluate(element => element === document.activeElement);
 
-  await nav('账户管理');
+  await nav('数据与治理', '账户管理');
   const memberAccount = app.store.accounts().find(item => item.username === 'member');
   const account = admin.locator('.account-list article').filter({ hasText: memberAccount.name });
   const disable = button(account, '停用');
@@ -110,7 +111,7 @@ print(base64.b64encode(f.getvalue()).decode("ascii"))
   await button(account, '启用').waitFor();
   assert.equal(app.store.accounts().find(item => item.username === 'member').active, false);
 
-  await nav('操作审计');
+  await nav('数据与治理', '操作审计');
   const search = admin.getByRole('textbox', { name: '搜索审计记录' });
   for (const query of [memberAccount.name, 'member']) {
     await Promise.all([
@@ -123,7 +124,7 @@ print(base64.b64encode(f.getvalue()).decode("ascii"))
     assert.match(await row.innerText(), new RegExp(memberAccount.name, 'u'));
   }
 
-  await nav('本体中心');
+  await nav('平台能力', '本体中心');
   const relations = admin.getByRole('tab', { name: /^对象关系/u });
   await relations.click();
   const modelSearch = admin.getByRole('textbox', { name: '搜索本体模型' });
@@ -133,7 +134,7 @@ print(base64.b64encode(f.getvalue()).decode("ascii"))
   assert.equal(await relations.getAttribute('aria-selected'), 'true');
   assert.equal(await modelSearch.inputValue(), '负责人');
 
-  await nav('需求管理');
+  await nav('研发交付', '需求管理');
   const requirementRow = admin.locator('tr[data-record-id="REQ-017"]');
   await button(admin, '筛选').click();
   await admin.getByRole('checkbox', { name: '包含已归档' }).check();

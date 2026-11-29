@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { answerFromRetrievedPassage } from './knowledge-model.mjs';
@@ -47,11 +48,11 @@ test('员工从平台能力的知识库起草中心规则，管理员发布后�
   await login(employee, 'library.member');
   async function enterLibrary(page) {
     const navigation = page.getByRole('navigation', { name: '主导航' });
-    await navigation.getByRole('button', { name: '知识成果', exact: true }).click();
+    await openSidebarItem(page, '研发交付', '知识成果');
     await page.locator('.management-toolbar').getByRole('button', { name: '查研发知识', exact: true }).waitFor();
     assert.equal(await page.locator('.management-toolbar').getByRole('button', { name: '知识库', exact: true }).count(), 0);
     const library = navigation.getByRole('button', { name: '知识库', exact: true });
-    await library.click();
+    await openSidebarItem(page, '平台能力', '知识库');
     assert.equal(await library.getAttribute('aria-current'), 'page');
   }
   const title = '研发周报检查规则';
@@ -61,7 +62,7 @@ test('员工从平台能力的知识库起草中心规则，管理员发布后�
   await employee.getByLabel('标题', { exact: true }).fill(title);
   await employee.getByLabel('正文', { exact: true }).fill(excerpt);
   await employee.getByLabel('发布范围').selectOption('center');
-  await employee.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '我的记忆' }).click();
+  await openSidebarItem(employee, '我的账户', '我的记忆');
   await employee.getByRole('heading', { name: '我的记忆' }).waitFor();
   await enterLibrary(employee);
   assert.equal(await employee.getByLabel('标题', { exact: true }).inputValue(), title);

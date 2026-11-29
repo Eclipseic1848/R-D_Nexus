@@ -49,6 +49,8 @@
 
 知识库从左侧「平台能力」进入。知识成果的列表和详情保留按业务查找知识的助手入口。
 
+左侧导航顶部固定「我的工作台」「我的待办」「工作填报」。其余入口按「研发交付」「组织与资源」「经营管理」「平台能力」「数据与治理」折叠展示，进入业务页、详情或助手时自动展开所属分组。「我的记忆」「修改密码」「退出登录」从底部账户菜单进入。
+
 Before making substantial visual changes, use the Product Design plugin's `get-context` skill when the visual source is unclear or no longer matches the current goal. When the user gives durable prototype-specific design feedback, preferences, or decisions, record them in `AGENTS.md`.
 
 When implementing from a selected generated mock, treat that image as the source of truth for layout, component anatomy, density, spacing, color, typography, visible content, and hierarchy.

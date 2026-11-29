@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -37,7 +38,7 @@ test('采购申请保留人工录入，换标的解除旧询价，历史和审�
   await page.getByLabel('账号', { exact: true }).fill('admin');
   await page.getByLabel('密码', { exact: true }).fill(password);
   await button('登录').click();
-  await button('资源采购').click();
+  await openSidebarItem(page, '组织与资源', '资源采购');
   const priceFile = await page.request.post(new URL('/api/files', page.url()).href, { data: { recordId: 'PRICE-PROCUREMENT-CHECK',
     name: '主控板询价单.txt', content: Buffer.from('主控板含税单价 800 元/块', 'utf8').toString('base64') } });
   assert.equal(priceFile.status(), 201);
@@ -87,7 +88,7 @@ test('采购申请保留人工录入，换标的解除旧询价，历史和审�
   await page.reload();
   await button('删除').click();
   await button('确认删除').click();
-  await button('回收站').click();
+  await openSidebarItem(page, '数据与治理', '回收站');
   const row = page.getByRole('row').filter({ hasText: '巡检交班核对单' });
   await row.getByRole('button', { name: '恢复', exact: true }).click();
   const restored = page.waitForResponse(response => response.url().endsWith('/restore'));
@@ -98,7 +99,7 @@ test('采购申请保留人工录入，换标的解除旧询价，历史和审�
   await page.getByRole('tab', { name: '历史记录' }).click();
   for (const label of ['新建档案', '删除记录', '恢复记录']) await page.getByText(label, { exact: true }).waitFor();
 
-  await button('操作审计').click();
+  await openSidebarItem(page, '数据与治理', '操作审计');
   await page.getByLabel('搜索审计记录').fill('删除记录');
   await page.getByRole('row').filter({ hasText: '巡检交班核对单' }).getByRole('cell', { name: '删除记录', exact: true }).waitFor();
   await page.getByLabel('搜索审计记录').clear();

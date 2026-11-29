@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { expandSidebarGroup, openSidebarItem } from './sidebar.mjs';
 import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { currentAssistantStream } from '../../server/assistant-stream.mjs';
@@ -42,6 +43,7 @@ test('工作助手生成中及历史均保留答复层级，评价仍可回查�
   const member = await login('member');
   await member.setViewportSize({ width: 1920, height: 900 });
   const menu = member.getByRole('navigation', { name: '主导航' });
+  await expandSidebarGroup(member, '数据与治理');
   assert.equal(await menu.getByRole('button', { name: '反馈管理', exact: true }).count(), 0);
   await menu.getByRole('button', { name: '我的工作台', exact: true }).click();
   const input = member.getByLabel('向工作助手提问');
@@ -101,7 +103,7 @@ test('工作助手生成中及历史均保留答复层级，评价仍可回查�
   await reply.getByRole('heading', { name: '联调进展' }).waitFor();
 
   const admin = await login('admin');
-  await admin.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '反馈管理', exact: true }).click();
+  await openSidebarItem(admin, '数据与治理', '反馈管理');
   const panel = admin.getByRole('region', { name: '助手回复反馈' });
   const ratingFilter = panel.getByRole('combobox', { name: '评价', exact: true });
   const statusFilter = panel.getByRole('combobox', { name: '处理状态', exact: true });

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -419,8 +420,7 @@ test('日报整理成功立即出现在展开的本人历史，日期切换后�
 test('我的记忆引导建立首条偏好，键盘可更正并恢复各条编辑', { timeout: 30_000 }, async t => {
   const { login } = await start(t);
   const page = await login('member');
-  const memory = page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '我的记忆', exact: true });
-  await memory.click();
+  await openSidebarItem(page, '我的账户', '我的记忆');
   await button(page, '去工作台设置偏好').click();
   const question = page.getByRole('textbox', { name: '向工作助手提问' });
   assert.equal(await question.inputValue(), '以后汇报项目先讲风险。');
@@ -431,7 +431,7 @@ test('我的记忆引导建立首条偏好，键盘可更正并恢复各条编�
   await question.fill('以后看项目时，先展示本月里程碑');
   await question.press('Enter');
   await page.getByRole('log').getByText(/已记住/u).nth(1).waitFor();
-  await memory.click();
+  await openSidebarItem(page, '我的账户', '我的记忆');
   const first = page.getByRole('article').filter({ hasText: '先讲风险' });
   const second = page.getByRole('article').filter({ hasText: '本月里程碑' });
   const edit = first.getByRole('button', { name: '更正' });
@@ -457,7 +457,7 @@ test('采购回读最新申请并合并不同字段，同一字段由经办人�
   await second.goto(new URL(first.url()).origin);
   await second.getByRole('navigation', { name: '主导航' }).waitFor();
   const enter = async page => {
-    await button(page, '资源采购').click();
+    await openSidebarItem(page, '组织与资源', '资源采购');
     await page.getByRole('tab', { name: /^采购申请与订单/u }).click();
     await page.locator(`[data-record-id="${order.id}"]`).getByRole('button', { name: order.data.nameZh, exact: true }).click();
     await button(page, '准备采购申请').click();
@@ -485,7 +485,7 @@ test('采购回读最新申请并合并不同字段，同一字段由经办人�
   const reopen = page => button(page, '准备采购申请').click();
   await title(first).fill('终端采购更新');
   await purpose(first).fill('补齐研发现场设备');
-  await button(first, '测试质量').click();
+  await openSidebarItem(first, '研发交付', '测试质量');
   await enter(first);
   assert.equal(await title(first).inputValue(), '终端采购更新');
   assert.equal(await purpose(first).inputValue(), '补齐研发现场设备');

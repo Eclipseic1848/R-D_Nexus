@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { openSidebarItem } from './sidebar.mjs';
 import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
@@ -79,7 +80,6 @@ test('合同经办人登记原件价格，只读员工核对报价差额并从�
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const button = name => page.getByRole('button', { name, exact: true });
-  const moduleButton = name => page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name, exact: true });
   const toolbar = page.locator('.management-toolbar');
   const answer = page.locator('.aw-message-assistant').last();
   const login = async username => {
@@ -89,7 +89,7 @@ test('合同经办人登记原件价格，只读员工核对报价差额并从�
   };
   await page.goto(origin);
   await login('manager');
-  await moduleButton('知识成果').click();
+  await openSidebarItem(page, '研发交付', '知识成果');
   await page.getByRole('tab', { name: /文档与报告/u }).click();
   await page.locator('tr[data-record-id="REC-DOCUMENT-001"]').getByRole('button', { name: '模拟签约清单', exact: true }).click();
   await page.getByRole('tab', { name: '证据附件' }).click();
@@ -98,7 +98,7 @@ test('合同经办人登记原件价格，只读员工核对报价差额并从�
   await (await chooser).setFiles(resolve('docs', filename));
   await page.getByRole('link', { name: '下载 ' + filename, exact: true }).waitFor();
   for (const item of items) {
-    await moduleButton('客户经营').click();
+    await openSidebarItem(page, '经营管理', '客户经营');
     await page.getByRole('tab', { name: /合同与义务/u }).click();
     await page.locator('tr[data-record-id="' + item.obligationId + '"]').getByRole('button', { name: item.name, exact: true }).click();
     await page.getByRole('tab', { name: '办理操作' }).click();
@@ -114,11 +114,11 @@ test('合同经办人登记原件价格，只读员工核对报价差额并从�
     await form.getByRole('button', { name: '登记签约价格' }).click();
     await form.waitFor({ state: 'hidden' });
   }
-  await button('退出登录').click();
+  await openSidebarItem(page, '我的账户', '退出登录');
   await login('viewer');
-  await moduleButton('客户经营').waitFor();
+  await page.getByRole('navigation', { name: '主导航' }).waitFor();
   assert.equal(await page.locator('.toast').count(), 0);
-  await moduleButton('客户经营').click();
+  await openSidebarItem(page, '经营管理', '客户经营');
   await page.getByRole('tab', { name: /^报价/u }).click();
   await toolbar.getByRole('button', { name: '核对合同与报价' }).click();
   await page.getByRole('combobox', { name: '报价', exact: true }).selectOption('REC-QUOTE-001');
@@ -164,13 +164,13 @@ test('合同经办人登记原件价格，只读员工核对报价差额并从�
   await page.locator('.aw-messages').getByRole('alert').waitFor();
   assert.equal(await answer.count(), 0);
 
-  await moduleButton('客户经营').click();
+  await openSidebarItem(page, '经营管理', '客户经营');
   await page.getByRole('tab', { name: /资金与荣誉计划/u }).click();
   await page.getByRole('columnheader', { name: /申报截止日期/u }).waitFor();
   const programRow = page.getByRole('row').filter({ has: button('技术成果申报批次') });
   assert.match(await programRow.innerText(), new RegExp(today, 'u'));
   assert.doesNotMatch(await programRow.innerText(), /2090-12-31/u);
-  await moduleButton('知识成果').click();
+  await openSidebarItem(page, '研发交付', '知识成果');
   await page.getByRole('tab', { name: /成果申报/u }).click();
   const filingRow = page.getByRole('row').filter({ has: button('成果奖励申请') });
   const deadlineEntry = filingRow.getByRole('button', { name: '查看申报期限' });
@@ -204,9 +204,9 @@ test('合同经办人登记原件价格，只读员工核对报价差额并从�
   await answer.getByRole('button', { name: /技术成果申报批次/u }).click();
   await page.getByRole('heading', { name: '技术成果申报批次', exact: true }).waitFor();
 
-  await button('退出登录').click();
+  await openSidebarItem(page, '我的账户', '退出登录');
   await login('manager');
-  await moduleButton('知识成果').click();
+  await openSidebarItem(page, '研发交付', '知识成果');
   await page.getByRole('tab', { name: /成果申报/u }).click();
   await button('人才培养资金申请').click();
   await page.getByRole('tab', { name: '办理操作' }).click();
@@ -218,7 +218,7 @@ test('合同经办人登记原件价格，只读员工核对报价差额并从�
   await receipt.getByLabel(/办理说明与证据/u).fill('主管部门已出具受理回执。');
   await receipt.getByRole('button', { name: '登记外部提交与接收凭据' }).click();
   await receipt.waitFor({ state: 'hidden' });
-  await button('退出登录').click();
+  await openSidebarItem(page, '我的账户', '退出登录');
   await login('pilot.wang');
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: /我的待办/u }).click();
   const followUp = page.getByRole('row').filter({ has: button('人才培养资金申请') });
