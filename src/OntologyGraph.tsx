@@ -13,13 +13,8 @@ type Props = {
 };
 
 const views = [['overview', '领域总览'], ['all', '全部类型'], ['scene', '业务场景']] as const;
-const loadCanvas = () => import('./OntologyGraphCanvas.tsx');
-const OntologyGraphCanvas = lazy(loadCanvas);
+const OntologyGraphCanvas = lazy(() => import('./OntologyGraphCanvas.tsx'));
 let definitionReturn = '';
-
-function warmCanvas() {
-  void loadCanvas().catch(() => {});
-}
 
 function matches(query: string, ...parts: string[]) {
   return parts.some(part => part.normalize('NFKC').toLowerCase().includes(query));
@@ -138,16 +133,11 @@ export default function OntologyGraph({ catalog, params, updateParams, navigate 
     <div className="ontology-graph-toolbar">
       <div className="ontology-graph-views" role="group" aria-label="模型图视图">
         {views.map(([key, text]) => <button type="button" key={key} aria-pressed={view === key || focus && key === 'all'}
-          onPointerEnter={key === 'overview' ? undefined : warmCanvas} onFocus={key === 'overview' ? undefined : warmCanvas}
           onClick={() => chooseView(key)}>{text}</button>)}
       </div>
       <label className="search-input"><Search size={16} aria-hidden="true" />
         <input aria-label="搜索模型图" type="search" placeholder="搜索对象或关系" value={search}
-          onChange={event => {
-            const text = event.target.value;
-            if (text.trim()) warmCanvas();
-            updateParams({ graphQ: text || null });
-          }} />
+          onChange={event => updateParams({ graphQ: event.target.value || null })} />
       </label>
       {scene && <select aria-label="选择业务场景" value={scene.id} onChange={event => choose({ graphScene: event.target.value, graphQ: null })}>
         {graph.scenes.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}

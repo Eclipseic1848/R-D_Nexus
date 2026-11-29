@@ -21,7 +21,6 @@
   },
   "dependencies": {
     "coremind-ai": "2.2.0",
-    "cytoscape": "3.35.0",
     "lucide-react": "^0.469.0",
     "partial-json": "0.1.7",
     "react": "19.2.0",

@@ -28,12 +28,10 @@ test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播�
   });
   browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   const url = 'http://127.0.0.1:' + app.server.address().port;
-  const invalidEndpoints = [];
 
   async function enter(role, width = 1440) {
     const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: 'reduce' });
     page.setDefaultTimeout(6500);
-    page.on('console', message => { if (/Edge .* has invalid endpoints/u.test(message.text())) invalidEndpoints.push(message.text()); });
     await page.addInitScript(({ origin, keys }) => {
       if (location.origin !== origin) return;
       for (const key of keys) localStorage.setItem(key, 'complete');
@@ -63,7 +61,7 @@ test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播�
       .reduce((bytes, entry) => bytes + entry.decodedBodySize, 0));
     assert.ok(firstGraphScriptBytes > 0 && firstGraphScriptBytes < 60_000,
       '领域总览应独立加载，首屏图形脚本解压后小于 60 KB，实际 ' + firstGraphScriptBytes + ' 字节');
-    return { page, panel, dialog: page.locator('[data-onboarding-overlay]:modal') };
+    return { page, panel, assets, dialog: page.locator('[data-onboarding-overlay]:modal') };
   }
 
   async function finishTutorial(dialog, keyboard = false) {
@@ -96,7 +94,7 @@ test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播�
     await details.locator('h3:focus').filter({ hasText: /^需求$/u }).waitFor();
   }
 
-  const { page: admin, panel, dialog } = await enter('admin');
+  const { page: admin, panel, assets, dialog } = await enter('admin');
   await finishTutorial(dialog, true);
   assert.equal(await admin.evaluate(key => localStorage.getItem(key), progressKey('admin', 'admin', graphPage)), 'complete');
   await admin.reload();
@@ -121,8 +119,19 @@ test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播�
   assert.ok(await admin.evaluate(() => document.fullscreenElement?.matches('.ontology-graph-page')));
   assert.equal(await admin.evaluate(() => getComputedStyle(document.fullscreenElement).backgroundColor), 'rgb(255, 255, 255)');
   await panel.getByLabel('搜索模型图', { exact: true }).waitFor();
-  await button(panel.getByLabel('模型图视图', { exact: true }), '全部类型').press('Enter');
-  await panel.locator('.ontology-graph-viewport canvas').first().waitFor();
+  const allTypes = button(panel.getByLabel('模型图视图', { exact: true }), '全部类型');
+  await panel.getByLabel('搜索模型图', { exact: true }).fill('TestCase');
+  await panel.getByRole('button', { name: /^测试用例.*TestCase$/u }).waitFor();
+  await allTypes.hover();
+  assert.ok(!assets.some(url => /\/assets\/OntologyGraphCanvas-[^/]*\.js$/u.test(url)));
+  await allTypes.press('Enter');
+  const detailed = panel.locator('.ontology-graph-viewport svg');
+  await detailed.waitFor();
+  const detailScriptBytes = await admin.evaluate(() => performance.getEntriesByType('resource')
+    .filter(entry => /\/assets\/OntologyGraphCanvas-[^/]*\.js$/u.test(entry.name))
+    .reduce((bytes, entry) => bytes + entry.decodedBodySize, 0));
+  assert.ok(detailScriptBytes > 0 && detailScriptBytes < 45_000,
+    '详细图加载后应可交互，图形脚本解压后小于 45 KB，实际 ' + detailScriptBytes + ' 字节');
   await button(panel, '退出全屏').click();
   await button(panel, '全屏查看').waitFor();
   assert.equal(await admin.evaluate(() => document.fullscreenElement), null);
@@ -133,14 +142,29 @@ test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播�
   await panel.getByText('160 个类型', { exact: true }).waitFor();
   await panel.getByText('159 条继承', { exact: true }).waitFor();
   await panel.getByText('332 条关系连接', { exact: true }).waitFor();
+  assert.equal(await detailed.locator('[data-graph-node]').count(), 160);
+  assert.equal(await detailed.locator('[data-graph-edge]').count(), 491);
+  const loop = detailed.locator('[data-graph-edge="relation/Task/parentTask/Task"]');
+  await loop.waitFor();
+  assert.ok(await loop.evaluate(element => [...element.querySelectorAll('path')].every(path =>
+    !/NaN|Infinity/u.test(path.getAttribute('d')))));
   await panel.getByLabel('继承关系', { exact: true }).uncheck();
   await panel.getByText('0 条继承', { exact: true }).waitFor();
   await panel.getByText('332 条关系连接', { exact: true }).waitFor();
+  assert.equal(await detailed.locator('[data-graph-edge]').count(), 332);
   await panel.getByLabel('继承关系', { exact: true }).check();
   await panel.getByLabel('对象关系', { exact: true }).uncheck();
   await panel.getByText('159 条继承', { exact: true }).waitFor();
   await panel.getByText('0 条关系连接', { exact: true }).waitFor();
   await panel.getByLabel('对象关系', { exact: true }).check();
+  await loop.dispatchEvent('click');
+  await panel.getByRole('heading', { name: '父任务', exact: true }).waitFor();
+  await panel.getByLabel('搜索模型图', { exact: true }).fill('parentTask');
+  await panel.getByRole('button', { name: /^父任务.*parentTask$/u }).press('Enter');
+  await button(panel, '适应画布').click();
+  const [loopBox, graphBox] = await Promise.all([loop.boundingBox(), detailed.boundingBox()]);
+  assert.ok(loopBox && graphBox && loopBox.x >= graphBox.x && loopBox.x + loopBox.width <= graphBox.x + graphBox.width,
+    '只查看父任务关系时，环形连线应完整落在画布内');
   await verifyRecordAccess(admin, panel, 'admin');
   await admin.close();
 
@@ -181,5 +205,4 @@ test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播�
     }
     await session.page.close();
   }
-  assert.deepEqual(invalidEndpoints, []);
 });
