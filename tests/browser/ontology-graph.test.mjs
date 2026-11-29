@@ -206,6 +206,8 @@ test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播�
   assert.ok(movedBox && Math.abs(movedBox.x + movedBox.width / 2 - toX) < 2,
     '鼠标拖拽应把产品版本移到产品的中心，实际 ' + JSON.stringify({ fromX, toX, movedBox }));
   assert.equal(await versionEdge.count(), 0, '两个不同对象重叠时，连线不能画成自环或反向箭头');
+  assert.equal(await version.locator('text').first().evaluate(element => getComputedStyle(element).userSelect), 'none');
+  assert.equal(await admin.evaluate(() => getSelection()?.toString()), '', '拖拽节点不能选中文字');
   await relation.getByRole('heading', { name: '版本所属产品', exact: true }).waitFor();
   await admin.mouse.down();
   await admin.mouse.move(fromX, y, { steps: 8 });
