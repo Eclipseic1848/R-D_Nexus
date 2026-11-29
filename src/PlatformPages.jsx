@@ -10,6 +10,7 @@ import { WorkspaceTabs } from './WorkspaceTabs';
 import { businessModules } from './management';
 
 const GovernanceReview = lazy(() => import('./GovernanceReview'));
+const OntologyGraph = lazy(() => import('./OntologyGraph.tsx'));
 
 const list = value => value == null ? [] : Array.isArray(value) ? value : [value];
 const contains = (value, query) => String(value || '').toLowerCase().includes(query.trim().toLowerCase());
@@ -53,8 +54,9 @@ function OntologyPage({ route, catalog, state, records, open, create, navigate, 
   useReturnedRecordFocus(params);
   const [, initialTab = 'classes', initialId] = route.split('/');
   const requestedTab = params.get('tab') || initialTab;
-  const tab = ['classes', 'relations', 'attributes', 'rules', 'applications'].includes(requestedTab) ? requestedTab : 'classes';
+  const tab = ['classes', 'relations', 'attributes', 'rules', 'applications', 'graph'].includes(requestedTab) ? requestedTab : 'classes';
   const query = params.get('q') ?? (!params.has('tab') && tab !== 'classes' ? initialId || '' : '');
+  const definition = params.get('definition');
   const group = params.get('group') || '';
   const selectedId = params.get('selected') || (initialTab === 'classes' && initialId) || 'Requirement';
   const page = Math.max(1, Number(params.get('page')) || 1);
@@ -63,10 +65,10 @@ function OntologyPage({ route, catalog, state, records, open, create, navigate, 
   const setInstancePage = value => updateParams({ instances: value });
   const classes = Object.values(catalog.classes);
   const workflows = state.workflowCatalog || [];
-  const selectType = type => updateParams({ tab: 'classes', selected: type, q: null, group: null, page: null, instances: null });
+  const selectType = type => updateParams({ tab: 'classes', selected: type, q: null, definition: null, group: null, page: null, instances: null });
   const review = id => <button type="button" className="text-button" {...assistantPurposeProps(`governance-review/ontology/${tab}/${id}`)} onClick={() => navigate(`governance-review/ontology/${tab}/${id}`)}><Sparkles size={14} aria-hidden="true" />核对治理影响</button>;
-  const source = tab === 'classes' ? classes : tab === 'relations' ? Object.values(catalog.relations) : tab === 'attributes' ? Object.values(catalog.attributes) : tab === 'rules' ? catalog.rules : catalog.applications;
-  const filtered = source.filter(item => contains(`${item.id} ${item.name} ${item.definition || item.rule || ''} ${(item.from || item.subjects || []).map(type => catalog.classes[type]?.name).join(' ')}`, query)
+  const source = tab === 'classes' ? classes : tab === 'relations' ? Object.values(catalog.relations) : tab === 'attributes' ? Object.values(catalog.attributes) : tab === 'rules' ? catalog.rules : tab === 'applications' ? catalog.applications : [];
+  const filtered = source.filter(item => (!definition || item.id === definition) && contains(`${item.id} ${item.name} ${item.definition || item.rule || ''} ${(item.from || item.subjects || []).map(type => catalog.classes[type]?.name).join(' ')}`, query)
     && (!group || tab !== 'classes' || (group === 'Core' ? item.group === 'Core' : catalog.groups.find(entry => entry.id === group)?.members.includes(item.id))));
   const selected = filtered.find(item => item.id === selectedId) || filtered[0];
   const classSchema = tab === 'classes' && selected ? catalog.schema.$defs[selected.id] : null;
@@ -76,12 +78,13 @@ function OntologyPage({ route, catalog, state, records, open, create, navigate, 
     let parent = catalog.classes[selected.parent];
     while (parent && !ancestors.some(item => item.id === parent.id)) { ancestors.unshift(parent); parent = catalog.classes[parent.parent]; }
   }
-  const tabs = [['classes', '业务对象', classes.length], ['relations', '对象关系', Object.keys(catalog.relations).length], ['attributes', '数据属性', Object.keys(catalog.attributes).length], ['rules', '管理规则', catalog.rules.length], ['applications', '管理应用', catalog.applications.length]];
+  const tabs = [['classes', '业务对象', classes.length], ['relations', '对象关系', Object.keys(catalog.relations).length], ['attributes', '数据属性', Object.keys(catalog.attributes).length], ['rules', '管理规则', catalog.rules.length], ['applications', '管理应用', catalog.applications.length], ['graph', '模型图']];
   return <>
     <section className="panel content-panel" data-tour-page={`ontology/${tab}`}>
       <div className="panel-title"><div><h2>研发本体模型</h2><p>模型版本 {catalog.sourceVersion} · {catalog.groups.length} 个业务领域</p></div><Network size={22} /></div>
-      <WorkspaceTabs className="detail-tabs" label="本体内容" tabs={tabs.map(([id, label, count]) => ({ id, label, count }))} active={tab} select={id => updateParams({ tab: id, q: null, page: null, instances: null })}>
-      <div className="filterbar"><label className="search-input"><Search size={16} /><input aria-label="搜索本体模型" placeholder="搜索名称、标识或定义" value={query} onChange={event => updateParams({ tab, q: event.target.value, page: null, instances: null })} /></label>{tab === 'classes' && <select aria-label="筛选本体领域" value={group} onChange={event => updateParams({ group: event.target.value, page: null, instances: null })}><option value="">全部业务领域</option><option value="Core">基础对象</option>{catalog.groups.map(item => <option key={item.id} value={item.id}>{businessModules[item.id]?.label || item.name}</option>)}</select>}<span className="muted">{filtered.length} 项</span></div>
+      <WorkspaceTabs className="detail-tabs" label="本体内容" tabs={tabs.map(([id, label, count]) => ({ id, label, count }))} active={tab} select={id => updateParams({ tab: id, q: null, definition: null, page: null, instances: null })}>
+      {tab === 'graph' ? <Suspense fallback={<p role="status">正在打开模型图…</p>}><OntologyGraph catalog={catalog} params={params} updateParams={updateParams} navigate={navigate} /></Suspense> : <>
+      <div className="filterbar"><label className="search-input"><Search size={16} /><input aria-label="搜索本体模型" placeholder="搜索名称、标识或定义" value={query} onChange={event => updateParams({ tab, q: event.target.value, definition: null, page: null, instances: null })} /></label>{tab === 'classes' && <select aria-label="筛选本体领域" value={group} onChange={event => updateParams({ group: event.target.value, page: null, instances: null })}><option value="">全部业务领域</option><option value="Core">基础对象</option>{catalog.groups.map(item => <option key={item.id} value={item.id}>{businessModules[item.id]?.label || item.name}</option>)}</select>}{definition && <button type="button" className="text-button" onClick={() => updateParams({ definition: null, q: null, page: null })}>查看全部</button>}<span className="muted">{filtered.length} 项</span></div>
       {tab === 'classes' && <div className="model-layout">
         <div className="class-list" aria-label="业务对象类型">{filtered.map(item => <button type="button" className={item.id === selected?.id ? 'selected' : ''} key={item.id} onClick={() => updateParams({ selected: item.id, instances: null })}><b>{item.name}</b><small>{item.id}</small></button>)}{!filtered.length && <Empty />}</div>
         {selected && <div className="class-detail">
@@ -105,7 +108,8 @@ function OntologyPage({ route, catalog, state, records, open, create, navigate, 
         const actions = workflows.filter(action => action.rules?.includes(rule.id));
         return <article className="panel content-panel" key={rule.id}><div className="panel-title"><div><h3>{rule.id} · {rule.name}</h3><p>{rule.definition}</p></div>{review(rule.id)}</div><TypeLinks types={rule.subjects} catalog={catalog} select={selectType} /><p><b>预检查：</b>{rule.automated_prechecks}</p><p><b>办理要求：</b>{rule.platform_work}</p><details><summary>相关办理动作 · {actions.length} 项</summary>{actions.length ? actions.map(action => <div className="rule-action" key={action.id}><b>{action.label}</b><p>{action.from?.length ? action.from.join('、') : '适用状态'} → {action.to || '记录办理结果'}</p><TypeLinks types={action.types} catalog={catalog} select={selectType} /><small>需填写：{action.fields?.map(field => field.label).join('、') || '按档案要求办理'}</small></div>) : <p className="muted">暂无关联办理事项</p>}</details></article>;
       })}{!filtered.length && <Empty />}<details><summary>查看 {catalog.prechecks.length} 项自动检查</summary>{catalog.prechecks.map(check => <div className="rule-action" key={check.id}><h4>{check.id} · {check.name}</h4><p>{check.implemented}</p></div>)}</details></div>}
-      {tab === 'applications' && <div className="operation-grid">{filtered.map(application => <article className="panel content-panel" key={application.id}><BookOpen size={22} /><h3>{application.name}</h3><b>{application.question}</b><p>{application.definition}</p><TypeLinks types={application.members} catalog={catalog} select={selectType} />{catalog.scenes.filter(scene => scene.id === application.scene).map(scene => <details key={scene.id}><summary>{scene.name} · 关系路径</summary><p>{scene.description}</p>{scene.edges.map(([from, relation, to], index) => <p key={`${relation}-${index}`}>{catalog.classes[from]?.name} — {catalog.relations[relation]?.name || relation} — {catalog.classes[to]?.name}</p>)}</details>)}</article>)}{!filtered.length && <Empty />}</div>}
+      {tab === 'applications' && <div className="operation-grid">{filtered.map(application => <article className="panel content-panel" key={application.id}><BookOpen size={22} /><h3>{application.name}</h3><b>{application.question}</b><p>{application.definition}</p><TypeLinks types={application.members} catalog={catalog} select={selectType} />{catalog.scenes.filter(scene => scene.id === application.scene).map(scene => <details key={scene.id}><summary>{scene.name} · 关系路径</summary><p>{scene.description}</p><button type="button" className="text-button" onClick={() => navigate(`ontology?tab=graph&graphView=scene&graphScene=${encodeURIComponent(scene.id)}`)}>在模型图查看</button>{scene.edges.map(([from, relation, to], index) => <p key={`${relation}-${index}`}>{catalog.classes[from]?.name} — {catalog.relations[relation]?.name || relation} — {catalog.classes[to]?.name}</p>)}</details>)}</article>)}{!filtered.length && <Empty />}</div>}
+      </>}
       </WorkspaceTabs>
     </section>
   </>;
