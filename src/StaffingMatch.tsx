@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowLeft, ArrowUpRight, CheckCircle2 } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, CheckCircle2, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import type { StaffingMatch, StaffingQuery, StaffingTask } from '../server/staffing-match.ts';
 import { api, newRequestId, previousCalendarDate } from './api.js';
@@ -185,7 +185,7 @@ export default function StaffingMatchPage({ initialTaskId, plan, back, open, ref
             }} />
           </label>)}
         </fieldset>
-        <button type="submit" className="primary" {...assistantPurposeProps('staffing-match')} disabled={!!busy || !taskId}>匹配人员</button>
+        <button type="submit" className="primary" {...assistantPurposeProps('staffing-match')} disabled={!!busy || !taskId}><Sparkles size={16} aria-hidden="true" />匹配人员</button>
         {busy === 'match' && <span className="sm-busy" role="status">正在核对人员与排期…</span>}
       </form> : <p>当前没有可安排的任务。</p>}
     </section>}

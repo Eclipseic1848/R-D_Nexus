@@ -147,7 +147,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, proj
       <div className="pplan-source-title">
         <button type="button" className="primary" onClick={() => openRecord(savedPlan.id)}>查看版本范围规划<ArrowUpRight size={15} /></button>
         {savedVersion && <button type="button" className="text-button" onClick={() => openRecord(savedVersion.id)}>查看拟纳入版本<ArrowUpRight size={14} /></button>}
-        {projectPlanningEntry && <button type="button" className="text-button" {...assistantPurposeProps(projectPlanningEntry.purpose)} onClick={() => navigate(projectPlanningEntry.route)}>{projectPlanningEntry.label}<ArrowUpRight size={14} /></button>}
+        {projectPlanningEntry && <button type="button" className="text-button" {...assistantPurposeProps(projectPlanningEntry.purpose)} onClick={() => navigate(projectPlanningEntry.route)}><Sparkles size={14} aria-hidden="true" />{projectPlanningEntry.label}</button>}
       </div>
     </section>}
     <ConversationHistory threads={threads} activeId={thread?.id} disabled={Boolean(busy)}
@@ -197,7 +197,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, proj
             <FollowUpInput followUp={matchesReview && thread.selection.targetVersionId === selection.targetVersionId && !error && canCheck ? thread.messages.at(-1)?.replyMeta : undefined} onAccept={setMessage}
               aria-label="补充核对资料" placeholder="可补充版本说明、测试记录或已核实的差异" rows={3} maxLength={12000}
               value={message} onChange={event => setMessage(event.target.value)} disabled={!!busy} />
-            <button type="submit" className="primary" {...assistantPurposeProps('product-version-planning')} disabled={!canCheck || !!busy || (matchesReview && !message.trim())}><SendHorizontal size={15} />{matchesReview ? '发送补充' : '核对已有能力'}</button>
+            <button type="submit" className="primary" {...assistantPurposeProps('product-version-planning')} disabled={!canCheck || !!busy || (matchesReview && !message.trim())}>{matchesReview ? <SendHorizontal size={15} aria-hidden="true" /> : <Sparkles size={15} aria-hidden="true" />}{matchesReview ? '发送补充' : '核对已有能力'}</button>
           </form>
         </section>
         <section className="pplan-card" aria-label="核对版本范围">

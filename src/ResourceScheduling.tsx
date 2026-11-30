@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowLeft, ArrowUpRight, CheckCircle2 } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, CheckCircle2, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import type { ResourceSchedule, ResourceScheduleQuery, ResourceSchedulingOptions } from '../server/resource-scheduling.ts';
 import { api, newRequestId } from './api.js';
@@ -192,7 +192,7 @@ export default function ResourceScheduling({ initialResourceId, allocationId, pl
           <label className="field"><span>数量单位</span><input required value={input.unitCode} onChange={event => update('unitCode', event.target.value)} /></label>
           <label className="field"><span>确认容量</span><input type="number" step="any" required value={input.capacity} onChange={event => update('capacity', event.target.value)} /></label>
         </fieldset>
-        <button type="submit" className="primary" {...assistantPurposeProps('resource-scheduling')} disabled={!!busy}>核对可用时段</button>
+        <button type="submit" className="primary" {...assistantPurposeProps('resource-scheduling')} disabled={!!busy}><Sparkles size={16} aria-hidden="true" />核对可用时段</button>
         {busy === 'review' && <span className="rs-busy" role="status">正在核对…</span>}
       </form> : <p>请先登记预约资源和使用人员或工作。</p>}
     </section>}

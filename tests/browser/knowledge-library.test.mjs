@@ -58,6 +58,7 @@ test('员工从平台能力的知识库起草中心规则，管理员发布后�
   const title = '研发周报检查规则';
   const excerpt = '周报第一项列出交付风险。';
   await enterLibrary(employee);
+  await employee.getByRole('button', { name: '查研发知识', exact: true }).locator('.lucide-sparkles').waitFor();
   await employee.getByRole('button', { name: '起草知识' }).click();
   await employee.getByLabel('标题', { exact: true }).fill(title);
   await employee.getByLabel('正文', { exact: true }).fill(excerpt);
@@ -77,7 +78,9 @@ test('员工从平台能力的知识库起草中心规则，管理员发布后�
   await admin.getByRole('button', { name: title }).click();
   await admin.getByRole('button', { name: '确认发布' }).click();
   await admin.getByText('新版本已生效', { exact: true }).waitFor();
-  await admin.getByRole('button', { name: '查这份资料' }).click();
+  const askItem = admin.getByRole('button', { name: '查这份资料', exact: true });
+  assert.ok(await askItem.locator('.lucide-sparkles').isVisible());
+  await askItem.click();
   await admin.getByRole('textbox', { name: '检索问题' }).fill('周报检查规则');
   await admin.getByRole('button', { name: '发送', exact: true }).click();
   const source = admin.getByRole('region', { name: '原文出处' });
@@ -100,6 +103,7 @@ test('员工从平台能力的知识库起草中心规则，管理员发布后�
   const openTitle = name => admin.getByRole('button', { name, exact: true });
   const filter = admin.getByLabel('筛选版本');
   await openTitle(nextTitle).waitFor();
+  assert.ok(await openTitle(nextTitle).locator('.lucide-book-open').isVisible());
   assert.equal(await openTitle(title).count(), 0);
   assert.equal(await openTitle(reference.data.nameZh).count(), 0);
   await filter.selectOption('previous');

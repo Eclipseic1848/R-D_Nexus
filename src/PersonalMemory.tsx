@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Brain, Pencil, Trash2 } from 'lucide-react';
+import { Brain, Pencil, Sparkles, Trash2 } from 'lucide-react';
 import { api, dateText } from './api.js';
 import './personal-memory.css';
 
@@ -86,7 +86,7 @@ export function PersonalMemory({ startPreference }: { startPreference: () => voi
     {!memories && !error && <p role="status">正在读取记忆…</p>}
     {memories?.length === 0 && <div className="button-row">
       <p>暂无个人记忆。</p>
-      <button type="button" onClick={startPreference}>去工作台设置偏好</button>
+      <button type="button" onClick={startPreference}><Sparkles size={16} aria-hidden="true" />去工作台设置偏好</button>
     </div>}
     {memories?.map(memory => <article key={memory.id} className="memory-entry" aria-label={memory.text}>
       {current === memory.id ? <form onSubmit={event => submit(event, memory.id)}>

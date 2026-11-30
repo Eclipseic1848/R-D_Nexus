@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api, isA, titleOf } from './api';
 
@@ -48,7 +49,7 @@ export function FeedbackAnalysis({ record, records, catalog, navigate, refresh }
         <option value="">从反馈分析新需求</option>{visibleRequirements.map(item => <option key={item.id} value={item.id}>{titleOf(item)} · {item.id}</option>)}
       </select></label>
       {error && <p role="alert" className="error">{error}</p>}
-      <button className="primary" {...assistantPurposeProps(requirement ? '' : 'feedback.transfer')} disabled={busy || !selected.length}>{busy ? '正在处理…' : requirement ? '确认关联已有需求' : '带入需求分析'}</button>
+      <button className="primary" {...assistantPurposeProps(requirement ? '' : 'feedback.transfer')} disabled={busy || !selected.length}>{!requirement && <Sparkles size={16} aria-hidden="true" />}{busy ? '正在处理…' : requirement ? '确认关联已有需求' : '带入需求分析'}</button>
     </form>
   </section>;
 }

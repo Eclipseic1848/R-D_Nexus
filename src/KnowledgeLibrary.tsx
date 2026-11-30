@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, ChevronLeft, ChevronRight, Plus, Search } from 'lucide-react';
+import { BookOpen, ChevronLeft, ChevronRight, Plus, Sparkles } from 'lucide-react';
 import { api, dateText, newRequestId } from './api.js';
 import { useConversationDraft, type ConversationDrafts } from './conversation-drafts.ts';
 import { RecordAttachments } from './RecordAttachments.jsx';
@@ -150,7 +150,7 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
     : item ? item.canPublish ? 'knowledge-library/review' : item.canEdit ? 'knowledge-library/draft' : 'knowledge-library/detail'
     : !entryId ? 'knowledge-library' : undefined}>
     <div className="heading-actions">
-      <button type="button" {...assistantPurposeProps('knowledge.search')} disabled={busy} onClick={() => void askSource()}><Search size={16} aria-hidden="true" />查研发知识</button>
+      <button type="button" {...assistantPurposeProps('knowledge.search')} disabled={busy} onClick={() => void askSource()}><Sparkles size={16} aria-hidden="true" />查研发知识</button>
       {library?.canDraft && <button className="primary" type="button" disabled={busy} onClick={() => edit()}>
         <Plus size={16} aria-hidden="true" />起草知识
       </button>}
@@ -194,7 +194,7 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
         {item.canPublish && <button className="primary" type="button" data-tour="knowledge-publish" onClick={() => void act('publish')} disabled={busy}>确认发布</button>}
         {item.canPublish && <button type="button" onClick={() => void act('return')} disabled={busy}>退回草稿</button>}
         {item.canRevise && <button type="button" data-tour="knowledge-revise" onClick={() => void act('revise')} disabled={busy}>起草修订</button>}
-        {(!item.managed || item.status === 'published') && <button type="button" {...assistantPurposeProps('knowledge.search')} disabled={busy} onClick={() => void askSource(item.id)}>查这份资料</button>}
+        {(!item.managed || item.status === 'published') && <button type="button" {...assistantPurposeProps('knowledge.search')} disabled={busy} onClick={() => void askSource(item.id)}><Sparkles size={16} aria-hidden="true" />查这份资料</button>}
         {!item.managed && <button type="button" onClick={() => open(item.id)}>打开原业务记录</button>}
       </div>
       {!!versions?.length && <div className="button-row"><span>其他已发布版本</span>{versions.map(version =>

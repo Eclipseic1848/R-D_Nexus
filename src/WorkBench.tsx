@@ -230,10 +230,14 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
           {entry.reportSupplement && <AssistantReplyBody text={entry.reportSupplement} />}
           {entry.memorySuggestion && <p>你多次选择「{entry.memorySuggestion}」。以后也这样吗？回复“记住这个偏好”或“不用记住”。</p>}
           {!!entry.items?.length && <ItemRows items={entry.items} {...itemProps} />}
-          {!!entry.links?.length && <div className="workbench-links">{entry.links.map(link =>
-            <button type="button" key={link.id} className="text-button" {...assistantPurposeProps(link.reportDraft ? 'work-report.transfer' : link.route)} onClick={() => openLink(link)}>
-              {link.label}<ArrowRight size={15} aria-hidden="true" />
-            </button>)}</div>}
+          {!!entry.links?.length && <div className="workbench-links">{entry.links.map(link => {
+            const purpose = assistantPurposeProps(link.reportDraft ? 'work-report.transfer' : link.route);
+            const opensAssistant = !link.reportDraft && Boolean(purpose['data-assistant-purpose']);
+            return <button type="button" key={link.id} className="text-button" {...purpose} onClick={() => openLink(link)}>
+              {opensAssistant && <Sparkles size={15} aria-hidden="true" />}{link.label}
+              {!opensAssistant && <ArrowRight size={15} aria-hidden="true" />}
+            </button>;
+          })}</div>}
           {entry.role === 'assistant' && <AssistantReplyActions meta={entry.replyMeta} text={[entry.message, entry.reportSupplement,
             ...(entry.items?.map(item => [item.title, item.actionLabel, item.dueAt].filter(Boolean).join(' · ')) ?? [])].filter(Boolean).join('\n')} />}
         </article>)}

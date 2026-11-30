@@ -2,7 +2,7 @@ import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { FollowUpInput } from './FollowUpInput.tsx';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { assistantPurposeProps } from './assistant-purpose.js';
-import { ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronRight, ClipboardList, FileText, FolderOpen, LoaderCircle, MessageSquare, Plus, RefreshCw, SendHorizontal, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronRight, ClipboardList, FileText, FolderOpen, LoaderCircle, MessageSquare, Plus, RefreshCw, SendHorizontal, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { api, dateText, isA, shanghaiDate, titleOf } from './api';
 import { contractCounterparts } from '../shared/contract-comparison.ts';
 import { discussionCapabilities } from '../shared/discussion-capabilities.mjs';
@@ -483,7 +483,7 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
   const checkedVersion = releaseOnly && message.versionRelease?.version;
   const content = checkedVersion ? `${checkedVersion.title} · ${checkedVersion.status}` : message.content;
   return <article className={`aw-message ${isUser ? 'aw-message-user' : 'aw-message-assistant'}`} data-message-id={message.id}>
-    <div className={`aw-message-avatar ${isUser ? 'aw-avatar-user' : ''}`}>{isUser ? (user?.name || '我').slice(0, 1) : <SlidersHorizontal size={16} />}</div>
+    <div className={`aw-message-avatar ${isUser ? 'aw-avatar-user' : ''}`}>{isUser ? (user?.name || '我').slice(0, 1) : <Sparkles size={16} aria-hidden="true" />}</div>
     <div className="aw-message-main"><div className="aw-message-byline"><b>{isUser ? user?.name || '我' : message.knowledgeCitations || message.knowledgeSources ? '知识检索助手' : message.costCheck ? costCheckTitle : message.deliveryCheck ? deliveryCheckTitle : message.inspectionRectification ? '质量巡检整改助手' : message.versionRelease ? '版本发布检查助手' : message.testDesign ? '测试设计助手' : message.changeImpact ? '需求变更影响助手' : message.execution ? '项目执行与风险助手' : '研发工作助手'}</b>{message.createdAt && <time dateTime={message.createdAt}>{dateText(message.createdAt)}</time>}</div>{!isUser && message.operationsBrief ? <OperationsBrief brief={message.operationsBrief} /> : <div className="aw-message-content">{isUser ? content : <AssistantReplyBody text={content} />}</div>}
       {!isUser && message.personalLinks?.length > 0 && <div className="inline-links">{message.personalLinks.map(link =>
         <a className="text-button" key={link.id} href={'#' + link.route}>{link.label}<ArrowUpRight size={12} aria-hidden="true" /></a>)}</div>}
@@ -594,6 +594,8 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     : fields.counterpartId ?? (priorPartners?.length === 1 ? priorPartners[0].id : '');
   const documentLabel = item => [item.data.nameZh, item.data.versionLabel, byId.get(item.data.currentStatus)?.data.nameZh, item.id].filter(Boolean).join(' · ');
   const busy = loading || submitting || Boolean(proposalBusy);
+  const sendingQuestion = discussing || (reviewEntry && Boolean(message.trim())) || knowledgeOnly;
+  const SubmitIcon = sendingQuestion || previewReceipt ? SendHorizontal : Sparkles;
   const followUp = thread?.capabilityId === capabilityId && (thread?.contextId || '') === selectedContext
     && !inputError && !loadError && !adjustingProposalId && !previewReceipt
     && (!delivery || !checkedDelivery || (checkedDelivery.obligation?.id || '') === obligationId)
@@ -815,11 +817,11 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     return <input {...props} type={['number', 'date'].includes(field.type) ? field.type : 'text'} step={field.type === 'number' ? 'any' : undefined} />;
   };
   return <section className={`aw-workspace${reviewOnly ? ' aw-workspace-review' : ''}${canStartRectification && !dailyHistoryOnly && (focusedCapability || capability) ? ' aw-workspace-focused' : ''}`} data-focused={focusedCapability || undefined} data-tour-ready={!loading && !loadError && (capability || threads.length) ? 'assistant' : undefined} aria-label={viewTitle}>
-    <div className="aw-main"><header className={thread ? 'aw-modebar' : 'aw-modebar aw-modebar-initial'}><div><span className="aw-mode-mark"><SlidersHorizontal size={15} /></span><b>{thread && businessQuery ? threadTitle(thread) : thread?.title || viewTitle}</b></div></header>
+    <div className="aw-main"><header className={thread ? 'aw-modebar' : 'aw-modebar aw-modebar-initial'}><div><span className="aw-mode-mark"><Sparkles size={15} aria-hidden="true" /></span><b>{thread && businessQuery ? threadTitle(thread) : thread?.title || viewTitle}</b></div></header>
       <div className="aw-messages" ref={messagesRef} aria-busy={submitting || Boolean(proposalBusy)}>
         {loadError && <div className="aw-load-error" role="alert"><p>{loadError}</p><button type="button" onClick={load} disabled={loading}><RefreshCw size={14} />重试加载</button></div>}
         {loading && <div className="aw-loading" role="status"><LoaderCircle size={19} className="aw-spin" /><span>正在读取对话…</span></div>}
-        {!loading && !loadError && !thread?.messages?.length && <div className="aw-welcome"><span className="aw-welcome-icon"><SlidersHorizontal size={27} /></span><h2>{dailyHistoryOnly || !canStartRectification ? '选择一段历史对话' : draftOnly ? '整理需求草稿' : knowledgeOnly ? '想查什么研发知识？' : comparisonOnly ? '选择单据核对差异' : deadlinesOnly ? '申报期限' : briefOnly ? '本月经营简报' : periodOnly ? '项目期间成本' : focusedCapability ? titleOf(context) : '要办理哪项工作？'}</h2>{!focusedCapability && <div className="aw-starters">{capabilities.map(item => <button {...assistantPurposeProps(item.id)} type="button" key={item.id} className={item.id === capabilityId ? 'active' : ''} onClick={() => chooseCapability(item)}><span>{item.readOnly ? <FolderOpen size={16} /> : <ClipboardList size={16} />}</span><div><b>{item.label}</b></div><ArrowRight size={14} /></button>)}</div>}</div>}
+        {!loading && !loadError && !thread?.messages?.length && <div className="aw-welcome"><span className="aw-welcome-icon"><Sparkles size={27} aria-hidden="true" /></span><h2>{dailyHistoryOnly || !canStartRectification ? '选择一段历史对话' : draftOnly ? '整理需求草稿' : knowledgeOnly ? '想查什么研发知识？' : comparisonOnly ? '选择单据核对差异' : deadlinesOnly ? '申报期限' : briefOnly ? '本月经营简报' : periodOnly ? '项目期间成本' : focusedCapability ? titleOf(context) : '要办理哪项工作？'}</h2>{!focusedCapability && <div className="aw-starters">{capabilities.map(item => <button {...assistantPurposeProps(item.id)} type="button" key={item.id} className={item.id === capabilityId ? 'active' : ''} onClick={() => chooseCapability(item)}><span><Sparkles size={16} aria-hidden="true" /></span><div><b>{item.label}</b></div><ArrowRight size={14} /></button>)}</div>}</div>}
         {thread?.messages?.map(entry => <AssistantMessage key={entry.id} message={entry} catalog={catalog} records={records} open={open} user={user} releaseOnly={releaseOnly} canStartRectification={canStartRectification} readOnly={dailyHistoryOnly} proposalBusy={busy} proposalError={proposalError} proposalHandlers={{ confirm: (proposal, input) => proposalAction(proposal, 'confirm', input), cancel: proposal => proposalAction(proposal, 'cancel'), adjust }} />)}
         <AssistantStreamFeedback stream={stream} />
         {proposalBusy && <div className="aw-request-status" role="status"><LoaderCircle size={14} className="aw-spin" />{cost ? '正在保存核对结果…' : '正在更新草稿…'}</div>}
@@ -868,12 +870,12 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
         {draftOnly && startAnalysis && <button {...assistantPurposeProps('analysis')} type="button" className="text-button" disabled={busy} onClick={() => startAnalysis([
           fields.nameZh, message, fields.acceptanceCriteria && '验收要求：' + fields.acceptanceCriteria,
           selectedContext && '关联项目：' + titleOf(activeRecords.find(item => item.id === selectedContext)),
-        ].filter(Boolean).join('\n\n'))}>用对话分析需求<ArrowRight size={14} /></button>}
+        ].filter(Boolean).join('\n\n'))}><Sparkles size={14} aria-hidden="true" />用对话分析需求</button>}
         {execution && <div className="aw-message-input"><label htmlFor="execution-question">风险问题或最新进展</label>
           <FollowUpInput id="execution-question" followUp={followUp} onAccept={setMessage} rows={2} value={message} disabled={busy} maxLength={6000} onChange={event => setMessage(event.target.value)} /></div>}
         {daily && <label className="aw-message-input" htmlFor="assistant-blockers"><span>遇到的阻塞</span><textarea id="assistant-blockers" value={fields.blockers ?? ''} onChange={event => setFields(current => ({ ...current, blockers: event.target.value }))} disabled={busy} rows={2} maxLength={3000} /></label>}
         {inputError && <p className="aw-inline-error" role="alert">{inputError}</p>}
-        <div className="aw-composer-footer"><button {...assistantPurposeProps(!previewReceipt && (capability?.id || focusedCapability))} type="submit" className="aw-send" disabled={busy || !capability || Boolean(loadError) || (execution && !taskId) || (delivery && !deliverySource) || (cost && !budgetId && !discussing) || (comparing && !counterpartId) || (period && !selectedContext)}>{submitting ? <LoaderCircle size={15} className="aw-spin" /> : <SendHorizontal size={15} />}{submitting ? '正在处理' : discussing || (reviewEntry && message.trim()) ? '发送' : previewReceipt ? '确认选用签收原件' : reviewAction || (knowledgeOnly ? '发送' : capability?.readOnly ? '查询' : '整理草稿')}</button></div>
+        <div className="aw-composer-footer"><button {...assistantPurposeProps(!previewReceipt && (capability?.id || focusedCapability))} type="submit" className="aw-send" disabled={busy || !capability || Boolean(loadError) || (execution && !taskId) || (delivery && !deliverySource) || (cost && !budgetId && !discussing) || (comparing && !counterpartId) || (period && !selectedContext)}>{submitting ? <LoaderCircle size={15} className="aw-spin" /> : <SubmitIcon size={15} aria-hidden="true" />}{submitting ? '正在处理' : sendingQuestion ? '发送' : previewReceipt ? '确认选用签收原件' : reviewAction || (capability?.readOnly ? '查询' : '整理草稿')}</button></div>
       </form>}
     </div>
     <aside className="aw-history" aria-label="历史对话">

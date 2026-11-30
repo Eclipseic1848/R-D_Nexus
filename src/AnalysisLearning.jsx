@@ -173,7 +173,7 @@ function LearningDialog({ thread, onClose }) {
               {saved.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
             </select>
           </label>
-          <button type="button" {...assistantPurposeProps('analysis.learn')} disabled={!recordId || !!busy} onClick={() => generate()}>{draft ? '重新提炼' : '生成草稿'}</button>
+          <button type="button" {...assistantPurposeProps('analysis.learn')} disabled={!recordId || !!busy} onClick={() => generate()}><Sparkles size={15} aria-hidden="true" />{draft ? '重新提炼' : '生成草稿'}</button>
           {!draft && savedDraft && <button type="button" disabled={!!busy} onClick={() => editDraft(savedDraft)}>继续已有草稿</button>}
         </div>
         <AssistantStreamFeedback stream={stream} />
@@ -223,7 +223,7 @@ function LearningDialog({ thread, onClose }) {
             <div><Sparkles size={15} /><strong>{entry.skill.name}</strong><span>办理方法 v{entry.skill.version}</span></div>
             <p>{entry.knowledge.scope}</p>
             <small>适用关键词 · {entry.keywords.join('、')}</small>
-            <button type="button" {...assistantPurposeProps('analysis.learn.revise')} disabled={!!busy} onClick={() => generate(entry)}>基于此版修改</button>
+            <button type="button" {...assistantPurposeProps('analysis.learn.revise')} disabled={!!busy} onClick={() => generate(entry)}><Sparkles size={15} aria-hidden="true" />基于此版修改</button>
             <details className="aln-evidence"><summary>查看发布依据</summary>{citations(entry.id, entry.knowledge.evidence)}</details>
           </article>)}
         </section>}
@@ -260,7 +260,7 @@ export function AnalysisLearning({ thread, user, openRecord }) {
         {skills.map(item => <li key={item.id}><Sparkles size={14} /><span>办理方法 v{item.version}</span><strong>{item.name}</strong></li>)}
       </ul>
     </details>}
-    {canLearn && <button ref={trigger} type="button" {...assistantPurposeProps('analysis.learn')} className="aln-open" onClick={() => setOpen(true)}><BookOpen size={16} />整理知识与办理方法</button>}
+    {canLearn && <button ref={trigger} type="button" {...assistantPurposeProps('analysis.learn')} className="aln-open" onClick={() => setOpen(true)}><Sparkles size={16} aria-hidden="true" />整理知识与办理方法</button>}
     {open && canLearn && <LearningDialog key={thread.id} thread={thread} onClose={() => {
       setOpen(false);
       trigger.current?.focus();

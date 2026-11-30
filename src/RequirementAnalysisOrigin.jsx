@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowDownToLine, ArrowRight, FileText, Paperclip } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, FileText, Paperclip, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api, dateText } from './api';
 import './requirement-analysis-origin.css';
@@ -71,7 +71,7 @@ export function RequirementAnalysisOrigin({ recordId }) {
   return <section className="bd-section rao-panel" aria-label="需求来源与估算依据">
     <header className="bd-section-heading">
       <h2><FileText size={17} aria-hidden="true" />需求来源与估算依据</h2>
-      {origin?.threadId && <a className="button" {...assistantPurposeProps('analysis.resume')} href={`#${encodeURIComponent(`analysis/${origin.threadId}`)}`}>继续追问<ArrowRight size={15} aria-hidden="true" /></a>}
+      {origin?.threadId && <a className="button" {...assistantPurposeProps('analysis.resume')} href={`#${encodeURIComponent(`analysis/${origin.threadId}`)}`}><Sparkles size={15} aria-hidden="true" />继续追问</a>}
     </header>
     {result.error ? <div className="rao-content rao-error">
       <span role="alert">暂时无法读取分析来源</span>

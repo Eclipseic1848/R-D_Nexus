@@ -1,5 +1,5 @@
 import { lazy, Suspense, useRef, useState } from 'react';
-import { MessageSquare } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 
 const IndicatorInquiry = lazy(() => import('./IndicatorInquiry.tsx'));
@@ -21,7 +21,7 @@ export default function OperationsBrief({ brief }: { brief: Brief }) {
         aria-label={`问这个指标：${text}`} aria-expanded={selected === observationId} onClick={event => {
           trigger.current = event.currentTarget;
           setSelected(selected === observationId ? null : observationId);
-        }}><MessageSquare size={14} aria-hidden="true" />问这个指标</button>}</div>
+        }}><Sparkles size={14} aria-hidden="true" />问这个指标</button>}</div>
       {observationId && selected === observationId && <Suspense fallback={<p role="status">正在读取指标…</p>}>
         <IndicatorInquiry key={observationId} embedded contextId={observationId} backLabel="收起问数"
           back={() => { setSelected(null); trigger.current?.focus(); }} />

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Activity, BookOpen, BriefcaseBusiness, ChevronDown, ChevronRight, ClipboardCheck, Clock3, Database, History, KeyRound, Layers, LayoutDashboard, LogOut, MessageSquare, Network, Settings2, Sparkles, Trash2, Users } from 'lucide-react';
+import { Activity, BookOpen, BriefcaseBusiness, ChevronDown, ChevronRight, ClipboardCheck, Clock3, Database, History, KeyRound, Layers, LogOut, MessageSquare, Network, Settings2, Sparkles, Trash2, Users } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import './sidebar-navigation.css';
@@ -13,7 +13,7 @@ const sections = [
 ];
 
 const pages: Record<string, [string, LucideIcon]> = {
-  workbench: ['我的工作台', LayoutDashboard], inbox: ['我的待办', ClipboardCheck], work: ['工作填报', Clock3],
+  workbench: ['我的工作台', Sparkles], inbox: ['我的待办', ClipboardCheck], work: ['工作填报', Clock3],
   wence: ['问策Agent', Sparkles], 'knowledge-library': ['知识库', BookOpen], home: ['管理统计', Activity], ontology: ['本体中心', Network],
   data: ['数据管理', Database], audit: ['操作审计', History], recycle: ['回收站', Trash2], accounts: ['账户管理', Users],
   'feedback-admin': ['反馈管理', MessageSquare], 'personal-memory': ['我的记忆', BookOpen],

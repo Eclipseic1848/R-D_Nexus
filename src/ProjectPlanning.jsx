@@ -241,7 +241,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
         </ConversationHistory>
         {!receipt && !thread?.messages?.length && <div className="pplan-intro">
           <p>{editable ? '按已确认的范围和验收条件拟订计划。交期、人员或外部依赖已明确时，可一并补充。' : '查看已确认需求的任务与里程碑建议，也可以直接提问，核对交期、依赖或工时。'}</p>
-          <button type="button" className="primary" {...assistantPurposeProps(purpose)} disabled={!!busy} onClick={() => chat(context.source.project ? '请按当前项目目标和交期拆解任务，并核对已有安排。' : '请按这条需求给出任务和里程碑建议。')}>{editable ? '拟订计划' : '生成计划建议'}</button>
+          <button type="button" className="primary" {...assistantPurposeProps(purpose)} disabled={!!busy} onClick={() => chat(context.source.project ? '请按当前项目目标和交期拆解任务，并核对已有安排。' : '请按这条需求给出任务和里程碑建议。')}><Sparkles size={16} aria-hidden="true" />{editable ? '拟订计划' : '生成计划建议'}</button>
         </div>}
         <ol className="pplan-messages" aria-live="polite">
           {(thread?.messages || []).map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>

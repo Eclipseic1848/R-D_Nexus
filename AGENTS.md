@@ -53,6 +53,8 @@
 
 侧栏一级菜单用 14px，子菜单用 13px，展开分组采用中等字重。文字收紧时保留原有点击区域。
 
+打开或启动助手、智能体的入口统一使用 Sparkles 星标，图标放在文字前。搜索、发送、历史、查看资料等操作使用对应的操作图标。
+
 Before making substantial visual changes, use the Product Design plugin's `get-context` skill when the visual source is unclear or no longer matches the current goal. When the user gives durable prototype-specific design feedback, preferences, or decisions, record them in `AGENTS.md`.
 
 When implementing from a selected generated mock, treat that image as the source of truth for layout, component anatomy, density, spacing, color, typography, visible content, and hierarchy.

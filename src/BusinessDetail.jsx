@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { assistantPurposeProps } from './assistant-purpose.js';
-import { ArrowRight, ArrowUpRight, FileText, LockKeyhole, Pencil, Plus } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, FileText, LockKeyhole, Pencil, Plus, Sparkles } from 'lucide-react';
 import { dateText, formatIndicatorValue, formatMappingStatus, isA, previousCalendarDate, showsWorkflowStatus, titleOf, workflowStatus } from './api';
 import { testRequestProgress } from '../shared/test-request.ts';
 import { formatQuoteDuration, formatTrackingInterval } from './quote-duration.ts';
@@ -383,15 +383,18 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
         </dl>
       </section>
       {visibleActions.length > 0 && <aside className="bd-section bd-actions" aria-label="办理事项"><div className="bd-section-heading"><h2>办理事项</h2></div>
-        <div className="bd-action-list">{visibleActions.map(action => <div className="bd-action" key={action.id}>
-          <button {...assistantPurposeProps(action.id === 'value.calculate' && canMeasureValue ? 'value.measure' : undefined)} type="button" className="bd-action-button" data-action={action.id} disabled={busy || action.enabled === false} onClick={() => runAction(action, actionInitialInput(action, record, records))}>{action.label}<ArrowRight size={14} aria-hidden="true" /></button>
+        <div className="bd-action-list">{visibleActions.map(action => {
+          const valueAction = canMeasureValue && ['value.calculate', 'value.confirm'].includes(action.id);
+          return <div className="bd-action" key={action.id}>
+          <button {...assistantPurposeProps(valueAction ? 'value.measure' : undefined)} type="button" className="bd-action-button" data-action={action.id} disabled={busy || action.enabled === false} onClick={() => runAction(action, actionInitialInput(action, record, records))}>{valueAction ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Sparkles size={14} aria-hidden="true" />{action.label}</span> : action.label}<ArrowRight size={14} aria-hidden="true" /></button>
           {action.blockers?.length ? action.blockers.map(blocker => <div key={blocker.label}>
             <p>{blocker.label}</p>
             {blocker.recordIds.length > 0 && <div className="bd-reference-values">
               {blocker.recordIds.map(id => model.byId.get(id)).filter(Boolean).map(item => <span key={item.id}>{objectLink(item)}</span>)}
             </div>}
           </div>) : action.enabled === false ? <p>{action.reason}</p> : action.description && action.description !== action.label && <p>{action.description}</p>}
-        </div>)}</div>
+        </div>;
+        })}</div>
       </aside>}
     </div>
     {children}

@@ -53,7 +53,7 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
     finally { setBusy(false); }
   }
 
-  return <section className="panel content-panel" aria-label="治理问答">
+  return <section className="panel content-panel governance-conversation" aria-label="治理问答">
     <div className="panel-title"><h2>治理问答</h2>
       {(history.length > 0 || nextCursor) && <ConversationHistory label="选择治理对话" threads={history}
         activeId={thread?.id} disabled={busy} onChoose={id => void choose(id)} onDeleted={id => {
@@ -78,7 +78,7 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
       {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta} text={item.content} />}
     </article>)}</div>}
     <AssistantStreamFeedback stream={stream} />
-    <form onSubmit={ask}>
+    <form className="governance-composer" onSubmit={ask}>
       {findings.length > 0 && <label className="field"><span>提问范围</span><select disabled={busy} value={selected} onChange={event => setSelected(event.target.value)}>
         <option value="">本次核对</option>{findings.map(item => <option key={item.id} value={item.id}>{item.title} · {item.detail}</option>)}
       </select></label>}

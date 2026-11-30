@@ -60,7 +60,21 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
   await openSidebarItem(page, '数据与治理', '数据治理');
   await page.getByPlaceholder(/搜索.*名称、编号/u).fill('治理核对映射甲');
   await page.locator('[data-record-id="GOV-ONE"]').getByRole('button', { name: '核对治理影响' }).click();
-  await page.getByLabel('治理问题').fill('为什么显示映射冲突？');
+  const question = page.getByRole('textbox', { name: '治理问题', exact: true });
+  const desktop = page.viewportSize();
+  for (const width of [390, desktop.width]) {
+    await page.setViewportSize({ width, height: desktop.height });
+    const size = await question.evaluate(field => {
+      const panel = field.closest('section');
+      const style = getComputedStyle(panel);
+      return { viewport: document.documentElement.clientWidth, page: document.documentElement.scrollWidth,
+        available: panel.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+        input: field.getBoundingClientRect().width };
+    });
+    assert.ok(size.input >= size.available * 0.94 && size.input <= size.available + 1, JSON.stringify(size));
+    assert.equal(size.page, size.viewport, '治理问答应在视口内完整显示');
+  }
+  await question.fill('为什么显示映射冲突？');
   await button('发送问题').click();
   const log = page.getByRole('log', { name: '问答记录' });
   await log.getByText('同一个来源编号映射到两个项目。').waitFor();

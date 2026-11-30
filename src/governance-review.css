@@ -14,4 +14,9 @@
 .governance-review form .button-row{margin-bottom:0}
 .governance-dialogue article{border-top:1px solid var(--border);padding:12px 0}
 .governance-dialogue article > p{white-space:pre-wrap;line-height:1.65;margin:4px 0}
-.governance-review [aria-label="治理问答"] :is(select,textarea){max-width:100%}
+.governance-conversation.content-panel > .panel-title{padding-bottom:12px}
+.governance-composer{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.governance-composer .field{gap:6px;margin-bottom:0}
+.governance-composer select{width:100%;max-width:34rem}
+.governance-composer textarea{display:block;width:100%;min-height:64px;line-height:1.5;resize:vertical}
+.governance-composer > button{justify-self:end}
