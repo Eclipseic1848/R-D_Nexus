@@ -212,6 +212,21 @@ export const formProfiles = {
   Task: profile('任务', [section('task', '任务内容', ['nameZh', 'description', 'taskInProject']), section('assignment', '分派与计划', ['targetsSkill', 'ownedBy', 'priorityRank', 'plannedStart', 'plannedEnd', 'effortValue', 'effortUnit']), section('trace', '协作与追溯', ['addressesRequirement', 'targetsVersion', 'parentTask', 'dependsOn'])], { ...ownerLabels, nameZh: '任务标题', description: '工作内容与交付要求', taskInProject: '所属项目', targetsSkill: '所需技能', ownedBy: '执行人', effortValue: '预计投入', effortUnit: '投入单位', addressesRequirement: '关联需求', targetsVersion: '目标版本', parentTask: '上级任务', dependsOn: '前置工作' }, { help: { effortValue: '填写投入数值时同时填写单位，例如 person-hour 表示人时。' } }),
   WorkLog: profile('日报', [section('work', '工作与日期', ['nameZh', 'workAssignee', 'workFor', 'reportedDate']), section('progress', '进展与工时', ['description', 'effortValue', 'effortUnit'])], { nameZh: '日报标题', workAssignee: '填报人员', workFor: '关联任务或工作', reportedDate: '工作日期', description: '完成内容、问题与下一步', effortValue: '实际投入', effortUnit: '工时单位' }, { defaults: { effortUnit: 'person-hour' }, description: '记录当天完成的工作及实际投入，提交后由负责人核对。', help: { effortValue: '填写实际人时，同一人员同一天累计不能超过24小时。' } }),
   WorkAllocation: profile('工作安排', [section('assignment', '人员与工作', ['nameZh', 'workAssignee', 'workFor']), section('period', '安排期间与投入', ['effectiveFrom', 'effectiveTo', 'effortValue', 'effortUnit', 'description'])], { nameZh: '安排名称', workAssignee: '安排人员', workFor: '安排到工作', effectiveFrom: '开始日期', effectiveTo: '结束边界日期', effortValue: '计划人时', effortUnit: '投入单位', description: '安排说明' }, { defaults: { effortUnit: 'person-hour' }, help: { effectiveTo: '结束日期为不包含当日的边界，例如安排至周五，填写周六日期。' } }),
+  Employment: profile('任职记录', [
+    section('assignment', '人员与岗位', ['nameZh', 'assignmentAgent', 'employmentUnit', 'holdsPosition']),
+    section('period', '有效期与依据', ['effectiveFrom', 'effectiveTo', 'supportedBy', 'description']),
+  ], { assignmentAgent: '任职人员', employmentUnit: '任职组织', holdsPosition: '担任岗位',
+    effectiveFrom: '生效日期', effectiveTo: '结束边界日期', supportedBy: '任职依据' }),
+  AttendanceSummary: profile('出勤汇总', [
+    section('scope', '出勤对象与统计期间', ['nameZh', 'aboutEntity', 'inPeriod', 'effectiveFrom', 'effectiveTo']),
+    section('hours', '工时与复核依据', ['recordBasis', 'effortValue', 'effortUnit', 'isComplete', 'supportedBy', 'ownedBy', 'description']),
+  ], { ...ownerLabels, aboutEntity: '出勤对象', inPeriod: '统计期间', effectiveFrom: '统计开始日期', effectiveTo: '统计结束边界',
+    recordBasis: '工时口径', effortValue: '出勤工时', effortUnit: '工时单位', isComplete: '期间数据完整', supportedBy: '待复核依据' },
+  { defaults: { effortUnit: 'person-hour' }, help: {
+    recordBasis: '按原始凭证区分应出勤工时、实到工时或请假工时。',
+    effectiveTo: '结束边界不含当天。统计到周日时，填写次周一。',
+    effortUnit: '应出勤工时以人时填写。',
+  } }),
   TestPlan: profile('测试计划', [section('scope', '验证范围', ['nameZh', 'targetsVersion', 'planRequirement', 'testScope']), section('execution', '用例与环境', ['planCase', 'plannedEnvironment', 'ownedBy']), section('criteria', '开始和完成条件', ['entryCriteria', 'exitCriteria', 'plannedStart', 'plannedEnd'])], { ...ownerLabels, nameZh: '计划名称', targetsVersion: '被测产品版本', planRequirement: '验证需求修订', testScope: '测试范围', planCase: '纳入用例', plannedEnvironment: '允许的测试环境', entryCriteria: '开始测试条件', exitCriteria: '测试完成条件' }),
   TestCase: profile('测试用例', [section('case', '用例内容', ['nameZh', 'testCaseKey', 'versionLabel', 'description']), section('coverage', '覆盖与责任', ['coversRequirement', 'tracesRequirement', 'ownedBy'])], { ...ownerLabels, nameZh: '用例名称', testCaseKey: '用例编号', versionLabel: '用例版本', description: '操作步骤与预期结果', coversRequirement: '覆盖需求修订', tracesRequirement: '关联业务需求' }),
   TestExecution: profile('测试执行', [section('execution', '执行范围', ['nameZh', 'executionPlan', 'executesCase', 'targetsVersion', 'testedIn']), section('progress', '执行信息', ['ownedBy', 'actualStart', 'actualEnd', 'description'])], { ...ownerLabels, nameZh: '执行名称', executionPlan: '依据测试计划', executesCase: '执行用例', targetsVersion: '被测版本', testedIn: '实际测试环境', description: '执行说明' }, { description: '登记测试结果时，请到对应测试用例选择“登记测试执行”。' }),

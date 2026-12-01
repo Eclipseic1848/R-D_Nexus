@@ -82,7 +82,7 @@ test('项目岗位统计本部下级小组和已授权的跨部培训占用，�
     ...[['lead1', 'research1'], ['subgroup-member', 'subgroup'], ['staff2', 'research2']].map(([id, org]) =>
       row(id + '-employment', 'Employment', { assignmentAgent: id, employmentUnit: org, effectiveFrom: '2026-01-01', currentStatus: 'accepted' })),
     row('attendance', 'AttendanceSummary', { aboutEntity: 'lead1', effectiveFrom: '2026-11-23', effectiveTo: '2026-11-28',
-      recordBasis: '应出勤工时', isComplete: true, effortValue: 40, effortUnit: 'person-hour', currentStatus: 'accepted' }),
+      recordBasis: ' 应出勤工时 ', isComplete: true, effortValue: 40, effortUnit: 'person-hour', currentStatus: 'accepted' }),
     row('staffing-project', 'Project', { ownedBy: 'lead1', belongsToOrg: 'research1' }),
     row('staffing-task', 'Task', { taskInProject: 'staffing-project' }),
     row('confirmed-allocation', 'WorkAllocation', { workFor: 'staffing-task', workAssignee: 'lead1', effectiveFrom: '2026-11-23',

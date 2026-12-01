@@ -25,8 +25,13 @@ function coveredTime(intervals: [number, number][]) {
   return milliseconds / 3_600_000;
 }
 
-function effortHours(value: unknown, unit: unknown) {
+export function effortHours(value: unknown, unit: unknown) {
   return ['person-hour', 'h', 'hour', '小时', '人时'].includes(String(unit)) ? quoteNumber(value) : null;
+}
+
+export function isExpectedAttendance(data: WenceRecord['data'], conceptName: (id: string) => unknown) {
+  return text(data.recordBasis).trim() === '应出勤工时'
+    || strings(data.classifiedAs).some(id => conceptName(id) === '应出勤工时');
 }
 
 // 应出勤汇总必须指向一个人，并且完整覆盖查询期间。实到工时不能充当分母。
@@ -34,9 +39,7 @@ function capacityFor(records: WenceRecord[], byId: Map<string, WenceRecord>, id:
   const calendars = records.flatMap(row => {
     if (row.type !== 'AttendanceSummary' || row.data.isComplete !== true || status(row, byId) !== '已确认'
       || strings(row.data.aboutEntity).length !== 1 || strings(row.data.aboutEntity)[0] !== id) return [];
-    const attendance = row.data.recordBasis === '应出勤工时'
-      || strings(row.data.classifiedAs).some(key => byId.get(key)?.data.nameZh === '应出勤工时');
-    if (!attendance) return [];
+    if (!isExpectedAttendance(row.data, key => byId.get(key)?.data.nameZh)) return [];
     const period = byId.get(strings(row.data.inPeriod)[0]);
     const from = dateOnly(row.data.effectiveFrom ?? period?.data.periodStart);
     const to = dateOnly(row.data.effectiveTo ?? period?.data.periodEnd);

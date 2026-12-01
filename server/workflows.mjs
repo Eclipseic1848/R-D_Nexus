@@ -10,6 +10,7 @@ import { isSignedPrice, signedPriceScope } from './signed-price.ts';
 import { amountInCents, quoteLineAmount, quoteNumber } from './money.ts';
 import { testRequestMaterials, testRequestProgress } from '../shared/test-request.ts';
 import { directorCanReviewPersonnel, isSensitivePersonnelRecord } from './organization-access.ts';
+import { effortHours, isExpectedAttendance } from './wence-metrics.ts';
 
 const manage = managementRoles;
 const work = ['admin', ...managementRoles, 'member'];
@@ -649,7 +650,21 @@ define('leave.approve', '批准请假', 'LeaveRequest', '待审批', '已批准'
   simpleApproval(context);
 });
 define('people.review', '复核人员评价与任命', 'CapabilityAssessment,PerformanceAssessment,CultureAssessment,CareerEvent,Employment,RoleAssignment,CompensationRecord,AttendanceSummary', '草稿|待复核|待确认', '已确认', [approval], 'R17', context => {
-  assert(hasEvidence(context.record, context.records), '评价或任命必须有可核对的依据'); simpleApproval(context); context.record.frozen = true;
+  const { record, records } = context;
+  const { type, data } = record;
+  assert(hasEvidence(record, records), '复核前请关联可核对的业务依据');
+  if (type === 'Employment') {
+    assert(validCalendarDate(data.effectiveFrom), '请填写有效的任职生效日期');
+    if (data.effectiveTo) dateRange(data.effectiveFrom, data.effectiveTo);
+  }
+  if (type === 'AttendanceSummary' && data.isComplete === true && isExpectedAttendance(data, id => name(get(records, id)))) {
+    assert(list(data.aboutEntity).length > 0, '请选择出勤对象');
+    const period = get(records, data.inPeriod);
+    dateRange(data.effectiveFrom ?? period?.data.periodStart, data.effectiveTo ?? period?.data.periodEnd);
+    assert(effortHours(data.effortValue, data.effortUnit) !== null, '请填写有效的应出勤人时');
+  }
+  simpleApproval(context);
+  record.frozen = true;
 });
 define('training.complete', '登记培训完成', 'TrainingActivity', '草稿|进行中|已安排', '已完成', [note], '', context => { saveEvidence(context); context.record.data.actualEnd = today(); });
 

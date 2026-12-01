@@ -373,7 +373,10 @@ export function scopeWenceRole(
       data.nameZh = '支撑工作';
       delete data.businessCode;
     }
-    if (type === 'AttendanceSummary' && data.recordBasis !== '应出勤工时') delete data.recordBasis;
+    if (type === 'AttendanceSummary') {
+      if (typeof data.recordBasis === 'string' && data.recordBasis.trim() === '应出勤工时') data.recordBasis = '应出勤工时';
+      else delete data.recordBasis;
+    }
     return [{ id, type, data, version, createdAt, updatedAt, frozen, allocationEndedAt: ended.get(id) ?? allocationEndedAt,
       ...(selection.original && knowledgeLibrary ? { knowledgeLibrary: { status: knowledgeLibrary.status, organizationId: knowledgeLibrary.organizationId,
         seriesId: knowledgeLibrary.seriesId, revision: knowledgeLibrary.revision } } : {}),

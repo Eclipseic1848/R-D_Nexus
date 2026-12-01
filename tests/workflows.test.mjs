@@ -38,6 +38,34 @@ test('动作定义具有唯一编号、输入和规则，覆盖全部27条业务
   assert.ok(workflowCatalog.length >= 60);
 });
 
+test('任职和完整应出勤须补齐日期与统计对象才能复核冻结', () => {
+  const records = seedRecords();
+  const evidence = add(records, 'Document', 'PERSONNEL-EVIDENCE', { nameZh: '任职与出勤依据' });
+  const job = add(records, 'Employment', 'PERSONNEL-JOB', {
+    assignmentAgent: 'PERSON-CHEN', employmentUnit: 'ORG-RD', supportedBy: [evidence.id],
+  });
+  const attendance = add(records, 'AttendanceSummary', 'PERSONNEL-ATTENDANCE', {
+    recordBasis: ' 应出勤工时 ', isComplete: true, effortValue: 40, effortUnit: 'person-hour', supportedBy: [evidence.id],
+  });
+  const review = item => act(records, item.id, 'people.review', { reason: '已核对原始依据' });
+  assert.throws(() => review(job), /任职生效日期/);
+  job.data.effectiveFrom = '2026-11-23';
+  job.data.effectiveTo = job.data.effectiveFrom;
+  assert.throws(() => review(job), /结束日期必须晚于开始日期/);
+  delete job.data.effectiveTo;
+  assert.equal(record(review(job).records, job.id).frozen, true);
+
+  assert.throws(() => review(attendance), /出勤对象/);
+  attendance.data.aboutEntity = ['PERSON-CHEN'];
+  assert.throws(() => review(attendance), /起止日期/);
+  const period = add(records, 'TimePeriod', 'PERSONNEL-WEEK', { periodStart: '2026-11-23', periodEnd: '2026-11-28' });
+  attendance.data.inPeriod = period.id;
+  attendance.data.effortUnit = 'person-day';
+  assert.throws(() => review(attendance), /人时/);
+  attendance.data.effortUnit = 'person-hour';
+  assert.equal(record(review(attendance).records, attendance.id).frozen, true);
+});
+
 test('缺证与未关闭缺陷禁止发布，失败不改变原始对象', () => {
   const records = seedRecords(); const snapshot = JSON.stringify(records);
   assert.throws(() => runAction(records, 'VER-012', 'version.review', { reason: '申请评审' }, manager), /证据|缺陷/);
