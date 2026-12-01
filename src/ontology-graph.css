@@ -36,7 +36,7 @@
   display: none;
 }
 .ontology-detail-node-label.is-visible, .ontology-detail-node-labels .ontology-detail-node-label { display: inline; }
-.ontology-detail-dense { will-change: transform; }
+svg[data-dragging] > .ontology-detail-dense { will-change: transform; }
 .ontology-detail-edge { cursor: pointer; opacity: .55; }
 .ontology-detail-dense .ontology-detail-edge { opacity: .17; }
 .ontology-detail-edge:is(:hover, .is-selected) { opacity: 1; }

@@ -36,7 +36,10 @@ async function checkGraphInteraction(page, graph, node) {
   const start = await center(node);
   await page.mouse.down();
   await page.mouse.move(blank.x + 24, blank.y + 30, { steps: 8 });
+  const layerHint = () => graph.locator(':scope > g').evaluate(group => getComputedStyle(group).willChange);
+  assert.equal(await layerHint(), 'transform');
   await page.mouse.up();
+  assert.equal(await layerHint(), 'auto', '拖动结束后应释放图层，让后续缩放按新倍率清晰绘制');
   const panned = await canvasState(graph);
   assert.notEqual(panned.transform, original.transform);
   assert.deepEqual(panned.nodes, original.nodes);

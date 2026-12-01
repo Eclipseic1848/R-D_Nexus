@@ -413,6 +413,7 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
     setInspection(undefined);
     pointer.current.set(pointerId, pos);
     if (pointer.current.size > 1) {
+      event.currentTarget.removeAttribute('data-dragging');
       moved.current = true;
       drag.current = null;
       for (const id of pointer.current.keys()) event.currentTarget.setPointerCapture(id);
@@ -449,6 +450,7 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
     const initial = drag.current.start;
     if (!moved.current && Math.hypot(x - initial.x, y - initial.y) < 4) return;
     if (!moved.current) currentTarget.setPointerCapture(pointerId);
+    if (!currentTarget.hasAttribute('data-dragging')) currentTarget.setAttribute('data-dragging', '');
     const step = moved.current ? last : initial;
     moved.current = true;
     const dx = x - step.x, dy = y - step.y;
@@ -466,6 +468,7 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
     queueGesture();
   }
   function finish(event: PointerEvent<SVGSVGElement>) {
+    if (drag.current?.id === event.pointerId) event.currentTarget.removeAttribute('data-dragging');
     if (frame.current) {
       cancelAnimationFrame(frame.current);
       drawGesture();
