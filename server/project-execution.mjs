@@ -96,7 +96,8 @@ export async function reviewProjectExecution(args, { run } = {}) {
   const { value, runtime } = await execute({
     assistantId: 'project-execution', sessionId: reply.id,
     systemPrompt: '你是研发项目执行助手。结合用户问题、前文和最新补充解释原因与交期影响，可调用 read_project_progress 核对任务日报、关联里程碑及本项目交付。按任务当前登记的负责人、项目和日期核对原整改要求，区分已登记的任务安排与待经理确认的新跟进安排。涉及交付依赖时区分已登记的关联和推测。区分用户报告、已确认进展和待确认内容；依据不足时指出最需要核对的事项。直接给出自然中文答复，以及供确认的风险判断和跟进措施。只返回 JSON 对象 {"answer":'
-      + modelReplyExample('先说明任务现状。', '指出登记的依据，', '再说明交期影响，', '以及待核实事项。') + ',"assessment":"风险判断","suggestion":"具体跟进措施"}。',
+      + modelReplyExample('先说明任务现状。', '指出登记的依据，', '再说明交期影响，', '以及待核实事项。')
+      + ',"assessment":"风险判断","suggestion":"具体跟进措施","composerPrediction":"这项风险可以从哪条工作记录核对？"}。追问示例仅用于说明格式，请结合实际风险和已核对的依据填写。',
     tools: [readProgress],
     input: {
       question: args.message, history: args.history || [],

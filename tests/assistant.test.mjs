@@ -402,9 +402,10 @@ test('项目经理核对延期、阻塞与进展，确认后跟进任务进入�
     return records;
   };
   let calls = 0;
-  const run = async ({ assistantId, input }) => {
+  const run = async ({ assistantId, input, systemPrompt }) => {
     calls++;
     assert.equal(assistantId, 'project-execution');
+    assert.match(systemPrompt, /"assessment":"风险判断","suggestion":"具体跟进措施","composerPrediction":"/u);
     assert.equal(input.asOf, '2026-11-20');
     assert.ok(!JSON.stringify(input).includes(unrelatedMilestoneId));
     assert.equal(input.task.blocked, true);
