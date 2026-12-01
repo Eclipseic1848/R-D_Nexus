@@ -20,7 +20,7 @@
     "test:browser": "node --test tests/browser/*.test.mjs"
   },
   "dependencies": {
-    "coremind-ai": "2.2.0",
+    "coremind-ai": "2.4.0",
     "lucide-react": "^0.469.0",
     "partial-json": "0.1.7",
     "react": "19.2.0",

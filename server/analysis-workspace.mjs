@@ -60,7 +60,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
       if (!canReadSources(user, thread)) fail(403, '当前账号已无权读取本次分析使用的来源，请重新分析');
       return thread;
     },
-    async chat(user, input) {
+    async chat(user, input, runtimeOptions, currentUser = () => user) {
       const username = user.id;
       const message = typeof input.message === 'string' ? input.message.trim() : '';
       const files = input.materials ?? [];
@@ -124,8 +124,8 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           ...skills.map(entry => entry.recordId), ...sources.filter(entry => entry.sourceType === 'confirmed-assessment').map(entry => entry.id.slice('confirmed-'.length))])];
         const { reply, analysis, model, runtime } = await analyzeRequirement({
           messages, materials: sources, previousAnalysis: thread.analysis,
-          sessionId: `requirement:${username}:${thread.id}`, skills, knowledge,
-        });
+          sessionId: userMessage.id, skills, knowledge,
+        }, runtimeOptions);
         const cited = new Set(analysis.requirements.flatMap(item => item.evidence.map(evidence => evidence.sourceId)));
         const reuse = {
           knowledge: knowledge.filter(entry => cited.has(entry.id)).map(entry => ({
@@ -140,7 +140,9 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           messages: [...messages, { id: randomUUID(), role: 'assistant', content: reply, createdAt: updatedAt }],
           materials, analysis, model, runtime, reuse, knowledgeDependencies, updatedAt,
         };
-        if (!canReadSources(user, updated)) fail(403, '来源权限已更新，请重新分析');
+        const actor = currentUser();
+        if (actor?.id !== username) fail(401, '请重新登录后分析需求');
+        if (!canReadSources(actor, updated)) fail(403, '来源权限已更新，请重新分析');
         store.transaction(() => {
           store.saveThread(username, updated);
           addedMaterials.forEach((material, index) => store.saveAnalysisMaterial(

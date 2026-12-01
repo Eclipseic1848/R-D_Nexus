@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { createAnalysisWorkspace } from '../server/analysis-workspace.mjs';
+import { runCoreMindJson } from '../server/coremind-runtime.mjs';
+import { createApp } from '../server/index.mjs';
+import { generateProjectPlan } from '../server/project-planning.mjs';
+import { createProjectPlanningWorkspace } from '../server/project-planning-workspace.mjs';
+import { seedRecords } from '../server/seed.mjs';
+import { openStore } from '../server/store.mjs';
+
+test('需求分析和项目计划的追问仅携带已保存的业务历史', async t => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'rd-business-session-'));
+  t.after(() => rm(dataRoot, { recursive: true, force: true }));
+  const store = openStore(':memory:', seedRecords);
+  t.after(() => store.close());
+  let wire, rejectResult = false, malformed = false;
+  const provider = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    wire = JSON.parse(Buffer.concat(chunks).toString('utf8')).messages;
+    const result = rejectResult ? { reply: '此回复未通过业务校验' }
+      : { reply: '已核对', analysis: { requirements: [] }, plan: { tasks: [], milestones: [] } };
+    const frame = (delta, finish_reason) => 'data: ' + JSON.stringify({
+      id: 'fixture', model: 'deepseek-flash', choices: [{ index: 0, delta, finish_reason }],
+    }) + '\n\n';
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.end(frame({ role: 'assistant', content: malformed ? '缺少业务 JSON' : JSON.stringify(result) }, null) + frame({}, 'stop') + 'data: [DONE]\n\n');
+  });
+  await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { provider.closeAllConnections(); provider.close(resolve); }));
+  const options = { dataRoot, baseUrl: 'http://127.0.0.1:' + provider.address().port + '/v1', apiKey: '' };
+  const actor = { id: 'manager', role: 'manager' };
+  const analysis = createAnalysisWorkspace(store, { retrieve: () => ({ skills: [], knowledge: [] }) });
+  const planning = createProjectPlanningWorkspace({
+    store, canRead: () => true, canWrite: () => true, digest: JSON.stringify,
+    generate: request => generateProjectPlan(request, { run: args => runCoreMindJson(args, options) }),
+  });
+
+  for (const [name, chat] of [
+    ['需求分析', (input, currentUser) => analysis.chat(actor, input, options, currentUser)],
+    ['项目计划', (input, currentUser) => planning.chat(actor, 'PRJ-A', input, currentUser)],
+  ]) {
+    await t.test(name, async () => {
+      const accepted = '需要交付工单核对清单';
+      const discarded = '上轮未采纳的里程碑说明';
+      const first = await chat({ message: accepted });
+      rejectResult = true;
+      try { await assert.rejects(chat({ threadId: first.id, message: discarded }), { status: 502 }); }
+      finally { rejectResult = false; }
+      const next = await chat({ threadId: first.id, message: '请继续核对原先的交期' });
+      assert.equal(next.id, first.id);
+      assert.equal(next.messages.length, 4);
+      assert.deepEqual(next.messages.filter(turn => turn.role === 'user').map(turn => turn.content), [accepted, '请继续核对原先的交期']);
+      assert.equal(JSON.stringify(wire).split(accepted).length - 1, 1);
+      assert.doesNotMatch(JSON.stringify(wire), /上轮未采纳的里程碑说明|此回复未通过业务校验/u);
+      assert.equal(next.runtime.resumed, false);
+      await assert.rejects(chat({ threadId: first.id, message: '本轮生成期间退出登录' }, () => null), { status: 401 });
+      assert.deepEqual(store.thread(actor.id, first.id).messages, next.messages);
+    });
+  }
+  await t.test('项目计划路由审计采用本轮实际运行回执', async subtest => {
+    let failedRuntime;
+    const app = createApp({ filename: ':memory:', seed: seedRecords,
+      projectPlanningRuntimeOptions: { run: async args => {
+        try { return await runCoreMindJson(args, options); }
+        catch (error) { failedRuntime = error.runtime; throw error; }
+      } } });
+    await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+    subtest.after(() => app.close());
+    const token = app.store.createSession(actor);
+    const message = '请核对交付工单依据';
+    const chat = () => fetch('http://127.0.0.1:' + app.server.address().port + '/api/project-planning/PRJ-A/chat', {
+      method: 'POST', headers: { Cookie: 'rd_session=' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ message }),
+    });
+    const response = await chat();
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    const { version, model, runId } = body.thread.runtime;
+    const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+    assert.equal(version, manifest.dependencies['coremind-ai']);
+    assert.ok(runId);
+    malformed = true;
+    try { assert.equal((await chat()).status, 502); } finally { malformed = false; }
+    const receipts = app.store.audits().filter(item => item.action === 'assistant.model.run' && item.subject === 'project-planning');
+    assert.equal(receipts.length, 2);
+    assert.ok(failedRuntime?.runId && failedRuntime.runId !== runId);
+    for (const [result, id] of [['成功', runId], ['失败', failedRuntime.runId]]) {
+      const receipt = receipts.find(item => item.result === result);
+      assert.equal(receipt.actor, actor.id);
+      assert.ok(receipt.detail.endsWith(`CoreMind ${version}，模型 ${model}，运行编号 ${id}`));
+      assert.ok(!receipt.detail.includes(message));
+    }
+  });
+});

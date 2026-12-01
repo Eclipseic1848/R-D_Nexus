@@ -758,14 +758,21 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     return async (...args) => {
       const started = performance.now();
       let result = '失败';
+      let runtime;
       try {
         const usePreferences = allowPreferences && ['workbench', 'wence', 'knowledge.search', 'indicator-inquiry', 'ops.brief', 'cost.period'].includes(context);
         const reply = usePreferences ? await run(personalMemory.modelRequest(user.id, args[0]), ...args.slice(1)) : await run(...args);
+        runtime = reply?.runtime;
         result = '成功';
         return reply;
+      } catch (error) {
+        runtime = error?.runtime;
+        throw error;
       } finally {
         const elapsed = Math.round(performance.now() - started);
-        store.audit(user.id, 'assistant.model.run', context, result, '模型调用耗时 ' + elapsed + ' 毫秒');
+        const receipt = runtime?.framework === 'CoreMind' && runtime.version && runtime.model && runtime.runId
+          ? `，CoreMind ${runtime.version}，模型 ${runtime.model}，运行编号 ${runtime.runId}` : '';
+        store.audit(user.id, 'assistant.model.run', context, result, '模型调用耗时 ' + elapsed + ' 毫秒' + receipt);
       }
     };
   }
@@ -809,8 +816,12 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       }
       if (releasePending) return send(503, { error: '工作区正在发布，请稍后重新打开' });
       const token = tokenOf(req);
-      user = store.session(token);
-      if (user) Object.defineProperty(user, 'knowledgeAdministrator', { value: administrator });
+      function readCurrentUser() {
+        const actor = store.session(token);
+        if (actor) Object.defineProperty(actor, 'knowledgeAdministrator', { value: administrator });
+        return actor;
+      }
+      user = readCurrentUser();
       if (!['GET', 'HEAD'].includes(req.method)) {
         const origin = req.headers.origin;
         if (req.headers['sec-fetch-site'] === 'cross-site') fail(403, '拒绝跨站请求');
@@ -896,8 +907,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       }
       if (route === '/api/wence' || route === '/api/wence/chat') {
         const current = () => {
-          const actor = store.session(token) || fail(401, '请重新登录');
-          Object.defineProperty(actor, 'knowledgeAdministrator', { value: administrator });
+          const actor = readCurrentUser() || fail(401, '请重新登录');
           const records = store.records();
           const profile = wenceProfile(actor, administrator, records, store.accounts());
           if (!profile) fail(403, '当前账号无法使用问策Agent');
@@ -968,7 +978,9 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         return send(200, analysisWorkspace.threads(user.id, user, conversationCursor(Object.fromEntries(requestUrl.searchParams))));
       }
       if (route === '/api/requirement-analysis/chat' && req.method === 'POST') {
-        return send(200, { thread: await analysisWorkspace.chat(user, await bodyOf(req)) });
+        const thread = await analysisWorkspace.chat(user, await bodyOf(req),
+          { run: withModelAudit(user, 'requirement-analysis') }, readCurrentUser);
+        return send(200, { thread });
       }
       if (route === '/api/requirement-analysis/learning' && req.method === 'GET') {
         const options = { threadId: requestUrl.searchParams.get('threadId') || undefined };
@@ -991,7 +1003,11 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const requirementId = decodeURIComponent(versionPlanRoute[1]);
         const action = versionPlanRoute[2];
         if (!action && req.method === 'GET') return send(200, versionPlanning.get(user, requirementId, conversationCursor(Object.fromEntries(requestUrl.searchParams))));
-        if (action === 'chat' && req.method === 'POST') return send(200, { thread: await versionPlanning.chat(user, requirementId, await bodyOf(req)) });
+        if (action === 'chat' && req.method === 'POST') {
+          const thread = await versionPlanning.chat(user, requirementId, await bodyOf(req),
+            withModelAudit(user, 'product-version-planning'), readCurrentUser);
+          return send(200, { thread });
+        }
         if (action === 'confirm' && req.method === 'POST') return send(200, versionPlanning.confirm(user, requirementId, await bodyOf(req)));
       }
       const projectPlanRoute = /^\/api\/project-planning\/([^/]+)(?:\/(chat|confirm))?$/.exec(route);
@@ -999,7 +1015,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const requirementId = decodeURIComponent(projectPlanRoute[1]);
         const action = projectPlanRoute[2];
         if (!action && req.method === 'GET') return send(200, planning.get(user, requirementId, conversationCursor(Object.fromEntries(requestUrl.searchParams))));
-        if (action === 'chat' && req.method === 'POST') return send(200, { thread: await planning.chat(user, requirementId, await bodyOf(req), () => store.session(token)) });
+        if (action === 'chat' && req.method === 'POST') return send(200, { thread: await planning.chat(user, requirementId, await bodyOf(req), readCurrentUser) });
         if (action === 'confirm' && req.method === 'POST') return send(200, planning.confirm(user, requirementId, await bodyOf(req)));
       }
       const analysisRoute = /^\/api\/requirement-analysis\/([a-f0-9-]+)(?:\/materials\/([a-f0-9-]+))?$/.exec(route);
@@ -1217,7 +1233,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const current = store.session(token);
         if (!current) fail(401, '请先登录');
         const result = route.endsWith('/draft') ? workReports.update(current, input)
-          : route.endsWith('/submit') ? workReports.submit(current, input) : await workReports.organize(current, input);
+          : route.endsWith('/submit') ? workReports.submit(current, input)
+          : await workReports.organize(current, input, withModelAudit(current, 'employee-work-report', workReportRuntimeOptions?.run));
         if (!store.session(token)) fail(401, '请重新登录');
         if (route.endsWith('/organize')) {
           const view = workReports.view(current, input.date);
@@ -1414,6 +1431,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           const { view, basis } = review(store.records());
           const draft = await draftApplicationFollowUp(view, basis, {
             ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...applicationPreparationRuntimeOptions,
+            run: withModelAudit(user, 'application.note', applicationPreparationRuntimeOptions?.run),
             revision: input.revision,
           });
           review(store.records());

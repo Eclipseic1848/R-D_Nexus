@@ -162,6 +162,7 @@ test('测试阶段助手连续调用不受历史用量限制，仍校验岗位�
     assert.equal(latest.filter(item => item.result === '成功').length, 7);
     assert.equal(latest.filter(item => item.result === '失败').length, 1);
     assert.ok(latest.every(item => item.actor === 'member' && /模型调用耗时 \d+ 毫秒/u.test(item.detail)));
+    assert.ok(latest.every(item => !item.detail.includes('CoreMind')));
     assert.ok(!JSON.stringify(latest).includes('核对了联调进展'));
   } finally { await app.close(); }
 });

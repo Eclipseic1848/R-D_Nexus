@@ -181,3 +181,28 @@ test('CoreMind 保留工具结果和会话，并在本轮恢复不完整的 JSON
   assert.match(JSON.stringify(requests[3].messages.at(-1)), /核对每个数组和对象都已闭合/);
   assert.ok(requests.at(-1).messages.some(message => JSON.stringify(message).includes('第一轮')));
 });
+
+test('模型请求失败能按真实运行编号回查，调用前失败不产生回执', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'rd-coremind-failure-'));
+  const provider = createServer((_req, res) => {
+    res.writeHead(403, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: '无可用模型权限' } }));
+  });
+  await new Promise(ready => provider.listen(0, '127.0.0.1', ready));
+  t.after(async () => {
+    provider.closeAllConnections();
+    await new Promise(done => provider.close(done));
+    await rm(root, { recursive: true, force: true });
+  });
+  const request = { assistantId: 'receipt-fixture', systemPrompt: '核对工作安排。', input: { question: '本周先做什么？' } };
+  const options = { apiKey: '', dataRoot: root };
+  await assert.rejects(runCoreMindJson(request, options), error => error.status === 503 && !error.runtime);
+  await assert.rejects(runCoreMindJson(request, { ...options, baseUrl: 'http://127.0.0.1:' + provider.address().port + '/v1' }), error => {
+    assert.equal(error.runtime.framework, 'CoreMind');
+    assert.equal(error.runtime.version, manifest.dependencies['coremind-ai']);
+    assert.equal(error.runtime.model, 'deepseek-flash');
+    assert.ok(error.runtime.runId);
+    assert.doesNotMatch(JSON.stringify(error.runtime), /本周先做什么/u);
+    return true;
+  });
+});

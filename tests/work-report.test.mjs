@@ -150,7 +150,7 @@ test('整理多条只采原文实际工时，返回可编辑建议，模型等�
       { workId: trainingId, description: '完成新人培训', sourceQuote: '参加新人培训2个小时', duration: '2个小时' },
       { workId: 'UNAVAILABLE', description: '待提供账号', sourceQuote: '等待账号授权', duration: '4小时' },
       { description: '重复的时间引用', sourceQuote: '给甲项目联调3小时', duration: '3小时' },
-    ] } };
+    ] }, runtime: { framework: 'CoreMind', version: 'test-version', model: 'test-model', runId: 'test-run' } };
   } } });
   try {
     const { owner, task, training } = await setup(running);
@@ -160,6 +160,10 @@ test('整理多条只采原文实际工时，返回可编辑建议，模型等�
       date: day, version: 0, sourceText: '给甲项目联调3小时，参加新人培训2个小时，等待账号授权',
     };
     const organize = await owner.http(workspace + '/organize', 'POST', source);
+    const audit = running.app.store.audits().find(item => item.action === 'assistant.model.run' && item.subject === 'employee-work-report');
+    assert.equal(audit.actor, 'report.member');
+    assert.match(audit.detail, /CoreMind test-version，模型 test-model，运行编号 test-run/u);
+    assert.ok(!audit.detail.includes(source.sourceText));
     assert.deepEqual(organize.rows.map(item => [item.workId, item.hours]), [[task.id, 3], [training.id, 2], [null, null], [null, null]]);
     assert.equal((await owner.http(workspace + selectedDay)).draft.version, 0);
     assert.deepEqual(await owner.http(workspace + '/organize', 'POST', source), organize);

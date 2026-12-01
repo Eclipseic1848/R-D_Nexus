@@ -175,7 +175,9 @@ export async function runCoreMindJson({
       turn = await session.chat(message);
       stream?.signal.throwIfAborted();
       if (turn.run.outcome.status !== 'succeeded') break;
-      events.push(...turn.events);
+      for (const event of turn.events) {
+        if (event.type === 'tool_call' || event.type === 'tool_result') events.push(event);
+      }
       value = parsedReply(turn, assistantId, markdownField);
       if (value) {
         if (stream) restoreModelText(value, fields, assistantId);
@@ -189,8 +191,12 @@ export async function runCoreMindJson({
   } finally {
     subscription?.close();
   }
-  if (turn.run.outcome.status !== 'succeeded') throw failedRun(turn.run.outcome, apiKey?.trim());
-  if (!value) throw runError(502, '本轮结果不完整，请重试。');
+  const receipt = {
+    framework: 'CoreMind', version, model: turn.events.findLast(event => event.type === 'provider_request')?.modelId,
+    sessionId: id, runId: turn.run.runId, resumed,
+  };
+  if (turn.run.outcome.status !== 'succeeded') throw Object.assign(failedRun(turn.run.outcome, apiKey?.trim()), { runtime: receipt });
+  if (!value) throw Object.assign(runError(502, '本轮结果不完整，请重试。'), { runtime: receipt });
   const prediction = typeof value.composerPrediction === 'string' ? value.composerPrediction.trim() : '';
   if (meter && prediction && prediction.length <= 100
     && !/[\r\n]|\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b/iu.test(prediction)
@@ -203,8 +209,7 @@ export async function runCoreMindJson({
   return {
     value,
     runtime: {
-      framework: 'CoreMind', version, model: coreMindModel, sessionId: id,
-      runId: turn.run.runId, resumed,
+      ...receipt,
       skillLoads: [...loaded].map(skillId => selectedSkills.get(skillId)).filter(Boolean),
       toolResults: results.filter(event => toolNames.has(event.tool))
         .map(event => ({ name: event.tool, callId: event.callId })),

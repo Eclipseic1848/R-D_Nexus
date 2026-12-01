@@ -225,7 +225,7 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
       return { source, products, canConfirm, thread: page.threads[0] || null, ...page,
         latestPlan: latestPlan(user, requirementId, records, revisionOnly) };
     },
-    async chat(user, requirementId, input) {
+    async chat(user, requirementId, input, execute = run, currentUser = () => user) {
       const message = typeof input.message === 'string' ? input.message.trim() : '';
       if (!message || message.length > 16_000) fail(400, '请输入版本核对问题或补充核对结果');
       const current = context(user, requirementId, store.records());
@@ -265,19 +265,27 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
           effect: { operations: ['read'], reversible: true },
           execute: async () => ({ documents, unreadable }),
         });
-        const { value, runtime } = await run({ assistantId: kind, systemPrompt: instructions(),
+        const { value, runtime } = await execute({ assistantId: kind, systemPrompt: instructions(),
           input: { source: current.source, reference: titleOf(chosen.reference), target: titleOf(chosen.target),
             turns: turns.slice(-16), ...(sameReference && { previous: previous.items }) }, tools: [readEvidence] });
-        const latest = context(user, requirementId, store.records());
+        const actor = currentUser();
+        if (actor?.id !== user.id) fail(401, '请重新登录后核对版本');
+        const latest = context(actor, requirementId, store.records());
         if (latest.revisionOnly && !current.revisionOnly) fail(409, '需求依据已更新，请从当前修订重新核对');
+        const accessIds = [...new Set([requirementId, ...(current.source.revision ? [current.source.revision.id] : []),
+          selection.productId, selection.referenceVersionId, selection.targetVersionId,
+          ...sources.map(item => item.record.id), ...(sameReference ? previous.accessIds : [])])];
+        if (!accessIds.every(id => latest.byId.has(id))) fail(403, '版本资料的查看范围已变更，请重新核对');
+        const latestSelection = select(latest, selection);
+        if (titleOf(latestSelection.target) !== titleOf(chosen.target) || evidenceSnapshot(latest, latestSelection).signature !== signature) {
+          fail(409, '版本核对依据已更新，请重新核对');
+        }
         const reply = text(value?.reply, 4000);
         if (!reply) fail(502, '本轮未返回版本核对结果，请再发送一次');
         const updatedAt = new Date().toISOString();
         const thread = { id: previous?.id || randomUUID(), kind, requirementId, selection,
           createdAt: previous?.createdAt || currentMessage.createdAt, updatedAt, sourceFingerprint: signature, revisionOnly: current.revisionOnly === true,
-          accessIds: [...new Set([requirementId, ...(current.source.revision ? [current.source.revision.id] : []),
-            selection.productId, selection.referenceVersionId, selection.targetVersionId,
-            ...sources.map(item => item.record.id), ...(sameReference ? previous.accessIds : [])])],
+          accessIds,
           messages: [...turns, { id: randomUUID(), role: 'assistant', content: reply, createdAt: updatedAt }],
           items: draftItems(value.items, documents), runtime };
         store.saveThread(user.id, thread);

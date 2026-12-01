@@ -72,6 +72,7 @@ function sourcedHours(source, quote, duration, used) {
 }
 
 export function createWorkReportWorkspace({ store, canRead, canWrite, submitWorkLog, runtimeOptions }) {
+  const { run = runCoreMindJson, ...options } = runtimeOptions ?? {};
   store.db.exec(`CREATE TABLE IF NOT EXISTS work_report_drafts (
     username TEXT NOT NULL REFERENCES users(username), workday TEXT NOT NULL, json TEXT NOT NULL,
     PRIMARY KEY (username, workday)
@@ -127,15 +128,14 @@ export function createWorkReportWorkspace({ store, canRead, canWrite, submitWork
     return view(user, date);
   }
 
-  async function organize(user, input) {
+  async function organize(user, input, execute = run) {
     const date = reportDate(input.date);
     const { candidates, draft } = view(user, date);
     checkVersion(draft, input.version);
     const source = input.sourceText;
     if (typeof source !== 'string' || !source.trim() || source.length > maximumText) fail(400, '请填写1至6000字的原始工作记录');
     const preferred = candidates.find(item => item.id === input.preferredWorkId);
-    const { run = runCoreMindJson, ...options } = runtimeOptions || {};
-    const { value } = await run({ assistantId: 'employee-work-report', sessionId: randomUUID(),
+    const { value } = await execute({ assistantId: 'employee-work-report', sessionId: randomUUID(),
       systemPrompt: '把员工的原始工作记录按不同工作整理成可核对的中文条目，保留原文里的进度、待办和阻塞。只返回 JSON 对象 {"rows":[{"workId":可选归属ID或null,"description":"正文","sourceQuote":"包含该项实际工作的连续原文","duration":"原文的实际时长表达或空字符串"}]}。归属仅从已给候选选，不能确定或名称重合时给 null。没有注明单项实际工时、只说上午下午、预计或合计时，duration 为空。不要拆分或推算工时，原文片段须逐字引用。每条只包含该项内容，最多30条。',
       input: { sourceText: source, candidates, preferredWorkId: preferred?.id ?? null },
     }, options);

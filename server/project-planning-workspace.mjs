@@ -137,7 +137,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
         if (input.targetKey && ![...(thread.plan?.tasks || []), ...(thread.plan?.milestones || [])].some(item => item.key === input.targetKey))
           fail(400, '请选择当前草稿中要调整的安排');
         const { reply, plan, runtime } = await generate({
-          source, people, thread: { ...thread, messages }, targetKey: input.targetKey, sessionId: `project:${user.id}:${thread.id}`,
+          source, people, thread: { ...thread, messages }, targetKey: input.targetKey, sessionId: messages.at(-1).id,
         }, user);
         const latestUser = currentUser();
         if (latestUser?.id !== user.id) fail(401, '请重新登录后拟订计划');

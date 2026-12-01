@@ -123,3 +123,19 @@ test('版本资料变化或失去访问权限后需重新核对', async t => {
   hidden.add(selection.referenceVersionId);
   assert.equal(workspace.get(manager, requirementId).thread, null);
 });
+
+test('版本核对生成期间依据更新或收回时不返回旧回复', async t => {
+  const { workspace, store, manager, requirementId, selection, hidden } = fixture(t);
+  const input = { ...selection, message: '核对导出能力' };
+  const chat = (change, currentUser) => workspace.chat(manager, requirementId, input, async () => {
+    change();
+    return { value: { reply: '已按原来的版本说明核对。', items: [{ title: '导出 PDF', status: 'unknown' }] } };
+  }, currentUser);
+  await assert.rejects(chat(() => {}, () => null), { status: 401 });
+  await assert.rejects(chat(() => {
+    const reference = store.records().find(record => record.id === selection.referenceVersionId);
+    store.save([{ ...reference, version: reference.version + 1 }]);
+  }), { status: 409 });
+  await assert.rejects(chat(() => hidden.add(selection.referenceVersionId)), { status: 403 });
+  assert.equal(workspace.get(manager, requirementId).threads.length, 0);
+});
