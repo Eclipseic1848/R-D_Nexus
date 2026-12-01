@@ -135,6 +135,49 @@ function edgeGeometry(a: Point, b: Point, index: number, count: number, reversed
   };
 }
 
+const EdgeMark = memo(function EdgeMark({ edge, a, b, index, count, active, muted, labelFits, marker, onEdge }: {
+  edge: CanvasEdge; a: Point; b: Point; index: number; count: number; active: boolean; muted: boolean;
+  labelFits: boolean; marker: string; onEdge: Props['onEdge'];
+}) {
+  const { path, label, angle } = useMemo(() => edgeGeometry(a, b, index, count, edge.source > edge.target),
+    [a, b, index, count, edge.source, edge.target]);
+  const inheritance = edge.kind === 'inheritance';
+  const arrow = marker + (inheritance ? '-inheritance' : '-relation');
+  return <g className={`ontology-detail-edge${active ? ' is-selected' : ''}${muted ? ' ontology-detail-muted' : ''}`}
+    data-graph-edge={edge.id} data-edge-kind={edge.kind} data-edge-relation={edge.relation}
+    style={{ '--ontology-active-arrow': `url(#${arrow}-active)` } as CSSProperties}
+    data-edge-source={edge.source} data-edge-target={edge.target} onClick={() => onEdge(edge.id)}>
+    <title>{edge.label}</title>
+    <path d={path} fill="none" stroke="transparent" strokeWidth="7" vectorEffect="non-scaling-stroke" pointerEvents="stroke" />
+    <path d={path} fill="none" className="ontology-detail-line" stroke={active ? '#3265a1' : '#8a9db8'} strokeWidth={active ? 1.7 : 1.2}
+      strokeDasharray={inheritance ? '5 4' : undefined} markerEnd={`url(#${arrow}-${active ? 'active' : 'normal'})`} pointerEvents="none"/>
+    {labelFits && <text x={label.x} y={label.y} textAnchor="middle" className="ontology-detail-edge-label" fontSize="11"
+      transform={`rotate(${angle} ${label.x} ${label.y})`}
+      fill="#244472" stroke="#f7faff" strokeWidth="4" paintOrder="stroke">{edge.label}</text>}
+  </g>;
+});
+
+const NodeMark = memo(function NodeMark({ node, point, className, hint, tabStop, showLabel, nearRoot, onNode }: {
+  node: CanvasNode; point: Point; className: string; hint?: string; tabStop: boolean; showLabel: boolean; nearRoot: boolean;
+  onNode: Props['onNode'];
+}) {
+  return <g data-graph-node={node.id} data-node-label={node.label} role="button"
+    aria-label={node.label} aria-haspopup="dialog" aria-describedby={hint} tabIndex={tabStop ? 0 : -1}
+    className={className} transform={`translate(${point.x} ${point.y})`} style={{ color: graphGroupColor(node.group) }}
+    onKeyDown={event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      if (!event.repeat) onNode(node.id);
+    }} onClick={() => onNode(node.id)}>
+    <circle className="ontology-detail-hit" r={nodeRadius + 4} fill="transparent" />
+    <circle className="ontology-detail-halo" r={nodeRadius + 6} fill="currentColor" />
+    <circle className="ontology-detail-dot" r={nodeRadius} fill="currentColor" stroke="white" strokeWidth="1.4" />
+    <text className={`ontology-detail-node-label${showLabel ? ' is-visible' : ''}`} y={nearRoot ? -nodeRadius - 4 : nodeRadius + 4}
+      textAnchor="middle" dominantBaseline={nearRoot ? 'auto' : 'hanging'} fill="#233c58" stroke="#f7faff" strokeWidth="3.5"
+      paintOrder="stroke" strokeLinejoin="round">{node.label}</text>
+  </g>;
+});
+
 const GraphMarks = memo(function GraphMarks({ nodes, edges, points, layout, selectedNode, selectedEdge, selectedNodes,
   selectedEdges, inspected, zoom, tabNode, hintId, onNode, onEdge }: Omit<Props, 'layoutKey' | 'viewportKey'> & {
     points: Map<string, Point>; inspected?: string; zoom: number; tabNode: string; hintId: string;
@@ -172,7 +215,6 @@ const GraphMarks = memo(function GraphMarks({ nodes, edges, points, layout, sele
       relatedNodes.add(edge.target);
     }
   }
-  const stroke = (inheritance: boolean, active: boolean) => `url(#${marker}-${inheritance ? 'inheritance' : 'relation'}-${active ? 'active' : 'normal'})`;
   return <>
     <defs>
       {[false, true].flatMap(inheritance => [false, true].map(active => {
@@ -185,58 +227,37 @@ const GraphMarks = memo(function GraphMarks({ nodes, edges, points, layout, sele
     </defs>
     {pairs.flatMap(group => group.map((edge, index) => {
       const a = points.get(edge.source), b = points.get(edge.target);
-      if (!a || !b || edge.source !== edge.target && Math.hypot(a.x - b.x, a.y - b.y) < nodeRadius * 2) return null;
-      const { path, label, angle } = edgeGeometry(a, b, index, group.length, edge.source > edge.target);
+      if (!a || !b) return null;
+      const distance = Math.hypot(a.x - b.x, a.y - b.y);
+      if (edge.source !== edge.target && distance < nodeRadius * 2) return null;
       const incident = edge.source === root || edge.target === root;
       const active = incident || !inspected && activeEdges.has(edge.id);
-      const muted = hasSelection && !active, inheritance = edge.kind === 'inheritance';
       const textWidth = edge.label.length * Math.max(11, 8 * zoom);
-      let labelFits = edge.source === edge.target || (Math.hypot(a.x - b.x, a.y - b.y) - nodeRadius * 2) * zoom > textWidth + 14;
+      let labelFits = edge.source === edge.target || (distance - nodeRadius * 2) * zoom > textWidth + 14;
       if (inspected && active && labelFits) {
+        const { label, angle } = edgeGeometry(a, b, index, group.length, edge.source > edge.target);
         const radians = angle * Math.PI / 180;
         const halfWidth = Math.abs(Math.cos(radians)) * textWidth / 2 + 5, halfHeight = Math.abs(Math.sin(radians)) * textWidth / 2 + 7;
         labelFits = !drawnLabels.some(other => Math.abs(label.x - other.point.x) * zoom < halfWidth + other.halfWidth
           && Math.abs(label.y - other.point.y) * zoom < halfHeight + other.halfHeight);
         if (labelFits) drawnLabels.push({ point: label, halfWidth, halfHeight });
       }
-      return <g key={edge.id} className={`ontology-detail-edge${active ? ' is-selected' : ''}${muted ? ' ontology-detail-muted' : ''}`}
-        data-graph-edge={edge.id} data-edge-kind={edge.kind} data-edge-relation={edge.relation}
-        style={{ '--ontology-active-arrow': stroke(inheritance, true) } as CSSProperties}
-        data-edge-source={edge.source} data-edge-target={edge.target} onClick={() => onEdge(edge.id)}>
-        <title>{edge.label}</title>
-        <path d={path} fill="none" stroke="transparent" strokeWidth="7" vectorEffect="non-scaling-stroke" pointerEvents="stroke" />
-        <path d={path} fill="none" className="ontology-detail-line" stroke={active ? '#3265a1' : '#8a9db8'} strokeWidth={active ? 1.7 : 1.2}
-          strokeDasharray={inheritance ? '5 4' : undefined} markerEnd={stroke(inheritance, active)} pointerEvents="none"/>
-        <text x={label.x} y={label.y} textAnchor="middle" className="ontology-detail-edge-label" fontSize="11" display={labelFits ? undefined : 'none'}
-          transform={`rotate(${angle} ${label.x} ${label.y})`}
-          fill="#244472" stroke="#f7faff" strokeWidth="4" paintOrder="stroke">{edge.label}</text>
-      </g>;
+      return <EdgeMark key={edge.id} edge={edge} a={a} b={b} index={index} count={group.length} active={active}
+        muted={!inspected && hasSelection && !active} labelFits={labelFits} marker={marker} onEdge={onEdge} />;
     }))}
     {nodes.map(node => {
       const point = points.get(node.id);
       if (!point) return null;
       const isRoot = node.id === inspected, related = relatedNodes.has(node.id);
       const active = !inspected && activeNodes.has(node.id);
-      const muted = hasSelection && !related;
+      const muted = !inspected && hasSelection && !related;
       const showLabel = related || labels.has(node.id) || nodes.length <= 24 || layout === 'scene';
-      const nearRoot = !isRoot && rootPoint && Math.abs(point.x - rootPoint.x) * zoom < (rootLabel.length + node.label.length) * 6 + 4
+      const nearRoot = !isRoot && !!rootPoint && Math.abs(point.x - rootPoint.x) * zoom < (rootLabel.length + node.label.length) * 6 + 4
         && Math.abs(point.y - rootPoint.y) * zoom < 17;
-      return <g key={node.id} data-graph-node={node.id} data-node-label={node.label} role="button"
-        aria-label={node.label} aria-haspopup="dialog" aria-describedby={isRoot ? hintId : undefined} tabIndex={node.id === tabNode ? 0 : -1}
-        className={`ontology-detail-node${isRoot ? ' is-inspected' : ''}${active ? ' is-selected' : ''}${muted ? ' ontology-detail-muted' : ''}`}
-        transform={`translate(${point.x} ${point.y})`} style={{ color: graphGroupColor(node.group) }}
-        onKeyDown={event => {
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          event.preventDefault();
-          if (!event.repeat) onNode(node.id);
-        }} onClick={() => onNode(node.id)}>
-        <circle className="ontology-detail-hit" r={nodeRadius + 4} fill="transparent" />
-        <circle className="ontology-detail-halo" r={nodeRadius + 6} fill="currentColor" />
-        <circle className="ontology-detail-dot" r={nodeRadius} fill="currentColor" stroke="white" strokeWidth="1.4" />
-        <text className={`ontology-detail-node-label${showLabel ? ' is-visible' : ''}`} y={nearRoot ? -nodeRadius - 4 : nodeRadius + 4}
-          textAnchor="middle" dominantBaseline={nearRoot ? 'auto' : 'hanging'} fill="#233c58" stroke="#f7faff" strokeWidth="3.5"
-          paintOrder="stroke" strokeLinejoin="round">{node.label}</text>
-      </g>;
+      const className = ['ontology-detail-node', isRoot && 'is-inspected', active && 'is-selected',
+        inspected && related && 'is-related', muted && 'ontology-detail-muted'].filter(Boolean).join(' ');
+      return <NodeMark key={node.id} node={node} point={point} className={className} hint={isRoot ? hintId : undefined}
+        tabStop={node.id === tabNode} showLabel={showLabel} nearRoot={nearRoot} onNode={onNode} />;
     })}
   </>;
 });
@@ -250,9 +271,12 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
   const svg = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState(initialSize);
   const [view, setView] = useState(origin);
+  const [labelZoom, setLabelZoom] = useState(origin.zoom);
   const [points, setPoints] = useState(() => positions(nodes, layout, selectedNode));
   const pointsRef = useRef(points);
   const viewRef = useRef(view);
+  const frame = useRef(0);
+  const zoomEnd = useRef(0);
   const remembered = useRef(new Map<string, Point>());
   const active = useRef({ key: viewportKey, layout: '' });
   const manual = useRef(false);
@@ -268,17 +292,35 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
   function updateView(next: View) {
     viewRef.current = next;
     setView(next);
+    setLabelZoom(next.zoom);
+  }
+  function drawGesture() {
+    frame.current = 0;
+    setView(viewRef.current);
+    setPoints(pointsRef.current);
+    const { zoom } = viewRef.current;
+    // 长时间连续缩放时，每跨一倍先调整标签，避免文字随图无限放大或缩小。
+    setLabelZoom(previous => zoom >= previous * 2 || zoom <= previous / 2 ? zoom : previous);
+  }
+  function queueGesture() {
+    if (!frame.current) frame.current = requestAnimationFrame(drawGesture);
   }
   function updatePoints(next: Map<string, Point>) {
     if (samePoints(pointsRef.current, next)) return;
     pointsRef.current = next;
     setPoints(next);
   }
-  function zoomAt(ratio: number, before: Point = { x: 0, y: 0 }, after = before) {
+  function zoomAt(ratio: number, before: Point = { x: 0, y: 0 }, after = before, continuous = false) {
     const { zoom, pan } = viewRef.current;
     const next = zoomLevel(zoom * ratio);
     manual.current = true;
-    updateView({ zoom: next, pan: { x: after.x - (before.x - pan.x) * next / zoom, y: after.y - (before.y - pan.y) * next / zoom } });
+    if (next === zoom && before.x === after.x && before.y === after.y) return;
+    const nextView = { zoom: next, pan: { x: after.x - (before.x - pan.x) * next / zoom, y: after.y - (before.y - pan.y) * next / zoom } };
+    if (!continuous) return updateView(nextView);
+    viewRef.current = nextView;
+    queueGesture();
+    window.clearTimeout(zoomEnd.current);
+    zoomEnd.current = window.setTimeout(() => setLabelZoom(viewRef.current.zoom), 100);
   }
 
   useLayoutEffect(() => {
@@ -294,10 +336,14 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
       if (!event.deltaY) return;
       event.preventDefault();
       const { left, top, width, height } = element.getBoundingClientRect();
-      zoomAt(event.deltaY < 0 ? 1.1 : 1 / 1.1, { x: event.clientX - left - width / 2, y: event.clientY - top - height / 2 });
+      const anchor = { x: event.clientX - left - width / 2, y: event.clientY - top - height / 2 };
+      zoomAt(event.deltaY < 0 ? 1.1 : 1 / 1.1, anchor, anchor, true);
     }
     element.addEventListener('wheel', wheel, { passive: false });
     return () => {
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+      window.clearTimeout(zoomEnd.current);
       previousViewport = { ...active.current, view: viewRef.current, points: new Map([...remembered.current, ...pointsRef.current]) };
       ro.disconnect();
       element.removeEventListener('wheel', wheel);
@@ -396,7 +442,7 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
       if (!before) return;
       const box = currentTarget.getBoundingClientRect();
       const center = (a: Point) => ({ x: (a.x + other.x - box.width) / 2 - box.left, y: (a.y + other.y - box.height) / 2 - box.top });
-      zoomAt(after / before, center(last), center(next));
+      zoomAt(after / before, center(last), center(next), true);
       return;
     }
     if (drag.current?.id !== pointerId) return;
@@ -412,13 +458,18 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
       const point = pointsRef.current.get(node)!;
       const next = new Map(pointsRef.current);
       next.set(node, { x: point.x + dx / zoom, y: point.y + dy / zoom });
-      updatePoints(next);
+      pointsRef.current = next;
     } else {
       manual.current = true;
-      updateView({ zoom, pan: { x: pan.x + dx, y: pan.y + dy } });
+      viewRef.current = { zoom, pan: { x: pan.x + dx, y: pan.y + dy } };
     }
+    queueGesture();
   }
   function finish(event: PointerEvent<SVGSVGElement>) {
+    if (frame.current) {
+      cancelAnimationFrame(frame.current);
+      drawGesture();
+    }
     pointer.current.delete(event.pointerId);
     if (pointer.current.size === 1 && !drag.current) {
       const [id, start] = pointer.current.entries().next().value!;
@@ -426,10 +477,10 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
     } else if (!pointer.current.size) drag.current = null;
   }
 
-  const edgeText = 11 * view.zoom;
+  const edgeText = 11 * labelZoom;
   const hintAnchor = inspected && points.get(inspected.id);
   const labels = [
-    view.zoom >= .9 && 'ontology-detail-node-labels',
+    labelZoom >= .9 && 'ontology-detail-node-labels',
     edgeText >= 11 && 'ontology-detail-edge-labels',
     (inspected || edgeText >= 7) && 'ontology-detail-active-edge-labels',
     edgeText >= 4 && 'ontology-detail-hover-edge-labels',
@@ -482,12 +533,12 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
         onBlur={() => setInspection(undefined)}
         onClickCapture={event => { setInspection(undefined); if (moved.current) { event.stopPropagation(); moved.current = false; } }}>
         <g className={labels}
-          style={{ '--graph-node-font': Math.min(54, Math.max(8, 12 / view.zoom)) + 'px',
-            '--graph-edge-font': Math.min(37, Math.max(8, 11 / view.zoom)) + 'px',
-            '--graph-node-hit': Math.min(24, Math.max(nodeRadius + 4, 11 / view.zoom)) + 'px' } as CSSProperties}
+          style={{ '--graph-node-font': Math.min(54, Math.max(8, 12 / labelZoom)) + 'px',
+            '--graph-edge-font': Math.min(37, Math.max(8, 11 / labelZoom)) + 'px',
+            '--graph-node-hit': Math.min(24, Math.max(nodeRadius + 4, 11 / labelZoom)) + 'px' } as CSSProperties}
           transform={`translate(${size.x / 2 + view.pan.x} ${size.y / 2 + view.pan.y}) scale(${view.zoom})`}>
           <GraphMarks nodes={nodes} edges={edges} points={points} layout={layout} selectedNode={selectedNode} selectedEdge={selectedEdge}
-            selectedNodes={selectedNodes} selectedEdges={selectedEdges} inspected={inspected?.id} zoom={view.zoom} tabNode={tabNode} hintId={hintId}
+            selectedNodes={selectedNodes} selectedEdges={selectedEdges} inspected={inspected?.id} zoom={labelZoom} tabNode={tabNode} hintId={hintId}
             onNode={onNode} onEdge={onEdge} />
         </g>
       </svg>

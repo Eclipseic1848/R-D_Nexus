@@ -12,8 +12,8 @@ const tourTitles = ['选择查看范围', '查找对象或关系', '沿关系查
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
 const privateName = '需管理员授权的巡检需求';
 const center = node => node.evaluate(element => {
-  const { e: x, f: y } = element.getScreenCTM();
-  return { x, y };
+  const { a: scale, e: x, f: y } = element.getScreenCTM();
+  return { x, y, scale };
 });
 const canvasState = graph => graph.evaluate(element => ({
   viewBox: element.getAttribute('viewBox'),
@@ -33,14 +33,16 @@ async function checkGraphInteraction(page, graph, node) {
   assert.ok(blank, '画布应提供可拖动的空白区域');
   await page.mouse.move(blank.x, blank.y);
   const original = await canvasState(graph);
+  const start = await center(node);
   await page.mouse.down();
-  await page.mouse.move(blank.x + 24, blank.y + 30, { steps: 4 });
+  await page.mouse.move(blank.x + 24, blank.y + 30, { steps: 8 });
   await page.mouse.up();
   const panned = await canvasState(graph);
   assert.notEqual(panned.transform, original.transform);
   assert.deepEqual(panned.nodes, original.nodes);
 
   const anchor = await center(node);
+  assert.ok(Math.hypot(anchor.x - start.x - 24, anchor.y - start.y - 30) < 1.5, '连续平移应保留每段位移');
   await page.mouse.move(anchor.x, anchor.y);
   const tip = page.getByRole('tooltip').filter({ hasText: '需求修订' });
   await tip.waitFor();
@@ -79,6 +81,19 @@ async function checkGraphInteraction(page, graph, node) {
   await button(detail, '关闭对象详情').click();
   await detail.waitFor({ state: 'hidden' });
   assert.deepEqual(await canvasState(graph), beforeOpen);
+
+  await node.evaluate((element, wheelAnchor) => {
+    for (let i = 0; i < 4; i++) {
+      element.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: wheelAnchor.x, clientY: wheelAnchor.y, deltaY: -100 }));
+    }
+    element.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  }, dragged);
+  await button(detail, '关闭对象详情').click();
+  await detail.waitFor({ state: 'hidden' });
+  const afterBurst = await center(node);
+  const expectedScale = dragged.scale * (zoomed.scale / anchor.scale) ** 4;
+  assert.ok(Math.abs(afterBurst.scale - expectedScale) < 1e-5, '连续滚轮后立即打开详情，返回时应保留全部缩放量');
+  assert.ok(Math.hypot(afterBurst.x - dragged.x, afterBurst.y - dragged.y) < 1.5, '连续缩放后指针下的对象仍应位于原处');
 }
 
 test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播独立教程', { timeout: 75_000 }, async t => {
@@ -350,7 +365,19 @@ test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播�
       const svg = session.panel.locator('.ontology-graph-viewport svg');
       await svg.scrollIntoViewIfNeeded();
       const touchNode = svg.locator('[data-graph-node="Entity"]');
+      const beforePinch = await center(touchNode);
+      const box = await svg.boundingBox();
+      const mid = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+      const fingers = radius => [-1, 1].map((side, id) => ({ x: mid.x + side * radius, y: mid.y, id }));
+      const cdp = await session.page.context().newCDPSession(session.page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: fingers(32) });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: fingers(24) });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.detach();
       const target = await center(touchNode);
+      assert.ok(Math.abs(target.scale / beforePinch.scale - .75) < .001, '双指收拢应保留最后的缩放比例');
+      assert.ok(Math.hypot(target.x - mid.x - (beforePinch.x - mid.x) * .75,
+        target.y - mid.y - (beforePinch.y - mid.y) * .75) < 1.5, '双指收拢应围绕两指中点缩放');
       const beforeTap = await canvasState(svg);
       await session.page.touchscreen.tap(target.x, target.y);
       const info = session.page.getByRole('dialog', { name: '对象详情' });
