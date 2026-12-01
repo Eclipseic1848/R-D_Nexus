@@ -55,6 +55,8 @@
 
 打开或启动助手、智能体的入口统一使用 Sparkles 星标，图标放在文字前。搜索、发送、历史、查看资料等操作使用对应的操作图标。
 
+本体中心的模型图沿用浅色画布。滚轮围绕指针缩放，拖动空白处平移，悬停对象时突出直接关联。单击对象在画布上打开详情，关闭后保留原位置与缩放比例。
+
 Before making substantial visual changes, use the Product Design plugin's `get-context` skill when the visual source is unclear or no longer matches the current goal. When the user gives durable prototype-specific design feedback, preferences, or decisions, record them in `AGENTS.md`.
 
 When implementing from a selected generated mock, treat that image as the source of truth for layout, component anatomy, density, spacing, color, typography, visible content, and hierarchy.

@@ -1,0 +1,17 @@
+.ontology-graph-hint {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 1px solid var(--primary-border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 3px 12px #24385213;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.ontology-graph-hint strong, .ontology-graph-hint span { display: block; }
+.ontology-graph-hint span { margin-top: 2px; color: var(--muted); }

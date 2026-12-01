@@ -1,6 +1,6 @@
 import { lazy, Suspense, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { ArrowUpRight, ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { ArrowUpRight, ChevronLeft, ChevronRight, List, Search, X } from 'lucide-react';
 import OntologyGraphOverview from './OntologyGraphOverview.tsx';
 import { buildOntologyGraph } from './ontologyGraphModel.ts';
 import type { GraphEdge, GraphNode, OntologyCatalog } from './ontologyGraphModel.ts';
@@ -13,7 +13,7 @@ type Props = {
   navigate: (route: string) => void;
 };
 
-const views = [['overview', '领域总览'], ['all', '全部类型'], ['scene', '业务场景']] as const;
+const views = [['all', '全部类型'], ['overview', '领域总览'], ['scene', '业务场景']] as const;
 const OntologyGraphCanvas = lazy(() => import('./OntologyGraphCanvas.tsx'));
 let definitionReturn = '';
 
@@ -102,7 +102,10 @@ export default function OntologyGraph({ catalog, params, updateParams, navigate 
   const heading = useRef<HTMLHeadingElement>(null);
   const focusDetail = useRef(false);
   const graphPanelId = useId();
-  const view = params.get('graphView') || 'overview';
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [inspected, setInspected] = useState<GraphNode | null>(null);
+  const [directory, setDirectory] = useState<{ url: string; open: boolean }>();
+  const view = params.get('graphView') || 'all';
   const scene = view === 'scene' ? graph.scenes.find(row => row.id === params.get('graphScene')) || graph.scenes[0] : undefined;
   const domain = view === 'all' ? graph.groups.find(row => row.id === params.get('graphDomain')) : undefined;
   const focus = view === 'focus';
@@ -115,6 +118,9 @@ export default function OntologyGraph({ catalog, params, updateParams, navigate 
   const inheritance = params.get('graphInheritance') !== 'off';
   const relationships = params.get('graphRelationships') !== 'off';
   const currentUrl = window.location.hash;
+  useLayoutEffect(() => {
+    if (inspected && !dialog.current?.open) dialog.current?.showModal();
+  }, [inspected]);
   useLayoutEffect(() => {
     if (!focusDetail.current && definitionReturn !== currentUrl) return;
     const returning = definitionReturn === currentUrl;
@@ -163,7 +169,7 @@ export default function OntologyGraph({ catalog, params, updateParams, navigate 
   const activeNodes = scene ? graph.nodes.filter(node => sceneIds.has(node.id))
     : focus ? graph.nodes.filter(node => focusedIds.has(node.id))
     : domain ? graph.nodes.filter(node => node.group === domain.id) : graph.nodes;
-  const nodes = activeNodes.map(node => ({ ...node, position: scenePositions.get(node.id) }));
+  const nodes = activeNodes.map(node => ({ ...node, groupLabel: name(node.group), position: scenePositions.get(node.id) }));
   const nodeIds = new Set(nodes.map(node => node.id));
   const visibleEdges = (scene ? sceneLinks : focus ? [...new Set([...incoming, ...outgoing, ...related])] : graph.edges)
     .filter(edge => nodeIds.has(edge.source) && nodeIds.has(edge.target)
@@ -210,6 +216,7 @@ export default function OntologyGraph({ catalog, params, updateParams, navigate 
   const sheetItems = scene ? graph.scenes.map(({ id, name: label }) => ({ id, label }))
     : view === 'all' ? [{ id: '', label: '全部领域' }, ...graph.groups] : undefined;
   const activeSheet = scene?.id || domain?.id || '';
+  const showDirectory = directory?.url === currentUrl ? directory.open : Boolean(query || groupEdge || selectedEdge || relationDetails || selected);
   return <div className="ontology-graph-page">
     <div className="ontology-graph-toolbar">
       <div className="ontology-graph-views" role="group" aria-label="模型图视图">
@@ -220,6 +227,8 @@ export default function OntologyGraph({ catalog, params, updateParams, navigate 
         <input aria-label="搜索模型图" type="search" placeholder="搜索对象或关系" value={search}
           onChange={event => updateParams({ graphQ: event.target.value || null })} />
       </label>
+      <button type="button" aria-expanded={showDirectory} aria-controls={graphPanelId + '-directory'}
+        onClick={() => setDirectory({ url: currentUrl, open: !showDirectory })}><List size={16} aria-hidden="true" />图谱目录</button>
     </div>
     <div className="ontology-graph-scope">
       <div className="ontology-graph-counts" role="status">{overview
@@ -233,7 +242,7 @@ export default function OntologyGraph({ catalog, params, updateParams, navigate 
           onChange={event => updateParams({ graphRelationships: event.target.checked ? null : 'off', graphEdge: null, graphRelation: null })} />对象关系</label>
       </div>}
     </div>
-    <div className="ontology-graph-workspace">
+    <div className={'ontology-graph-workspace' + (showDirectory ? ' with-directory' : '')}>
       <div className="ontology-graph-figure">
         <div className="ontology-graph-figure-content" role={sheetItems ? 'tabpanel' : undefined}
           id={sheetItems ? graphPanelId : undefined} aria-labelledby={sheetItems ? graphPanelId + '-' + activeSheet : undefined}>
@@ -246,13 +255,14 @@ export default function OntologyGraph({ catalog, params, updateParams, navigate 
                 selectedNodes={related.flatMap(edge => [edge.source, edge.target])}
                 layout={scene ? 'scene' : focus ? 'focus' : 'types'}
                 layoutKey={[catalog.sourceVersion, scene?.id || domain?.id || view].join('/')}
-                viewportKey={currentUrl} onNode={id => chooseNode(id, true)}
+                viewportKey={currentUrl} onNode={id => setInspected(graph.byId.get(id) || null)}
                 onEdge={id => {
                   const edge = visibleEdges.find(item => item.id === id);
                   if (edge) chooseEdge(edge);
                 }} />
             </Suspense>}
           <div className="ontology-graph-legend">
+            <span className="ontology-graph-gestures">滚轮缩放 · 拖动画布 · {overview ? '悬停查看领域关联' : '悬停查看关联'}</span>
             {overview ? <span><i />跨领域关系</span>
               : <><span><i className="inheritance" />继承 · 是一种</span><span><i />对象关系 · 来源指向目标</span></>}
             {focus && <button type="button" className="text-button" onClick={() => chooseView('all')}>查看完整模型</button>}
@@ -262,9 +272,9 @@ export default function OntologyGraph({ catalog, params, updateParams, navigate 
           id={graphPanelId} select={id => choose(scene ? { graphScene: id, graphQ: null }
             : { graphDomain: id || null, graphQ: null })} />}
       </div>
-      <aside className="ontology-graph-detail" aria-label="图中对象与关系">
+      <aside className="ontology-graph-detail" id={graphPanelId + '-directory'} aria-label="图中对象与关系" hidden={!showDirectory}>
         <h3 ref={heading} tabIndex={-1}>{title}</h3>
-        {query ? <>
+        {!showDirectory ? null : query ? <>
           <p role="status">{matchingNodes.length} 个类型 · {matchingRelations.length} 种关系</p>
           {matchingNodes.length > 0 && nodeList(matchingNodes)}
           {matchingRelations.length > 0 && <ul className="ontology-graph-list">{matchingRelations.map(item => <li key={item.id}>
@@ -333,6 +343,23 @@ export default function OntologyGraph({ catalog, params, updateParams, navigate 
         </>}
       </aside>
     </div>
+    <dialog ref={dialog} className="dialog ontology-object-dialog" aria-label="对象详情"
+      onClose={() => setInspected(null)}
+      onKeyDown={event => {
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dialog.current?.close(); }
+      }}>
+      {inspected && <>
+        <header><div><h2>{inspected.label}</h2><small>{inspected.id}</small></div>
+          <button type="button" className="icon-button" aria-label="关闭对象详情" onClick={() => dialog.current?.close()}><X size={18} /></button>
+        </header>
+        <dl className="dialog-content">
+          <dt>所属领域</dt><dd>{name(inspected.group)}</dd>
+          <dt>对象定义</dt><dd>{inspected.definition}</dd>
+          <dt>直接对象关系</dt><dd>入向 {graph.incoming.get(inspected.id)?.filter(edge => edge.kind === 'relation').length} 条
+            {' · '}出向 {graph.outgoing.get(inspected.id)?.filter(edge => edge.kind === 'relation').length} 条</dd>
+        </dl>
+      </>}
+    </dialog>
   </div>;
 }
 

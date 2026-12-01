@@ -20,7 +20,7 @@ export default function OntologyGraphControls({ zoomIn, zoomOut, fit, reset }: P
       setExpanded(isExpanded);
     }
     function exitOnEscape(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || event.defaultPrevented || document.fullscreenElement !== page) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || document.fullscreenElement !== page || page?.querySelector('dialog[open]')) return;
       event.preventDefault();
       document.exitFullscreen().catch(() => setError('暂时无法退出全屏。'));
     }

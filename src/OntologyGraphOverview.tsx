@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import OntologyGraphControls from './OntologyGraphControls.tsx';
+import OntologyGraphHint, { graphGroupColor } from './OntologyGraphHint.tsx';
 import type { GraphGroup, GraphGroupEdge } from './ontologyGraphModel.ts';
 
 type Point = { x: number; y: number };
@@ -13,8 +14,7 @@ type Props = {
   onEdge: (id: string) => void;
 };
 
-const nodeWidth = 148;
-const nodeHeight = 50;
+const nodeRadius = 9;
 const centered = { pan: { x: 0, y: 0 }, zoom: 1 };
 const arrowKeys: Record<string, Point> = {
   ArrowLeft: { x: 55, y: 0 }, ArrowRight: { x: -55, y: 0 }, ArrowUp: { x: 0, y: 55 }, ArrowDown: { x: 0, y: -55 },
@@ -27,7 +27,7 @@ function panBy(view: View, x: number, y: number) {
 function onBorder(center: Point, toward: Point) {
   const x = toward.x - center.x;
   const y = toward.y - center.y;
-  const fraction = Math.min(nodeWidth / 2 / Math.abs(x), nodeHeight / 2 / Math.abs(y));
+  const fraction = (nodeRadius + 3) / Math.hypot(x, y);
   return { x: center.x + fraction * x, y: center.y + fraction * y };
 }
 
@@ -36,17 +36,26 @@ export default function OntologyGraphOverview({ groups, edges, selectedEdge, onN
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const [size, setSize] = useState({ x: 760, y: 420 });
   const [view, setView] = useState(centered);
-  const [hover, setHover] = useState('');
+  const [hover, setHover] = useState<{ id: string; point: Point } | null>(null);
   const tip = useId();
   const compact = size.x < 500;
   const columns = compact ? 3 : 4;
-  const dx = compact ? 170 : 220;
-  const dy = compact ? 84 : 154;
-  const positions = new Map(groups.map(({ id }, index) => [id, { x: index % columns * dx, y: Math.floor(index / columns) * dy }]));
-  const extentX = (Math.min(columns, groups.length) - 1) * dx;
-  const extentY = Math.max(0, Math.ceil(groups.length / columns) - 1) * dy;
-  const scale = Math.min(1.45, (size.x - 30) / (extentX + nodeWidth), (size.y - 40) / (extentY + nodeHeight));
+  const dx = compact ? 140 : 202;
+  const dy = compact ? 108 : 144;
+  const positions = new Map(groups.map(({ id }, index) => {
+    const row = Math.floor(index / columns), col = index % columns;
+    return [id, { x: (col + .24 * (row % 2)) * dx, y: row * dy + (col % 2) * 24 }];
+  }));
+  const extentX = Math.max(0, ...Array.from(positions.values(), p => p.x));
+  const extentY = Math.max(0, ...Array.from(positions.values(), p => p.y));
+  const scale = Math.min(1.45, (size.x - 20) / (extentX + 106), (size.y - 42) / (extentY + 66));
   const edgePairs = new Set(edges.map(({ source, target }) => source + '/' + target));
+  const groupHint = groups.find(group => group.id === hover?.id);
+  const neighbors = new Set<string>();
+  for (const edge of edges) {
+    if (edge.source === groupHint?.id) neighbors.add(edge.target);
+    if (edge.target === groupHint?.id) neighbors.add(edge.source);
+  }
 
   useLayoutEffect(() => {
     const element = svg.current!;
@@ -59,17 +68,32 @@ export default function OntologyGraphOverview({ groups, edges, selectedEdge, onN
     resize();
     function wheel(event: WheelEvent) {
       event.preventDefault();
-      setView(current => ({ ...current, zoom: Math.min(4, Math.max(0.45, current.zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1))) }));
+      const { left, top, width, height } = element.getBoundingClientRect();
+      setHover(null);
+      changeZoom(event.deltaY < 0 ? 1.1 : 1 / 1.1, { x: event.clientX - left - width / 2, y: event.clientY - top - height / 2 });
     }
     element.addEventListener('wheel', wheel, { passive: false });
     return () => { observer.disconnect(); element.removeEventListener('wheel', wheel); };
   }, []);
 
-  function changeZoom(ratio: number) {
-    setView(current => ({ ...current, zoom: Math.min(4, Math.max(0.45, current.zoom * ratio)) }));
+  function changeZoom(ratio: number, anchor: Point = { x: 0, y: 0 }) {
+    setView(current => {
+      const zoom = Math.min(4, Math.max(0.45, current.zoom * ratio));
+      const factor = zoom / current.zoom;
+      return { zoom, pan: {
+        x: anchor.x + (current.pan.x - anchor.x) * factor,
+        y: anchor.y + (current.pan.y - anchor.y) * factor,
+      } };
+    });
+  }
+  function highlight(id: string, clientX: number, clientY: number) {
+    if (drag.current) return;
+    const { left, top } = svg.current!.getBoundingClientRect();
+    setHover({ id, point: { x: clientX - left, y: clientY - top } });
   }
   function startDrag(event: PointerEvent<SVGSVGElement>) {
     if (event.target !== event.currentTarget || event.button !== 0) return;
+    setHover(null);
     drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
@@ -84,9 +108,9 @@ export default function OntologyGraphOverview({ groups, edges, selectedEdge, onN
     <div className="ontology-graph-viewport" role="region" tabIndex={0} aria-label="模型画布，可用方向键平移"
       onKeyDown={event => {
         const shift = arrowKeys[event.key];
-        if (shift) { event.preventDefault(); setView(current => panBy(current, shift.x, shift.y)); }
+        if (shift) { event.preventDefault(); setHover(null); setView(current => panBy(current, shift.x, shift.y)); }
       }}>
-      <svg ref={svg} width="100%" height="100%" viewBox={`0 0 ${size.x} ${size.y}`} aria-hidden="true"
+      <svg ref={svg} width="100%" height="100%" viewBox={`0 0 ${size.x} ${size.y}`} role="group" aria-label="业务领域关系"
         style={{ display: 'block', touchAction: 'none' }}
         onPointerDown={startDrag} onPointerMove={moveDrag} onLostPointerCapture={() => { drag.current = null; }}>
         <defs>{['#8299b8', '#275cb2'].map((color, index) => <marker key={color} id={tip + index} viewBox="0 0 8 8"
@@ -102,32 +126,51 @@ export default function OntologyGraphOverview({ groups, edges, selectedEdge, onN
             const y = (a.y + b.y) / 2 + bend * (b.x - a.x) / length;
             const from = onBorder(a, { x, y }), to = onBorder(b, { x, y });
             const path = `M${from.x} ${from.y} Q${x} ${y} ${to.x} ${to.y}`;
-            const active = hover === edge.id || selectedEdge === edge.id;
+            const related = !!groupHint && (edge.source === groupHint.id || edge.target === groupHint.id);
+            const selected = hover?.id === edge.id || (!groupHint && selectedEdge === edge.id);
+            const active = selected || related;
             return <g key={edge.id} style={{ cursor: 'pointer' }} data-overview-edge={edge.id} onClick={() => onEdge(edge.id)}
-              onPointerEnter={() => setHover(edge.id)} onPointerLeave={() => setHover('')}>
-              <title>{edge.label}</title>
+              data-emphasis={groupHint ? (related ? 'neighbor' : 'muted') : undefined} aria-hidden="true"
+              onPointerEnter={event => { if (event.pointerType !== 'touch') highlight(edge.id, event.clientX, event.clientY); }}
+              onPointerLeave={() => setHover(null)}>
               <path d={path} fill="none" stroke="transparent" strokeWidth="14" />
               <path d={path} fill="none" stroke={active ? '#275cb2' : '#8299b8'} strokeWidth={active ? 2 : 1}
-                opacity={active ? 1 : 0.66} markerEnd={`url(#${tip}${active ? 1 : 0})`} pointerEvents="none" />
-              {active && <text x={x} y={y + 5} textAnchor="middle" fontSize="12" fill="#244472" stroke="#f4f7fb"
+                opacity={active ? .85 : groupHint ? .035 : .28} markerEnd={`url(#${tip}${active ? 1 : 0})`} pointerEvents="none" />
+              {selected && <text x={x} y={y + 5} textAnchor="middle" fontSize="12" fill="#244472" stroke="#f4f7fb"
                 strokeWidth="5" paintOrder="stroke" pointerEvents="none">{edge.label}</text>}
             </g>;
           })}
           {groups.map(group => {
             const point = positions.get(group.id)!;
-            const active = hover === group.id;
+            const active = groupHint?.id === group.id;
+            const nearby = neighbors.has(group.id);
             return <g key={group.id} transform={`translate(${point.x} ${point.y})`} data-overview-group={group.id}
+              role="button" tabIndex={0} aria-label={group.label + '，' + group.members.length + ' 个类型'}
+              aria-describedby={active ? tip + '-group' : undefined}
+              data-emphasis={groupHint ? (active ? 'focus' : nearby ? 'neighbor' : 'muted') : undefined}
+              opacity={groupHint && !active && !nearby ? .24 : 1}
               style={{ cursor: 'pointer' }} onClick={() => onNode(group.id)}
-              onPointerEnter={() => setHover(group.id)} onPointerLeave={() => setHover('')}>
-              <rect x={-nodeWidth / 2} y={-nodeHeight / 2} width={nodeWidth} height={nodeHeight} rx="8"
-                fill={active ? '#eaf2ff' : '#fff'} stroke={active ? '#275cb2' : '#789aca'} strokeWidth={active ? 2 : 1.2} />
-              <text textAnchor="middle" fill="#243852" fontSize="14" fontWeight="600" pointerEvents="none">
-                <tspan x="0" y="-1">{group.label}</tspan><tspan x="0" y="16">{group.members.length} 类</tspan>
-              </text>
+              onPointerEnter={event => { if (event.pointerType !== 'touch') highlight(group.id, event.clientX, event.clientY); }}
+              onPointerLeave={() => setHover(null)} onBlur={() => setHover(null)}
+              onFocus={event => {
+                if (!event.currentTarget.matches(':focus-visible')) return;
+                const { left, top, width, height } = event.currentTarget.getBoundingClientRect();
+                highlight(group.id, left + width / 2, top + height / 2);
+              }}
+              onKeyDown={event => {
+                if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onNode(group.id); }
+              }}>
+              <rect x="-49" y="-17" width="98" height="55" fill="transparent" />
+              {active && <circle r={nodeRadius + 5} fill="none" stroke="var(--primary)" strokeWidth="1.5" />}
+              <circle r={nodeRadius} fill={graphGroupColor(group.id)} stroke="#fff" strokeWidth="2" />
+              <text textAnchor="middle" y="32" fill="var(--ink)" fontSize="15" fontWeight="600"
+                stroke="var(--surface-soft)" strokeWidth="5" strokeLinejoin="round" paintOrder="stroke" pointerEvents="none">{group.label}</text>
             </g>;
           })}
         </g>
       </svg>
+      {groupHint && hover && <OntologyGraphHint id={tip + '-group'} label={groupHint.label} detail={groupHint.members.length + ' 个类型 · 查看领域类型'}
+        point={hover.point} size={size} />}
     </div>
     <OntologyGraphControls zoomIn={() => changeZoom(1.25)} zoomOut={() => changeZoom(0.8)}
       fit={() => setView(centered)} reset={() => setView(centered)} />

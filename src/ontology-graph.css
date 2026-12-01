@@ -24,6 +24,30 @@
   outline-offset: -3px;
 }
 
+.ontology-detail-node { cursor: pointer; outline: none; }
+.ontology-detail-node:active { cursor: grabbing; }
+.ontology-detail-hit { r: var(--graph-node-hit); }
+.ontology-detail-halo { opacity: 0; pointer-events: none; }
+.ontology-detail-node:is(.is-inspected, .is-selected, :focus-visible) .ontology-detail-halo { opacity: .22; }
+.ontology-detail-node:focus-visible .ontology-detail-dot { stroke: var(--primary); stroke-width: 2; }
+.ontology-detail-node-label {
+  font-size: var(--graph-node-font);
+  font-weight: 550;
+  visibility: hidden;
+}
+.ontology-detail-node-label.is-visible, .ontology-detail-node-labels .ontology-detail-node-label { visibility: visible; }
+.ontology-detail-edge { cursor: pointer; opacity: .55; }
+.ontology-detail-dense .ontology-detail-edge { opacity: .17; }
+.ontology-detail-edge:is(:hover, .is-selected) { opacity: 1; }
+.ontology-detail-edge:hover .ontology-detail-line { stroke: var(--primary); stroke-width: 2; marker-end: var(--ontology-active-arrow); }
+.ontology-detail-edge-label { visibility: hidden; pointer-events: none; font-size: var(--graph-edge-font); }
+.ontology-detail-edge-labels .ontology-detail-edge-label,
+.ontology-detail-active-edge-labels .is-selected .ontology-detail-edge-label,
+.ontology-detail-hover-edge-labels .ontology-detail-edge:hover .ontology-detail-edge-label { visibility: visible; }
+.ontology-detail-node.ontology-detail-muted { opacity: .24; }
+.ontology-detail-edge.ontology-detail-muted { opacity: .09; }
+.ontology-detail-inspecting .ontology-detail-edge.ontology-detail-muted { visibility: hidden; }
+
 .ontology-graph-controls {
   position: absolute;
   z-index: 1;

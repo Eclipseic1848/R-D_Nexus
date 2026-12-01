@@ -1,11 +1,12 @@
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent } from 'react';
 import OntologyGraphControls from './OntologyGraphControls.tsx';
+import OntologyGraphHint, { graphGroupColor } from './OntologyGraphHint.tsx';
 import './ontology-graph.css';
 
 type Point = { x: number; y: number };
 type Layout = 'overview' | 'types' | 'focus' | 'scene';
-export type CanvasNode = { id: string; label: string; group?: string; position?: Point };
+export type CanvasNode = { id: string; label: string; group?: string; groupLabel?: string; position?: Point };
 export type CanvasEdge = {
   id: string; source: string; target: string; kind: 'inheritance' | 'relation'; label: string; relation?: string;
 };
@@ -54,18 +55,23 @@ function positions(nodes: readonly CanvasNode[], layout?: Layout, focus?: string
     members.push(node);
     groups.set(group, members);
   }
-  let left = 0, top = 0, nextRow = 0, column = 0;
-  for (const members of groups.values()) {
-    members.forEach((node, i) => result.set(node.id, node.position ?? {
-      x: left + i % 3 * 164, y: top + Math.floor(i / 3) * 77,
-    }));
-    nextRow = Math.max(nextRow, top + Math.ceil(members.length / 3) * 77 + 88);
-    left += 520;
-    if (++column % 3 === 0) {
-      left = 0;
-      top = nextRow;
-    }
+  if (layout === 'focus' && nodes.length <= 2) {
+    nodes.forEach((node, i) => result.set(node.id, { x: i * 174, y: 0 }));
+    return result;
   }
+  const columns = Math.round(Math.sqrt(groups.size * 1.4));
+  const angleStep = Math.PI * (3 - Math.sqrt(5));
+  Array.from(groups.values()).forEach((members, groupIndex) => {
+    const row = Math.floor(groupIndex / columns);
+    const centerX = (groupIndex % columns + (row % 2) * 0.45) * 455;
+    const centerY = row * 345;
+    members.forEach((node, i) => {
+      const angle = (i + groupIndex) * angleStep, radius = 43 * Math.sqrt(i);
+      result.set(node.id, node.position ?? {
+        x: centerX + Math.cos(angle) * radius * 1.2, y: centerY + Math.sin(angle) * radius * .85,
+      });
+    });
+  });
   return result;
 }
 
@@ -75,16 +81,14 @@ function openPosition(preferred: Point, occupied: Point[]) {
   return { x: preferred.x, y };
 }
 
-function nodeSize(layout?: Layout) {
-  return layout === 'scene' ? { width: 152, height: 55, font: 21 } : { width: 127, height: 38, font: 14 };
-}
+const nodeRadius = 9;
 
 const zoomLevel = (value: number) => Math.max(0.07, Math.min(2.8, value));
 
 function fitted(points: Map<string, Point>, edges: readonly CanvasEdge[], size: Point, layout?: Layout): View {
   const list = [...points.values()];
   if (!list.length) return origin;
-  const { width, height } = nodeSize(layout);
+  const width = layout === 'scene' ? 152 : 127, height = 60;
   const xs = list.map(point => point.x), ys = list.map(point => point.y);
   const xMin = Math.min(...xs) - width / 2, yMin = Math.min(...ys) - height / 2;
   const yMax = Math.max(...ys) + height / 2;
@@ -100,19 +104,19 @@ function fitted(points: Map<string, Point>, edges: readonly CanvasEdge[], size: 
   return { zoom, pan: { x: -(xMax + xMin) * zoom / 2, y: -(yMax + yMin) * zoom / 2 } };
 }
 
-function border(from: Point, toward: Point, width: number, height: number) {
+function border(from: Point, toward: Point) {
   const dx = toward.x - from.x, dy = toward.y - from.y;
   if (!dx && !dy) return from;
-  const factor = Math.min(width / 2 / Math.abs(dx), height / 2 / Math.abs(dy));
+  const factor = nodeRadius / Math.hypot(dx, dy);
   return { x: from.x + dx * factor, y: from.y + dy * factor };
 }
 
-function edgeGeometry(a: Point, b: Point, index: number, count: number, reversed: boolean, width: number, height: number) {
+function edgeGeometry(a: Point, b: Point, index: number, count: number, reversed: boolean) {
   const length = Math.hypot(b.x - a.x, b.y - a.y);
   if (!length) {
-    const right = a.x + width / 2, reach = 43 + index * 16, spread = height / 4;
+    const right = a.x + nodeRadius * .8, reach = 43 + index * 16, spread = nodeRadius * .6;
     return {
-      path: `M${right} ${a.y - spread} C${right + reach} ${a.y - height} ${right + reach} ${a.y + height} ${right} ${a.y + spread}`,
+      path: `M${right} ${a.y - spread} C${right + reach} ${a.y - 28} ${right + reach} ${a.y + 28} ${right} ${a.y + spread}`,
       label: { x: right + reach * .75, y: a.y },
       angle: 0,
     };
@@ -122,7 +126,7 @@ function edgeGeometry(a: Point, b: Point, index: number, count: number, reversed
     x: (a.x + b.x) / 2 + bend * (a.y - b.y) / length,
     y: (a.y + b.y) / 2 + bend * (b.x - a.x) / length,
   };
-  const from = border(a, middle, width, height), to = border(b, middle, width, height);
+  const from = border(a, middle), to = border(b, middle);
   const angle = Math.atan2(to.y - from.y, to.x - from.x) * 180 / Math.PI;
   return {
     path: `M${from.x} ${from.y} Q${middle.x} ${middle.y} ${to.x} ${to.y}`,
@@ -131,53 +135,39 @@ function edgeGeometry(a: Point, b: Point, index: number, count: number, reversed
   };
 }
 
-function textRows(label: string, max: number) {
-  return label.split('\n').flatMap(line => {
-    const chars = Array.from(line);
-    if (chars.length <= max) return [line];
-    return [chars.slice(0, max).join(''), chars.slice(max, max * 2).join('') + (chars.length > max * 2 ? '…' : '')];
-  });
-}
-
-const diagramStyle = `
-.ontology-detail-node { cursor: grab; }
-.ontology-detail-node:hover > rect, .ontology-detail-node.is-selected > rect { fill: #eaf2ff; stroke: #275cb2; stroke-width: 2; }
-.ontology-detail-edge { cursor: pointer; }
-.ontology-detail-edge:hover > .ontology-detail-line, .ontology-detail-edge.is-selected > .ontology-detail-line { stroke: #275cb2; stroke-width: 2; marker-end: var(--ontology-active-arrow); }
-.ontology-detail-edge-label, .ontology-detail-node-label { visibility: hidden; pointer-events: none; }
-.ontology-detail-node-labels .ontology-detail-node-label,
-.ontology-detail-active-node-labels .is-selected > .ontology-detail-node-label,
-.ontology-detail-hover-node-labels .ontology-detail-node:hover > .ontology-detail-node-label,
-.ontology-detail-edge-labels .ontology-detail-edge-label,
-.ontology-detail-active-edge-labels .is-selected > .ontology-detail-edge-label,
-.ontology-detail-hover-edge-labels .ontology-detail-edge:hover > .ontology-detail-edge-label { visibility: visible; }
-.ontology-detail-muted { opacity: .22; }
-.ontology-detail-muted:hover { opacity: 1; }
-`;
-
 const GraphMarks = memo(function GraphMarks({ nodes, edges, points, layout, selectedNode, selectedEdge, selectedNodes,
-  selectedEdges, onNode, onEdge }: Omit<Props, 'layoutKey' | 'viewportKey'> & { points: Map<string, Point> }) {
+  selectedEdges, inspected, zoom, tabNode, hintId, onNode, onEdge }: Omit<Props, 'layoutKey' | 'viewportKey'> & {
+    points: Map<string, Point>; inspected?: string; zoom: number; tabNode: string; hintId: string;
+  }) {
   const marker = useId();
-  const { width, height, font } = nodeSize(layout);
-  const indexed = useMemo(() => {
-    const byPair = new Map<string, CanvasEdge[]>();
+  const { pairs, labels } = useMemo(() => {
+    const byPair = new Map<string, CanvasEdge[]>(), degree = new Map<string, number>();
     for (const edge of edges) {
-      const [a, b] = edge.source < edge.target ? [edge.source, edge.target] : [edge.target, edge.source];
-      const key = JSON.stringify([a, b]);
+      const key = JSON.stringify([edge.source, edge.target].sort());
       const group = byPair.get(key) ?? [];
       group.push(edge);
       byPair.set(key, group);
+      degree.set(edge.source, (degree.get(edge.source) ?? 0) + 1);
+      degree.set(edge.target, (degree.get(edge.target) ?? 0) + 1);
     }
-    return Array.from(byPair.values());
-  }, [edges]);
-  const activeNodes = new Set(selectedNodes);
-  const activeEdges = new Set(selectedEdges);
+    const hubs = new Map<string, string>();
+    for (const node of nodes) {
+      const id = node.group ?? '', hub = hubs.get(id);
+      if (!hub || (degree.get(node.id) ?? 0) > (degree.get(hub) ?? 0)) hubs.set(id, node.id);
+    }
+    return { pairs: [...byPair.values()], labels: new Set(hubs.values()) };
+  }, [edges, nodes]);
+  const activeNodes = new Set(selectedNodes), activeEdges = new Set(selectedEdges);
   if (selectedNode) activeNodes.add(selectedNode);
   if (selectedEdge) activeEdges.add(selectedEdge);
-  const hasSelection = nodes.some(node => activeNodes.has(node.id)) || edges.some(edge => activeEdges.has(edge.id));
-  const relatedNodes = new Set(activeNodes);
+  const root = inspected ?? selectedNode;
+  const hasSelection = !!inspected || nodes.some(node => activeNodes.has(node.id)) || edges.some(edge => activeEdges.has(edge.id));
+  const relatedNodes = new Set(inspected ? [inspected] : activeNodes);
+  const rootPoint = inspected ? points.get(inspected) : undefined;
+  const rootLabel = nodes.find(node => node.id === inspected)?.label || '';
+  const drawnLabels: { point: Point; halfWidth: number; halfHeight: number }[] = [];
   for (const edge of edges) {
-    if (activeEdges.has(edge.id) || edge.source === selectedNode || edge.target === selectedNode) {
+    if (edge.source === root || edge.target === root || !inspected && activeEdges.has(edge.id)) {
       relatedNodes.add(edge.source);
       relatedNodes.add(edge.target);
     }
@@ -186,29 +176,38 @@ const GraphMarks = memo(function GraphMarks({ nodes, edges, points, layout, sele
   return <>
     <defs>
       {[false, true].flatMap(inheritance => [false, true].map(active => {
-        const color = active ? '#275cb2' : '#7288a6';
+        const color = active ? '#3265a1' : '#8a9db8';
         const id = `${marker}-${inheritance ? 'inheritance' : 'relation'}-${active ? 'active' : 'normal'}`;
         return <marker key={id} id={id} viewBox="0 0 9 9" refX="8" refY="4.5" markerWidth="7" markerHeight="7" orient="auto">
           <path d="M1 .75L8 4.5L1 8.25Z" stroke={color} fill={inheritance ? '#f7faff' : color} />
         </marker>;
       }))}
     </defs>
-    {indexed.flatMap(group => group.map((edge, index) => {
+    {pairs.flatMap(group => group.map((edge, index) => {
       const a = points.get(edge.source), b = points.get(edge.target);
-      if (!a || !b) return null;
-      if (edge.source !== edge.target && Math.abs(a.x - b.x) < width && Math.abs(a.y - b.y) < height) return null;
-      const { path, label, angle } = edgeGeometry(a, b, index, group.length, edge.source > edge.target, width, height);
-      const active = activeEdges.has(edge.id), inheritance = edge.kind === 'inheritance';
-      const muted = hasSelection && !active && edge.source !== selectedNode && edge.target !== selectedNode;
+      if (!a || !b || edge.source !== edge.target && Math.hypot(a.x - b.x, a.y - b.y) < nodeRadius * 2) return null;
+      const { path, label, angle } = edgeGeometry(a, b, index, group.length, edge.source > edge.target);
+      const incident = edge.source === root || edge.target === root;
+      const active = incident || !inspected && activeEdges.has(edge.id);
+      const muted = hasSelection && !active, inheritance = edge.kind === 'inheritance';
+      const textWidth = edge.label.length * Math.max(11, 8 * zoom);
+      let labelFits = edge.source === edge.target || (Math.hypot(a.x - b.x, a.y - b.y) - nodeRadius * 2) * zoom > textWidth + 14;
+      if (inspected && active && labelFits) {
+        const radians = angle * Math.PI / 180;
+        const halfWidth = Math.abs(Math.cos(radians)) * textWidth / 2 + 5, halfHeight = Math.abs(Math.sin(radians)) * textWidth / 2 + 7;
+        labelFits = !drawnLabels.some(other => Math.abs(label.x - other.point.x) * zoom < halfWidth + other.halfWidth
+          && Math.abs(label.y - other.point.y) * zoom < halfHeight + other.halfHeight);
+        if (labelFits) drawnLabels.push({ point: label, halfWidth, halfHeight });
+      }
       return <g key={edge.id} className={`ontology-detail-edge${active ? ' is-selected' : ''}${muted ? ' ontology-detail-muted' : ''}`}
         data-graph-edge={edge.id} data-edge-kind={edge.kind} data-edge-relation={edge.relation}
         style={{ '--ontology-active-arrow': stroke(inheritance, true) } as CSSProperties}
         data-edge-source={edge.source} data-edge-target={edge.target} onClick={() => onEdge(edge.id)}>
         <title>{edge.label}</title>
         <path d={path} fill="none" stroke="transparent" strokeWidth="7" vectorEffect="non-scaling-stroke" pointerEvents="stroke" />
-        <path d={path} fill="none" className="ontology-detail-line" stroke={active ? '#275cb2' : '#8a9db8'} strokeWidth="1.2"
+        <path d={path} fill="none" className="ontology-detail-line" stroke={active ? '#3265a1' : '#8a9db8'} strokeWidth={active ? 1.7 : 1.2}
           strokeDasharray={inheritance ? '5 4' : undefined} markerEnd={stroke(inheritance, active)} pointerEvents="none"/>
-        <text x={label.x} y={label.y} textAnchor="middle" className="ontology-detail-edge-label" fontSize="11"
+        <text x={label.x} y={label.y} textAnchor="middle" className="ontology-detail-edge-label" fontSize="11" display={labelFits ? undefined : 'none'}
           transform={`rotate(${angle} ${label.x} ${label.y})`}
           fill="#244472" stroke="#f7faff" strokeWidth="4" paintOrder="stroke">{edge.label}</text>
       </g>;
@@ -216,17 +215,27 @@ const GraphMarks = memo(function GraphMarks({ nodes, edges, points, layout, sele
     {nodes.map(node => {
       const point = points.get(node.id);
       if (!point) return null;
-      const active = activeNodes.has(node.id);
-      const muted = hasSelection && !relatedNodes.has(node.id);
-      const rows = textRows(node.label, layout === 'scene' ? 7 : 8);
-      return <g key={node.id} data-graph-node={node.id} data-node-label={node.label}
-        className={`ontology-detail-node${active ? ' is-selected' : ''}${muted ? ' ontology-detail-muted' : ''}`}
-        transform={`translate(${point.x} ${point.y})`} onClick={() => onNode(node.id)}>
-        <title>{node.label}</title>
-        <rect x={-width / 2} y={-height / 2} width={width} height={height} rx="7" fill="#fff" stroke="#a3b8d5" strokeWidth="1.25" />
-        <text textAnchor="middle" className="ontology-detail-node-label" fill="#243852" fontSize={font} fontWeight="700" dominantBaseline="central">
-          {rows.map((row, index) => <tspan key={index} x="0" y={(index - (rows.length - 1) / 2) * font}>{row}</tspan>)}
-        </text>
+      const isRoot = node.id === inspected, related = relatedNodes.has(node.id);
+      const active = !inspected && activeNodes.has(node.id);
+      const muted = hasSelection && !related;
+      const showLabel = related || labels.has(node.id) || nodes.length <= 24 || layout === 'scene';
+      const nearRoot = !isRoot && rootPoint && Math.abs(point.x - rootPoint.x) * zoom < (rootLabel.length + node.label.length) * 6 + 4
+        && Math.abs(point.y - rootPoint.y) * zoom < 17;
+      return <g key={node.id} data-graph-node={node.id} data-node-label={node.label} role="button"
+        aria-label={node.label} aria-haspopup="dialog" aria-describedby={isRoot ? hintId : undefined} tabIndex={node.id === tabNode ? 0 : -1}
+        className={`ontology-detail-node${isRoot ? ' is-inspected' : ''}${active ? ' is-selected' : ''}${muted ? ' ontology-detail-muted' : ''}`}
+        transform={`translate(${point.x} ${point.y})`} style={{ color: graphGroupColor(node.group) }}
+        onKeyDown={event => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          if (!event.repeat) onNode(node.id);
+        }} onClick={() => onNode(node.id)}>
+        <circle className="ontology-detail-hit" r={nodeRadius + 4} fill="transparent" />
+        <circle className="ontology-detail-halo" r={nodeRadius + 6} fill="currentColor" />
+        <circle className="ontology-detail-dot" r={nodeRadius} fill="currentColor" stroke="white" strokeWidth="1.4" />
+        <text className={`ontology-detail-node-label${showLabel ? ' is-visible' : ''}`} y={nearRoot ? -nodeRadius - 4 : nodeRadius + 4}
+          textAnchor="middle" dominantBaseline={nearRoot ? 'auto' : 'hanging'} fill="#233c58" stroke="#f7faff" strokeWidth="3.5"
+          paintOrder="stroke" strokeLinejoin="round">{node.label}</text>
       </g>;
     })}
   </>;
@@ -250,6 +259,11 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
   const pointer = useRef(new Map<number, Point>());
   const drag = useRef<Drag | null>(null);
   const moved = useRef(false);
+  const hintId = useId();
+  const [inspection, setInspection] = useState<string>();
+  const [lastFocus, setLastFocus] = useState<string>();
+  const inspected = nodes.find(node => node.id === inspection);
+  const tabNode = nodes.some(node => node.id === lastFocus) ? lastFocus! : selectedNode || nodes[0]?.id || '';
 
   function updateView(next: View) {
     viewRef.current = next;
@@ -277,6 +291,7 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
     ro.observe(element);
     resize();
     function wheel(event: WheelEvent) {
+      if (!event.deltaY) return;
       event.preventDefault();
       const { left, top, width, height } = element.getBoundingClientRect();
       zoomAt(event.deltaY < 0 ? 1.1 : 1 / 1.1, { x: event.clientX - left - width / 2, y: event.clientY - top - height / 2 });
@@ -311,6 +326,7 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
     }
     updatePoints(next);
     if (changed) {
+      setInspection(undefined);
       manual.current = !!snapshot;
       updateView(snapshot?.view ?? fitted(next, edges, size, layout));
     }
@@ -348,6 +364,7 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
     if (event.button !== 0) return;
     const { pointerId, clientX: x, clientY: y, target } = event;
     const pos = { x, y };
+    setInspection(undefined);
     pointer.current.set(pointerId, pos);
     if (pointer.current.size > 1) {
       moved.current = true;
@@ -362,7 +379,12 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
   function move(event: PointerEvent<SVGSVGElement>) {
     const { pointerId, clientX: x, clientY: y, currentTarget } = event;
     const last = pointer.current.get(pointerId);
-    if (!last) return;
+    if (!last) {
+      if (event.pointerType !== 'touch' && !event.buttons) {
+        setInspection((event.target as Element).closest<SVGGElement>('[data-graph-node]')?.dataset.graphNode);
+      }
+      return;
+    }
     const next = { x, y };
     pointer.current.set(pointerId, next);
     if (pointer.current.size > 1) {
@@ -404,18 +426,36 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
     } else if (!pointer.current.size) drag.current = null;
   }
 
-  const nodeText = nodeSize(layout).font * view.zoom, edgeText = 11 * view.zoom;
+  const edgeText = 11 * view.zoom;
+  const hintAnchor = inspected && points.get(inspected.id);
   const labels = [
-    nodeText >= 8 && 'ontology-detail-node-labels',
-    nodeText >= 5 && 'ontology-detail-active-node-labels',
-    nodeText >= 4 && 'ontology-detail-hover-node-labels',
+    view.zoom >= .9 && 'ontology-detail-node-labels',
     edgeText >= 11 && 'ontology-detail-edge-labels',
-    edgeText >= 7 && 'ontology-detail-active-edge-labels',
+    (inspected || edgeText >= 7) && 'ontology-detail-active-edge-labels',
     edgeText >= 4 && 'ontology-detail-hover-edge-labels',
+    inspected && 'ontology-detail-inspecting',
+    nodes.length > 36 && 'ontology-detail-dense',
   ].filter(Boolean).join(' ');
   return <div className="ontology-graph-canvas">
     <div className="ontology-graph-viewport" tabIndex={0} role="region" aria-label="模型画布，可用方向键平移"
       onKeyDown={event => {
+        const nodeId = (event.target as Element).closest<SVGGElement>('[data-graph-node]')?.dataset.graphNode;
+        if (nodeId && event.key in keyMoves) {
+          event.preventDefault();
+          const forward = event.key === 'ArrowRight' || event.key === 'ArrowDown';
+          const i = nodes.findIndex(node => node.id === nodeId);
+          const target = nodes[(i + (forward ? 1 : -1) + nodes.length) % nodes.length];
+          const point = points.get(target.id);
+          if (point) {
+            const { pan, zoom } = viewRef.current;
+            if (Math.abs(pan.x + point.x * zoom) > size.x / 2 - 26 || Math.abs(pan.y + point.y * zoom) > size.y / 2 - 32) {
+              manual.current = true;
+              updateView({ zoom, pan: { x: -point.x * zoom, y: -point.y * zoom } });
+            }
+          }
+          svg.current?.querySelector<SVGGElement>(`[data-graph-node="${CSS.escape(target.id)}"]`)?.focus({ preventScroll: true });
+          return;
+        }
         if (event.key === '+' || event.key === '=' || event.key === '-') {
           event.preventDefault();
           zoomAt(event.key === '-' ? 0.8 : 1.25);
@@ -428,18 +468,31 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
         manual.current = true;
         updateView({ ...current, pan: { x: current.pan.x + shift.x, y: current.pan.y + shift.y } });
       }}>
-      <svg ref={svg} width="100%" height="100%" viewBox={`0 0 ${size.x} ${size.y}`} aria-hidden="true"
+      <svg ref={svg} width="100%" height="100%" viewBox={`0 0 ${size.x} ${size.y}`} role="group" aria-label="对象节点，方向键切换对象"
         style={{ display: 'block', touchAction: 'none' }}
         onPointerDown={start} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
-        onPointerLeave={event => { if (!event.currentTarget.hasPointerCapture(event.pointerId)) finish(event); }}
-        onClickCapture={event => { if (moved.current) { event.stopPropagation(); moved.current = false; } }}>
-        <style>{diagramStyle}</style>
+        onPointerLeave={event => { setInspection(undefined); if (!event.currentTarget.hasPointerCapture(event.pointerId)) finish(event); }}
+        onFocus={event => {
+          const node = (event.target as Element).closest<SVGGElement>('[data-graph-node]');
+          if (node) {
+            setLastFocus(node.dataset.graphNode);
+            if (node.matches(':focus-visible')) setInspection(node.dataset.graphNode);
+          }
+        }}
+        onBlur={() => setInspection(undefined)}
+        onClickCapture={event => { setInspection(undefined); if (moved.current) { event.stopPropagation(); moved.current = false; } }}>
         <g className={labels}
+          style={{ '--graph-node-font': Math.min(54, Math.max(8, 12 / view.zoom)) + 'px',
+            '--graph-edge-font': Math.min(37, Math.max(8, 11 / view.zoom)) + 'px',
+            '--graph-node-hit': Math.min(24, Math.max(nodeRadius + 4, 11 / view.zoom)) + 'px' } as CSSProperties}
           transform={`translate(${size.x / 2 + view.pan.x} ${size.y / 2 + view.pan.y}) scale(${view.zoom})`}>
           <GraphMarks nodes={nodes} edges={edges} points={points} layout={layout} selectedNode={selectedNode} selectedEdge={selectedEdge}
-            selectedNodes={selectedNodes} selectedEdges={selectedEdges} onNode={onNode} onEdge={onEdge} />
+            selectedNodes={selectedNodes} selectedEdges={selectedEdges} inspected={inspected?.id} zoom={view.zoom} tabNode={tabNode} hintId={hintId}
+            onNode={onNode} onEdge={onEdge} />
         </g>
       </svg>
+      {inspected && hintAnchor && <OntologyGraphHint id={hintId} label={inspected.label} detail={(inspected.groupLabel || '业务对象') + ' · 单击查看定义'} size={size}
+        point={{ x: size.x / 2 + view.pan.x + hintAnchor.x * view.zoom, y: size.y / 2 + view.pan.y + hintAnchor.y * view.zoom }} />}
     </div>
     <OntologyGraphControls zoomIn={() => zoomAt(1.25)} zoomOut={() => zoomAt(0.8)} fit={fit} reset={reset} />
   </div>;

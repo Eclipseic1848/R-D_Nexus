@@ -233,9 +233,9 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
       ];
   }
   if (pageKey === 'ontology/graph') return [
-    step('[aria-label="模型图视图"]', '选择查看范围', '先看领域之间的连接，再切到全部类型或一条业务场景。'),
+    step('[aria-label="模型图视图"]', '选择查看范围', '从全部类型开始，也可以切换到领域总览或业务场景。'),
     step('[aria-label="搜索模型图"]', '查找对象或关系', '输入“测试用例”或“覆盖需求修订”，从结果定位到图中。'),
-    step('[aria-label="图中对象与关系"]', '沿关系查看定义', '选中一个对象或一条连线，在这里查看关系的方向、数量和定义，也可沿着相关对象继续查看。'),
+    step('.ontology-graph-figure', '沿关系查看定义', '移到对象上查看直接关联，点开对象查看定义。关闭详情后，可以从原位置继续浏览。'),
   ];
   if (!pageKey.startsWith('ontology/')) return [];
   const sections: Record<string, TourStep> = {

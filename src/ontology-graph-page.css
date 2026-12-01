@@ -28,12 +28,23 @@
 .ontology-graph-filters input { accent-color: var(--primary); }
 .ontology-graph-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(240px, 330px);
+  grid-template-columns: minmax(0, 1fr);
   border: 1px solid var(--border);
   border-radius: 8px;
   overflow: clip;
 }
 .ontology-graph-figure { min-width: 0; }
+@media (min-width: 1001px) {
+  .ontology-graph-workspace.with-directory { grid-template-columns: minmax(0, 1fr) minmax(240px, 330px); }
+}
+.ontology-object-dialog { width: min(440px, calc(100vw - 32px)); }
+.ontology-object-dialog::backdrop { background: #24385238; backdrop-filter: none; }
+.ontology-object-dialog header small, .ontology-object-dialog dt { color: var(--muted); }
+.ontology-object-dialog header small { display: block; margin-top: 4px; }
+.ontology-object-dialog dl { margin: 0; }
+.ontology-object-dialog dd { margin: 3px 0 16px; color: var(--ink); line-height: 1.6; }
+.ontology-object-dialog dd:last-child { margin-bottom: 0; }
+.ontology-graph-gestures { margin-right: auto; }
 .ontology-graph-page:fullscreen .ontology-graph-figure-content {
   display: flex;
   flex: 1;
