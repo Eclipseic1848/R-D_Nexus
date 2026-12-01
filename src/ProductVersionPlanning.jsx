@@ -8,10 +8,9 @@ import ConversationHistory from './ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import AssistantReplyActions from './AssistantReplyActions.tsx';
+import { versionCoverage as coverage, versionDispositions as dispositions, versionPlanReplyText } from '../shared/planning-reply-text.mjs';
 import './project-planning.css';
 
-const coverage = { supported: '已支持', partial: '部分支持', gap: '存在缺口', unknown: '待核实' };
-const dispositions = { reuse: '沿用', include: '本版补齐', defer: '暂缓', verify: '待核实' };
 const blankSelection = { productId: '', referenceVersionId: '', targetVersionId: '' };
 const initialSelection = products => ({ ...blankSelection, productId: products.length === 1 ? products[0].id : '' });
 
@@ -124,7 +123,8 @@ export default function ProductVersionPlanning({ requirementId, openRecord, proj
     {thread.messages.map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>
       <strong>{item.role === 'user' ? '我' : '产品版本规划助手'}</strong>
       {item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>}
-      {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta} text={item.content} />}
+      {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta}
+        text={item.copyText ?? versionPlanReplyText(item.content, item === thread.messages.at(-1) && !thread.receipt ? thread.items : undefined)} />}
     </li>)}
   </ol>;
   return <section className="pplan" aria-label="产品能力与版本规划助手">

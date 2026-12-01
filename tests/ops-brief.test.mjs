@@ -4,6 +4,7 @@ import { assistantReply, visibleThread } from '../server/assistant.mjs';
 import { shanghaiDate } from '../server/time.mjs';
 import { indicatorInquiry } from '../server/indicator-inquiry.ts';
 import { readOperationsBrief } from '../server/operations-brief-discussion.mjs';
+import { discussBusiness } from '../server/business-discussion.mjs';
 
 const user = { id: 'director', role: 'director', personId: 'PERSON-DIRECTOR', managementOrgId: 'ORG-ROOT' };
 const month = shanghaiDate().slice(0, 7);
@@ -130,4 +131,28 @@ test('计入简报的第 31 个项目归档后，历史不再显示之前的汇�
   source.at(-1).archived = true;
   const history = visibleThread({ capabilityId: 'ops.brief', messages: [reply] }, source, user, () => true);
   assert.doesNotMatch(history.messages[0].content, /在管项目 31 项/u);
+});
+
+test('本月无观测时可回答无法比较，项目结论仍需有效出处', async () => {
+  const source = [record('PRJ-1', 'Project', { nameZh: '在管项目' }), record('OBJ-1', 'Objective', { nameZh: '本月目标' })];
+  const store = { records: () => source, transaction: commit => commit(), saveThread() {}, audit() {} };
+  const canRead = () => true;
+  const query = (message, value, expectedPreview) => discussBusiness({ capabilityId: 'ops.brief', message }, {
+    store, currentUser: () => user, canRead, digest: JSON.stringify,
+    read: (actor, visible, fields) => readOperationsBrief(actor, visible, fields, canRead),
+    run: async request => {
+      assert.match(request.systemPrompt, /noCurrentObservation/u);
+      assert.equal(request.previewText(value), expectedPreview);
+      return { value };
+    },
+  });
+  const noObservation = '本月暂无已发布的指标观测，无法与上一期比较。';
+  const missing = await query('本月按时关单率有可比上期吗？',
+    { noCurrentObservation: true, answer: '模型自报的百分比', sourceIds: [] }, noObservation);
+  assert.equal(missing.thread.messages.at(-1).content, noObservation);
+  assert.deepEqual(missing.thread.messages.at(-1).references, []);
+  await assert.rejects(query('在管项目有哪些？', { answer: '新增项目', sourceIds: [] }), { status: 502 });
+  await assert.rejects(query('在管项目有哪些？', { answer: '隐藏项目', sourceIds: ['PRJ-HIDDEN'] }), { status: 502 });
+  const project = await query('在管项目有哪些？', { answer: '在管项目', sourceIds: ['PRJ-1'] }, '在管项目');
+  assert.deepEqual(project.thread.messages.at(-1).references.map(item => item.id), ['PRJ-1']);
 });

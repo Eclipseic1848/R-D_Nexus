@@ -4,7 +4,7 @@ import type { CoreMindToolDefinition } from 'coremind-ai';
 import { catalog, isA } from './catalog.mjs';
 import { applicationReminders } from './application-reminders.ts';
 import { testRequestProgress } from '../shared/test-request.ts';
-import { runCoreMindJson } from './coremind-runtime.mjs';
+import { modelReplyExample, runCoreMindJson } from './coremind-runtime.mjs';
 import { isSensitivePersonnelRecord } from './organization-access.ts';
 import { resourceWindow } from './resource-scheduling.ts';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
@@ -388,7 +388,8 @@ export function createWence(context: Custody) {
         ...(centerAccess ? ['用户限定已签约时以当前签约范围为准，空名单只说明未核实已签约客户。须按未计入的合同记录解释哪些资料是拟签或尚未生效。立项、拟签合同、报价或同一项目的多条关联记录都不能当作另一家已签客户。',
           '针对人数、工时、财务、个人薪酬、设备优先选对应工具。查特定团队必须把组织名称或编号传给人员工具，以工具返回的名册、有效任职和待核对的计数回答，避免从文字列表另行推算。若在岗数据不足，说明无法确认在岗人数。排期空档只能推荐核实。财务给出范围、币种与缺口，已登记小计不能作为完整年度盈亏。'] : []),
         '管理材料使用用户偏好，清晰区分事实、原因、假设和建议。正式决定到对应业务流程办理。正文用业务名称、业务编号和状态名称。内部记录 ID 和引用统一通过 referenceIds 交给页面展示，正文使用普通换行和列表序号。',
-        '仅返回 JSON 对象 {message: 业务回答, referenceIds: 实际引用的记录ID数组}。referenceIds 填入本轮工具返回或前文 references 中实际用到的记录 ID，整理周会材料等承接上文的答复也要填。',
+        '先写 message 的业务正文，再写 referenceIds。referenceIds 填入本轮工具返回或前文实际用到的记录 ID，整理周会材料等承接上文的答复也要填。',
+        '仅返回 JSON 对象，格式示例：{"message":' + modelReplyExample('先核对目标与完成标准。', '\n\n接着按项目查看在办任务和交付记录。') + ',"referenceIds":[]}。',
       ].join('\n');
       const modelInput = { 今日: scope.today, 业务范围: centerAccess ? label(scope.center) : actor.profile.label, 问题: message,
         ...(signedScope && { 当前签约范围: signedCustomers, 未计入的合同记录: unsignedContracts }),

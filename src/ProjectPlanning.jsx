@@ -8,6 +8,7 @@ import ConversationHistory from './ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import AssistantReplyActions from './AssistantReplyActions.tsx';
+import { projectPlanReplyText } from '../shared/planning-reply-text.mjs';
 import './project-planning.css';
 
 const blankPlan = { tasks: [], milestones: [], openQuestions: [], summary: '' };
@@ -247,7 +248,8 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
           {(thread?.messages || []).map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>
             <strong>{item.role === 'user' ? '我' : '项目计划助手'}</strong>
             {item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>}
-            {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta} text={item.content} />}
+            {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta}
+              text={item.copyText ?? projectPlanReplyText(item.content, item === thread.messages.at(-1) && !thread.receipt ? thread.plan : undefined, context.people || [])} />}
           </li>)}
         </ol>
         <AssistantStreamFeedback stream={stream} />

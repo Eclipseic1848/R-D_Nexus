@@ -350,6 +350,28 @@ test('需求变更正文要求完整且可见的出处，切开的标记和办�
   } finally { sub.close(); }
 });
 
+test('报价和治理改稿随流展示已定位的新版正文', () => {
+  for (const assistantId of ['quote-preparation', 'governance-review']) {
+    let event, shown = '';
+    const subscription = subscribeModelStream({ onEvent: fn => { event = fn; return () => {}; }, abort() {} },
+      { signal: new AbortController().signal, reset() { shown = ''; }, status() {}, delta: part => { shown += part; } },
+      { assistantId, input: { 原文: '适用范围待核实。原件由商务复核。' } });
+    const push = delta => { event({ type: 'text_delta', delta }); event({ type: 'turn_end' }); };
+    try {
+      subscription.start();
+      push('{"replacements":[{"original":"适用范围待核实。","replacement":"以正式合同');
+      assert.equal(shown, '');
+      push('为准。"},\n');
+      assert.equal(shown, '以正式合同为准。');
+      push('{"original":"原件由商务复核。","replacement":"原件由项目负责人复核。"}]}');
+      assert.equal(shown, '以正式合同为准。\n\n原件由项目负责人复核。');
+      subscription.start();
+      push('{"replacements":[{"original":"并不存在的句子","replacement":"不预览。"}]}');
+      assert.equal(shown, '');
+    } finally { subscription.close(); }
+  }
+});
+
 for (const phase of ['初轮', '追问']) test('需求变更' + phase + '的两段模型正文分别送达，最后核对办理结果', { timeout: 20000 }, async t => {
   const review = phase === '追问';
   const sourceId = '修订-03';

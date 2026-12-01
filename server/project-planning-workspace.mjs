@@ -1,4 +1,5 @@
 import { isManagementRole } from '../shared/account-roles.mjs';
+import { projectPlanReplyText } from '../shared/planning-reply-text.mjs';
 import { randomUUID } from 'node:crypto';
 import { isA } from './catalog.mjs';
 import { generateProjectPlan, prepareProjectPlan } from './project-planning.mjs';
@@ -150,7 +151,8 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
         const updated = {
           ...thread, sourceFingerprint: fingerprint, revisionOnly, basisRevisionId: source.revision?.id,
           ...(source.project && { basisIds: source.records.map(item => item.id) }), plan, runtime, updatedAt,
-          messages: [...messages, { id: randomUUID(), role: 'assistant', content: reply, createdAt: updatedAt }],
+          messages: [...messages, { id: randomUUID(), role: 'assistant', content: reply,
+            copyText: projectPlanReplyText(reply, plan, people), createdAt: updatedAt }],
         };
         store.saveThread(user.id, updated);
         return updated;

@@ -177,6 +177,16 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   const replyList = dialogue.locator('.assistant-reply-body > ul');
   assert.equal(await replyList.getByRole('listitem').count(), 2);
   assert.notEqual(await replyList.evaluate(list => getComputedStyle(list).listStyleType), 'none');
+  await admin.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    document.addEventListener('copy', event => {
+      document.body.dataset.copied = document.activeElement.value;
+      event.preventDefault();
+    }, { once: true });
+  });
+  await dialogue.getByRole('button', { name: '复制回复', exact: true }).last().click();
+  assert.match(await admin.locator('body').getAttribute('data-copied'),
+    /核对联调回执[\s\S]*确认交付依据[\s\S]*业务依据[\s\S]*巡检项目/u);
   await dialogue.getByRole('button', { name: '巡检项目', exact: true }).last().click();
   await admin.getByRole('heading', { name: '巡检项目', exact: true }).first().waitFor();
   assert.match(admin.url(), /conversation/u);

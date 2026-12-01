@@ -47,11 +47,19 @@ test('复制结构化回复保留当轮草稿、发布核对结论与追问原�
     for (const value of [message.content, ...values]) assert.ok(text.includes(value), value);
   }
   const release = reply('version.check', 'VER-012', '检查发布准备', {});
+  const checklist = {
+    ...release.versionRelease,
+    baseline: { title: '发布冻结基线' }, plan: { title: '回归测试计划' }, report: { title: '冻结验证报告' },
+    review: { decision: { title: '发布评审决定' }, activity: { title: '发布评审纪要' }, applicable: true },
+    approval: { decision: { title: '发布批准决定' }, applicable: true },
+  };
   for (const content of [release.content, '先跟进阻塞缺陷，再提交评审。']) {
-    const text = copied({ ...release, content });
+    const text = copied({ ...release, content, versionRelease: checklist });
     for (const value of [content, '发布材料有缺项', ...release.versionRelease.issues.map(issue => issue.label)]) assert.ok(text.includes(value), value);
+    for (const value of ['发布冻结基线', '回归测试计划', '冻结验证报告', '发布评审决定', '发布评审纪要', '发布批准决定']) assert.ok(text.includes(value), value);
     assert.ok(!text.includes('返回版本办理发布评审'));
   }
+  assert.ok(copied({ operationsBrief: { overview: '当月经营概况', rows: [], goals: '研发质量目标' } }).includes('本月暂无指标观测。'));
 });
 
 test('工作助手显示业务任务入口和历史，不展示内部运行说明', () => {
@@ -289,6 +297,9 @@ test('交付助手区分未选用的签收原件和正式验收，并链接原�
   assert.deepEqual(request(fields).fields, fields);
   const message = reviewDelivery({ ...args, records: accepted.records, fields });
   assert.match(copied(message), /正式通过数量 3 项\n剩余数量 5 项/u);
+  for (const value of [file.name, '首批三项', message.deliveryCheck.acceptances[0].title]) {
+    assert.ok(copied(message).includes(value), value);
+  }
   const openIds = [];
   const open = id => openIds.push(id);
   const html = render(AssistantMessage, { message, open });

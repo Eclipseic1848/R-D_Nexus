@@ -22,8 +22,10 @@ test('需求分析和项目计划的追问仅携带已保存的业务历史', as
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     wire = JSON.parse(Buffer.concat(chunks).toString('utf8')).messages;
+    const title = JSON.stringify(wire).includes('请继续核对原先的交期') ? '确认交期' : '核对工单';
     const result = rejectResult ? { reply: '此回复未通过业务校验' }
-      : { reply: '已核对', analysis: { requirements: [] }, plan: { tasks: [], milestones: [] } };
+      : { reply: '已核对', analysis: { requirements: [{ title, acceptanceCriteria: '能够查回原记录。' }] },
+        plan: { tasks: [{ title, acceptanceCriteria: '能够查回原记录。' }], milestones: [] } };
     const frame = (delta, finish_reason) => 'data: ' + JSON.stringify({
       id: 'fixture', model: 'deepseek-flash', choices: [{ index: 0, delta, finish_reason }],
     }) + '\n\n';
@@ -54,9 +56,14 @@ test('需求分析和项目计划的追问仅携带已保存的业务历史', as
       const next = await chat({ threadId: first.id, message: '请继续核对原先的交期' });
       assert.equal(next.id, first.id);
       assert.equal(next.messages.length, 4);
+      assert.match(next.messages[1].copyText, /核对工单[\s\S]*能够查回原记录。/u);
+      assert.match(next.messages[3].copyText, /确认交期[\s\S]*能够查回原记录。/u);
+      assert.doesNotMatch(next.messages[1].copyText, /确认交期/u);
+      assert.doesNotMatch(next.messages[3].copyText, /核对工单/u);
       assert.deepEqual(next.messages.filter(turn => turn.role === 'user').map(turn => turn.content), [accepted, '请继续核对原先的交期']);
       assert.equal(JSON.stringify(wire).split(accepted).length - 1, 1);
       assert.doesNotMatch(JSON.stringify(wire), /上轮未采纳的里程碑说明|此回复未通过业务校验/u);
+      assert.doesNotMatch(JSON.stringify(wire), /copyText/u);
       assert.equal(next.runtime.resumed, false);
       await assert.rejects(chat({ threadId: first.id, message: '本轮生成期间退出登录' }, () => null), { status: 401 });
       assert.deepEqual(store.thread(actor.id, first.id).messages, next.messages);

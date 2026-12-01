@@ -110,13 +110,13 @@ export async function runCoreMindJson({
     instructions += '\n已授权的办理方法通过 load_skill 按需读取。适用时必须先读取对应 Skill，再按其步骤办理。';
     if (!markdownField) instructions += '最终回复只返回一个 JSON 对象。';
   }
-  const fields = streamedFields(assistantId, previewText);
+  const fields = streamedFields(assistantId, previewText, input);
   const prose = fields.length ? '面向经办人的正文（' + fields.join('、') + '）' : '草稿中面向经办人的说明正文';
   instructions += '\n' + prose + '按内容排版：简短回答直接说清。较长解释按话题分段，段落之间留一个空行'
     + (markdownField ? '。' : '（JSON 字符串写作 \\n\\n）。')
     + '并列事项可用 Markdown 列表分行，有先后顺序的步骤可用编号；需要区分主题时才用短小标题。'
     + '业务字段、原文引文和出处顺序遵循原要求。';
-  if (meter) instructions += '\n在' + (markdownField ? '[办理结果] 的 JSON' : '最终 JSON') + '的最后可加 composerPrediction 字符串。根据本轮用户原话和已经呈现的答复或草稿，'
+  if (meter) instructions += '\n请在' + (markdownField ? '[办理结果] 的 JSON' : '最终 JSON') + '的最后填写 composerPrediction 字符串。根据本轮用户原话和已经呈现的答复或草稿，'
     + '预判用户下一步最值得追问或请助手做的一件事，写成一句简短的提问或请求。'
     + '当本轮需要用户补充事实时，不能猜测用户会如何回答，也不能把举例当成实际情况。可以询问怎样核对缺项；合适的下一步只能由用户提供时返回空串。'
     + '不替用户陈述做过的工作、用时或支出。只写这句话，不加标题、引号或选项。';

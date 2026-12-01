@@ -83,6 +83,11 @@ test('按对照版本核对证据，确认后保存拟纳入范围并沿用审�
   assert.equal(thread.id, first.id);
   assert.deepEqual(thread.messages.slice(0, 2), first.messages);
   assert.equal(thread.messages.length, 4);
+  for (const item of thread.items) {
+    assert.ok(thread.messages.at(-1).copyText.includes(item.title));
+    if (item.scope) assert.ok(thread.messages.at(-1).copyText.includes(item.scope));
+    if (item.acceptanceCriteria) assert.ok(thread.messages.at(-1).copyText.includes(item.acceptanceCriteria));
+  }
   assert.deepEqual(thread.items.map(item => [item.status, item.disposition]),
     [['supported', 'reuse'], ['gap', 'include'], ['unknown', 'verify']]);
   assert.equal(thread.items[0].evidence[0].downloadUrl, `/api/files/${fileId}`);

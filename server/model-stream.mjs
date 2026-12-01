@@ -1,6 +1,7 @@
 import { parse as parsePartial, Allow } from 'partial-json';
 import { redactSensitiveText } from 'coremind-ai/internal';
 import { fromModelRefText, mapJsonRefs } from './coremind-record-refs.mjs';
+import { revisedText } from './business-text-revision.mjs';
 
 const narrativeFields = {
   wence: 'message', 'requirement-analysis': 'reply', 'project-planning': 'reply',
@@ -54,8 +55,12 @@ export function changeMarkdownReply(source, field) {
   return { value, result: footer ? content.slice(footer.index + footer[0].length).trim() : undefined };
 }
 
-export function streamedFields(assistantId, previewText) {
+const revisionOriginal = (assistantId, input) =>
+  (assistantId === 'quote-preparation' || assistantId === 'governance-review') && input?.原文;
+
+export function streamedFields(assistantId, previewText, input) {
   if (previewText) return ['answer'];
+  if (revisionOriginal(assistantId, input)) return [];
   if (assistantId === 'workbench') return ['message'];
   if (assistantId === 'daily-worklog') return ['progress', 'blockers'];
   return Object.hasOwn(narrativeFields, assistantId) ? [narrativeFields[assistantId]] : [];
@@ -159,8 +164,9 @@ function draftStatus(value) {
 }
 
 export function subscribeModelStream(session, stream, { assistantId, input, previewText }, meter = stream) {
-  const fields = streamedFields(assistantId, previewText);
+  const fields = streamedFields(assistantId, previewText, input);
   const markdownField = changeMarkdownField(assistantId);
+  const original = revisionOriginal(assistantId, input);
   let source = '', sent = '', timer, lastFlush = 0, stage = '';
   let pendingRequest;
   function recordUsage(event) {
@@ -197,7 +203,7 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
         // 引用型回答只接受已经闭合的数组，避免把编号的前半段当成有效出处。
         const partial = parsePartial(json);
         if (!partial || Object.getPrototypeOf(partial) !== Object.prototype) return;
-        value = draftPreviews.has(assistantId) ? parsePartial(json, Allow.OBJ | Allow.ARR) : partial;
+        value = original || draftPreviews.has(assistantId) ? parsePartial(json, Allow.OBJ | Allow.ARR) : partial;
         if (previewText) {
           value = parsePartial(json, Allow.OBJ | Allow.STR);
           if (Object.hasOwn(partial, 'answer')) value.answer = partial.answer;
@@ -206,8 +212,15 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
     }
     if (!value || Object.getPrototypeOf(value) !== Object.prototype) return;
     value = mapJsonRefs(restoreModelText(value, fields, assistantId), fromModelRefText);
-    const body = previewText ? previewText(value) : draftPreviews.has(assistantId)
-      ? draftPreview(assistantId, value, input) : ordinaryText(assistantId, value, input);
+    let body;
+    if (original && value.replacements?.length) {
+      try {
+        revisedText(original, value.replacements);
+        body = value.replacements.map(item => item.replacement).filter(Boolean).join('\n\n');
+      } catch { /* 候选修改尚未闭合或无法定位，等后续结果完成校验。 */ }
+    } else if (previewText) body = previewText(value);
+    else if (draftPreviews.has(assistantId)) body = draftPreview(assistantId, value, input);
+    else body = ordinaryText(assistantId, value, input);
     if (typeof body === 'string' && body) {
       // 段末的编号或凭据可能在下一段继续，待边界确定后再显示完整词。
       const next = redactSensitiveText(body.replace(/[\uD800-\uDBFF]$/u, '').replace(/[A-Za-z0-9_~+/=.:%@?-]+$/u, ''));

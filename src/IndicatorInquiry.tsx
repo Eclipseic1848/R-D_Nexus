@@ -28,8 +28,15 @@ function periodText(period: IndicatorPeriod) {
   return period.start && period.end ? `${period.title}（${period.start} 至 ${period.end}）` : period.title;
 }
 
+const recordHref = (id: string) => '#' + encodeURIComponent('record/' + id);
+
+function copyableAnswer(turn: IndicatorTurn) {
+  const sources = turn.citations?.map(item => `- ${item.title} · ${new URL(recordHref(item.id), window.location.href).href}`);
+  return sources?.length ? [turn.answer, ['出处', ...sources].join('\n')].join('\n\n') : turn.answer;
+}
+
 function RecordLink({ item, children }: { item: IndicatorReference; children?: string }) {
-  return <a className="text-button iq-link" href={`#${encodeURIComponent(`record/${item.id}`)}`} target="_blank" rel="noreferrer">
+  return <a className="text-button iq-link" href={recordHref(item.id)} target="_blank" rel="noreferrer">
     {children || item.title}<ArrowUpRight size={13} aria-hidden="true" />
   </a>;
 }
@@ -194,7 +201,7 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
             {!!turn.citations?.length && <div className="iq-citations" aria-label="回答出处">
               <span>出处</span>{turn.citations.map(item => <RecordLink key={item.id} item={item} />)}
             </div>}
-            <AssistantReplyActions meta={turn.replyMeta} text={turn.answer} />
+            <AssistantReplyActions meta={turn.replyMeta} text={copyableAnswer(turn)} />
           </article>)}
         </section>}
         <AssistantStreamFeedback stream={stream} />

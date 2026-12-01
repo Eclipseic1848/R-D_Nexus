@@ -9,22 +9,10 @@ import ConversationHistory from './ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import AssistantReplyActions from './AssistantReplyActions.tsx';
+import { assessmentLabels, requirementReplyText } from '../shared/planning-reply-text.mjs';
 import './requirement-analysis.css';
 
 const maxMaterialBytes = 5 * 1024 * 1024;
-const assessmentLabels = {
-  title: '需求名称',
-  description: '需求内容',
-  scope: '本次范围',
-  acceptanceCriteria: '验收条件',
-  capability: '已有能力',
-  feasibility: '能否承接',
-  people: '人员投入',
-  hours: '预计工时',
-  cost: '预计成本',
-  missingInformation: '待确认事项',
-  estimateBasis: '人工估算依据',
-};
 const estimates = ['people', 'hours', 'cost'];
 const reviewFields = ['title', 'description', 'scope', 'acceptanceCriteria', ...estimates, 'estimateBasis', 'capability', 'feasibility', 'missingInformation'];
 const fileKey = file => `${file.name}:${file.size}:${file.lastModified}`;
@@ -330,7 +318,8 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
             <strong>{item.role === 'user' ? '你' : '需求助手'}</strong>
             {item.content && (item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>)}
             {names.length > 0 && <small>{names.join('、')}</small>}
-            {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta} text={item.content} />}
+            {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta}
+              text={item.copyText ?? requirementReplyText(item.content, item === messages.at(-1) ? thread?.analysis : undefined)} />}
           </article>;
         })}
         {pending && <article className="rna-message rna-message-user">

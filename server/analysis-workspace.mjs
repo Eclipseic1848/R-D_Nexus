@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { analyzeRequirement } from './requirement-analysis.mjs';
 import { parseAnalysisMaterial } from './analysis-materials.mjs';
 import { conversationPage, conversationPageSize } from './conversation-page.mjs';
+import { requirementReplyText } from '../shared/planning-reply-text.mjs';
 
 const kind = 'requirement-analysis';
 const maxUploadBytes = 5 * 1024 * 1024;
@@ -137,7 +138,8 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
         const updated = {
           ...thread,
           title: thread.title || (message ? message.split(/\r?\n/)[0].slice(0, 46) : addedMaterials[0].name),
-          messages: [...messages, { id: randomUUID(), role: 'assistant', content: reply, createdAt: updatedAt }],
+          messages: [...messages, { id: randomUUID(), role: 'assistant', content: reply,
+            copyText: requirementReplyText(reply, analysis), createdAt: updatedAt }],
           materials, analysis, model, runtime, reuse, knowledgeDependencies, updatedAt,
         };
         const actor = currentUser();

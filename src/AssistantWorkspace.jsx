@@ -442,7 +442,10 @@ function copyableReply(message) {
   const { operationsBrief: brief, proposal, testDesign, inspectionRectification, changeImpact, execution,
     versionRelease: release, costCheck: cost, deliveryCheck: delivery } = message;
   const line = (...parts) => parts.filter(Boolean).join('\n');
-  const sections = [brief ? line(brief.overview, ...brief.rows.map(row => row.text), brief.goals) : message.content, proposal?.summary];
+  const record = item => item && [item.title, item.status].filter(Boolean).join(' · ');
+  const section = (title, ...parts) => parts.some(Boolean) && line(title, ...parts);
+  const sections = [brief ? line(brief.overview, ...(brief.rows.length ? brief.rows.map(row => row.text) : ['本月暂无指标观测。']), brief.goals)
+    : message.content, proposal?.summary];
   if (testDesign?.cases?.length) {
     for (const item of testDesign.cases) sections.push(line(item.title, '验收条件：' + item.quote, '操作步骤：' + item.steps, '预期结果：' + item.expected));
   } else {
@@ -450,7 +453,18 @@ function copyableReply(message) {
   }
   const recommendation = inspectionRectification?.recommendation;
   if (recommendation) sections.push(line(recommendation.title, '整改要求：' + recommendation.requirements, '复验事项：' + recommendation.verification));
-  if (release) sections.push(line(release.ready ? '发布材料已齐备' : '发布材料有缺项', ...release.issues.map(issue => issue.label)));
+  if (release) {
+    const decision = row => row && line(record(row.decision), record(row.activity),
+      (row.decision || row.activity) && !row.applicable && '待按当前范围复核');
+    sections.push(line(release.ready ? '发布材料已齐备' : '发布材料有缺项', ...release.issues.map(issue => issue.label)),
+      section('基线与需求', record(release.baseline), ...(release.revisions || []).map(record)),
+      section('测试与验证', record(release.plan), record(release.report), ...(release.tests || []).map(test =>
+        line(record(test.case), test.passed && '验证通过', record(test.execution), record(test.result)))),
+      section('缺陷与变更', ...(release.defects || []).map(record), ...(release.changes || []).map(record)));
+    const review = decision(release.review), approval = decision(release.approval);
+    if (review) sections.push(line('发布评审', review));
+    if (approval) sections.push(line('发布批准', approval));
+  }
   for (const risk of execution?.risks || []) sections.push(line(risk.title, risk.assessment, risk.suggestion));
   if (changeImpact) {
     sections.push(changeImpact.summary);
@@ -462,15 +476,26 @@ function copyableReply(message) {
   if (delivery || cost) {
     const amount = (label, value, unit) => value != null && [label, value, unit].join(' ').trimEnd();
     if (delivery) {
-      const { batch, acceptedQuantity, remainingQuantity, obligation } = delivery;
+      const { batch, acceptedQuantity, remainingQuantity, obligation, deliverable, acceptances, receipt, artifacts } = delivery;
       sections.push(line(batch.title, amount('本批交付数量', batch.quantity, batch.unitCode),
         amount('正式通过数量', acceptedQuantity, batch.unitCode), amount('剩余数量', remainingQuantity, batch.unitCode),
-        obligation?.title, obligation?.clauseText, obligation?.acceptanceCriteria));
+        deliverable?.title, deliverable?.acceptanceCriteria, obligation?.title, obligation?.contract?.title,
+        amount('合同约定数量', obligation?.quantity, obligation?.unitCode), obligation?.clauseText, obligation?.acceptanceCriteria),
+      ...(acceptances || []).map(item => line(item.title, amount('验收数量', item.quantity, item.unitCode), item.scopeKey)),
+      ...(artifacts || []).map(item => item.title),
+      receipt ? line('签收原件', receipt.name, receipt.recordTitle) : '尚未确认签收原件。');
     }
     if (cost?.budget) {
-      const { budget, hours, actualAmount, difference } = cost;
-      sections.push(line(budget.title, cost.period?.title, amount('预算金额', budget.amount, budget.currency), amount('已确认工时', hours, '人时'),
-        amount('折算人工成本', actualAmount, budget.currency), amount('成本差额（折算人工成本 − 预算）', difference, budget.currency)));
+      const { budget, period, hours, actualAmount, difference, rows } = cost;
+      const unit = value => value === 'person-hour' ? '人时' : value;
+      sections.push(line(budget.title, period?.title, amount('预算金额', budget.amount, budget.currency), amount('已确认工时', hours, '人时'),
+        amount('折算人工成本', actualAmount, budget.currency), amount('成本差额（折算人工成本 − 预算）', difference, budget.currency),
+        period?.start && period.end && `${period.start} 至 ${period.end} 前`, budget.taxBasis, budget.accountingBasis),
+      ...(rows || []).map(row => line(row.log.title, row.reportedDate, row.task?.title, row.person?.title,
+        amount('日报工时', row.hours, unit(row.effortUnit)), row.rate?.title,
+        row.rate && (row.rate.revisionId || `第 ${row.rate.version} 版`),
+        amount('计价标准', row.rate?.unitPrice, row.rate && `${row.rate.currency} / ${unit(row.rate.unitCode)}`),
+        amount('折算成本', row.amount, budget.currency))));
     }
     sections.push(...(delivery || cost).issues.map(issue => issue.label));
   }

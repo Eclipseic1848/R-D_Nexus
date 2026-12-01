@@ -4,6 +4,7 @@ import { defineTool } from 'coremind-ai';
 import { parseAnalysisMaterial } from './analysis-materials.mjs';
 import { isA } from './catalog.mjs';
 import { modelReplyExample, runCoreMindJson } from './coremind-runtime.mjs';
+import { versionPlanReplyText } from '../shared/planning-reply-text.mjs';
 import { conversationPage, conversationPageSize } from './conversation-page.mjs';
 
 const kind = 'product-version-planning';
@@ -267,7 +268,8 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
         });
         const { value, runtime } = await execute({ assistantId: kind, systemPrompt: instructions(),
           input: { source: current.source, reference: titleOf(chosen.reference), target: titleOf(chosen.target),
-            turns: turns.slice(-16), ...(sameReference && { previous: previous.items }) }, tools: [readEvidence] });
+            turns: turns.slice(-16).map(({ id, role, content, createdAt }) => ({ id, role, content, createdAt })),
+            ...(sameReference && { previous: previous.items }) }, tools: [readEvidence] });
         const actor = currentUser();
         if (actor?.id !== user.id) fail(401, '请重新登录后核对版本');
         const latest = context(actor, requirementId, store.records());
@@ -282,12 +284,14 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
         }
         const reply = text(value?.reply, 4000);
         if (!reply) fail(502, '本轮未返回版本核对结果，请再发送一次');
+        const items = draftItems(value.items, documents);
         const updatedAt = new Date().toISOString();
         const thread = { id: previous?.id || randomUUID(), kind, requirementId, selection,
           createdAt: previous?.createdAt || currentMessage.createdAt, updatedAt, sourceFingerprint: signature, revisionOnly: current.revisionOnly === true,
           accessIds,
-          messages: [...turns, { id: randomUUID(), role: 'assistant', content: reply, createdAt: updatedAt }],
-          items: draftItems(value.items, documents), runtime };
+          messages: [...turns, { id: randomUUID(), role: 'assistant', content: reply,
+            copyText: versionPlanReplyText(reply, items), createdAt: updatedAt }],
+          items, runtime };
         store.saveThread(user.id, thread);
         return thread;
       } finally { busy.delete(lock); }

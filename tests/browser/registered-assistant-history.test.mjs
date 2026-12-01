@@ -187,8 +187,9 @@ test('需求计划、项目目标拆解和产品版本规划各自恢复与删�
     const version = kind === 'product-version-planning';
     app.store.saveThread('admin', { id, requirementId, kind, title, updatedAt: new Date().toISOString(),
       revisionOnly: true, basisRevisionId: 'REV-017-2', messages: [{ id: randomUUID(), role: 'assistant', content }],
-      ...(version ? { selection: { productId: 'PRODUCT-RD', referenceVersionId: reference.id, targetVersionId: target.id }, accessIds: [reference.id, target.id], items: [] }
-        : { plan: { tasks: [], milestones: [] } }),
+      ...(version ? { selection: { productId: 'PRODUCT-RD', referenceVersionId: reference.id, targetVersionId: target.id },
+        accessIds: [reference.id, target.id], items: [{ title: '核对接口兼容性', status: 'unknown', disposition: 'verify', acceptanceCriteria: '打开原版本回执。' }] }
+        : { plan: { tasks: [{ title: '核对接口兼容性', acceptanceCriteria: '打开原版本回执。' }], milestones: [] } }),
     });
     await page.goto(origin + '/#' + encodeURIComponent('record/' + requirementId));
     await page.getByRole('button', { name: action, exact: true }).click();
@@ -201,11 +202,26 @@ test('需求计划、项目目标拆解和产品版本规划各自恢复与删�
       await choice.click();
       await client.getByText(content, { exact: true }).waitFor();
     }
+    const captureCopy = () => second.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+      document.addEventListener('copy', event => {
+        document.body.dataset.copied = document.activeElement.value;
+        event.preventDefault();
+      }, { once: true });
+    });
+    await captureCopy();
+    await second.getByRole('button', { name: '复制回复', exact: true }).click();
+    assert.match(await second.locator('body').getAttribute('data-copied'), /核对接口兼容性[\s\S]*打开原版本回执。/u);
     if (!version) {
       await second.getByLabel('给项目计划助手的消息').fill('沿用之前的数据接口，下一项任务是什么？');
       await second.getByRole('button', { name: '发送', exact: true }).click();
       await second.getByText('已沿用接口范围。', { exact: true }).waitFor();
       assert.equal(app.store.thread('admin', id).messages.length, 3);
+      await captureCopy();
+      await second.getByRole('button', { name: '复制回复', exact: true }).last().click();
+      const copied = await second.locator('body').getAttribute('data-copied');
+      assert.match(copied, /已沿用接口范围。[\s\S]*核对数据接口/u);
+      assert.doesNotMatch(copied, /核对接口兼容性|打开原版本回执/u);
     }
     await second.getByRole('button', { name: '删除对话 · ' + title }).click();
     await second.getByText(content, { exact: true }).waitFor({ state: 'detached' });

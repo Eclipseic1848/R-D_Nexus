@@ -112,5 +112,17 @@ test('从客户工单关单日期计算并发布业务指标', { timeout: 60_000
   await dialogue.getByRole('link', { name: '等待回复工单' }).click();
   const original = await open;
   await original.getByRole('heading', { name: '等待回复工单', exact: true }).waitFor();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    document.addEventListener('copy', event => {
+      document.body.dataset.copied = document.activeElement.value;
+      event.preventDefault();
+    }, { once: true });
+  });
+  const reply = dialogue.getByRole('article').last();
+  await reply.getByRole('button', { name: '复制回复', exact: true }).click();
+  await reply.getByText('已复制', { exact: true }).waitFor();
+  assert.equal(await page.locator('body').getAttribute('data-copied'),
+    '等待回复工单计划在 2024-11-24 关单。\n\n出处\n- 等待回复工单 · ' + original.url());
   assert.deepEqual(errors, []);
 });

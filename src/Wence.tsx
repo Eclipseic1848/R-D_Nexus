@@ -118,12 +118,13 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
     input.current?.focus();
   }
   const dialogueRoute = () => workspaceRoute('wence', new URLSearchParams(threadId ? { conversation: threadId } : ''));
-  function openReference(route: string) {
+  function referenceRoute(route: string) {
     const target = parseWorkspaceRoute(route);
     if (target.route === 'wence' && target.params.has('evidence') && threadId) {
       target.params.set('conversation', threadId);
-      navigate(workspaceRoute(target.route, target.params));
-    } else navigate(route);
+      return workspaceRoute(target.route, target.params);
+    }
+    return route;
   }
   async function send() {
     const text = draft.trim();
@@ -161,13 +162,20 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
           {message.role === 'assistant' ? <AssistantReplyBody text={message.message} /> : <p>{message.message}</p>}
           {message.references?.length ? <ul aria-label="业务依据">
             {message.references.map(reference => <li key={reference.id}>
-              {reference.route ? <button type="button" className="text-button" onClick={() => openReference(reference.route!)}>{reference.title}<ArrowUpRight size={14} aria-hidden="true" /></button>
+              {reference.route ? <button type="button" className="text-button" onClick={() => navigate(referenceRoute(reference.route!))}>{reference.title}<ArrowUpRight size={14} aria-hidden="true" /></button>
                 : reference.downloadUrl ? <a href={reference.downloadUrl}>{reference.title}<ArrowUpRight size={14} aria-hidden="true" /></a>
                   : <button type="button" className="text-button" onClick={() => open(reference.id)}>{reference.title}<ArrowUpRight size={14} aria-hidden="true" /></button>}
             </li>)}
           </ul> : null}
           {message.links?.map(link => <button type="button" className="text-button" key={link.route} onClick={() => navigate(link.route)}>{link.label}</button>)}
-          {message.role === 'assistant' && <AssistantReplyActions meta={message.replyMeta} text={message.message} />}
+          {message.role === 'assistant' && <AssistantReplyActions meta={message.replyMeta} text={[
+            message.message,
+            message.references?.length && ['业务依据', ...message.references.map(reference => {
+              const route = reference.route ? referenceRoute(reference.route) : 'record/' + reference.id;
+              const url = new URL(reference.downloadUrl || '#' + encodeURIComponent(route), window.location.href).href;
+              return `${reference.title} · ${url}`;
+            })].join('\n'),
+          ].filter(Boolean).join('\n\n')} />}
         </article>)}
         {stream.status && <article className="wence-turn user"><h2>你</h2><p>{outgoing.current?.text}</p></article>}
         <AssistantStreamFeedback stream={stream} />
