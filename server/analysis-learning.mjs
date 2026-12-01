@@ -23,6 +23,14 @@ ${JSON.stringify({
 
 const normalize = value => value.normalize('NFKC').toLocaleLowerCase('zh-CN').trim();
 const stripSpace = value => value.replace(/\s+/gu, ' ').trim();
+const editableFields = {
+  'knowledge.title': '知识标题',
+  'knowledge.body': '可复用内容',
+  'knowledge.scope': '适用范围',
+  'skill.name': '办理方法名称',
+  'skill.description': '何时使用',
+  'skill.body': '办理步骤与验收要求',
+};
 
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
@@ -220,7 +228,7 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
       if (!text(value?.answer, 3000) || !Array.isArray(value.changes) || !Array.isArray(value.evidence)) fail(502, '未整理出可核对的修改，请重试');
       const groups = new Map();
       for (const change of value.changes) {
-        if (!['knowledge.title', 'knowledge.body', 'knowledge.scope', 'skill.name', 'skill.description', 'skill.body'].includes(change?.field)) fail(502, '未能定位需要修改的条目，请重试');
+        if (typeof change?.field !== 'string' || !Object.hasOwn(editableFields, change.field)) fail(502, '未能定位需要修改的条目，请重试');
         if (!groups.has(change.field)) groups.set(change.field, []);
         groups.get(change.field).push(change);
       }
@@ -230,7 +238,13 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
       }
       if (groups.size && !value.evidence.length) fail(502, '此次修改缺少原文依据，请重试');
       const evidence = referencesFor({ knowledge: { evidence: existing } }, value.evidence, sources, 502);
-      const content = contentOf(current, 502), turn = { id: randomUUID(), instruction, answer: text(value.answer, 3000) };
+      const content = contentOf(current, 502), answer = text(value.answer, 3000);
+      const turn = { id: randomUUID(), instruction, answer };
+      if (groups.size) turn.copyText = [
+        answer,
+        ...[...groups].map(([key, edits]) => [editableFields[key], ...edits.map(edit => edit.replacement || '删除原片段')].join('\n')),
+        ['原文依据', ...evidence.map(ref => [ref.sourceName, ref.locator, ref.quote].filter(Boolean).join(' · '))].join('\n'),
+      ].join('\n\n');
       const reviewTurns = [...(entry.reviewTurns || []), turn];
       replyMetadata({ ...entry, reviewTurns }, true);
       db.prepare("UPDATE analysis_learning SET json=?, updatedAt=? WHERE id=? AND owner=? AND status='draft'")

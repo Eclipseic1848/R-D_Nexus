@@ -7,6 +7,7 @@ import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 import { nextCalendarDate } from '../../server/time.mjs';
+import { currentAssistantStream } from '../../server/assistant-stream.mjs';
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 
@@ -516,10 +517,16 @@ test('采购回读最新申请并合并不同字段，同一字段由经办人�
 });
 
 test('项目周报读取失败可在原项目重试', { timeout: 45_000 }, async t => {
+  const finish = Promise.withResolvers(), prediction = '请说明联调时间的核对依据。';
+  t.after(() => finish.resolve());
   const { app, login } = await start(t, { weeklyReportRuntimeOptions: { run: async ({ input, tools }) => {
     assert.equal(input.question, '仅改风险段');
     const result = await tools.find(tool => tool.name === 'read_project_weekly_facts').execute({ query: '阻塞' });
     assert.ok(Array.isArray(result.facts));
+    const stream = currentAssistantStream();
+    stream.delta('先说明风险对应的联调事项。');
+    stream.prediction = prediction;
+    await finish.promise;
     return { value: { answer: '已补充风险跟进措施。', changes: [{ original: '风险待说明。', replacement: '风险待经办人核对联调时间。' }] } };
   } } });
   const page = await login('manager');
@@ -544,10 +551,28 @@ test('项目周报读取失败可在原项目重试', { timeout: 45_000 }, async
   await page.getByRole('status').filter({ hasText: /项目信息.*有更新/u }).waitFor();
   assert.equal(await description.inputValue(), '本周已核对交付资料，下一步补充验收记录。');
   await description.fill('人工确认的正文保留。\n风险待说明。');
-  await page.getByLabel('周报调整要求').fill('仅改风险段');
+  const instruction = page.getByLabel('周报调整要求');
+  await instruction.fill('仅改风险段');
   await button(page, '发送调整要求').click();
+  await page.locator('.assistant-stream-text').getByText('先说明风险对应的联调事项。', { exact: true }).waitFor();
+  assert.equal(await button(page, '复制回复').count(), 0);
+  finish.resolve();
   await page.getByText('已补充风险跟进措施。', { exact: true }).waitFor();
   assert.equal(await description.inputValue(), '人工确认的正文保留。\n风险待说明。');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    document.addEventListener('copy', event => {
+      document.body.dataset.copied = document.activeElement.value;
+      event.preventDefault();
+    }, { once: true });
+  });
+  await button(page, '复制回复').click();
+  assert.equal(await page.locator('body').getAttribute('data-copied'),
+    '已补充风险跟进措施。\n人工确认的正文保留。\n风险待经办人核对联调时间。');
+  assert.equal(await instruction.getAttribute('placeholder'), prediction);
+  await instruction.press('Tab');
+  assert.equal(await instruction.inputValue(), prediction);
+  assert.equal(await page.getByText('已补充风险跟进措施。', { exact: true }).count(), 1);
   await button(page, '用整理稿替换正文').click();
   assert.equal(await description.inputValue(), '人工确认的正文保留。\n风险待经办人核对联调时间。');
   await button(page, '保存项目周报').click();

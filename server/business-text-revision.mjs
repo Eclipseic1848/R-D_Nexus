@@ -9,7 +9,7 @@ export function textRevision(input) {
   return { 原文: input.current, 修改意见: input.instruction.trim() };
 }
 
-export const revisionPrompt = '\n根据本轮业务依据和修改意见，只改原文中指定的内容。返回 JSON {"replacements":[{"original":"从原文逐字复制的待修改片段","replacement":"该片段的新文字"}]}。每处修改单独换行，先写原文，再写新文字。片段应能在原文唯一定位，修改不得互相重叠。';
+export const revisionPrompt = '\n根据本轮业务依据和修改意见，只改原文中指定的内容。返回 JSON {"replacements":[{"original":"从原文逐字复制的待修改片段","replacement":"该片段的新文字"}],"composerPrediction":"这次修改的范围可以从哪里核对？"}。每处修改单独换行，先写原文，再写新文字。片段应能在原文唯一定位，修改不得互相重叠。composerPrediction 根据实际修改填写下一句可核对的追问，不照抄示例。';
 
 export function revisedText(original, replacements) {
   const invalid = () => fail(502, '未能定位要修改的原文，请指出具体段落后重试。');

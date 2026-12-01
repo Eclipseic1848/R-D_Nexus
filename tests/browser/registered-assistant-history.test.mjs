@@ -8,6 +8,7 @@ import { createApp } from '../../server/index.mjs';
 import { saveAssistantRun } from '../../server/conversation-history.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 import { assistantWorkspaces } from '../../src/management.js';
+import { currentAssistantStream } from '../../server/assistant-stream.mjs';
 
 async function workspace(t, options = {}) {
   const password = randomBytes(18).toString('base64url');
@@ -39,7 +40,15 @@ function businessReply({ input }) {
 }
 
 test('采购申请与价值测算表单从原业务档案跨浏览器续问和删除', { timeout: 45_000 }, async t => {
-  const { app, origin, browser, secondBrowser, login } = await workspace(t, { businessDiscussionRuntimeOptions: { run: businessReply } });
+  const releasePreview = Promise.withResolvers(), prediction = '可以打开哪份原始依据核对？';
+  t.after(() => releasePreview.resolve());
+  const { app, origin, browser, secondBrowser, login } = await workspace(t, { businessDiscussionRuntimeOptions: { run: async request => {
+    const stream = currentAssistantStream();
+    stream.delta('已核对本次办理记录');
+    stream.prediction = prediction;
+    if (request.input.当前问题.startsWith('询问测算依据')) await releasePreview.promise;
+    return businessReply(request);
+  } } });
   for (const [id, action, title, capability] of [
     ['REC-PROCUREMENT-ORDER-001', '准备采购申请', '询问库存与报价', 'procurement.prepare'],
     ['REC-VALUE-CALCULATION-001', '测算研发价值', '询问测算依据', 'value.measure'],
@@ -58,10 +67,33 @@ test('采购申请与价值测算表单从原业务档案跨浏览器续问和�
     const source = await open(page);
     await source.getByLabel(title, { exact: true }).fill(question);
     await source.getByRole('button', { name: '发送问题' }).click();
+    if (capability === 'value.measure') {
+      await source.locator('.assistant-stream-text').getByText('已核对本次办理记录', { exact: true }).waitFor();
+      assert.equal(await source.getByRole('button', { name: '复制回复', exact: true }).count(), 0);
+      releasePreview.resolve();
+    }
     await source.getByText('已核对这次业务的依据。', { exact: true }).waitFor();
     const reader = await open(second);
     await reader.getByTitle(question, { exact: true }).click();
     await reader.getByText('已核对这次业务的依据。', { exact: true }).waitFor();
+    const compose = reader.getByLabel('继续追问');
+    assert.equal(await compose.getAttribute('placeholder'), prediction);
+    await compose.press('Tab');
+    assert.equal(await compose.inputValue(), prediction);
+    assert.equal(app.store.threads(account, 'workflow', null, capability)[0].messages.length, 2);
+    const reference = reader.locator('article a[target="_blank"]').first();
+    const link = new URL(await reference.getAttribute('href'), second.url()).href;
+    const titleOfSource = await reference.innerText();
+    await second.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+      document.addEventListener('copy', event => {
+        document.body.dataset.copied = document.activeElement.value;
+        event.preventDefault();
+      }, { once: true });
+    });
+    await reader.getByRole('button', { name: '复制回复', exact: true }).click();
+    const copied = await second.locator('body').getAttribute('data-copied');
+    assert.ok(copied?.includes(titleOfSource) && copied.includes(link), '复制应包含同轮可打开的依据');
     await reader.getByLabel('继续追问').fill('沿用这些资料，前一轮结论还成立吗？');
     await reader.getByRole('button', { name: '发送问题' }).click();
     await reader.getByText('已沿用上一轮的依据。', { exact: true }).waitFor();

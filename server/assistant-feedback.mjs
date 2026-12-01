@@ -40,6 +40,7 @@ function measures(value) {
   const matches = text.match(/(?<![\d.零一二三四五六七八九十百千万亿点])[-负]?(?:\d[\d,]*(?:\.\d+)?|[零一二三四五六七八九十百千万亿点]+?|半)\s*个?\s*(?:小时|分钟|人时|人天|工时|工日|(?:千|万|亿)?(?:美元|港元|欧元|元|块钱)|(?:hours?|hrs?|h)\b)/gu) || [];
   return matches.map(item => item.replace(/[\s,个]/gu, '').replace(/[零一二三四五六七八九]/gu, digit => '零一二三四五六七八九'.indexOf(digit))
     .replace(/^(\d?)十(\d?)/u, (_, tens, ones) => 10 * Number(tens || 1) + Number(ones))
+    .replace(/\.\d+/u, fraction => fraction.replace(/0+$/u, '').replace(/^\.$/u, ''))
     .replace(/(?:hours?|hrs?|h)$/u, '小时').replace('负', '-').replace('半', '0.5').replace('块钱', '元'));
 }
 

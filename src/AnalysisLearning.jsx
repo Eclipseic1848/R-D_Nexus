@@ -202,7 +202,9 @@ function LearningDialog({ thread, onClose }) {
             setReview(null); setEdits(current => ({ ...current, keywords }));
           }} maxLength={180} />
           <AssistantReplyActions meta={draft.replyMeta} text={[draft.knowledge.title, draft.knowledge.body, draft.knowledge.scope,
-            draft.skill.name, draft.skill.description, draft.skill.body].filter(Boolean).join('\n\n')} />
+            draft.skill.name, draft.skill.description, draft.skill.body, draft.keywords.length && `复用关键词：${draft.keywords.join('、')}`,
+            draft.knowledge.evidence.length && ['原文依据', ...draft.knowledge.evidence.map(item =>
+              [item.sourceName, item.locator, item.quote].filter(Boolean).join(' · '))].join('\n')].filter(Boolean).join('\n\n')} />
           <div className="field"><label htmlFor="learning-instruction">修改意见或问题</label>
             <FollowUpInput id="learning-instruction" followUp={busy || error ? undefined : (draft.reviewTurns?.at(-1) || draft).replyMeta}
               onAccept={setInstruction} value={instruction} rows={2} onChange={event => setInstruction(event.target.value)} maxLength={6000} /></div>
@@ -210,10 +212,10 @@ function LearningDialog({ thread, onClose }) {
           {review && <div role="status"><AssistantReplyBody text={review.answer} />{review.before && <button type="button" onClick={() => {
             setEdits(review.before); setReview(null);
           }}>撤销本次修改</button>}</div>}
-          {review && <AssistantReplyActions meta={review.replyMeta} text={review.answer} />}
+          {review && <AssistantReplyActions meta={review.replyMeta} text={review.copyText || review.answer} />}
           {draft.reviewTurns?.length > 0 && <details className="aln-evidence"><summary>修改记录</summary>
             {draft.reviewTurns.map(turn => <blockquote key={turn.id}><b>{turn.instruction}</b><AssistantReplyBody text={turn.answer} />
-              {turn.id !== review?.id && <AssistantReplyActions meta={turn.replyMeta} text={turn.answer} />}</blockquote>)}
+              {turn.id !== review?.id && <AssistantReplyActions meta={turn.replyMeta} text={turn.copyText || turn.answer} />}</blockquote>)}
           </details>}
         </fieldset>}
         {published.length > 0 && <section className="aln-published" aria-label="已发布">

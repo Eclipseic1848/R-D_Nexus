@@ -11,6 +11,7 @@ import type { ConversationCursor } from './OlderConversations.tsx';
 
 type Thread = { id: string; formOrderId?: string; title?: string; updatedAt?: string; messages: { id: string; role: string; content: string; replyMeta?: ReplyMeta; references: { id: string; name: string }[] }[] };
 type Props = { title: string; capabilityId: 'procurement.prepare' | 'value.measure'; contextId: string; fields?: { orderId?: string; previewInput?: Record<string, string | number> } };
+const recordHref = (id: string) => '#' + encodeURIComponent('record/' + id);
 
 export default function FormDiscussion({ title, capabilityId, contextId, fields }: Props) {
   const questionId = useId();
@@ -77,8 +78,10 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
     {thread?.messages.map(message => <article key={message.id}>
       <strong>{message.role === 'user' ? '我的问题' : '助手答复'}</strong>
       {message.role === 'assistant' ? <AssistantReplyBody text={message.content} /> : <p className="aw-message-content">{message.content}</p>}
-      {message.references.map(item => <a key={item.id} className="text-button" href={'#' + encodeURIComponent('record/' + item.id)} target="_blank" rel="noreferrer">{item.name}</a>)}
-      {message.role === 'assistant' && <AssistantReplyActions meta={message.replyMeta} text={message.content} />}
+      {message.references.map(item => <a key={item.id} className="text-button" href={recordHref(item.id)} target="_blank" rel="noreferrer">{item.name}</a>)}
+      {message.role === 'assistant' && <AssistantReplyActions meta={message.replyMeta} text={message.references.length
+        ? [message.content, '出处\n' + message.references.map(item => `- ${item.name} · ${new URL(recordHref(item.id), window.location.href).href}`).join('\n')].join('\n\n')
+        : message.content} />}
     </article>)}
     <AssistantStreamFeedback stream={stream} />
     <div className="field"><label htmlFor={questionId}>{thread ? '继续追问' : title}</label>

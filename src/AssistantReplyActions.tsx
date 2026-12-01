@@ -21,7 +21,7 @@ export function AssistantReplyFeedbackScope({ children }: { children: ReactNode 
   return <FeedbackScope.Provider value={{ votes, record }}>{children}</FeedbackScope.Provider>;
 }
 
-async function copyReply(text: string) {
+async function copyReply(text: string, button: HTMLButtonElement) {
   if (window.isSecureContext && navigator.clipboard) {
     try { await navigator.clipboard.writeText(text); return true; }
     catch { /* 内网站点可能禁用了剪贴板 API，改用浏览器的复制命令。 */ }
@@ -31,7 +31,7 @@ async function copyReply(text: string) {
   field.value = text;
   field.readOnly = true;
   field.className = 'reply-copy-field';
-  document.body.append(field);
+  (button.closest('dialog[open]') || document.body).append(field);
   try {
     field.select();
     return document.execCommand('copy');
@@ -81,8 +81,8 @@ function ReplyControls({ meta, text }: Props) {
   return <div className="assistant-reply-actions" role="group" aria-label="回复操作">
     <div className="reply-action-line">
       <button className="reply-icon" type="button" title={copied ? '已复制' : '复制回复'} aria-label="复制回复" disabled={!text}
-        onClick={async () => {
-          const success = await copyReply(text);
+        onClick={async event => {
+          const success = await copyReply(text, event.currentTarget);
           setCopied(success);
           setError(success ? '' : '复制失败，请选中回复文字后复制。');
         }}>{copied ? <Check size={15} /> : <Copy size={15} />}</button>
