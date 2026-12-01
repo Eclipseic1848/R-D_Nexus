@@ -3,7 +3,7 @@ import { catalog, isA } from './catalog.mjs';
 import { isSensitivePersonnelRecord } from './organization-access.ts';
 import { shanghaiDate } from './time.mjs';
 
-export type WenceRecord = { id: string; type: string; data: Record<string, unknown>; deleted?: boolean; archived?: boolean; frozen?: boolean; createdAt?: string; updatedAt?: string; version?: number; allocationEndedAt?: number; wenceEvidence?: 'record' | 'limited'; wenceOccupiedWindows?: { from: string; to: string }[]; wenceProjectDuty?: '本人负责' | '本部协作' };
+export type WenceRecord = { id: string; type: string; data: Record<string, unknown>; deleted?: boolean; archived?: boolean; frozen?: boolean; createdAt?: string; updatedAt?: string; version?: number; allocationEndedAt?: number; wenceEvidence?: 'record' | 'limited'; wenceOccupiedWindows?: { from: string; to: string }[]; wenceProjectDuty?: '本人负责' | '本部协作'; wenceSharedStaffing?: Pick<WenceRecord, 'type' | 'data'>[] };
 export type WenceUser = { id: string; role: string; personId?: string | null; managementOrgId?: string | null };
 export type WenceRole = 'knowledge' | 'ip' | 'quality' | 'algorithm' | 'product' | 'project';
 export type WenceProfile = { role: 'center' | WenceRole; label: string; organizationId?: string; personId?: string };

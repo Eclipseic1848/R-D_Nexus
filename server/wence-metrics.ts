@@ -76,7 +76,10 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
   const until = nextCalendarDate(end);
   const midnight = (day: string) => Date.parse(day + 'T00:00:00+08:00');
   const inRangeStart = midnight(start), inRangeEnd = midnight(until);
-  const workload = records.filter(row => ['WorkAllocation', 'WorkLog', 'LeaveRequest', 'TrainingActivity', 'SupportActivity'].includes(row.type)
+  const sharedActivities: WenceRecord[] = scoped.flatMap(person => (person.wenceSharedStaffing ?? []).map(activity => ({
+    ...activity, id: '', data: { ...activity.data, participatedBy: person.id },
+  })));
+  const workload = [...records, ...sharedActivities].filter(row => ['WorkAllocation', 'WorkLog', 'LeaveRequest', 'TrainingActivity', 'SupportActivity'].includes(row.type)
     && !/驳回|退回|取消|作废/u.test(status(row, byId))).flatMap(row => {
     const ids = row.type === 'TrainingActivity' || row.type === 'SupportActivity'
       ? strings(row.data.participatedBy ?? (row.type === 'SupportActivity' ? row.data.ownedBy : undefined))
@@ -111,7 +114,7 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
       const linked = byId.get(id)!;
       return isA(linked.type, 'Project') ? [id] : strings(linked.data.taskInProject).filter(key => isA(byId.get(key)?.type ?? '', 'Project'));
     }))];
-    return [{ ...reference(row), type: row.type, from, to: partial ? shanghaiDate(released) : to, personnel: assigned, interval,
+    return [{ id: row.id || null, title: label(row), type: row.type, from, to: partial ? shanghaiDate(released) : to, personnel: assigned, interval,
       hours: unknownEnd || partial ? null : row.data.effortValue ?? null, unit: row.data.effortUnit ?? null, status: status(row, byId),
       work, projects, exclusiveTo }];
   });
@@ -144,7 +147,7 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
     }
     return { id: row.id, scheduledTimedHours: coveredTime(intervals(scheduled)),
       approvedLeaveTimedHours: coveredTime(intervals(leaves)), totalReservedTimedHours: timedHours, bookedHours,
-      dateOnlyOrUnconfirmed: allocations.filter(item => !item.interval || !reserved.includes(item)).map(item => item.id),
+      dateOnlyOrUnconfirmed: allocations.filter(item => !item.interval || !reserved.includes(item)).flatMap(item => item.id ? [item.id] : []),
       availableHours: calendar.hours, calendarSources: calendar.sources,
       candidateGapHours: calendar.hours !== null && bookedHours !== null && reserved.length > 0 && reserved.length === allocations.length
         ? Math.max(0, calendar.hours - bookedHours) : null,
@@ -161,7 +164,7 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
     unverifiedPeople: incomplete.length, staff, unverified: incomplete, outsideEffectiveDates, workload,
     staffing, availableHours, availability: availableHours === null ? '人员工作日历和应出勤工时待核对，未登记工作不能算空闲。'
       : '按已确认应出勤工时和已知占用核算，可能的空档须由本人或负责人确认。',
-    references: [...new Set(refs)] };
+    references: [...new Set(refs.filter((id): id is string => id !== null))] };
 }
 
 function moneyText(cents: bigint) {

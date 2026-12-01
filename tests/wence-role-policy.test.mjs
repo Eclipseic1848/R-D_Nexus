@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scopeWenceRole } from '../server/wence-role-policy.ts';
+import { personnelView } from '../server/wence-metrics.ts';
 import { applicationReminders } from '../server/application-reminders.ts';
 import { testRequestProgress } from '../shared/test-request.ts';
 
@@ -69,6 +70,39 @@ test('项目主责和正式任命可查跨部工作，本部协作只查承担�
   assert.equal(a.get('dependency').data.description, undefined);
   assert.equal(a.get('leave').data.nameZh, '请假占用');
   assert.equal(a.get('leave').data.description, undefined);
+});
+
+test('项目岗位统计本部下级小组和已授权的跨部培训占用，保留原件权限', () => {
+  const trainingId = 'joint-training-original';
+  const trainingName = '保密客户培训方案';
+  const records = [
+    row('group', 'Team', { orgUnitOf: 'research1' }),
+    row('subgroup', 'Team', { orgUnitOf: 'group' }),
+    person('subgroup-member', 'subgroup'),
+    ...[['lead1', 'research1'], ['subgroup-member', 'subgroup'], ['staff2', 'research2']].map(([id, org]) =>
+      row(id + '-employment', 'Employment', { assignmentAgent: id, employmentUnit: org, effectiveFrom: '2026-01-01', currentStatus: 'accepted' })),
+    row('attendance', 'AttendanceSummary', { aboutEntity: 'lead1', effectiveFrom: '2026-11-23', effectiveTo: '2026-11-28',
+      recordBasis: '应出勤工时', isComplete: true, effortValue: 40, effortUnit: 'person-hour', currentStatus: 'accepted' }),
+    row('staffing-project', 'Project', { ownedBy: 'lead1', belongsToOrg: 'research1' }),
+    row('staffing-task', 'Task', { taskInProject: 'staffing-project' }),
+    row('confirmed-allocation', 'WorkAllocation', { workFor: 'staffing-task', workAssignee: 'lead1', effectiveFrom: '2026-11-23',
+      effectiveTo: '2026-11-26', effortValue: 24, effortUnit: 'person-hour', currentStatus: 'enabled' }),
+    state('scheduled', '已安排'),
+    row(trainingId, 'TrainingActivity', { nameZh: trainingName, participatedBy: ['lead1', 'staff2'],
+      plannedStart: '2026-11-26T09:00:00+08:00', plannedEnd: '2026-11-26T12:00:00+08:00', currentStatus: 'scheduled' }),
+  ];
+  for (const [hidden, expectedHours] of [[[], [40, 27, 13]], [[trainingId], [40, 24, 16]]]) {
+    const scoped = [...run('project', 'lead1', records, hidden).values()];
+    const report = personnelView(scoped, '2026-11-25', '2026-11-23', '2026-11-27', undefined, 'research1');
+    const lead = report.staffing.find(item => item.id === 'lead1');
+    assert.deepEqual([lead.availableHours, lead.bookedHours, lead.candidateGapHours], expectedHours);
+    assert.equal(report.confirmedPeople, 2);
+    assert.deepEqual(report.staff.map(item => item.id).sort(), ['lead1', 'subgroup-member']);
+    assert.deepEqual(lead.affectedProjects.map(item => item.id), ['staffing-project']);
+    assert.ok(!report.references.includes(trainingId));
+    const serialized = JSON.stringify({ scoped, report });
+    for (const confidential of [trainingId, trainingName, 'staff2', 'research2']) assert.ok(!serialized.includes(confidential), confidential);
+  }
 });
 
 test('两个产品总监各看自己的产品，明确共管的产品可共享，同客户不传递范围', () => {

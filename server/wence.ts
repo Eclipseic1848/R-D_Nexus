@@ -59,7 +59,7 @@ function accessStamp(profile: WenceProfile, ids: string[], visible: Map<string, 
     const row = visible.get(id);
     if (!row) return null;
     return [row.wenceEvidence, row.wenceOccupiedWindows, Object.keys(row.data).sort().map(key => catalog.relations[key] ? [key, row.data[key]] : key),
-      ...[row.wenceProjectDuty].filter(Boolean)];
+      ...[row.wenceProjectDuty, row.wenceSharedStaffing].filter(Boolean)];
   });
   return createHash('sha256').update(JSON.stringify([profile.role, profile.organizationId, profile.personId, shape]), 'utf8').digest('hex');
 }

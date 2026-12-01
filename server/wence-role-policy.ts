@@ -1,4 +1,4 @@
-import { containsOrganization } from '../shared/account-roles.mjs';
+import { containsOrganization, isManagedOrganization } from '../shared/account-roles.mjs';
 import { knowledgeSourceTypes } from '../shared/knowledge-passages.mjs';
 import { catalog, isA } from './catalog.mjs';
 import { canReadSharedKnowledge } from './knowledge-access.ts';
@@ -247,22 +247,43 @@ export function scopeWenceRole(
   }
 
   const workProfiles: WenceRole[] = ['product', 'project', 'quality', 'algorithm'];
+  const sharedStaffing = new Map<string, NonNullable<WenceRecord['wenceSharedStaffing']>>();
   if (workProfiles.includes(profile)) {
     const team = readable.filter(row => row.type === 'Person' && inDepartment(row)
       && (profile !== 'product' || row.id === actor.id || ids(row.data.ownedBy).includes(actor.id)));
     const people = new Set(team.map(row => row.id));
     for (const row of team) add(row, [...identity, 'belongsToOrg']);
-    const organization = read.get(department);
-    if (organization) add(organization, [...identity, 'orgUnitOf']);
+    const staffingUnits = new Set([department, ...team.flatMap(row => ids(row.data.belongsToOrg))]);
     for (const row of readable) {
+      const activity = row.type === 'TrainingActivity' || row.type === 'SupportActivity';
       const persons = ids(row.type === 'AttendanceSummary' ? row.data.aboutEntity
-        : row.type === 'TrainingActivity' || row.type === 'SupportActivity' ? row.data.participatedBy ?? row.data.ownedBy
+        : activity ? row.data.participatedBy ?? (row.type === 'SupportActivity' ? row.data.ownedBy : undefined)
           : row.data.assignmentAgent ?? row.data.workAssignee ?? row.data.ownedBy);
-      if (!nonemptySubset(persons, people)) continue;
-      if (row.type === 'Employment' && belongs(row.data.employmentUnit, department)) add(row, [...schedule, 'employmentUnit', 'assignmentAgent']);
+      if (!nonemptySubset(persons, people)) {
+        if (activity) for (const person of new Set(persons.filter(id => people.has(id)))) {
+          const { effectiveFrom, effectiveTo, plannedStart, plannedEnd, actualStart, actualEnd, effortValue, effortUnit } = row.data;
+          const summary = { type: row.type, data: { effectiveFrom, effectiveTo, plannedStart, plannedEnd, actualStart, actualEnd, effortValue, effortUnit,
+            currentStatus: status(row), nameZh: row.type === 'TrainingActivity' ? '培训占用' : '支撑工作' } };
+          const activities = sharedStaffing.get(person) ?? [];
+          activities.push(summary);
+          sharedStaffing.set(person, activities);
+        }
+        continue;
+      }
+      if (row.type === 'Employment' && belongs(row.data.employmentUnit, department)) {
+        add(row, [...schedule, 'employmentUnit', 'assignmentAgent']);
+        for (const unit of ids(row.data.employmentUnit)) staffingUnits.add(unit);
+      }
       if (row.type === 'AttendanceSummary') add(row, [...schedule, 'aboutEntity', 'isComplete', 'classifiedAs', 'recordBasis']);
       if (['WorkAllocation', 'WorkLog', 'LeaveRequest', 'TrainingActivity', 'SupportActivity'].includes(row.type)
         && (row.type !== 'WorkLog' || reported.test(status(row)))) add(row, schedule);
+    }
+    for (const unit of staffingUnits) {
+      let organization = read.get(unit);
+      while (organization && isManagedOrganization(organization) && add(organization, [...identity, 'orgUnitOf'])) {
+        if (organization.id === department) break;
+        organization = read.get(ids(organization.data.orgUnitOf)[0]);
+      }
     }
   }
   addLinks(productResponsibilities, ['ownedBy', 'assignmentAgent'], row => row.type === 'Person', ['nameZh']);
@@ -357,6 +378,7 @@ export function scopeWenceRole(
       ...(selection.original && knowledgeLibrary ? { knowledgeLibrary: { status: knowledgeLibrary.status, organizationId: knowledgeLibrary.organizationId,
         seriesId: knowledgeLibrary.seriesId, revision: knowledgeLibrary.revision } } : {}),
       ...(occupied.has(id) ? { wenceOccupiedWindows: occupied.get(id) } : {}),
+      ...(sharedStaffing.has(id) ? { wenceSharedStaffing: sharedStaffing.get(id) } : {}),
       ...(profile === 'project' && isA(type, 'Project') && { wenceProjectDuty: managedProjects.has(id) ? '本人负责' : '本部协作' }),
       wenceEvidence: selection.original ? 'record' : 'limited' }];
   });
