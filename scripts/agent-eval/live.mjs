@@ -8,6 +8,7 @@ import { generateProjectPlan } from '../../server/project-planning.mjs';
 import { runCoreMindJson } from '../../server/coremind-runtime.mjs';
 import { answerWorkbench } from '../../server/workbench.ts';
 import { createWorkbenchTools } from '../../server/workbench-tools.ts';
+import { assessEvidence } from './live-evidence.mjs';
 
 function requireFact(condition, reason) {
   if (!condition) throw Object.assign(new Error(reason), { assessment: reason });
@@ -125,12 +126,13 @@ export async function assessLive(dataRoot, family) {
       requireFact(row.evidence.some(ref => ref.sourceId === changed.id && amount(ref.quote, 13)), '修改缺少本轮工时原文');
     });
   }
+  if (!family || family === 'evidence') await assessEvidence({ assess, requireFact, run });
   return { format: 'rd-agent-live-v1', total: results.length, passed: results.filter(row => row.passed).length, results };
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const { values } = parseArgs({ options: { out: { type: 'string' }, family: { type: 'string' } } });
-  if (values.family && !['requirement', 'workbench', 'planning'].includes(values.family)) throw new Error('请选择 requirement、workbench 或 planning');
+  if (values.family && !['requirement', 'workbench', 'planning', 'evidence'].includes(values.family)) throw new Error('请选择 requirement、workbench、planning 或 evidence');
   if (!process.env.DEEPSEEK_API_KEY?.trim()) throw new Error('服务端未配置 DEEPSEEK_API_KEY，本轮未执行真实模型评测');
   const destination = values.out && await open(values.out, 'wx', 0o600);
   const parent = resolve(tmpdir());
