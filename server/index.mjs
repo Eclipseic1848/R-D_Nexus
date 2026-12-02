@@ -76,7 +76,7 @@ const costReportKind = '投入成本核对';
 const date = () => new Date().toISOString();
 const fail = (status, message, details) => { throw Object.assign(new Error(message), { status, details }); };
 const canonical = value => JSON.stringify(value, (key, val) => val && typeof val === 'object' && !Array.isArray(val) ? Object.fromEntries(Object.keys(val).sort().map(k => [k, val[k]])) : val);
-const digest = value => createHash('sha256').update(typeof value === 'string' ? value : canonical(value)).digest('hex');
+export const digest = value => createHash('sha256').update(typeof value === 'string' ? value : canonical(value)).digest('hex');
 const catalogJson = JSON.stringify(catalog);
 const catalogEtag = `W/"${digest(catalogJson)}"`;
 const importColumnKeys = new Map([['编号', 'id'], ['业务类型', 'type'], ['名称', 'nameZh']]);
@@ -778,6 +778,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     return async (...args) => {
       const started = performance.now();
       let result = '失败';
+      let failure = '';
       let runtime;
       try {
         const usePreferences = allowPreferences && ['workbench', 'wence', 'knowledge.search', 'indicator-inquiry', 'ops.brief', 'cost.period'].includes(context);
@@ -787,12 +788,15 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         return reply;
       } catch (error) {
         runtime = error?.runtime;
+        const reason = error?.code === 'invalid_model_result' ? '输出格式' : error?.code === 'budget_exceeded' ? '运行预算'
+          : ({ 409: '状态冲突', 502: '模型执行', 503: '服务不可用', 504: '超时' }[error?.status] || '未分类');
+        failure = '，失败分类 ' + reason;
         throw error;
       } finally {
         const elapsed = Math.round(performance.now() - started);
         const receipt = runtime?.framework === 'CoreMind' && runtime.version && runtime.model && runtime.runId
           ? `，CoreMind ${runtime.version}，模型 ${runtime.model}，运行编号 ${runtime.runId}` : '';
-        store.audit(user.id, 'assistant.model.run', context, result, '模型调用耗时 ' + elapsed + ' 毫秒' + receipt);
+        store.audit(user.id, 'assistant.model.run', context, result, '模型调用耗时 ' + elapsed + ' 毫秒' + failure + receipt);
       }
     };
   }
@@ -1851,6 +1855,12 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       }
       if (route === '/api/assistant/chat' && req.method === 'POST') {
         const input = await bodyOf(req);
+        if (input.message !== undefined && (typeof input.message !== 'string' || input.message.length > 6000))
+          fail(400, '办理问题须为不超过 6000 个字符的文本');
+        if (input.fields !== undefined && (!input.fields || typeof input.fields !== 'object' || Array.isArray(input.fields)))
+          fail(400, '办理字段格式无效');
+        if ([input.compose, input.discuss].some(flag => flag !== undefined && typeof flag !== 'boolean'))
+          fail(400, '办理方式无效，请重新选择');
         if (input.reviewOf) {
           const options = { 'requirement.change-impact': changeImpactRuntimeOptions, 'test.design': testDesignRuntimeOptions,
             'inspection.rectify': inspectionRectificationRuntimeOptions }[input.capabilityId];

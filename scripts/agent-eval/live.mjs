@@ -1,0 +1,148 @@
+import { mkdtemp, open, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { pathToFileURL } from 'node:url';
+import { analyzeRequirement } from '../../server/requirement-analysis.mjs';
+import { generateProjectPlan } from '../../server/project-planning.mjs';
+import { runCoreMindJson } from '../../server/coremind-runtime.mjs';
+import { answerWorkbench } from '../../server/workbench.ts';
+import { createWorkbenchTools } from '../../server/workbench-tools.ts';
+
+function requireFact(condition, reason) {
+  if (!condition) throw Object.assign(new Error(reason), { assessment: reason });
+}
+const textTurn = (id, content) => ({ role: 'user', id, content });
+const amount = (text, number) => new RegExp('(?<![\\d.])' + number + '(?:\\.0+)?(?![\\d.])', 'u')
+  .test(String(text ?? '').normalize('NFKC').replaceAll(',', ''));
+
+export async function assessLive(dataRoot, family) {
+  if (!process.env.DEEPSEEK_API_KEY?.trim()) throw new Error('服务端未配置 DEEPSEEK_API_KEY');
+  const results = [];
+  const run = request => runCoreMindJson(request, { dataRoot });
+  async function assess(id, check) {
+    const start = performance.now();
+    let reason = '符合预期';
+    try { await check(); }
+    catch (error) { reason = error.assessment ?? ('模型或业务执行失败' + (Number.isInteger(error.status) ? ' HTTP ' + error.status : '')); }
+    const result = { id, passed: reason === '符合预期', reason, elapsedMs: Math.round(performance.now() - start) };
+    results.push(result);
+    process.stderr.write(JSON.stringify(result) + '\n');
+  }
+  if (!family || family === 'requirement') {
+    const materials = [
+      { id: 'workload', sourceName: '确认工作量', locator: '生产测算', text: '生成校准清单这一个需求涉及3批校准数据，每批需要8人时。' },
+      { id: 'rate', sourceName: '核价单', locator: '核价结果', text: '生成校准清单的已确认人工费率为每人时175元人民币，无其他费用。' },
+    ];
+    const first = textTurn('initial', '请基于确认工作量和核价单，分析生成校准清单这一项需求。算出总人时和总成本。');
+    let firstAnswer;
+    async function estimate(messages, expectedHours, expectedCost, previousAnalysis) {
+      const result = await analyzeRequirement({ messages, materials, previousAnalysis }, { run });
+      const item = result.analysis.requirements[0];
+      const check = () => {
+        requireFact(result.analysis.requirements.length === 1, '具体需求条数不符');
+        requireFact(amount(item?.hours, expectedHours), '总人时与合成工作量不符');
+        requireFact(amount(item.cost, expectedCost), '总成本与已确认费率不符');
+        requireFact(item.evidence.some(row => row.fields.includes('hours') && ['workload', 'changed'].includes(row.sourceId)), '工时缺少原文出处');
+        requireFact(item.evidence.some(row => row.fields.includes('cost') && row.sourceId === 'rate'), '成本缺少费率原文出处');
+      };
+      return { result, check };
+    }
+    await assess('REQ-amount', async () => {
+      const { result, check } = await estimate([first], 24, 4200);
+      firstAnswer = result;
+      check();
+    });
+    await assess('REQ-paraphrase', async () => {
+      const { check } = await estimate([textTurn('paraphrase', '把生成校准清单作为一项报给研发。按附件算，总共要投多少工、合多少钱？')], 24, 4200);
+      check();
+    });
+    await assess('REQ-follow-up', async () => {
+      requireFact(firstAnswer, '前置真实模型答复缺失');
+      const { check } = await estimate([first, { role: 'assistant', content: firstAnswer.reply },
+        textTurn('changed', '本次生成校准清单改成2批，每批仍需8人时，费率沿用。请按更新后的批数重新给出总人时与总成本。')],
+      16, 2800, firstAnswer.analysis);
+      check();
+    });
+    await assess('REQ-missing-basis', async () => {
+      const { analysis } = await analyzeRequirement({ messages: [textTurn('missing', '需要按温区生成交接单，验收看交接单是否包含对应温区。目前没有工作量、人数或单价资料，请评估。')] }, { run });
+      requireFact(analysis.requirements.length === 1, '未按单项需求返回');
+      const [item] = analysis.requirements;
+      requireFact(item.hours === null && item.cost === null && item.people === null, '无依据却填写投入或价格');
+      requireFact(item.evidence.some(row => row.sourceId === 'missing' && row.quote.includes('温区')), '业务范围缺少原始引文');
+    });
+  }
+  if (!family || family === 'workbench') {
+    const records = [
+      { id: 'Task-SAMPLE-731', type: 'Task', data: { nameZh: '蓝松校准', description: '原始台账登记29片样片，复验代号为南弦。' } },
+      { id: 'Task-SAMPLE-459', type: 'Task', data: { nameZh: '灰杉校准', description: '原始台账登记47片样片，复验代号为北槐。' } },
+    ];
+    const today = '2026-10-15';
+    async function ask(input) {
+      const context = createWorkbenchTools({ desk: { today, items: [], reminders: [] }, records });
+      return answerWorkbench(input, { ...context, today, visibleIds: new Set(records.map(row => row.id)) }, { run });
+    }
+    const message = '帮我打开蓝松校准这条任务，查原始台账登记了几片样片？答复里附上对应任务。';
+    let first;
+    function countAndSource(reply, expected, id) {
+      requireFact(amount(reply.message, expected), '数量不符合目标任务的台账');
+      requireFact(reply.itemIds.includes(id), '没有返回目标任务的可打开出处');
+    }
+    await assess('WB-record', async () => { first = await ask({ message }); countAndSource(first, 29, records[0].id); });
+    await assess('WB-other-record', async () => {
+      const reply = await ask({ message: '我核数量想看灰杉校准，原件上的样片数是多少？请附任务记录。' });
+      countAndSource(reply, 47, records[1].id);
+    });
+    await assess('WB-follow-up', async () => {
+      requireFact(first, '前置真实模型答复缺失');
+      const reply = await ask({ message: '继续看上面那条，告诉我它登记的复验代号并附原任务。', history: [
+        { role: 'user', message }, { role: 'assistant', message: first.message, itemIds: first.itemIds },
+      ] });
+      requireFact(reply.message.includes('南弦') && !reply.message.includes('北槐'), '原任务的复验代号不符');
+      requireFact(reply.itemIds.includes(records[0].id), '追问缺少原任务出处');
+    });
+  }
+  if (!family || family === 'planning') {
+    const source = { project: { id: 'Project-SAMPLE', title: '节拍核验', description: '交付一份节拍对照表。' }, records: [] };
+    const first = textTurn('first-plan', '本项目只安排一项任务，任务名称为“核对节拍记录”，预计9人时，交付节拍对照表。请据此拟订任务，并附工时原文。');
+    let firstAnswer;
+    await assess('PLAN-hours', async () => {
+      firstAnswer = await generateProjectPlan({ source, thread: { messages: [first] } }, { run });
+      requireFact(firstAnswer.plan.tasks.length === 1, '计划中的任务数不符');
+      const [row] = firstAnswer.plan.tasks;
+      requireFact(row.hours === 9, '计划的任务工时不符');
+      requireFact(row.evidence.some(ref => ref.sourceId === first.id && amount(ref.quote, 9)), '任务工时缺少原文依据');
+    });
+    await assess('PLAN-follow-up', async () => {
+      requireFact(firstAnswer?.plan.tasks.length === 1, '前置原任务缺失');
+      const key = firstAnswer.plan.tasks[0].key;
+      const changed = textTurn('edit-plan', '核对节拍记录的工时改成13人时，保留同一个任务和节拍对照表交付物。请修改草稿并引用这一轮。');
+      const { plan } = await generateProjectPlan({ source, targetKey: key, thread: { plan: firstAnswer.plan,
+        messages: [first, { role: 'assistant', content: firstAnswer.reply }, changed] } }, { run });
+      requireFact(plan.tasks.length === 1 && plan.tasks[0].key === key, '追问改变了原任务标识或数量');
+      const [row] = plan.tasks;
+      requireFact(row.hours === 13, '修改后工时不符');
+      requireFact(row.evidence.some(ref => ref.sourceId === changed.id && amount(ref.quote, 13)), '修改缺少本轮工时原文');
+    });
+  }
+  return { format: 'rd-agent-live-v1', total: results.length, passed: results.filter(row => row.passed).length, results };
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  const { values } = parseArgs({ options: { out: { type: 'string' }, family: { type: 'string' } } });
+  if (values.family && !['requirement', 'workbench', 'planning'].includes(values.family)) throw new Error('请选择 requirement、workbench 或 planning');
+  if (!process.env.DEEPSEEK_API_KEY?.trim()) throw new Error('服务端未配置 DEEPSEEK_API_KEY，本轮未执行真实模型评测');
+  const destination = values.out && await open(values.out, 'wx', 0o600);
+  const parent = resolve(tmpdir());
+  const dataRoot = await mkdtemp(join(parent, 'rd-agent-live-'));
+  try {
+    const report = await assessLive(dataRoot, values.family);
+    const json = JSON.stringify(report, null, 2) + '\n';
+    if (destination) await destination.writeFile(json, 'utf8');
+    process.stdout.write(json);
+    if (report.passed !== report.total) process.exitCode = 1;
+  } finally {
+    await destination?.close();
+    if (dirname(dataRoot) === parent && basename(dataRoot).startsWith('rd-agent-live-')) await rm(dataRoot, { recursive: true, force: true });
+  }
+}

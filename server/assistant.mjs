@@ -16,10 +16,10 @@ import { compareContractQuote } from './contract-quote-diff.ts';
 import { monthlyIndicatorObservations } from './indicator-inquiry.ts';
 import { currentAssistantStream } from './assistant-stream.mjs';
 
-const definitions = [
-  { id: 'requirement.draft', label: '整理需求草稿', description: '整理客户需求与验收条件。', contextTypes: ['Project'], optionalContext: true, fields: [{ key: 'nameZh', label: '需求名称（留空使用描述首行）', type: 'text', required: false }, { key: 'acceptanceCriteria', label: '验收条件', type: 'textarea', required: true }] },
-  { id: 'project.tasks', label: '编排项目任务', description: '为项目批量建立任务草稿。', contextTypes: ['Project'], fields: [{ key: 'taskTitles', label: '任务名称，每行一项', type: 'textarea', required: true }] },
-  { id: 'daily.compose', label: '日报与工时助手', description: '记录任务进展、阻塞和实际工时，整理成日报。', contextTypes: ['Task'], fields: [{ key: 'effortValue', label: '实际投入工时', type: 'number', required: true }, { key: 'reportedDate', label: '工作日期', type: 'date', required: true }] },
+const registrations = [
+  { id: 'requirement.draft', label: '整理需求草稿', description: '整理客户需求与验收条件。', contextTypes: ['Project'], optionalContext: true, fields: [{ key: 'nameZh', label: '需求名称（留空使用描述首行）', type: 'text', required: false }, { key: 'acceptanceCriteria', label: '验收条件', type: 'textarea', required: true }], execute: draftRequirement },
+  { id: 'project.tasks', label: '编排项目任务', description: '为项目批量建立任务草稿。', contextTypes: ['Project'], fields: [{ key: 'taskTitles', label: '任务名称，每行一项', type: 'textarea', required: true }], execute: draftProjectTasks },
+  { id: 'daily.compose', label: '日报与工时助手', description: '记录任务进展、阻塞和实际工时，整理成日报。', contextTypes: ['Task'], fields: [{ key: 'effortValue', label: '实际投入工时', type: 'number', required: true }, { key: 'reportedDate', label: '工作日期', type: 'date', required: true }], execute: draftDailyLog },
   { id: 'version.check', label: '版本发布检查助手', description: '核对基线、测试证据、缺陷及发布审批。', contextTypes: ['ProductVersion'], fields: [], readOnly: true },
   { id: 'requirement.impact', label: '查看需求关联', description: '查看需求及修订的两层关联。', contextTypes: ['Requirement', 'RequirementRevision'], fields: [], readOnly: true },
   { id: 'ops.brief', label: '经营简报助手', description: '汇总本月指标观测、目标和项目概况。', contextTypes: [], optionalContext: true, fields: [], readOnly: true },
@@ -29,6 +29,11 @@ const definitions = [
   { id: 'contract.quote-diff', label: '合同与报价差异助手', description: '核对所选报价与合同的数量、单位、服务期限和条款。', contextTypes: ['Quote', 'Contract'], fields: [], readOnly: true },
   { id: 'knowledge.search', label: '知识检索助手', description: '检索可查看的知识记录和文字附件，并列出出处。', contextTypes: knowledgeSourceTypes, optionalContext: true, fields: [], readOnly: true },
 ];
+const definitions = registrations.map(registration => {
+  const metadata = { ...registration };
+  delete metadata.execute;
+  return metadata;
+});
 const list = value => value == null ? [] : Array.isArray(value) ? value : [value];
 const name = item => item?.data.nameZh || item?.id;
 const error = (status, message) => { const value = new Error(message); value.status = status; throw value; };
@@ -38,6 +43,40 @@ const text = (value, label, required = true, maximum = 6000) => {
   return value.trim();
 };
 const reference = record => ({ id: record.id, name: name(record), type: record.type });
+
+function draftRequirement({ fields, messageText, context, draft }) {
+  const title = text(fields.nameZh, '需求名称', false, 120) || messageText.split(/\r?\n/)[0].slice(0, 120);
+  const acceptanceCriteria = text(fields.acceptanceCriteria, '验收条件');
+  return {
+    summary: '需求草稿', content: `已整理「${title}」的需求内容和验收条件。`,
+    operations: [draft('Requirement', { nameZh: title, description: messageText, acceptanceCriteria, ...(context ? { aboutEntity: [context.id] } : {}) })],
+  };
+}
+
+function draftProjectTasks({ fields, messageText, context, draft }) {
+  const titles = fields.taskTitles == null || fields.taskTitles === '' ? messageText : fields.taskTitles;
+  const lines = text(titles, '任务名称').split(/\r?\n/).map(line => line.trim().replace(/^(?:[-*•]\s+|\d+[.)、]\s*)/, '')).filter(Boolean);
+  if (!lines.length || lines.length > 20 || lines.some(line => line.length > 120)) error(400, '一次可编排1至20项任务，每个名称不超过120个字符');
+  if (new Set(lines).size !== lines.length) error(400, '任务名称有重复，请先核对逐行任务清单');
+  return {
+    summary: `${lines.length} 项任务草稿`, content: `已为「${name(context)}」整理 ${lines.length} 项任务草稿。`,
+    operations: lines.map(title => draft('Task', { nameZh: title, taskInProject: context.id, description: `项目任务：${title}` })),
+  };
+}
+
+function draftDailyLog({ fields, messageText, context, user, draft }) {
+  const inputEffort = fields.effortValue;
+  const effort = typeof inputEffort === 'number' || typeof inputEffort === 'string' ? Number(inputEffort) : NaN;
+  if (!Number.isFinite(effort) || effort <= 0 || effort > 24) error(400, '实际投入须为大于0且不超过24的小时数');
+  const reportedDate = fields.reportedDate == null || fields.reportedDate === '' ? shanghaiDate() : fields.reportedDate;
+  if (!validCalendarDate(reportedDate)) error(400, '工作日期无效');
+  return {
+    summary: '日报草稿', content: `已整理「${name(context)}」${reportedDate} 的工作日报，实际投入 ${effort} 小时。`,
+    operations: [draft('WorkLog', { nameZh: `${reportedDate} · ${name(context)}`, description: messageText,
+      workAssignee: user.personId, workFor: context.id, effortValue: effort, effortUnit: 'person-hour', reportedDate })],
+  };
+}
+
 export const usesRecordHistory = id => ['knowledge.search', 'contract.quote-diff', 'application.deadlines', 'cost.period', 'ops.brief'].includes(id);
 export function assistantCapabilities(user) {
   if (user.role === 'viewer') return [...definitions.filter(item => item.readOnly), deliveryCheckCapability];
@@ -85,8 +124,8 @@ export async function composeDailyReply(args, { run, currentArgs } = {}) {
   return { reply, originalContent: dailyContent(original) };
 }
 
-export function assistantReply({ records, user, capabilityId, contextId, message, fields = {}, canRead, canWrite, includeCostLedger = false }) {
-  const capability = definitions.find(item => item.id === capabilityId);
+export function assistantReply({ records, user, capabilityId, contextId, message, fields = {}, canRead, canWrite, includeCostLedger = false, asOf }) {
+  const capability = registrations.find(item => item.id === capabilityId);
   if (!capability || (!capability.readOnly && user.role === 'viewer')) error(403, '请选择当前账号可以办理的事项');
   if (!fields || typeof fields !== 'object' || Array.isArray(fields)) error(400, '办理字段格式无效');
   const messageText = text(message, '消息');
@@ -98,29 +137,9 @@ export function assistantReply({ records, user, capabilityId, contextId, message
   const references = context ? [reference(context)] : [];
   const steps = [{ label: '核对角色与业务范围', status: 'completed' }, { label: '读取当前业务记录', status: 'completed' }];
   let content, summary, versionRelease, operationsBrief, costLedger, operations = [];
-  const draft = (type, data) => ({ kind: 'create', type, data: { entityId: `${type}-${randomUUID()}`, ownedBy: user.personId, ...data } });
-  if (capabilityId === 'requirement.draft') {
-    const title = text(fields.nameZh, '需求名称', false, 120) || messageText.split(/\r?\n/)[0].slice(0, 120);
-    const acceptanceCriteria = text(fields.acceptanceCriteria, '验收条件');
-    operations = [draft('Requirement', { nameZh: title, description: messageText, acceptanceCriteria, ...(context ? { aboutEntity: [context.id] } : {}) })];
-    summary = '需求草稿';
-    content = `已整理「${title}」的需求内容和验收条件。`;
-  } else if (capabilityId === 'project.tasks') {
-    const lines = text(fields.taskTitles || messageText, '任务名称').split(/\r?\n/).map(line => line.trim().replace(/^(?:[-*•]\s+|\d+[.)、]\s*)/, '')).filter(Boolean);
-    if (!lines.length || lines.length > 20 || lines.some(line => line.length > 120)) error(400, '一次可编排1至20项任务，每个名称不超过120个字符');
-    if (new Set(lines).size !== lines.length) error(400, '任务名称有重复，请先核对逐行任务清单');
-    operations = lines.map(title => draft('Task', { nameZh: title, taskInProject: context.id, description: `项目任务：${title}` }));
-    summary = `${lines.length} 项任务草稿`;
-    content = `已为「${name(context)}」整理 ${lines.length} 项任务草稿。`;
-  } else if (capabilityId === 'daily.compose') {
-    const inputEffort = fields.effortValue;
-    const effort = typeof inputEffort === 'number' || typeof inputEffort === 'string' ? Number(inputEffort) : NaN;
-    if (!Number.isFinite(effort) || effort <= 0 || effort > 24) error(400, '实际投入须为大于0且不超过24的小时数');
-    const reportedDate = fields.reportedDate || shanghaiDate();
-    if (typeof reportedDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(reportedDate) || !Number.isFinite(Date.parse(`${reportedDate}T00:00:00Z`)) || new Date(`${reportedDate}T00:00:00Z`).toISOString().slice(0, 10) !== reportedDate) error(400, '工作日期无效');
-    operations = [draft('WorkLog', { nameZh: `${reportedDate} · ${name(context)}`, description: messageText, workAssignee: user.personId, workFor: context.id, effortValue: effort, effortUnit: 'person-hour', reportedDate })];
-    summary = '日报草稿';
-    content = `已整理「${name(context)}」${reportedDate} 的工作日报，实际投入 ${effort} 小时。`;
+  if (capability.execute) {
+    const draft = (type, data) => ({ kind: 'create', type, data: { entityId: `${type}-${randomUUID()}`, ownedBy: user.personId, ...data } });
+    ({ content, summary, operations } = capability.execute({ fields, messageText, context, user, draft }));
   } else if (capabilityId === 'version.check') {
     const has = (record, field, value) => list(record.data[field]).includes(value);
     const revisions = visible.filter(item => item.type === 'RequirementRevision' && has(item, 'targetsVersion', context.id));
@@ -138,7 +157,7 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     references.push(...release.references);
     content = `「${name(context)}」当前状态：${status(context)}。\n关联需求 ${requirements.length} 项、测试计划 ${plans.length} 项、测试执行 ${executions.length} 次、历次测试结果 ${results.length} 条、未关闭的相关缺陷 ${blockers.length} 项、实施任务 ${tasks.length} 项。${rows.length > 40 ? '\n下方列出前 40 条关联记录。' : ''}`;
   } else if (capabilityId === 'ops.brief') {
-    const today = shanghaiDate();
+    const today = asOf ?? shanghaiDate();
     const byId = new Map(visible.map(item => [item.id, item]));
     const observations = monthlyIndicatorObservations(visible, today.slice(0, 7));
     const published = observations.filter(item => item.status === '已发布');
@@ -160,7 +179,7 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     content = [overview, rows.length ? rows.map(row => `• ${row.text}`).join('\n') : '本月暂无指标观测。', goals].filter(Boolean).join('\n');
     for (const source of new Set([...observations.flatMap(item => item.references), ...objectives, ...activeProjects])) references.push(reference(source));
   } else if (capabilityId === 'application.deadlines') {
-    const today = shanghaiDate();
+    const today = asOf ?? shanghaiDate();
     const day = date => {
       const value = typeof date === 'string' ? date.slice(0, 10) : '';
       return validCalendarDate(value) ? Math.round((Date.parse(value + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000) : null;

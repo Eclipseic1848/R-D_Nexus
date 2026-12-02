@@ -39,8 +39,13 @@ export async function answerIndicatorInquiry(question: string, history: Indicato
   const available = new Map<string, IndicatorReference>();
   const referenceIds = new Set<string>();
   const authorizedNumbers = new Set<string>();
-  const eachNumber = (value: string) => [...value.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(个百分点|[%％])/g)]
-    .map(([, amount, unit]) => String(Number(amount.replaceAll(',', ''))) + unit.replace('％', '%'));
+  const eachNumber = (value: string) => [...value.normalize('NFKC').replaceAll('−', '-')
+    .matchAll(/([+-]?)\s*(\d[\d,]*(?:\.\d+)?)\s*(个百分点|%)/gu)]
+    .map(([, sign, amount, unit]) => {
+      const number = Number(sign + amount.replaceAll(',', ''));
+      // “低于目标 5 个百分点”用幅度表达差异，显式正负号则必须与读数一致。
+      return { key: number + unit, opposite: !sign && unit === '个百分点' ? -number + unit : undefined };
+    });
   function remember(items: IndicatorReference[]) {
     for (const item of items) {
       available.set(item.id, item);
@@ -57,7 +62,7 @@ export async function answerIndicatorInquiry(question: string, history: Indicato
     const displayed = (number: number | null | undefined, delta = false) => number == null ? null : valueText(number, unit, delta);
     const readings = { 本期: displayed(value), 目标: target && (value !== null && target.delta === null ? target.value : displayed(target.value)),
       对目标差异: displayed(target?.delta, true), 可比期: displayed(previous?.value), 对可比期差异: displayed(previous?.delta, true) };
-    for (const value of Object.values(readings)) for (const number of eachNumber(String(value))) authorizedNumbers.add(number);
+    for (const value of Object.values(readings)) for (const number of eachNumber(String(value))) authorizedNumbers.add(number.key);
     return { ...rest, readings, target, previous, sourceCount: rows.length, sources: shown.map(item => ({ ...item, ...dates.get(item.id) })), nextOffset: offset + shown.length < rows.length ? offset + shown.length : null };
   }
   const knownPeriods = new Set(sources.view.periods.map(period => period.id));
@@ -90,7 +95,8 @@ export async function answerIndicatorInquiry(question: string, history: Indicato
       } }),
   ];
   const validCitations = (ids: unknown): ids is string[] => Array.isArray(ids) && ids.every(id => typeof id === 'string' && available.has(id));
-  const validNumbers = (answer: string) => eachNumber(answer).every(number => authorizedNumbers.has(number));
+  const validNumbers = (answer: string) => eachNumber(answer).every(({ key, opposite }) =>
+    authorizedNumbers.has(key) || (opposite !== undefined && authorizedNumbers.has(opposite)));
   const { value } = await run({ assistantId: 'indicator-inquiry', sessionId: undefined, systemPrompt: prompt(), tools,
     previewText: partial => {
       const complete = string(partial.answer).match(/^[\s\S]*[。！？；\n]/u)?.[0];

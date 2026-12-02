@@ -40,6 +40,28 @@ const records = [metric, current, prior, overlapping, goal, result, task, row(sc
   ...observation('其他项目已发布', current, 1, 4, { project: otherScope }),
 ];
 
+test('经营问数在预览和终稿中保留百分比与百分点的正负方向', async () => {
+  const view = indicatorInquiry({ records, contextId: metric.id, scopeId: scope, periodId: current.id });
+  const sources = { view, read: () => view, periods: () => view.periods, originals: () => [] };
+  const examples = [
+    ['本期为＋７５％，比目标低了 5 个百分点。', true],
+    ['本期为75%，对目标差异为−5个百分点。', true],
+    ['本期为－７５％。', false],
+    ['对目标差异为＋５个百分点。', false],
+  ];
+  for (const [answer, accepted] of examples) {
+    const response = answerIndicatorInquiry('本期读数和目标差多少？', [], sources, {
+      run: async ({ previewText }) => {
+        const value = { answer, citations: [] };
+        assert.equal(previewText(value), accepted ? answer : undefined);
+        return { value };
+      },
+    });
+    if (accepted) assert.equal((await response).answer, answer);
+    else await assert.rejects(response, { status: 502 });
+  }
+});
+
 test('经营问数按追问查询指定对照期间，区分无观测并引用对应快照', async () => {
   const earlier = period('八月', '2026-08-01', '2026-09-01'), missing = period('九月', '2026-09-01', '2026-10-01');
   const available = [...records, earlier, missing, ...observation('八月已发布', earlier, 1, 4)];
