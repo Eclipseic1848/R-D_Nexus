@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { parseArgs, isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { assistantCapabilities, assistantReply } from '../../server/assistant.mjs';
+import { replayCapabilities, replayRecordedTurn } from '../../server/assistant-replay.mjs';
 import { assistantRunFingerprint } from '../../server/conversation-history.mjs';
 import { applicationPreparation } from '../../server/application-preparation.ts';
 import { canRead, canWrite, digest } from '../../server/index.mjs';
@@ -103,6 +104,7 @@ function replayQuery(thread, owner, records, read, counts, times, hash, rowid, e
     const question = thread.messages[i];
     if (question.role !== 'user') continue;
     const original = thread.messages[i+1];
+    if (original?.replay) continue;
     // 有 businessReadIds 的轮次走模型追问，首轮也可能有相同的 capabilityId。
     if (original?.role !== 'assistant' || original.businessReadIds || question.businessReadIds) {
       bump(counts, 'unavailableModelOrUnpaired'); continue;
@@ -168,7 +170,16 @@ export function evaluateHistory(filename = defaultDb, { seeded = resolve(filenam
     if (!tables.has('assistant_threads')) throw new Error('指定库没有助手历史表');
     const report = { format: 'rd-agent-history-v1', rows: 0, deleted: 0, unknown: 0, malformed: 0,
       userTurnsOrRuns: 0, storedContract: { valid: 0, invalid: 0, pending: 0 }, byType: {}, ruleReplay: {}, unavailableTurns: {},
-      analysisEvidence: {}, runFingerprint: {}, runBasisReplay: {}, modelCallAudit: tables.has('audit') ? historicalCalls(db) : null, relatedRows: {} };
+      analysisEvidence: {}, runFingerprint: {}, runBasisReplay: {}, modelCallAudit: tables.has('audit') ? historicalCalls(db) : null,
+      recordedReplay: {}, businessFailureAfterModel: {}, relatedRows: {} };
+    if (tables.has('audit')) {
+      const failures = db.prepare("SELECT subject, detail FROM audit WHERE action='assistant.business.result' AND result='失败'");
+      for (const { subject, detail } of failures.iterate()) {
+        if (!replayCapabilities.has(subject)) continue;
+        const cause = /^(登录状态已变更|办理权限已变更|业务依据或会话已变更|业务依据校验未通过)(?:，|$)/u.exec(detail)?.[1] || '未分类';
+        bump(report.businessFailureAfterModel[subject] ??= {}, cause);
+      }
+    }
     for (const name of ['analysis_learning', 'work_report_drafts']) {
       if (tables.has(name)) report.relatedRows[name] = db.prepare('SELECT count(*) AS n FROM ' + name).get().n;
     }
@@ -238,6 +249,20 @@ export function evaluateHistory(filename = defaultDb, { seeded = resolve(filenam
         }
       }
       if (valid && kind === 'requirement-analysis') checkAnalysisEvidence(thread, report.analysisEvidence, linkedSource);
+      if (kind === 'workflow' && Array.isArray(thread.messages)) {
+        for (const [i, original] of thread.messages.entries()) {
+          if (original?.role !== 'assistant') continue;
+          const receipt = original.replay;
+          const capability = receipt?.capabilityId ?? thread.capabilityId;
+          if (!replayCapabilities.has(capability)) continue;
+          const counts = report.recordedReplay[capability] ??= {};
+          if (!receipt) { bump(counts, 'legacyNoReceipt'); continue; }
+          const prior = thread.messages[i - 1];
+          records ??= db.prepare('SELECT json FROM records ORDER BY rowid').all().map(row => JSON.parse(row.json));
+          bump(counts, replayRecordedTurn({ receipt, original, question: prior?.role === 'user' ? prior : null,
+            owner: owner(username), records, canRead: read, canWrite, digest, executeRule }));
+        }
+      }
       if (valid && kind === 'workflow' && pureQueries.has(thread.capabilityId)) {
         records ??= db.prepare('SELECT json FROM records ORDER BY rowid').all().map(row => JSON.parse(row.json));
         replayQuery(thread, owner(username), records, read, group.ruleReplay ??= {}, times, outputHash, rowid, executeRule);

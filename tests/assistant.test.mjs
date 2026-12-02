@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { createApp } from '../server/index.mjs';
 import { seedRecords } from '../server/seed.mjs';
+import { shanghaiDate } from '../server/time.mjs';
+import { evaluateHistory } from '../scripts/agent-eval/history.mjs';
 
 const fixturePassword = randomBytes(18).toString('base64url');
 async function start(filename = ':memory:', options = {}) {
@@ -26,6 +28,100 @@ async function start(filename = ':memory:', options = {}) {
 async function login(client, username) { assert.equal((await client('/login', { username, password: fixturePassword })).status, 200); }
 const proposalOf = result => result.body.thread.messages.findLast(message => message.proposal)?.proposal;
 const draftInput = { capabilityId: 'requirement.draft', contextId: 'PRJ-A', message: '统一记录客户提出的验收条件\n保留评审原文及修订记录', fields: { acceptanceCriteria: '需求有负责人、可定位来源及确定验收条件' } };
+
+test('同一份助手历史可核对规则结果和模型依据，并随当前权限与会话删除生效', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'rd-replay-http-'));
+  const filename = join(dir, 'isolated.sqlite');
+  const run = async request => {
+    const earlier = await request.tools[0].execute({ periodStart: '2026-10-01', periodEnd: '2026-10-31' });
+    return { value: { answer: '已核对当期和上一期的项目成本。', sourceIds: [earlier.references[0].id] } };
+  };
+  const { app, client } = await start(filename, { businessDiscussionRuntimeOptions: { run } });
+  t.after(async () => { await app.close(); await rm(dir, { recursive: true, force: true }); });
+  const owner = client();
+  await login(owner, 'admin');
+  const days = { periodStart: '2026-11-01', periodEnd: '2026-11-30' };
+  const questions = [
+    { capabilityId: 'ops.brief' },
+    { capabilityId: 'cost.period', contextId: 'PRJ-A', fields: days },
+    { capabilityId: 'requirement.impact', contextId: 'REQ-017' },
+    { capabilityId: 'cost.period', contextId: 'PRJ-A', fields: { ...days, unused: '无关属性' }, discuss: true },
+  ];
+  const threads = [];
+  for (const question of questions) {
+    const { status, body } = await owner('/assistant/chat', { ...question, message: '按原业务记录核对' });
+    assert.equal(status, 200, JSON.stringify(body));
+    const { id } = body.thread;
+    threads.push(id);
+    assert.ok(!Object.hasOwn(body.thread.messages.at(-1), 'replay'));
+    const receipt = app.store.thread('admin', id).messages.at(-1).replay;
+    assert.equal(receipt.businessDate, shanghaiDate());
+    assert.equal(receipt.finalState, 'completed');
+    assert.equal(receipt.capabilityId, question.capabilityId);
+    assert.ok(!JSON.stringify(receipt).includes('无关属性'));
+    if (question.discuss) assert.deepEqual(receipt.reads.map(read => read.fields), [days, { periodStart: '2026-10-01', periodEnd: '2026-10-31' }]);
+  }
+  const replay = () => evaluateHistory(filename, { seeded: true }).recordedReplay;
+  assert.deepEqual(replay(), {
+    'ops.brief': { reconstructed: 1 }, 'cost.period': { reconstructed: 1, basisReconstructed: 1 },
+    'requirement.impact': { reconstructed: 1 },
+  });
+  const original = app.store.records().find(record => record.id === 'REQ-017');
+  app.store.db.prepare('UPDATE records SET json=? WHERE id=?').run(JSON.stringify({ ...original, version: original.version + 1 }), original.id);
+  assert.deepEqual(replay()['requirement.impact'], { sourcesChanged: 1 });
+  app.store.db.prepare("UPDATE users SET role='viewer' WHERE username='admin'").run();
+  assert.deepEqual(replay()['cost.period'], { permissionChanged: 2 });
+  assert.deepEqual(replay()['requirement.impact'], { permissionChanged: 1 });
+  assert.equal((await owner('/assistant/history/' + threads[2], {}, 'DELETE')).status, 200);
+  assert.equal(app.store.thread('admin', threads[2]), null);
+  assert.equal(replay()['requirement.impact'], undefined);
+  assert.equal(app.store.db.prepare('SELECT json FROM assistant_threads WHERE id=?').get(threads[2]).json, '{"kind":"deleted-thread"}');
+});
+
+test('讨论的模型完成与业务终态分别记录，拒绝的内容不写入会话', async t => {
+  const privateQuestion = '需要内部核对的办理问题';
+  const rejectedAnswer = '模型返回但未通过核对的草稿';
+  const runIds = [];
+  let failRetry = false;
+  const run = async () => {
+    if (failRetry && runIds.length === 1) throw Object.assign(new Error('助手服务未完成'), { status: 502 });
+    const runId = randomUUID();
+    runIds.push(runId);
+    return { value: { answer: rejectedAnswer, sourceIds: ['不在业务依据中的记录'] },
+      runtime: { framework: 'CoreMind', version: '2.4.0', model: 'deepseek-flash', runId } };
+  };
+  const { app, client } = await start(':memory:', { businessDiscussionRuntimeOptions: { run } });
+  t.after(() => app.close());
+  const admin = client();
+  await login(admin, 'admin');
+  const ask = input => admin('/assistant/chat', { discuss: true, message: privateQuestion, ...input });
+  const actions = action => app.store.audits().filter(item => item.action === action);
+  for (const input of [
+    { capabilityId: 'ops.brief' },
+    { capabilityId: 'cost.period', contextId: 'PRJ-A', fields: { periodStart: '2026-11-01', periodEnd: '2026-11-30' } },
+    { capabilityId: 'requirement.impact', contextId: 'REQ-017' },
+  ]) {
+    runIds.length = 0;
+    const response = await ask(input);
+    assert.equal(response.status, 502, JSON.stringify(response.body));
+    assert.equal(runIds.length, 2);
+    const outcome = actions('assistant.business.result')[0];
+    assert.equal(outcome.subject, input.capabilityId);
+    assert.equal(outcome.result, '失败');
+    assert.equal(outcome.detail, '业务依据校验未通过，运行编号 ' + runIds[1]);
+    assert.ok(actions('assistant.model.run').some(item => item.result === '成功' && item.detail.endsWith(runIds[1])));
+    assert.equal(app.store.threads('admin', 'workflow', null, input.capabilityId).length, 0);
+  }
+  const count = actions('assistant.business.result').length;
+  runIds.length = 0;
+  failRetry = true;
+  assert.equal((await ask({ capabilityId: 'ops.brief' })).status, 502);
+  assert.equal(actions('assistant.business.result').length, count);
+  const audits = JSON.stringify(app.store.audits());
+  assert.ok(!audits.includes(privateQuestion));
+  assert.ok(!audits.includes(rejectedAnswer));
+  assert.ok(!audits.includes('不在业务依据中的记录'));
+});
 
 test('知识查询可以跨条目找依据，切换来源保留旧会话，撤权后隐藏来源问答', async () => {
   const run = async ({ input, tools }) => {

@@ -344,7 +344,7 @@ export function visibleThread(thread, records, user, canRead) {
     return person && !person.deleted && !person.archived && canRead(user, person, records);
   };
   let restricted = false;
-  const messages = thread.messages.map(message => {
+  const messages = thread.messages.map(({ replay: _replay, ...message }) => {
     const references = [...(message.references || []), ...(message.proposal?.preconditions || []),
       ...(message.knowledgeReadIds || []).map(id => ({ id })), ...(message.businessReadIds || []).map(id => ({ id }))];
     if (hiddenSource || references.some(ref => {

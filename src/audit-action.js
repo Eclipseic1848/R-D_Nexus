@@ -6,6 +6,7 @@ const actionNames = {
   'record.restore': '恢复记录',
   'assistant.confirm': '执行智能体提案',
   'assistant.model.run': '助手模型调用',
+  'assistant.business.result': '助手办理结果',
   'file.upload': '上传附件',
   'file.download': '下载附件',
   'knowledge.library.save': '保存知识草稿',

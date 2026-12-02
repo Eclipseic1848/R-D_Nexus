@@ -104,7 +104,7 @@ test('两处选用相同项目和期间的正式快照，显示未发布状态�
 });
 
 test('跨指标对话可查整份简报，指定观测核对最近可比期与出处', t => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-25T01:00:00Z') });
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-01T01:00:00Z') });
   const period = (id, start, end) => record(id, 'TimePeriod', { periodStart: start, periodEnd: end });
   const observe = (id, metric, scope, inPeriod, value) => observed(id, { metricDefinition: metric, observes: scope, inPeriod,
     numericValue: value, unitCode: 'ratio', description: JSON.stringify({ formulaVersion: '1' }) });
@@ -113,7 +113,7 @@ test('跨指标对话可查整份简报，指定观测核对最近可比期与�
     period('十月', '2026-10-01', '2026-11-01'), period('十一月', '2026-11-01', '2026-12-01'), record('甲项目', 'Project'), record('乙项目', 'Project'),
     observe('交付上期', '交付及时率', '甲项目', '十月', 0.8), observe('交付本期', '交付及时率', '甲项目', '十一月', 0.9),
     observe('测试本期', '测试通过率', '甲项目', '十一月', 0.6), observe('受限观测', '测试通过率', '乙项目', '十一月', 0.98)];
-  const read = fields => readOperationsBrief(user, source, fields, (_, item) => item.id !== '乙项目');
+  const read = fields => readOperationsBrief(user, source, fields, (_, item) => item.id !== '乙项目', '2026-11-25');
   assert.deepEqual(read({}).本月指标.map(row => row.observationId), ['交付本期', '测试本期']);
   const details = read({ observationId: '交付本期' });
   assert.equal(details.本期读数, '90%');
@@ -155,4 +155,45 @@ test('本月无观测时可回答无法比较，项目结论仍需有效出处',
   await assert.rejects(query('在管项目有哪些？', { answer: '隐藏项目', sourceIds: ['PRJ-HIDDEN'] }), { status: 502 });
   const project = await query('在管项目有哪些？', { answer: '在管项目', sourceIds: ['PRJ-1'] }, '在管项目');
   assert.deepEqual(project.thread.messages.at(-1).references.map(item => item.id), ['PRJ-1']);
+});
+
+test('讨论回执记录首读、工具取证和修复轮，未通过业务校验的答复不保存', async () => {
+  const source = [record('OBS-1', 'MetricObservation', {}), record('OBS-2', 'MetricObservation', {})];
+  const overview = { references: [{ id: 'OBS-1' }], value: 1 };
+  const comparison = { references: [{ id: 'OBS-2' }], value: 2 };
+  let saved, captured;
+  const store = { records: () => source, transaction: commit => commit(), saveThread: (_, thread) => { saved = thread; }, audit() {} };
+  const runtime = { runId: 'repair-run' };
+  const options = {
+    store, currentUser: () => user, canRead: () => true, digest: JSON.stringify,
+    read: (actor, records, fields) => fields.observationId ? comparison : overview,
+    replay: {
+      fields: ({ observationId }) => observationId ? { observationId } : {},
+      complete: receipt => { captured = receipt; return { outcome: 'completed' }; },
+    },
+  };
+  const query = { capabilityId: 'ops.brief', message: '核对观测', fields: { unrelated: '不写入回执' } };
+  await assert.rejects(discussBusiness(query, { ...options, run: async () => ({ value: { sourceIds: [], answer: '没有出处' }, runtime }) }), { status: 502 });
+  await assert.rejects(discussBusiness(query, { ...options, run: async () => {
+    source[0] = { ...source[0], version: 2 };
+    return { value: { sourceIds: ['OBS-1'], answer: '观测值为 1' }, runtime };
+  } }), { status: 409 });
+  assert.equal(saved, undefined);
+  assert.equal(captured, undefined);
+  await discussBusiness(query, { ...options, run: async ({ tools, input }) => {
+    if (tools.length) {
+      await tools[0].execute({ observationId: 'OBS-2' });
+      return { value: { sourceIds: [], answer: '没有出处' } };
+    }
+    assert.deepEqual(input.已查办理依据, [overview, comparison]);
+    return { value: { sourceIds: ['OBS-2'], answer: '观测值为 2' }, runtime };
+  } });
+  assert.deepEqual(captured.reads, [
+    { fields: {}, fingerprint: JSON.stringify(overview) },
+    { fields: { observationId: 'OBS-2' }, fingerprint: JSON.stringify(comparison) },
+  ]);
+  assert.deepEqual(captured.sourceIds, ['OBS-1', 'OBS-2']);
+  assert.deepEqual(captured.references, comparison.references);
+  assert.equal(captured.runtime, runtime);
+  assert.deepEqual(saved.messages.at(-1).replay, { outcome: 'completed' });
 });
