@@ -148,10 +148,16 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
   if (!supported(value)) {
     currentScope();
     checkConversation();
-    if (!queried) await tools[0].execute({ query: question });
+    const needsSearch = !queried;
+    const previousSources = history.findLast(message => message.role === 'assistant')?.sources ?? [];
+    for (const source of previousSources.slice(0, 2)) {
+      if (![...citations.values()].some(hit => hit.recordId === source.recordId && hit.fileId === source.fileId && hit.location === source.location))
+        await tools[1].execute(source);
+    }
+    if (needsSearch) await tools[0].execute({ query: question });
     currentScope();
     checkConversation();
-    const availablePassages = [...citations].map(([id, { recordName, fileName, location, excerpt }]) => ({ id, recordName, fileName, location, excerpt }));
+    const availablePassages = [...citations].map(([id, { recordName, revision, fileName, location, excerpt }]) => ({ id, recordName, revision, fileName, location, excerpt }));
     const corrected = await run({ ...request, sessionId: randomUUID(), systemPrompt: request.systemPrompt +
       '\n重新核对本轮检索结果。availablePassages 列出当前账号在本轮实际查到的原文；可按名称或同义词继续查找。逐字复制支持结论的段落 id。没有可用依据或原件时，直接说明本轮未找到，返回 not_found 和空 sourceIds。',
       input: { ...request.input, previousAnswer: text(value?.answer), previousSourceIds: value?.sourceIds, availablePassages } }, { dataRoot });

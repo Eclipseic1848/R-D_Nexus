@@ -178,7 +178,9 @@ export function summarizeLive(trials) {
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  const { values } = parseArgs({ options: { out: { type: 'string' }, family: { type: 'string' }, repeats: { type: 'string', default: '1' } } });
+  const { values } = parseArgs({ args: process.argv.slice(2), options: {
+    out: { type: 'string' }, family: { type: 'string' }, repeats: { type: 'string', default: '1' },
+  } });
   if (values.family && !['requirement', 'workbench', 'planning', 'evidence', 'design'].includes(values.family))
     throw new Error('请选择 requirement、workbench、planning、evidence 或 design');
   const repeats = Number(values.repeats);

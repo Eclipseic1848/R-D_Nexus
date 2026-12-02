@@ -116,3 +116,23 @@ test('模型未查询便答未找到，当前账号有命中时重新交由模�
   assert.deepEqual(reads, [[record.id]]);
   assert.equal(result.thread.messages.at(-1).knowledgeCitations[0].fileId, file.id);
 });
+
+test('代词续问第一次引用不完整时，修复轮重读上轮可见原件的确切段落', async () => {
+  let calls = 0;
+  const { ask } = setup(async ({ tools, input }) => {
+    calls++;
+    const basis = file.excerpts[12];
+    if (calls === 1) {
+      const { passages } = await tools[1].execute({ recordId: record.id, fileId: file.id, location: basis.location });
+      return { value: { status: 'answered', answer: basis.text, sourceIds: [passages[0].id] } };
+    }
+    if (!input.availablePassages) return { value: { status: 'answered', answer: basis.text, sourceIds: [] } };
+    const verified = input.availablePassages.find(item => item.location === basis.location && item.excerpt === basis.text);
+    assert.ok(verified);
+    return { value: { status: 'answered', answer: basis.text, sourceIds: [verified.id] } };
+  });
+  const { thread } = await ask();
+  const followed = await ask('刚才那份，具体是哪个？', { threadId: thread.id, previousMessageId: thread.messages.at(-1).id });
+  assert.equal(calls, 3);
+  assert.deepEqual(followed.thread.messages.at(-1).knowledgeCitations.map(item => item.location), [file.excerpts[12].location]);
+});

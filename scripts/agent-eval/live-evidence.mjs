@@ -62,10 +62,22 @@ export async function assessEvidence({ assess, requireFact, run }) {
     }
     const member = await login('member'), admin = await login('admin'), algorithm = await login('isolated-algorithm-manager');
     const assessCase = (id, expectation, check) => assess(id, check, { expectation });
+    const latestAudit = app.store.db.prepare('SELECT coalesce(max(id),0) AS id FROM audit');
+    const modelAudits = app.store.db.prepare("SELECT result, detail FROM audit WHERE id>? AND action='assistant.model.run' ORDER BY id");
     async function ask(route, actor, body) {
+      const before = latestAudit.get().id;
       const res = await request(route, actor, body);
-      if (!res.ok) throw Object.assign(new Error('评测业务请求失败'), { status: res.status });
-      return (await res.json()).thread;
+      const response = await res.json();
+      if (!res.ok) {
+        const audits = modelAudits.all(before);
+        const last = audits.at(-1);
+        const category = /失败分类 (输出格式|运行预算|状态冲突|模型执行|服务不可用|超时|未分类)(?:，|$)/u.exec(last?.detail)?.[1];
+        if (response.error === '本次回答未能核对出处，请重新提问')
+          requireFact(false, '模型返回后知识引用校验未通过，已完成调用 ' + audits.filter(row => row.result === '成功').length + ' 次', '业务引用校验失败');
+        if (last?.result === '失败' && category) requireFact(false, '模型调用失败（' + category + '）', '模型运行失败');
+        throw Object.assign(new Error('评测业务请求失败'), { status: res.status });
+      }
+      return response.thread;
     }
     const knowledge = (actor, message, controls) => ask('/assistant/chat', actor, { capabilityId: 'knowledge.search', message, ...controls });
     const wence = (actor, message, thread) => ask('/wence/chat', actor, { message, requestId: randomUUID(), ...(thread && { threadId: thread.id }) });
