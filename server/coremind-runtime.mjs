@@ -68,10 +68,7 @@ function failedRun(outcome, secret) {
   return error(502, '本轮处理未完成，请重试。');
 }
 
-function parsedReply(turn, assistantId, markdownField) {
-  const messages = turn.run.messages.get(assistantId) ?? [];
-  const lastInput = messages.findLastIndex(item => item.role === 'user');
-  const content = messages.slice(lastInput + 1).findLast(item => item.role === 'assistant')?.content;
+export function parseModelContent(content, markdownField) {
   const text = typeof content === 'string' ? content
     : Array.isArray(content) ? content.filter(part => part.type === 'text').map(part => part.text).join('')
       : '';
@@ -178,7 +175,9 @@ export async function runCoreMindJson({
       for (const event of turn.events) {
         if (event.type === 'tool_call' || event.type === 'tool_result') events.push(event);
       }
-      value = parsedReply(turn, assistantId, markdownField);
+      const messages = turn.run.messages.get(assistantId) ?? [];
+      const lastInput = messages.findLastIndex(item => item.role === 'user');
+      value = parseModelContent(messages.slice(lastInput + 1).findLast(item => item.role === 'assistant')?.content, markdownField);
       if (value) {
         if (stream) restoreModelText(value, fields, assistantId);
         value = mapJsonRefs(value, fromModelRefText);
@@ -196,7 +195,7 @@ export async function runCoreMindJson({
     sessionId: id, runId: turn.run.runId, resumed,
   };
   if (turn.run.outcome.status !== 'succeeded') throw Object.assign(failedRun(turn.run.outcome, apiKey?.trim()), { runtime: receipt });
-  if (!value) throw Object.assign(runError(502, '本轮结果不完整，请重试。'), { runtime: receipt });
+  if (!value) throw Object.assign(runError(502, '本轮结果不完整，请重试。'), { code: 'invalid_model_result', runtime: receipt });
   const prediction = typeof value.composerPrediction === 'string' ? value.composerPrediction.trim() : '';
   if (meter && prediction && prediction.length <= 100
     && !/[\r\n]|\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b/iu.test(prediction)

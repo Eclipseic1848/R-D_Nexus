@@ -99,6 +99,7 @@ test('需求分析和项目计划的追问仅携带已保存的业务历史', as
       const receipt = receipts.find(item => item.result === result);
       assert.equal(receipt.actor, actor.id);
       assert.ok(receipt.detail.endsWith(`CoreMind ${version}，模型 ${model}，运行编号 ${id}`));
+      assert.equal(receipt.detail.includes('失败分类 输出格式'), result === '失败');
       assert.ok(!receipt.detail.includes(message));
     }
   });

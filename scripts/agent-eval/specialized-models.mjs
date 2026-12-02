@@ -1,0 +1,368 @@
+import assert from 'node:assert/strict';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createAnalysisLearning } from '../../server/analysis-learning.mjs';
+import { answerIndicatorInquiry } from '../../server/indicator-answer.ts';
+import { createProductVersionPlanningWorkspace } from '../../server/product-version-planning.mjs';
+import { generateProjectPlan } from '../../server/project-planning.mjs';
+import { analyzeRequirement } from '../../server/requirement-analysis.mjs';
+import { seedRecords } from '../../server/seed.mjs';
+import { openStore } from '../../server/store.mjs';
+import { createWence } from '../../server/wence.ts';
+import { createWorkReportWorkspace } from '../../server/work-report.mjs';
+import { answerWorkbench } from '../../server/workbench.ts';
+import { createWorkbenchTools } from '../../server/workbench-tools.ts';
+
+const manager = { id: 'manager', role: 'manager', personId: 'PERSON-ZHOU' };
+const row = (id, type, data = {}) => ({ id, type, version: 1, data: { entityId: id, nameZh: id, ...data } });
+
+export function modelSuites() {
+  const store = openStore(':memory:', seedRecords, randomBytes(18).toString('hex'));
+  const members = store.records();
+  const original = members.find(r => r.id === 'VER-012');
+  const draft = members.find(r => r.type === 'ControlledConcept' && r.data.nameZh === '草稿').id;
+  const published = members.find(r => r.type === 'ControlledConcept' && r.data.nameZh === '已发布').id;
+  store.save([
+    { ...original, data: { ...original.data, currentStatus: published } },
+    {
+      ...original,
+      id: 'eval-target',
+      data: { ...original.data, entityId: 'eval-target', nameZh: '验收待规划版本', currentStatus: draft },
+    },
+  ]);
+  const versionWorkspace = createProductVersionPlanningWorkspace({
+    store,
+    canRead: (_, r) => !!r,
+    canWrite: () => true,
+    digest: value => createHash('sha256').update(JSON.stringify(value)).digest('hex'),
+    requirementContext: (_, id) => ({
+      source: { requirement: { id, title: '评估需求' }, revision: { id: 'REV-017-2', title: '已审查范围' } },
+    }),
+  });
+  const reportWorkspace = createWorkReportWorkspace({ store, canRead: () => true, canWrite: () => true });
+  const suites = [
+    [
+      'workbench',
+      ['读取可见档案', '带上下文', '历史追问', '未知来源', '无法核对的结果', '历史格式错误'],
+      async ({ title, note, day }, n) => {
+        const desk = { today: day, items: [], reminders: [] },
+          records = [row('visible', 'Task', { nameZh: title })];
+        const context = { ...createWorkbenchTools({ desk, records }), today: day, visibleIds: new Set(['visible']) };
+        const question = {
+          message: note,
+          ...(n === 1 && { contextId: 'visible' }),
+          ...(n === 2 && { history: [{ role: 'user', message: title }] }),
+          ...(n === 5 && { history: [{ role: 'tool', message: title }] }),
+        };
+        const run = async ({ tools, input }) => {
+          if (n === 1) assert.equal(input.当前业务记录, 'visible');
+          if (n === 2) assert.equal(input.对话.at(-1).message, title);
+          const result = await tools
+            .find(item => item.name === 'read_business_record')
+            .execute({ id: n === 3 ? 'missing' : 'visible' });
+          if (n === 3) assert.deepEqual(result, { found: false });
+          else assert.equal(result.record.title, title);
+          return {
+            value: {
+              message: n === 4 ? null : note,
+              reportIntent: 'none',
+              itemIds: n === 3 ? ['missing'] : ['visible'],
+              linkIds: [],
+            },
+          };
+        };
+        const answer = () => answerWorkbench(question, context, { run });
+        if (n >= 4) return assert.rejects(answer, { status: n === 4 ? 502 : 400 });
+        const result = await answer();
+        assert.equal(result.message, note);
+        assert.deepEqual(result.itemIds, n === 3 ? [] : ['visible']);
+      },
+    ],
+    [
+      'wence',
+      [
+        '中心问策',
+        '历史续问',
+        '同请求重试',
+        '无对应中心',
+        '请求标识类型错误',
+        '模型没有答复',
+        '查询可见项目原件',
+        '岗位工具仅核对可见提测单',
+      ],
+      async ({ title, note }, n) => {
+        const messages = new Map();
+        const records = [
+          row('center', 'OrganizationalUnit', { nameZh: '研发中心' }),
+          row('project', 'Project', { nameZh: title, belongsToOrg: 'center' }),
+          row('external-test', 'TestRequest', { nameZh: note, belongsToOrg: 'external' }),
+        ];
+        let calls = 0;
+        const wence = createWence({
+          store: { thread: (_, id) => messages.get(id), saveThread: (_, t) => messages.set(t.id, t) },
+          user: () => ({
+            user: manager,
+            records: n === 3 ? [] : records,
+            profile:
+              n === 7 ? { role: 'quality', label: '测试部', organizationId: 'center' } : { role: 'center', label: '研发中心' },
+            canRead: () => true,
+          }),
+          run: async ({ input, tools }) => {
+            calls++;
+            assert.ok([title, note].includes(input.问题));
+            if (n === 6) {
+              const project = await tools.find(t => t.name === 'read_center_record').execute({ title });
+              assert.equal(project.id, 'project');
+              assert.equal(project.title, title);
+            }
+            if (n === 7) {
+              assert.ok(!tools.some(t => t.name === 'read_center_finance'));
+              const hidden = await tools
+                .find(t => t.name === 'read_test_request_progress')
+                .execute({ requestId: 'external-test' });
+              assert.deepEqual(hidden, { found: false });
+            }
+            return { value: { message: n === 5 ? null : note, referenceIds: n === 6 ? ['project'] : [] } };
+          },
+        });
+        const input = { message: title, requestId: n === 4 ? 13 : randomUUID() };
+        const chat = () => wence.chat(input);
+        if (n >= 3 && n <= 5) return assert.rejects(chat, { status: [409, 400, 502][n - 3] });
+        const first = await chat();
+        assert.deepEqual(
+          first.messages.map(turn => turn.message),
+          [title, note]
+        );
+        if (n === 6) assert.ok(first.messages[1].references.some(r => r.id === 'project'));
+        if (n === 1) {
+          const next = await wence.chat({ threadId: first.id, requestId: randomUUID(), message: note });
+          assert.deepEqual(
+            next.messages.map(turn => turn.message),
+            [title, note, note, note]
+          );
+        } else if (n === 2) {
+          assert.deepEqual(await chat(), first);
+          assert.equal(calls, 1);
+        }
+      },
+    ],
+    [
+      'requirement.analysis',
+      ['原话取证', '附件取证', '引文不符', '不存在的来源', '复用上轮编号', '模型输出类型错误'],
+      async ({ title, note }, n) => {
+        const input = {
+          messages: [{ id: 'turn', role: 'user', content: title + '。' + note }],
+          materials: [{ id: 'doc', sourceName: '验收材料', locator: '第1段', text: note }],
+          ...(n === 4 && { previousAnalysis: { requirements: [{ id: 'prev', title }] } }),
+        };
+        const run = async ({ tools }) => {
+          const id = n === 1 ? 'doc' : n === 3 ? 'missing' : 'turn';
+          const record = await tools[0].execute({ sourceId: id });
+          if (n === 3) assert.deepEqual(record, { found: false });
+          else assert.ok(record.text.includes(note));
+          const evidence = [{ sourceId: id, quote: n === 2 ? '从未登记的事情' : note, fields: ['scope'] }];
+          return { value: { reply: title, analysis: { requirements: n === 5 ? {} : [{ title, scope: note, evidence }] } } };
+        };
+        const ask = () => analyzeRequirement(input, { run });
+        if (n === 5) return assert.rejects(ask, { status: 502 });
+        const item = (await ask()).analysis.requirements[0];
+        assert.equal(item.title, title);
+        assert.deepEqual(
+          item.evidence.map(r => r.sourceId),
+          [2, 3].includes(n) ? [] : [n === 1 ? 'doc' : 'turn']
+        );
+        if (n === 4) assert.equal(item.id, 'prev');
+      },
+    ],
+    [
+      'analysis.learning',
+      ['客户原文', '确认摘录', '伪造引文', '关键词类型错误', '旧发布版本', '不可见材料'],
+      async ({ title, note }, n) => {
+        const origin = {
+          threadId: 'source',
+          username: manager.id,
+          fingerprint: 'verified',
+          customerText: note,
+          assessment: { title, scope: note, evidence: [{ quote: note, sourceName: title, locator: '第1段' }] },
+        };
+        const context = {
+          db: store.db,
+          analysisOrigin: () => origin,
+          thread: () => ({ id: 'source', kind: 'requirement-analysis', messages: [] }),
+        };
+        const engine = createAnalysisLearning(context, {
+          canPublishRecord: () => true,
+          canReadRecord: () => true,
+          canReadSources: () => n !== 5,
+        });
+        const run = async () => ({
+          value: {
+            knowledge: {
+              title,
+              scope: title,
+              body: note,
+              evidence: [{ sourceId: n === 1 ? 'evidence-2' : 'customer', quote: n === 2 ? '未记载的答复' : note }],
+            },
+            skill: { name: title, description: title, body: note },
+            keywords: n === 3 ? 1 : ['核对原件'],
+          },
+        });
+        const save = () =>
+          engine.draft(
+            manager,
+            { threadId: 'source', recordId: 'req', ...(n === 4 && { basedOnId: 'old' }) },
+            () => manager,
+            run
+          );
+        if (n >= 2) return assert.rejects(save, { status: [502, 502, 409, 403][n - 2] });
+        const result = await save();
+        assert.equal(result.knowledge.evidence[0].quote, note);
+        assert.equal(result.knowledge.evidence[0].sourceId, n === 1 ? 'evidence-2' : 'customer');
+        assert.deepEqual(engine.published(manager), []);
+      },
+    ],
+    [
+      'project.planning',
+      ['需求材料', '项目目标', '经办人原话', '无出处', '伪引文', '缺里程碑结构'],
+      async ({ title, note }, n) => {
+        const task = { key: 'task', title, description: note };
+        const project = n === 1,
+          main = { id: 'origin', title, description: note };
+        const source = project ? { project: main, records: [] } : { requirement: main };
+        const input = { source, thread: { messages: [{ id: 'turn', role: 'user', content: note }] } };
+        const ask = () =>
+          generateProjectPlan(input, {
+            run: async ({ tools }) => {
+              const basis = await tools[0].execute({});
+              assert.ok(basis.documents.some(doc => doc.id === 'origin'));
+              const sourceId = n === 2 ? 'turn' : n === 3 ? 'missing' : 'origin';
+              const evidence = [{ sourceId, quote: n === 4 ? '不存在的承诺' : note }];
+              return { value: { reply: note, plan: { tasks: [{ ...task, evidence }], milestones: n === 5 ? null : [] } } };
+            },
+          });
+        if (n === 5) return assert.rejects(ask, { status: 502 });
+        const item = (await ask()).plan.tasks[0];
+        assert.equal(item.title, title);
+        assert.deepEqual(
+          item.evidence.map(r => r.sourceId),
+          n >= 3 ? [] : [n === 2 ? 'turn' : 'origin']
+        );
+      },
+    ],
+    [
+      'product.version-planning',
+      ['经办人确认', '未引用', '编造引文', '没有核对项', '对照版本不可用', '消息类型错误'],
+      async ({ title, note }, n) => {
+        const selection = {
+          productId: original.data.versionOf,
+          referenceVersionId: original.id,
+          targetVersionId: n === 4 ? original.id : 'eval-target',
+        };
+        const run = async ({ tools }) => {
+          const { documents } = await tools[0].execute({});
+          const statement = documents.findLast(doc => doc.proof === 'statement');
+          assert.equal(statement.text, note);
+          const evidence = n === 1 ? [] : [{ sourceId: statement.id, quote: n === 2 ? '不存在的原文' : note }];
+          return {
+            value: { reply: title, items: n === 3 ? [] : [{ title, status: 'supported', disposition: 'reuse', evidence }] },
+          };
+        };
+        const ask = () => versionWorkspace.chat(manager, 'REQ-017', { ...selection, message: n === 5 ? 3 : note }, run);
+        if (n >= 3) return assert.rejects(ask, { status: [502, 409, 400][n - 3] });
+        const result = await ask();
+        assert.equal(result.items[0].title, title);
+        assert.deepEqual(
+          result.items[0].evidence.map(e => e.quote),
+          n === 0 ? [note] : []
+        );
+        if (n > 0) assert.equal(result.items[0].status, 'unknown');
+        assert.ok(result.messages.at(-1).copyText.includes(title));
+      },
+    ],
+    [
+      'work-report.organize',
+      ['实际工时', '预计工时', '无时长', '无法核实引文', '错误日期', '过期草稿'],
+      async ({ title, hours, day }, n) => {
+        const duration = hours + '小时';
+        const sourceText = title + (n === 1 ? '预计' : '实际') + duration + '。';
+        const run = async ({ input }) => {
+          assert.equal(input.sourceText, sourceText);
+          return {
+            value: {
+              rows: [
+                {
+                  workId: 'missing',
+                  description: title,
+                  sourceQuote: n === 3 ? '不存在的原话' : sourceText,
+                  duration: n === 2 ? '' : duration,
+                },
+              ],
+            },
+          };
+        };
+        const ask = () =>
+          reportWorkspace.organize(manager, { date: n === 4 ? day + '?' : day, version: n === 5 ? 2 : 0, sourceText }, run);
+        if (n >= 3) return assert.rejects(ask, { status: [502, 400, 409][n - 3] });
+        const { rows } = await ask();
+        assert.equal(rows[0].workId, null);
+        assert.equal(rows[0].description, title);
+        assert.equal(rows[0].hours, n === 0 ? hours : null);
+      },
+    ],
+    [
+      'indicator.inquiry',
+      ['正式读数', '指定期间', '引用去重', '未知引用', '比例与账面不同', '缺正文', '指标符号与读数相反', '核对正负百分点'],
+      async ({ title, note, hours, day }, n) => {
+        const period = { id: 'period', title: day, start: day, end: day };
+        const basis = {
+          metric: { id: 'metric', title },
+          period,
+          value: hours / 100,
+          unit: 'ratio',
+          sources: [],
+          scope: { id: 'project', title },
+          ...(n === 7 && { target: { value: hours / 50, delta: -hours / 100 } }),
+        };
+        const view = { facts: basis, periods: [period] };
+        const answer = note + ' ' + hours + '%';
+        const run = async ({ tools }) => {
+          if (n === 1) {
+            const result = await tools.find(t => t.name === 'read_indicator_period').execute({ periodId: 'period' });
+            assert.ok(result.readings.本期.includes(String(hours)));
+          }
+          return {
+            value: {
+              answer: n === 5 ? null : n === 4 ? '比率为 101%' : n === 6 ? '比率为 -' + hours + '%' : answer,
+              citations: n === 3 ? ['missing'] : n === 2 ? ['metric', 'metric'] : ['metric'],
+            },
+          };
+        };
+        const ask = () =>
+          answerIndicatorInquiry(title, [], { view, periods: () => [period], read: () => view, originals: () => [] }, { run });
+        if (n === 7) {
+          const assertDirection = message =>
+            answerIndicatorInquiry(
+              title,
+              [],
+              { view, periods: () => [period], read: () => view, originals: () => [] },
+              { run: async () => ({ value: { answer: message, citations: ['metric'] } }) }
+            );
+          for (const sign of ['-', '−', '－']) {
+            const message = '本期为＋' + hours + '％，对目标的差异为' + sign + hours + '个百分点。';
+            assert.equal((await assertDirection(message)).answer, message);
+          }
+          for (const sign of ['+', '＋'])
+            await assert.rejects(() => assertDirection('对目标的差异为' + sign + hours + '个百分点。'), { status: 502 });
+          return;
+        }
+        if (n >= 3) return assert.rejects(ask, { status: 502 });
+        const result = await ask();
+        assert.equal(result.answer, answer);
+        assert.deepEqual(
+          result.citations.map(r => r.id),
+          ['metric']
+        );
+      },
+    ],
+  ];
+  return { suites, close: () => store.close() };
+}

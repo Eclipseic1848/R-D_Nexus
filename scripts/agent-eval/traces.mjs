@@ -1,0 +1,227 @@
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseModelContent } from '../../server/coremind-runtime.mjs';
+import { fromModelRefText, mapJsonRefs } from '../../server/coremind-record-refs.mjs';
+import { changeMarkdownField, restoreModelText, streamedFields } from '../../server/model-stream.mjs';
+import { analyzeRequirement } from '../../server/requirement-analysis.mjs';
+import { verifiedCaseEvidence } from '../../shared/test-design-coverage.ts';
+
+const types = new Map(Object.entries({
+  'requirement-analysis': 'requirement-analysis', 'project-planning': 'project-planning',
+  'product-version-planning': 'product-version-planning', 'test.design': 'test-design',
+  'knowledge.search': 'knowledge-search', 'project.execution': 'project-execution',
+  'requirement.change-impact': 'requirement-change-impact', 'inspection.rectify': 'inspection-rectification',
+}));
+const increment = (counts, name, by = 1) => { counts[name] = (counts[name] || 0) + by; };
+const decoded = value => mapJsonRefs(value, fromModelRefText);
+const hasText = value => typeof value === 'string' && value.trim().length > 0;
+const contentText = content => typeof content === 'string' ? content :
+  Array.isArray(content) ? content.filter(part => part?.type === 'text').map(part => part.text).join('') : '';
+
+function collectReceipts(value, visit) {
+  if (!value || typeof value !== 'object') return;
+  if (value.framework === 'CoreMind' && /^[a-f0-9]{32}$/u.test(value.sessionId)) visit(value.sessionId);
+  for (const entry of Object.values(value)) collectReceipts(entry, visit);
+}
+
+function toolResultBody(message) {
+  if (message.details?.passages || message.details?.documents) return message.details;
+  try { return JSON.parse(contentText(message.content)); } catch { return message.details; }
+}
+
+function checkKnowledge(turn, value, counts) {
+  const passages = new Map();
+  let queried = Array.isArray(turn.input.availablePassages), incomplete = false;
+  function record(rows) {
+    for (const row of rows) {
+      if (hasText(row?.id) && hasText(row?.excerpt)) passages.set(row.id, row.excerpt);
+      else incomplete = true;
+    }
+  }
+  if (queried) record(turn.input.availablePassages);
+  for (const { name, body } of turn.outputs) {
+    if (name !== 'search_knowledge' && name !== 'read_knowledge_source') continue;
+    if (body?.found === false) continue;
+    if (!Array.isArray(body?.passages)) { incomplete = true; continue; }
+    queried = true;
+    record(body.passages);
+  }
+  if (incomplete || !['answered', 'not_found', 'clarify'].includes(value.status) || !Array.isArray(value.sourceIds)) {
+    increment(counts, 'knowledgeUnsupported'); return;
+  }
+  const valid = hasText(value.answer) && (value.status !== 'not_found' || queried)
+    && (value.status !== 'answered' || value.sourceIds.length > 0);
+  let missing = 0;
+  for (const id of new Set(value.sourceIds)) {
+    if (passages.has(id)) increment(counts, 'knowledgeCitedPassagesVerified');
+    else { increment(counts, 'knowledgeCitesUnseenPassage'); missing++; }
+  }
+  increment(counts, valid && !missing ? 'knowledgeContractPassed' : 'knowledgeContractFailed');
+}
+
+function checkTestDesign(input, value, counts) {
+  const criteria = input.revision?.acceptanceCriteria;
+  if (!hasText(criteria) || !Array.isArray(input.scenarios)) { increment(counts, 'testDesignUnsupported'); return; }
+  let accepted = 0;
+  for (const row of Array.isArray(value.cases) ? value.cases : []) {
+    const valid = hasText(row?.quote) && row.quote.trim().length <= 160 && criteria.includes(row.quote.trim())
+      && hasText(row.title) && row.title.trim().length <= 160 && hasText(row.steps) && row.steps.trim().length <= 2000
+      && hasText(row.expected) && row.expected.trim().length <= 2000;
+    if (!valid) { increment(counts, 'testCasesRejected'); continue; }
+    if (accepted >= 8) { increment(counts, 'testCasesOverLimit'); continue; }
+    accepted++;
+    increment(counts, 'testCasesWithOriginalQuoteAndSteps');
+    if (Array.isArray(row.coverage)) {
+      increment(counts, 'testCoverageClaimed', row.coverage.length);
+      increment(counts, 'testCoverageVerified', verifiedCaseEvidence(row.coverage, row.steps, row.expected, input.scenarios).length);
+    }
+  }
+  increment(counts, accepted ? 'testDesignContractPassed' : 'testDesignContractFailed');
+}
+
+function checkPlanEvidence(turn, value, counts) {
+  if (!Array.isArray(turn.input.turns) || !Array.isArray(value.plan?.tasks) || !Array.isArray(value.plan?.milestones)) {
+    increment(counts, 'planningUnsupported'); return;
+  }
+  const sources = new Map(turn.input.turns.filter(row => row?.role === 'user' && hasText(row.id)).map(row => [row.id, row.content]));
+  for (const { name, body } of turn.outputs) {
+    if (!['read_requirement_source', 'read_project_source'].includes(name) || !Array.isArray(body?.documents)) continue;
+    for (const row of body.documents) if (hasText(row?.id) && hasText(row.text)) sources.set(row.id, row.text);
+  }
+  const normalize = text => text.replace(/\s+/gu, ' ').trim();
+  let assessed = false;
+  for (const row of [...value.plan.tasks, ...value.plan.milestones]) {
+    for (const proof of Array.isArray(row?.evidence) ? row.evidence : []) {
+      const original = sources.get(proof?.sourceId);
+      if (!hasText(original)) increment(counts, 'planningQuotesWithoutOriginalInTurn');
+      else {
+        assessed = true;
+        increment(counts, hasText(proof.quote) && proof.quote.trim().length >= 3 && normalize(original).includes(normalize(proof.quote))
+          ? 'planningQuotesVerified' : 'planningQuotesNotInOriginal');
+      }
+    }
+  }
+  increment(counts, assessed ? 'planningTurnsWithComparableQuotes' : 'planningTurnsWithoutComparableQuotes');
+}
+
+export async function replayTrace(entries, type) {
+  const counts = {};
+  let turn;
+  async function finish() {
+    if (!turn) return;
+    increment(counts, 'requests');
+    const review = Array.isArray(turn.input.history) && Object.hasOwn(turn.input, 'facts');
+    const agent = review ? type + '-review' : type;
+    const parsed = turn.answer && parseModelContent(turn.answer, changeMarkdownField(agent));
+    const fields = review || type === 'knowledge-search' ? ['answer'] : streamedFields(type, undefined, turn.input);
+    const value = parsed && restoreModelText(parsed, fields, type);
+    for (const calls of turn.pending.values()) increment(counts, 'callsWithoutResult', calls.length);
+    if (turn.toolError) increment(counts, value ? 'turnsWithToolErrorAndParsedFinal' : 'turnsWithToolErrorAndNoFinal');
+    if (!value) { increment(counts, 'invalidFinal'); return; }
+    increment(counts, 'parsed');
+    if (type === 'knowledge-search') return checkKnowledge(turn, value, counts);
+    if (review && ['requirement-change-impact', 'test-design', 'inspection-rectification'].includes(type)) {
+      // 追问可引用 facts 以及来源依赖，旧消息只保存部分已授权编号。
+      increment(counts, hasText(value.answer) && Array.isArray(value.sourceIds)
+        && value.sourceIds.every(id => typeof id === 'string') ? 'reviewShapePassed' : 'reviewShapeFailed');
+      return;
+    }
+    if (type === 'test-design') return checkTestDesign(turn.input, value, counts);
+    if (type === 'project-planning') return checkPlanEvidence(turn, value, counts);
+    if (type !== 'requirement-analysis') { increment(counts, 'noBusinessOracle'); return; }
+    const input = decoded(turn.input);
+    if (!Array.isArray(input.sources) || !Array.isArray(input.turns)) {
+      increment(counts, 'unsupportedAnalysisInput'); return;
+    }
+    const sources = new Map(input.sources.map(source => [source.id, source]));
+    if (input.turns.some(row => row.sourceId && !sources.has(row.sourceId))) {
+      increment(counts, 'missingAnalysisSource'); return;
+    }
+    const messages = input.turns.map(row => ({ ...row, id: row.sourceId, content: sources.get(row.sourceId)?.text ?? row.content }));
+    try {
+      const result = await analyzeRequirement({ messages, previousAnalysis: input.previousAnalysis,
+        materials: [...input.sources, ...(input.confirmedAssessments || [])] }, {
+        run: async () => ({ value: decoded(value) }),
+      });
+      if (!result.reply || !Array.isArray(result.analysis?.requirements)) throw new Error();
+      increment(counts, 'analysisContractPassed');
+    } catch { increment(counts, 'analysisContractFailed'); }
+  }
+  for (const entry of entries) {
+    const msg = entry.message;
+    if (entry.type !== 'message' || !msg) continue;
+    if (msg.role === 'user') {
+      let input;
+      try { input = JSON.parse(contentText(msg.content)); } catch { /* 同一轮的格式纠正提示是纯文本。 */ }
+      if (input && typeof input === 'object' && !Array.isArray(input)) {
+        await finish();
+        turn = { input, answer: null, pending: new Map(), outputs: [], toolError: false };
+      } else if (turn) { increment(counts, 'formatRetries'); turn.answer = null; }
+      else increment(counts, 'unboundInputs');
+    }
+    if (msg.role === 'assistant' && turn) {
+      for (const call of (Array.isArray(msg.content) ? msg.content : []).filter(block => block?.type === 'toolCall')) {
+        increment(counts, 'toolCalls');
+        if (!hasText(call.id) || !hasText(call.name)) { increment(counts, 'callsWithoutResult'); continue; }
+        const names = turn.pending.get(call.id) || [];
+        if (names.length) increment(counts, 'duplicatePendingCallIds');
+        names.push(call.name);
+        turn.pending.set(call.id, names);
+      }
+      // 工具使用前的助手文字及异常中止都不能充作该轮终稿。
+      turn.answer = msg.stopReason === 'stop' ? msg.content : null;
+    }
+    if (msg.role === 'toolResult') {
+      increment(counts, 'toolResults');
+      const names = turn?.pending.get(msg.toolCallId);
+      const index = names?.indexOf(msg.toolName) ?? -1;
+      if (index < 0) {
+        increment(counts, 'resultsWithoutCall');
+        if (names?.length) increment(counts, 'toolNameMismatch');
+        continue;
+      }
+      names.splice(index, 1);
+      if (!names.length) turn.pending.delete(msg.toolCallId);
+      increment(counts, 'pairedToolResults');
+      if (msg.isError) { increment(counts, 'erroredToolResults'); turn.toolError = true; }
+      else turn.outputs.push({ name: msg.toolName, body: toolResultBody(msg) });
+    }
+  }
+  await finish();
+  return counts;
+}
+
+export async function evaluateTraces(database, sdkRoot) {
+  const started = performance.now();
+  const db = new DatabaseSync(database, { readOnly: true });
+  const sessions = new Map();
+  try {
+    db.exec('PRAGMA query_only=ON; BEGIN');
+    for (const row of db.prepare('SELECT json FROM assistant_threads').iterate()) {
+      const thread = JSON.parse(row.json);
+      if (thread.kind === 'deleted-thread') continue;
+      const type = types.get(thread.capabilityId) || types.get(thread.kind) || 'other';
+      collectReceipts(thread, id => sessions.set(id, type));
+    }
+  } finally { db.close(); }
+  const counts = {}, byType = {};
+  for (const [id, type] of sessions) {
+    const group = byType[type] ??= {};
+    increment(group, 'sessions');
+    try {
+      // CoreMind 可能为同一文件建第二个硬链接。只读账号留存回执指向的主文件。
+      const lines = readFileSync(join(sdkRoot, id, 'sessions', id + '.jsonl'), 'utf8').trimEnd().split(/\r?\n/u);
+      const entries = lines.map(line => JSON.parse(line));
+      if (entries[0]?.kind !== 'header' || entries[0].id !== id) { increment(group, 'invalidLog'); continue; }
+      const result = await replayTrace(entries, type);
+      increment(group, 'read');
+      if (!result.requests) increment(group, 'noRequests');
+      for (const [key, n] of Object.entries(result)) group[key] = (group[key] || 0) + n;
+    } catch (err) { increment(group, err.code === 'ENOENT' ? 'missing' : 'invalidLog'); }
+  }
+  for (const group of Object.values(byType)) {
+    for (const [key, n] of Object.entries(group)) counts[key] = (counts[key] || 0) + n;
+  }
+  return { counts, byType, elapsedMs: Math.round(performance.now() - started) };
+}

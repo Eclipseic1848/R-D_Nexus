@@ -9,10 +9,14 @@ function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
 
+export function assistantRunFingerprint(input, scope, result) {
+  const output = Array.isArray(result.rows) ? { ...result, rows: result.rows.map(({ id: _id, ...row }) => row) } : result;
+  return createHash('sha256').update(JSON.stringify([input, scope, output])).digest('hex');
+}
+
 export function saveAssistantRun(store, user, capabilityId, contextId, title, input, result, sourceIds = []) {
   const scope = [...new Set(sourceIds.filter(Boolean))].sort();
-  const output = Array.isArray(result.rows) ? { ...result, rows: result.rows.map(({ id: _id, ...row }) => row) } : result;
-  const fingerprint = createHash('sha256').update(JSON.stringify([input, scope, output])).digest('hex');
+  const fingerprint = assistantRunFingerprint(input, scope, result);
   const prior = store.threads(user.id, runKind, contextId, capabilityId).find(item => item.fingerprint === fingerprint);
   if (prior && !currentAssistantUsage()?.measuredUsage()) return prior;
   const thread = {

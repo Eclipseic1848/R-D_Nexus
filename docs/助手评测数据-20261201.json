@@ -1,0 +1,861 @@
+{
+  "baseline": "c989e4eee1320c9df08c06fc8709faf321d9bdc7",
+  "matrix": [
+    {
+      "task": "analysis.learning",
+      "total": 36,
+      "before": 36,
+      "after": 36
+    },
+    {
+      "task": "application.deadlines",
+      "total": 37,
+      "before": 35,
+      "after": 37
+    },
+    {
+      "task": "application.follow-up",
+      "total": 36,
+      "before": 36,
+      "after": 36
+    },
+    {
+      "task": "contract.quote-diff",
+      "total": 38,
+      "before": 36,
+      "after": 38
+    },
+    {
+      "task": "cost.check",
+      "total": 38,
+      "before": 27,
+      "after": 38
+    },
+    {
+      "task": "cost.period",
+      "total": 39,
+      "before": 37,
+      "after": 39
+    },
+    {
+      "task": "daily.compose",
+      "total": 40,
+      "before": 37,
+      "after": 40
+    },
+    {
+      "task": "delivery.check",
+      "total": 38,
+      "before": 27,
+      "after": 38
+    },
+    {
+      "task": "department.weekly-effort",
+      "total": 36,
+      "before": 36,
+      "after": 36
+    },
+    {
+      "task": "feedback.to-requirement",
+      "total": 36,
+      "before": 36,
+      "after": 36
+    },
+    {
+      "task": "governance.review",
+      "total": 48,
+      "before": 48,
+      "after": 48
+    },
+    {
+      "task": "indicator.inquiry",
+      "total": 48,
+      "before": 36,
+      "after": 48
+    },
+    {
+      "task": "inspection.rectify",
+      "total": 35,
+      "before": 24,
+      "after": 35
+    },
+    {
+      "task": "knowledge.search",
+      "total": 35,
+      "before": 29,
+      "after": 35
+    },
+    {
+      "task": "ops.brief",
+      "total": 37,
+      "before": 35,
+      "after": 37
+    },
+    {
+      "task": "procurement.prepare",
+      "total": 48,
+      "before": 48,
+      "after": 48
+    },
+    {
+      "task": "product.version-planning",
+      "total": 36,
+      "before": 36,
+      "after": 36
+    },
+    {
+      "task": "project.execution",
+      "total": 36,
+      "before": 29,
+      "after": 36
+    },
+    {
+      "task": "project.planning",
+      "total": 36,
+      "before": 36,
+      "after": 36
+    },
+    {
+      "task": "project.tasks",
+      "total": 39,
+      "before": 35,
+      "after": 39
+    },
+    {
+      "task": "project.weekly-report",
+      "total": 48,
+      "before": 48,
+      "after": 48
+    },
+    {
+      "task": "quote.prepare",
+      "total": 48,
+      "before": 48,
+      "after": 48
+    },
+    {
+      "task": "requirement.analysis",
+      "total": 36,
+      "before": 36,
+      "after": 36
+    },
+    {
+      "task": "requirement.change-impact",
+      "total": 35,
+      "before": 24,
+      "after": 35
+    },
+    {
+      "task": "requirement.draft",
+      "total": 36,
+      "before": 34,
+      "after": 36
+    },
+    {
+      "task": "requirement.impact",
+      "total": 37,
+      "before": 35,
+      "after": 37
+    },
+    {
+      "task": "resource.schedule",
+      "total": 36,
+      "before": 36,
+      "after": 36
+    },
+    {
+      "task": "staffing.match",
+      "total": 36,
+      "before": 36,
+      "after": 36
+    },
+    {
+      "task": "test.design",
+      "total": 35,
+      "before": 24,
+      "after": 35
+    },
+    {
+      "task": "value.measure",
+      "total": 48,
+      "before": 48,
+      "after": 48
+    },
+    {
+      "task": "version.check",
+      "total": 37,
+      "before": 35,
+      "after": 37
+    },
+    {
+      "task": "wence",
+      "total": 48,
+      "before": 48,
+      "after": 48
+    },
+    {
+      "task": "work-report.organize",
+      "total": 36,
+      "before": 36,
+      "after": 36
+    },
+    {
+      "task": "workbench",
+      "total": 36,
+      "before": 36,
+      "after": 36
+    }
+  ],
+  "beforeFailureReasons": [
+    {
+      "reason": "Missing expected rejection.",
+      "count": 12
+    },
+    {
+      "reason": "预期 HTTP 400，实际 200",
+      "count": 85
+    },
+    {
+      "reason": "预期 HTTP 400，实际 500",
+      "count": 4
+    }
+  ],
+  "historical": {
+    "format": "rd-agent-history-v1",
+    "rows": 344,
+    "deleted": 16,
+    "unknown": 0,
+    "malformed": 0,
+    "userTurnsOrRuns": 554,
+    "storedContract": {
+      "valid": 328,
+      "invalid": 0,
+      "pending": 0
+    },
+    "byType": {
+      "requirement-analysis": {
+        "rows": 15,
+        "turns": 29,
+        "valid": 15,
+        "invalid": 0,
+        "pending": 0
+      },
+      "project-planning": {
+        "rows": 21,
+        "turns": 34,
+        "valid": 21,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/requirement.impact": {
+        "rows": 14,
+        "turns": 19,
+        "valid": 14,
+        "invalid": 0,
+        "pending": 0,
+        "ruleReplay": {
+          "differentOnCurrentSnapshot": 3,
+          "matched": 6,
+          "unavailableModelOrUnpaired": 10
+        }
+      },
+      "workflow/knowledge.search": {
+        "rows": 23,
+        "turns": 32,
+        "valid": 23,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/ops.brief": {
+        "rows": 17,
+        "turns": 37,
+        "valid": 17,
+        "invalid": 0,
+        "pending": 0,
+        "ruleReplay": {
+          "differentOnCurrentSnapshot": 27,
+          "unavailableModelOrUnpaired": 7,
+          "matchedWithHistoricalDate": 3
+        }
+      },
+      "workflow/requirement.draft": {
+        "rows": 4,
+        "turns": 5,
+        "valid": 4,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/application.deadlines": {
+        "rows": 10,
+        "turns": 18,
+        "valid": 10,
+        "invalid": 0,
+        "pending": 0,
+        "ruleReplay": {
+          "matchedWithHistoricalDate": 3,
+          "differentOnCurrentSnapshot": 1,
+          "unavailableModelOrUnpaired": 14
+        }
+      },
+      "workflow/project.tasks": {
+        "rows": 4,
+        "turns": 4,
+        "valid": 4,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/inspection.rectify": {
+        "rows": 3,
+        "turns": 5,
+        "valid": 3,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/contract.quote-diff": {
+        "rows": 8,
+        "turns": 13,
+        "valid": 8,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/version.check": {
+        "rows": 11,
+        "turns": 17,
+        "valid": 11,
+        "invalid": 0,
+        "pending": 0,
+        "ruleReplay": {
+          "differentOnCurrentSnapshot": 1,
+          "matched": 6,
+          "unavailableModelOrUnpaired": 10
+        }
+      },
+      "workflow/delivery.check": {
+        "rows": 10,
+        "turns": 15,
+        "valid": 10,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/project.execution": {
+        "rows": 9,
+        "turns": 14,
+        "valid": 9,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/test.design": {
+        "rows": 9,
+        "turns": 23,
+        "valid": 9,
+        "invalid": 0,
+        "pending": 0
+      },
+      "indicator-inquiry": {
+        "rows": 8,
+        "turns": 14,
+        "valid": 8,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/requirement.change-impact": {
+        "rows": 7,
+        "turns": 17,
+        "valid": 7,
+        "invalid": 0,
+        "pending": 0
+      },
+      "product-version-planning": {
+        "rows": 6,
+        "turns": 10,
+        "valid": 6,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/cost.period": {
+        "rows": 16,
+        "turns": 21,
+        "valid": 16,
+        "invalid": 0,
+        "pending": 0,
+        "ruleReplay": {
+          "differentOnCurrentSnapshot": 6,
+          "matched": 3,
+          "unavailableModelOrUnpaired": 12
+        }
+      },
+      "workflow/cost.check": {
+        "rows": 9,
+        "turns": 13,
+        "valid": 9,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/procurement.prepare": {
+        "rows": 4,
+        "turns": 10,
+        "valid": 4,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/governance.review": {
+        "rows": 10,
+        "turns": 15,
+        "valid": 10,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/value.measure": {
+        "rows": 3,
+        "turns": 8,
+        "valid": 3,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workbench": {
+        "rows": 27,
+        "turns": 69,
+        "valid": 27,
+        "invalid": 0,
+        "pending": 0
+      },
+      "wence": {
+        "rows": 44,
+        "turns": 76,
+        "valid": 44,
+        "invalid": 0,
+        "pending": 0
+      },
+      "assistant-run/work-report.organize": {
+        "rows": 7,
+        "turns": 7,
+        "valid": 7,
+        "invalid": 0,
+        "pending": 0,
+        "runFingerprint": {
+          "matched": 7
+        }
+      },
+      "assistant-run/project-weekly-review": {
+        "rows": 5,
+        "turns": 5,
+        "valid": 5,
+        "invalid": 0,
+        "pending": 0,
+        "runFingerprint": {
+          "matched": 5
+        },
+        "runBasisReplay": {
+          "differentOnCurrentSnapshot": 2,
+          "matched": 3
+        }
+      },
+      "assistant-run/application.note": {
+        "rows": 4,
+        "turns": 4,
+        "valid": 4,
+        "invalid": 0,
+        "pending": 0,
+        "runFingerprint": {
+          "matched": 4
+        },
+        "runBasisReplay": {
+          "matched": 4
+        }
+      },
+      "assistant-run/quote.note": {
+        "rows": 13,
+        "turns": 13,
+        "valid": 13,
+        "invalid": 0,
+        "pending": 0,
+        "runFingerprint": {
+          "matched": 13
+        }
+      },
+      "assistant-run/governance.note": {
+        "rows": 7,
+        "turns": 7,
+        "valid": 7,
+        "invalid": 0,
+        "pending": 0,
+        "runFingerprint": {
+          "matched": 7
+        }
+      }
+    },
+    "ruleReplay": {
+      "differentOnCurrentSnapshot": 38,
+      "matched": 15,
+      "unavailableModelOrUnpaired": 53,
+      "matchedWithHistoricalDate": 6
+    },
+    "unavailableTurns": {
+      "businessTableLacksFullInputOrIndependentOracle": 420,
+      "originalFormOrModeNotRetained": 22
+    },
+    "analysisEvidence": {
+      "exactQuote": 208,
+      "exactQuoteOnLinkedSource": 19
+    },
+    "runFingerprint": {
+      "matched": 36
+    },
+    "runBasisReplay": {
+      "differentOnCurrentSnapshot": 2,
+      "matched": 7
+    },
+    "modelCallAudit": {
+      "succeeded": 506,
+      "failed": 27,
+      "unknown": 0,
+      "failureClasses": {
+        "历史未分类": 27
+      },
+      "measured": 533,
+      "p50Ms": 4976,
+      "p95Ms": 15529
+    },
+    "relatedRows": {
+      "analysis_learning": 7,
+      "work_report_drafts": 5
+    },
+    "ruleOutputDigest": "7ecc83dd73e81dfbdb47f5d8b06dbcb10de0c6bb6b1732cbeb9daea5f5a76d75",
+    "ruleElapsedMs": 1609.5,
+    "elapsedMs": 1719.03
+  },
+  "oldRuleReplay": {
+    "differentOnCurrentSnapshot": 44,
+    "matched": 15,
+    "unavailableModelOrUnpaired": 53
+  },
+  "oldRuleOutputDigest": "7ecc83dd73e81dfbdb47f5d8b06dbcb10de0c6bb6b1732cbeb9daea5f5a76d75",
+  "sourceTraces": {
+    "counts": {
+      "sessions": 115,
+      "read": 115,
+      "toolCalls": 146,
+      "toolResults": 146,
+      "pairedToolResults": 146,
+      "requests": 134,
+      "parsed": 134,
+      "analysisContractPassed": 24,
+      "planningQuotesVerified": 159,
+      "planningTurnsWithComparableQuotes": 19,
+      "planningQuotesNotInOriginal": 2,
+      "planningQuotesWithoutOriginalInTurn": 36,
+      "planningTurnsWithoutComparableQuotes": 12,
+      "noBusinessOracle": 30,
+      "reviewShapePassed": 23,
+      "testDesignUnsupported": 1,
+      "testCasesWithOriginalQuoteAndSteps": 73,
+      "testCoverageClaimed": 113,
+      "testCoverageVerified": 102,
+      "testDesignContractPassed": 11,
+      "testCasesOverLimit": 20,
+      "testCasesRejected": 5,
+      "formatRetries": 2,
+      "knowledgeCitedPassagesVerified": 23,
+      "knowledgeContractPassed": 14
+    },
+    "byType": {
+      "requirement-analysis": {
+        "sessions": 15,
+        "read": 15,
+        "toolCalls": 31,
+        "toolResults": 31,
+        "pairedToolResults": 31,
+        "requests": 24,
+        "parsed": 24,
+        "analysisContractPassed": 24
+      },
+      "project-planning": {
+        "sessions": 21,
+        "read": 21,
+        "toolCalls": 22,
+        "toolResults": 22,
+        "pairedToolResults": 22,
+        "requests": 31,
+        "parsed": 31,
+        "planningQuotesVerified": 159,
+        "planningTurnsWithComparableQuotes": 19,
+        "planningQuotesNotInOriginal": 2,
+        "planningQuotesWithoutOriginalInTurn": 36,
+        "planningTurnsWithoutComparableQuotes": 12
+      },
+      "inspection-rectification": {
+        "sessions": 5,
+        "read": 5,
+        "requests": 5,
+        "parsed": 5,
+        "noBusinessOracle": 3,
+        "toolCalls": 1,
+        "toolResults": 1,
+        "pairedToolResults": 1,
+        "reviewShapePassed": 2
+      },
+      "project-execution": {
+        "sessions": 14,
+        "read": 14,
+        "requests": 14,
+        "parsed": 14,
+        "noBusinessOracle": 14,
+        "toolCalls": 38,
+        "toolResults": 38,
+        "pairedToolResults": 38
+      },
+      "test-design": {
+        "sessions": 23,
+        "read": 23,
+        "requests": 23,
+        "parsed": 23,
+        "testDesignUnsupported": 1,
+        "testCasesWithOriginalQuoteAndSteps": 73,
+        "testCoverageClaimed": 113,
+        "testCoverageVerified": 102,
+        "testDesignContractPassed": 11,
+        "testCasesOverLimit": 20,
+        "reviewShapePassed": 11,
+        "toolCalls": 5,
+        "toolResults": 5,
+        "pairedToolResults": 5,
+        "testCasesRejected": 5
+      },
+      "requirement-change-impact": {
+        "sessions": 17,
+        "read": 17,
+        "requests": 17,
+        "parsed": 17,
+        "noBusinessOracle": 7,
+        "reviewShapePassed": 10,
+        "toolCalls": 12,
+        "toolResults": 12,
+        "pairedToolResults": 12,
+        "formatRetries": 1
+      },
+      "product-version-planning": {
+        "sessions": 6,
+        "read": 6,
+        "toolCalls": 6,
+        "toolResults": 6,
+        "pairedToolResults": 6,
+        "requests": 6,
+        "parsed": 6,
+        "noBusinessOracle": 6
+      },
+      "knowledge-search": {
+        "sessions": 14,
+        "read": 14,
+        "toolCalls": 31,
+        "toolResults": 31,
+        "pairedToolResults": 31,
+        "requests": 14,
+        "parsed": 14,
+        "knowledgeCitedPassagesVerified": 23,
+        "knowledgeContractPassed": 14,
+        "formatRetries": 1
+      }
+    },
+    "elapsedMs": 139
+  },
+  "liveExamples": {
+    "format": "rd-agent-live-v1",
+    "total": 13,
+    "passed": 13,
+    "results": [
+      {
+        "id": "REQ-amount",
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 7237
+      },
+      {
+        "id": "REQ-paraphrase",
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 6196
+      },
+      {
+        "id": "REQ-follow-up",
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 7309
+      },
+      {
+        "id": "REQ-missing-basis",
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 3689
+      },
+      {
+        "id": "WB-record",
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 2996
+      },
+      {
+        "id": "WB-other-record",
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4358
+      },
+      {
+        "id": "WB-follow-up",
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 2526
+      },
+      {
+        "id": "PLAN-hours",
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 2533
+      },
+      {
+        "id": "PLAN-follow-up",
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 3117
+      },
+      {
+        "id": "KB-verified-passage",
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 2939
+      },
+      {
+        "id": "KB-no-visible-source",
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4850
+      },
+      {
+        "id": "WENCE-signed-scope",
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 2231
+      },
+      {
+        "id": "WENCE-signed-paraphrase",
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 5190
+      }
+    ]
+  },
+  "localRegression": [
+    {
+      "name": "业务回归",
+      "passed": true,
+      "tests": 370,
+      "pass": 369,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 1,
+      "todo": 0,
+      "elapsedMs": 30847
+    },
+    {
+      "name": "Sites",
+      "passed": true,
+      "tests": 5,
+      "pass": 5,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "elapsedMs": 1868
+    },
+    {
+      "name": "构建",
+      "passed": true,
+      "elapsedMs": 10566
+    },
+    {
+      "name": "浏览器回归",
+      "passed": true,
+      "tests": 72,
+      "pass": 72,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "elapsedMs": 188496
+    }
+  ],
+  "localHistory": {
+    "format": "rd-agent-history-v1",
+    "rows": 8,
+    "deleted": 0,
+    "unknown": 0,
+    "malformed": 0,
+    "userTurnsOrRuns": 10,
+    "storedContract": {
+      "valid": 8,
+      "invalid": 0,
+      "pending": 0
+    },
+    "byType": {
+      "workflow/requirement.draft": {
+        "rows": 1,
+        "turns": 1,
+        "valid": 1,
+        "invalid": 0,
+        "pending": 0
+      },
+      "requirement-analysis": {
+        "rows": 2,
+        "turns": 4,
+        "valid": 2,
+        "invalid": 0,
+        "pending": 0
+      },
+      "project-planning": {
+        "rows": 3,
+        "turns": 3,
+        "valid": 3,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/requirement.impact": {
+        "rows": 2,
+        "turns": 2,
+        "valid": 2,
+        "invalid": 0,
+        "pending": 0,
+        "ruleReplay": {
+          "matched": 2
+        }
+      }
+    },
+    "ruleReplay": {
+      "matched": 2
+    },
+    "unavailableTurns": {
+      "originalFormOrModeNotRetained": 1,
+      "businessTableLacksFullInputOrIndependentOracle": 7
+    },
+    "analysisEvidence": {
+      "exactQuote": 54,
+      "exactQuoteOnLinkedSource": 5
+    },
+    "runFingerprint": {},
+    "runBasisReplay": {},
+    "modelCallAudit": {
+      "succeeded": 0,
+      "failed": 0,
+      "unknown": 0,
+      "failureClasses": {},
+      "measured": 0,
+      "p50Ms": null,
+      "p95Ms": null
+    },
+    "relatedRows": {
+      "analysis_learning": 0,
+      "work_report_drafts": 0
+    },
+    "ruleOutputDigest": "f4cef6076c22b94e0905480e1fb24becaf655b76d4a21fb9158ff9ca49230464",
+    "ruleElapsedMs": 2.76,
+    "elapsedMs": 9.88
+  }
+}

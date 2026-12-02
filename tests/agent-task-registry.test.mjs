@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { assistantCapabilities, assistantReply } from '../server/assistant.mjs';
+
+test('岗位目录公开草稿表单，已登记的类型保留原输入、归属和确认条件', () => {
+  const user = { role: 'manager', personId: 'person' };
+  const records = [
+    { id: 'person', type: 'Person', version: 1, data: { nameZh: '经办人' } },
+    { id: 'project', type: 'Project', version: 3, data: { nameZh: '接口对接' } },
+    { id: 'task', type: 'Task', version: 5, data: { nameZh: '登记联调结果' } },
+  ];
+  const catalog = structuredClone(assistantCapabilities(user));
+  const viewer = { role: 'viewer', personId: 'visitor' };
+  const readOnly = assistantCapabilities(viewer);
+  for (const [id, type, contextId, fields, keys, title] of [
+    ['requirement.draft', 'Requirement', 'project', { acceptanceCriteria: '原件可查' }, ['nameZh', 'acceptanceCriteria'], '核对原件'],
+    ['project.tasks', 'Task', 'project', {}, ['taskTitles'], '核对原件'],
+    ['daily.compose', 'WorkLog', 'task', { effortValue: '2.5', reportedDate: '2024-02-29' }, ['effortValue', 'reportedDate'], '2024-02-29 · 登记联调结果'],
+  ]) {
+    const descriptor = catalog.find(item => item.id === id);
+    assert.deepEqual(descriptor.fields.map(field => field.key), keys);
+    assert.ok(!readOnly.some(item => item.id === id));
+    const args = { records, user, capabilityId: descriptor.id, contextId, fields, message: '核对原件', canRead: () => true, canWrite: () => true };
+    assert.throws(() => assistantReply({ ...args, user: viewer }), { status: 403 });
+    assert.throws(() => assistantReply({ ...args, canWrite: () => false }), { status: 403 });
+    const { proposal } = assistantReply(args);
+    assert.equal(proposal.status, 'pending');
+    assert.deepEqual(proposal.recordIds, []);
+    assert.equal(proposal.contextId, contextId);
+    assert.equal(proposal.operations.length, 1);
+    const [operation] = proposal.operations;
+    assert.equal(operation.kind, 'create');
+    assert.equal(operation.type, type);
+    assert.equal(operation.data.nameZh, title);
+    assert.equal(operation.data.ownedBy, user.personId);
+    assert.deepEqual(proposal.preconditions, [
+      { id: contextId, version: records.find(record => record.id === contextId).version },
+      { id: user.personId, version: 1 },
+    ]);
+  }
+});
