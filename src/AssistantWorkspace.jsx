@@ -507,7 +507,8 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
   const isUser = message.role === 'user';
   const checkedVersion = releaseOnly && message.versionRelease?.version;
   const content = checkedVersion ? `${checkedVersion.title} · ${checkedVersion.status}` : message.content;
-  return <article className={`aw-message ${isUser ? 'aw-message-user' : 'aw-message-assistant'}`} data-message-id={message.id}>
+  return <article className={`aw-message ${isUser ? 'aw-message-user' : 'aw-message-assistant'}`} data-message-id={message.id}
+    tabIndex={isUser ? undefined : -1} aria-label={isUser ? undefined : '助手回复'}>
     <div className={`aw-message-avatar ${isUser ? 'aw-avatar-user' : ''}`}>{isUser ? (user?.name || '我').slice(0, 1) : <Sparkles size={16} aria-hidden="true" />}</div>
     <div className="aw-message-main"><div className="aw-message-byline"><b>{isUser ? user?.name || '我' : message.knowledgeCitations || message.knowledgeSources ? '知识检索助手' : message.costCheck ? costCheckTitle : message.deliveryCheck ? deliveryCheckTitle : message.inspectionRectification ? '质量巡检整改助手' : message.versionRelease ? '版本发布检查助手' : message.testDesign ? '测试设计助手' : message.changeImpact ? '需求变更影响助手' : message.execution ? '项目执行与风险助手' : '研发工作助手'}</b>{message.createdAt && <time dateTime={message.createdAt}>{dateText(message.createdAt)}</time>}</div>{!isUser && message.operationsBrief ? <OperationsBrief brief={message.operationsBrief} /> : <div className="aw-message-content">{isUser ? content : <AssistantReplyBody text={content} />}</div>}
       {!isUser && message.personalLinks?.length > 0 && <div className="inline-links">{message.personalLinks.map(link =>
@@ -552,7 +553,8 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   const [olderError, setOlderError] = useState('');
   const [receiptUploading, setReceiptUploading] = useState(false);
   const [loadError, setLoadError] = useState(''), [inputError, setInputError] = useState(''), [proposalError, setProposalError] = useState({}), [adjustingProposalId, setAdjustingProposalId] = useState('');
-  const inputRef = useRef(), formRef = useRef(), messagesRef = useRef();
+  const inputRef = useRef(), formRef = useRef(), messagesRef = useRef(), sendRef = useRef();
+  const [completedReply, setCompletedReply] = useState(null);
   const activeRecords = useMemo(() => records.filter(active), [records]);
   const byId = useMemo(() => new Map(activeRecords.map(record => [record.id, record])), [activeRecords]);
   const capability = capabilities.find(item => item.id === capabilityId);
@@ -738,14 +740,21 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     const result = reviewOnly && node.querySelector('.aw-message-assistant:last-of-type');
     node.scrollTop = result ? node.scrollTop + result.getBoundingClientRect().top - node.getBoundingClientRect().top - 10 : node.scrollHeight;
   }, [activeThreadId, thread?.messages?.length, scrollOnProposal, reviewOnly]);
+  useEffect(() => {
+    if (completedReply && document.activeElement === sendRef.current) {
+      messagesRef.current?.querySelector(`[data-message-id="${CSS.escape(completedReply.id)}"]`)?.focus();
+    }
+  }, [completedReply]);
   const startNew = () => {
     stream.cancel();
+    setCompletedReply(null);
     if (businessQuery) setSelectedContext(contextId || '');
     setActiveThreadId(null); setMessage(''); setFields({}); setInputError(''); setProposalError({}); setAdjustingProposalId('');
     inputRef.current?.focus();
   };
   const selectThread = item => {
     stream.cancel();
+    setCompletedReply(null);
     const saved = readDraft(adjustmentKey(user?.id, item.id));
     const adjustment = saved && item.messages.some(entry => entry.proposal?.id === saved.proposalId && entry.proposal.status === 'pending') ? saved : null;
     if (saved && !adjustment) writeDraft(adjustmentKey(user?.id, item.id));
@@ -780,6 +789,8 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     let payload;
     const requestFields = costDates || (comparing ? { counterpartId } : execution ? { taskId } : delivery ? { obligationId, receiptFileId: receipt?.id } : cost ? { budgetId } : fields);
     try { payload = prepareAssistantRequest(capability, selectedContext, message, requestFields, activeRecords, catalog); } catch (error) { setInputError(error.message); return; }
+    if (formRef.current.contains(document.activeElement)) sendRef.current?.focus({ preventScroll: true });
+    setCompletedReply(null);
     setSubmitting(true); setInputError('');
     try {
       const threadId = !discussing && ((businessQueries.includes(capabilityId) && capabilityId !== 'knowledge.search') || releaseOnly || delivery || cost || (execution && reviewedTask?.id !== taskId)) ? null : activeThreadId;
@@ -794,6 +805,8 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
       });
       if (adjustingProposalId) writeDraft(adjustmentKey(user?.id, threadId));
       mergeThread(data.thread); setMessage(''); setFields(costDates || (comparing ? { counterpartId } : {})); setAdjustingProposalId('');
+      const reply = data.thread.messages.findLast(entry => entry.role === 'assistant');
+      if (reply) setCompletedReply({ id: reply.id, label: draftOnly ? '需求草稿已生成' : '本轮回复已完成' });
     } catch (error) {
       if (isAssistantStreamAbort(error)) return;
       if ((capabilityId === 'knowledge.search' || reviewEntry) && [403, 404, 409].includes(error.status)) await load();
@@ -843,6 +856,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   };
   return <section className={`aw-workspace${reviewOnly ? ' aw-workspace-review' : ''}${canStartRectification && !dailyHistoryOnly && (focusedCapability || capability) ? ' aw-workspace-focused' : ''}`} data-focused={focusedCapability || undefined} data-tour-ready={!loading && !loadError && (capability || threads.length) ? 'assistant' : undefined} aria-label={viewTitle}>
     <div className="aw-main"><header className={thread ? 'aw-modebar' : 'aw-modebar aw-modebar-initial'}><div><span className="aw-mode-mark"><Sparkles size={15} aria-hidden="true" /></span><b>{thread && businessQuery ? threadTitle(thread) : thread?.title || viewTitle}</b></div></header>
+      <span className="aw-completion-status" role="status">{completedReply?.label}</span>
       <div className="aw-messages" ref={messagesRef} aria-busy={submitting || Boolean(proposalBusy)}>
         {loadError && <div className="aw-load-error" role="alert"><p>{loadError}</p><button type="button" onClick={load} disabled={loading}><RefreshCw size={14} />重试加载</button></div>}
         {loading && <div className="aw-loading" role="status"><LoaderCircle size={19} className="aw-spin" /><span>正在读取对话…</span></div>}
@@ -900,7 +914,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
           <FollowUpInput id="execution-question" followUp={followUp} onAccept={setMessage} rows={2} value={message} disabled={busy} maxLength={6000} onChange={event => setMessage(event.target.value)} /></div>}
         {daily && <label className="aw-message-input" htmlFor="assistant-blockers"><span>遇到的阻塞</span><textarea id="assistant-blockers" value={fields.blockers ?? ''} onChange={event => setFields(current => ({ ...current, blockers: event.target.value }))} disabled={busy} rows={2} maxLength={3000} /></label>}
         {inputError && <p className="aw-inline-error" role="alert">{inputError}</p>}
-        <div className="aw-composer-footer"><button {...assistantPurposeProps(!previewReceipt && (capability?.id || focusedCapability))} type="submit" className="aw-send" disabled={busy || !capability || Boolean(loadError) || (execution && !taskId) || (delivery && !deliverySource) || (cost && !budgetId && !discussing) || (comparing && !counterpartId) || (period && !selectedContext)}>{submitting ? <LoaderCircle size={15} className="aw-spin" /> : <SubmitIcon size={15} aria-hidden="true" />}{submitting ? '正在处理' : sendingQuestion ? '发送' : previewReceipt ? '确认选用签收原件' : reviewAction || (capability?.readOnly ? '查询' : '整理草稿')}</button></div>
+        <div className="aw-composer-footer"><button {...assistantPurposeProps(!previewReceipt && (capability?.id || focusedCapability))} ref={sendRef} type="submit" className="aw-send" aria-disabled={submitting || undefined} disabled={!submitting && (busy || !capability || Boolean(loadError) || (execution && !taskId) || (delivery && !deliverySource) || (cost && !budgetId && !discussing) || (comparing && !counterpartId) || (period && !selectedContext))}>{submitting ? <LoaderCircle size={15} className="aw-spin" /> : <SubmitIcon size={15} aria-hidden="true" />}{submitting ? '正在处理' : sendingQuestion ? '发送' : previewReceipt ? '确认选用签收原件' : reviewAction || (capability?.readOnly ? '查询' : '整理草稿')}</button></div>
       </form>}
     </div>
     <aside className="aw-history" aria-label="历史对话">

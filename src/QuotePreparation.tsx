@@ -177,6 +177,8 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
   const [fields, setFields] = useState<DraftFields | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [busy, setBusy] = useState<'suggest' | 'save' | ''>('');
   const [stale, setStale] = useState(false);
   const [savedId, setSavedId] = useState('');
@@ -207,14 +209,14 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
         setFields(next.opportunity ? withLine(initialFields(next)) : null);
         setDirty(false);
       }
-    }).catch((failure: Error) => { if (active) setError(failure.message); })
+    }).catch((failure: Error) => { if (active) setLoadError(failure.message); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [drafts, draftKey, selected, quoteId]);
+  }, [drafts, draftKey, selected, quoteId, loadAttempt]);
 
   useEffect(() => {
-    if (dirty && !loading && !savedId && view?.opportunity && fields) drafts.set(draftKey, { selected, view, fields });
-  }, [drafts, draftKey, dirty, loading, savedId, selected, view, fields]);
+    if (dirty && !loading && !loadError && !savedId && view?.opportunity && fields) drafts.set(draftKey, { selected, view, fields });
+  }, [drafts, draftKey, dirty, loading, loadError, savedId, selected, view, fields]);
 
   useEffect(() => { if (latest) conflictHeading.current?.focus(); }, [latest]);
 
@@ -232,6 +234,7 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
 
   function choose(id: string) {
     setError('');
+    setLoadError('');
     setInstruction('');
     setStale(false);
     setLatest(null);
@@ -326,8 +329,8 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
   const totals = fields ? quoteTotals(fields.lines) : [];
   const removedIds = new Set(view?.draft?.lines.filter(line => line.id && !fields?.lines.some(item => item.id === line.id)).map(line => line.id));
   const title = quoteId ? '调整报价草稿' : '准备报价';
-  const selectedId = view?.opportunity?.id || '';
-  const editable = view?.opportunity && fields && !loading && !savedId;
+  const selectedId = selected || view?.opportunity?.id || '';
+  const editable = view?.opportunity && fields && !loading && !loadError && !savedId;
   return <div className="quote-preparation" data-tour-ready={view && !loading ? 'quote' : undefined}>
     <header className="page-heading"><div>
       <button className="back-link" type="button" onClick={back}><ArrowLeft size={15} aria-hidden="true" />
@@ -345,7 +348,10 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
       </label>
     </section>}
     {loading && <p role="status">正在读取报价资料…</p>}
-    {!loading && !error && view && !view.opportunity && !view.opportunities.length && <p>请在商机页登记报价对应的商机。</p>}
+    {!loading && !loadError && view && !view.opportunity && !view.opportunities.length && <p>请在商机页登记报价对应的商机。</p>}
+    {loadError && <div><p className="error" role="alert">{loadError}</p>
+      <button type="button" onClick={() => { setLoadError(''); setLoading(true); setLoadAttempt(value => value + 1); }}>重新读取报价资料</button>
+    </div>}
     {error && !editable && <p className="error" role="alert">{error}</p>}
     {savedId && <section className="panel content-panel"><h2>报价草稿已保存</h2><button type="button" onClick={async () => { await refresh(); open(savedId); }}>查看报价草稿</button></section>}
     {editable && view && <div className="qp-layout">

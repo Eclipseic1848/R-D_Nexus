@@ -16,10 +16,11 @@ export function ConversationTitle({ title }: { title: string }) {
     : <span>{title}</span>;
 }
 
-export default function ConversationHistory({ id, threads, activeId, disabled, onChoose, onDeleted, label = '历史对话', onOpenChange, children }: {
+export default function ConversationHistory({ id, threads, activeId, disabled, onChoose, onDeleted, label = '历史对话', onOpenChange, emptyState, children }: {
   id?: string; threads: Thread[]; activeId?: string | null; disabled?: boolean; label?: string; children?: React.ReactNode;
   onChoose: (threadId: string) => void; onDeleted: (threadId: string) => void;
   onOpenChange?: (open: boolean) => void;
+  emptyState?: React.ReactNode;
 }) {
   return <div className="conversation-actions">
     <details id={id} className="conversation-history" open onToggle={event => onOpenChange?.(event.currentTarget.open)}>
@@ -38,7 +39,7 @@ export default function ConversationHistory({ id, threads, activeId, disabled, o
             <ConversationDelete threadId={thread.id} title={title} icon disabled={disabled} onDeleted={onDeleted} />
           </li>;
         })}
-      </ul> : <p>暂无历史对话</p>}
+      </ul> : emptyState ?? <p>暂无历史对话</p>}
       {children}
     </details>
     {activeId && <button type="button" className="text-button" disabled={disabled} onClick={() => onChoose('')}><Plus size={16} aria-hidden="true" />新对话</button>}

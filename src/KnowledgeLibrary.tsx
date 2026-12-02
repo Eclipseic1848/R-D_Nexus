@@ -15,10 +15,14 @@ type Entry = {
   scope?: Scope; organizationName?: string; ownerName?: string; confirmedAt?: string; confirmedBy?: string;
   canEdit: boolean; canRevise: boolean; canPublish: boolean;
 };
-type Library = { items: Entry[]; organizations: { id: string; name: string }[]; centerId?: string; canDraft: boolean };
+type EntrySummary = Omit<Entry, 'body'> & { hit?: ReturnType<typeof knowledgeMatch> };
+type Library = {
+  items?: EntrySummary[]; item?: Entry | null; versions?: { id: string; revision: number }[];
+  page?: number; pageCount?: number; pageSize?: number; total?: number;
+  organizations: { id: string; name: string }[]; centerId?: string; canDraft: boolean;
+};
 type KnowledgeDraft = { title: string; body: string; scope: Scope; organizationId: string; requestId: string; version?: number };
-const pageSize = 15;
-function entryStatus(entry: Entry) {
+function entryStatus(entry: EntrySummary) {
   if (entry.status === 'existing') return ['业务参考资料', entry.sourceStatus && '原记录：' + entry.sourceStatus].filter(Boolean).join(' · ');
   if (entry.status === 'published') return entry.active ? '已发布 · 当前生效' : '已发布 · 历史版本';
   return entry.status === 'draft' ? '草稿' : '待发布';
@@ -29,41 +33,56 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
   params: URLSearchParams; navigate: (route: string) => void; updateParams: (patch: Record<string, string | null>) => void;
   drafts: ConversationDrafts;
 }) {
-  const [library, setLibrary] = useState<Library>();
+  const [receipt, setReceipt] = useState<{ path: string; data: Library }>();
   const entryId = params.get('entry') || '', sourceLocation = params.get('location');
   const filter = params.get('filter') || 'current', query = params.get('q') || '';
+  const requestedPage = params.get('page') || '1';
+  const readPath = '/knowledge-library?' + new URLSearchParams(entryId ? { entry: entryId } : { filter, q: query, page: requestedPage });
   const focusId = params.get('focusRecord');
   const [serialized, writeDraft] = useConversationDraft(drafts, 'knowledge-editor:' + entryId);
   const draft: KnowledgeDraft | undefined = serialized ? JSON.parse(serialized) : undefined;
-  const [loadError, setLoadError] = useState('');
+  const [readError, setReadError] = useState<{ path: string; attempt: number; message: string }>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const refreshedEntry = useRef('');
   const passage = useRef<HTMLParagraphElement>(null);
+  const library = receipt?.path === readPath ? receipt.data : undefined;
+  const options = receipt?.data;
+  const loadError = readError?.path === readPath && readError.attempt === loadAttempt ? readError.message : '';
 
   useEffect(() => {
     let active = true;
-    setLoadError('');
-    api('/knowledge-library').then(data => { if (active) setLibrary(data); })
-      .catch((cause: Error) => { if (active) setLoadError(cause.message); });
-    return () => { active = false; };
-  }, [loadAttempt]);
+    const timer = setTimeout(() => {
+      api(readPath).then(data => {
+        if (active) {
+          setReceipt({ path: readPath, data });
+          setReadError(undefined);
+        }
+      }).catch((cause: Error) => { if (active) setReadError({ path: readPath, attempt: loadAttempt, message: cause.message }); });
+    }, !entryId && query.trim() ? 180 : 0);
+    return () => { active = false; clearTimeout(timer); };
+  }, [readPath, loadAttempt, entryId, query]);
 
-  const item = library?.items.find(entry => entry.id === entryId);
-  const editing = Boolean(draft && (entryId ? item?.canEdit : library?.canDraft));
+  const item = library?.item;
+  const editing = Boolean(draft && (entryId ? item?.canEdit : options?.canDraft));
+  const defaultScope = options?.organizations.length ? 'department' : 'center';
+  const defaultOrganization = options?.organizations[0]?.id || '';
+  const dirty = editing && draft && (draft.title !== (item?.title || '') || draft.body !== (item?.body || '')
+    || !item && (draft.scope !== defaultScope || draft.organizationId !== defaultOrganization));
+  useEffect(() => {
+    if (!dirty) return;
+    const protect = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', protect);
+    return () => window.removeEventListener('beforeunload', protect);
+  }, [dirty]);
   const latestDraft = draft && item?.canEdit && draft.version !== item.version ? item : undefined;
   function updateDraft(patch: Partial<KnowledgeDraft>) {
     if (draft) writeDraft(JSON.stringify({ ...draft, ...patch }));
   }
-  useEffect(() => {
-    if (!entryId || item) { refreshedEntry.current = ''; return; }
-    if (library && refreshedEntry.current !== entryId) {
-      refreshedEntry.current = entryId;
-      setLoadAttempt(value => value + 1);
-    }
-  }, [entryId, item, library]);
   useEffect(() => {
     if (sourceLocation && item?.id === entryId) passage.current?.focus();
   }, [sourceLocation, item, entryId]);
@@ -75,24 +94,16 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
     if (button && typeof position === 'number') window.scrollTo(0, position);
     else button?.scrollIntoView({ block: 'nearest' });
   }, [library, entryId, focusId, editing]);
-  const rows = (library?.items || []).filter(entry => {
-    if (filter === 'current' && !(entry.status === 'published' && entry.active)) return false;
-    if (filter === 'reference' && entry.status !== 'existing') return false;
-    if (filter === 'previous' && !(entry.status === 'published' && !entry.active)) return false;
-    if (filter === 'drafts' && !['draft', 'submitted'].includes(entry.status)) return false;
-    return !query.trim() || (entry.title + '\n' + entry.body).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
-  }).sort((left, right) => (right.updatedAt || '').localeCompare(left.updatedAt || '') || left.title.localeCompare(right.title, 'zh'));
-  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
-  const page = Math.min(pageCount, Math.max(1, Number.parseInt(params.get('page') || '', 10) || 1));
-  const pageRows = rows.slice((page - 1) * pageSize, page * pageSize);
-  const versions = item?.seriesId ? library?.items.filter(entry => entry.seriesId === item.seriesId && entry.id !== item.id
-    && entry.status === 'published').sort((left, right) => (right.revision || 0) - (left.revision || 0)) : [];
+  const { items: rows = [], versions = [], page = 1, pageCount = 1 } = library || {};
 
   function go(id: string, location?: string, category?: string) {
     const next = new URLSearchParams(params);
     if (id) next.set('entry', id); else next.delete('entry');
     if (location) next.set('location', location); else next.delete('location');
-    if (category) next.set('filter', category);
+    if (category) {
+      next.set('filter', category);
+      if (category !== filter) { next.delete('page'); next.delete('q'); next.delete('focusRecord'); }
+    }
     if (!id && entryId && !next.has('focusRecord')) next.set('focusRecord', entryId);
     if (id && !entryId && !category) {
       next.set('focusRecord', id);
@@ -107,7 +118,7 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
   function edit(entry?: Entry) {
     const key = 'knowledge-editor:' + (entry?.id || '');
     if (!drafts.read(key)) drafts.write(key, JSON.stringify({ title: entry?.title || '', body: entry?.body || '',
-      scope: library?.organizations.length ? 'department' : 'center', organizationId: library?.organizations[0]?.id || '',
+      scope: defaultScope, organizationId: defaultOrganization,
       requestId: newRequestId(), version: entry?.version } satisfies KnowledgeDraft));
     if (!entry && entryId) go('');
     setNotice(''); setError('');
@@ -143,26 +154,25 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
     if (!item || busy) throw new Error('当前知识正在更新，请稍后再移除');
     setBusy(true);
     try {
-      await api('/knowledge-library', { action: 'removeAttachment', id: item.id, version: item.version, fileId });
-      setLoadAttempt(value => value + 1);
+      const result: { item: Entry } = await api('/knowledge-library', { action: 'removeAttachment', id: item.id, version: item.version, fileId });
+      setReceipt(current => current?.path === readPath ? { path: readPath, data: { ...current.data, item: result.item } } : current);
     } finally { setBusy(false); }
   }
 
   const retry = <div className="knowledge-notice"><p className="error" role="alert">{loadError}</p>
     <button type="button" onClick={() => setLoadAttempt(value => value + 1)}>重新读取</button></div>;
-  if (!library) return loadError ? retry : <p role="status">正在读取知识库…</p>;
+  if (!options && !entryId) return loadError ? retry : <p role="status">正在读取知识库…</p>;
   return <div className="knowledge-library" data-tour-page={editing ? 'knowledge-library/editor'
     : item ? item.canPublish ? 'knowledge-library/review' : item.canEdit ? 'knowledge-library/draft' : 'knowledge-library/detail'
-    : !entryId ? 'knowledge-library' : undefined}>
+    : !entryId && library && !loadError ? 'knowledge-library' : undefined}>
     <div className="heading-actions">
       <button type="button" {...assistantPurposeProps('knowledge.search')} disabled={busy} onClick={() => void askSource()}><Sparkles size={16} aria-hidden="true" />查研发知识</button>
-      {library?.canDraft && <button className="primary" type="button" disabled={busy} onClick={() => edit()}>
+      {options?.canDraft && <button className="primary" type="button" disabled={busy} onClick={() => edit()}>
         <Plus size={16} aria-hidden="true" />起草知识
       </button>}
     </div>
     {loadError && retry}
     {error && !latestDraft && <p className="error" role="alert">{error}</p>}
-    {library && entryId && !item && <p role="status">当前账号无法查看这份知识</p>}
     {notice && <p role="status">{notice}</p>}
     {editing && draft ? <form className="panel knowledge-editor" onSubmit={event => { event.preventDefault(); void act('save'); }}>
       <div className="panel-title"><h2>{item ? '修改草稿' : '起草知识'}</h2></div>
@@ -187,12 +197,12 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
         value={draft.body} onChange={event => updateDraft({ body: event.target.value })} /></label>
       {!item && <div className="button-row">
         <label className="field"><span>发布范围</span><select value={draft.scope} disabled={busy} onChange={event => updateDraft({ scope: event.target.value as Scope })}>
-          {Boolean(library?.organizations.length) && <option value="department">部门内使用</option>}
-          {library?.centerId && <option value="center">研发中心统一使用</option>}
+          {Boolean(options?.organizations.length) && <option value="department">部门内使用</option>}
+          {options?.centerId && <option value="center">研发中心统一使用</option>}
         </select></label>
         {draft.scope === 'department' && <label className="field"><span>所属部门</span><select required disabled={busy} value={draft.organizationId}
           onChange={event => updateDraft({ organizationId: event.target.value })}>
-          {library?.organizations.map(organization => <option key={organization.id} value={organization.id}>{organization.name}</option>)}
+          {options?.organizations.map(organization => <option key={organization.id} value={organization.id}>{organization.name}</option>)}
         </select></label>}
       </div>}
       <div className="button-row"><button className="primary" type="submit" disabled={busy || !!latestDraft}>保存草稿</button>
@@ -223,6 +233,9 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
       <RecordAttachments key={item.id} record={{ id: item.id, version: item.version, canEdit: item.canEdit, frozen: !item.canEdit }}
         removeFile={item.canEdit ? removeAttachment : undefined} />
       </div>
+    </section> : entryId ? <section className="panel content-panel">
+      {library ? <p role="status">当前账号无法查看这份知识</p> : !loadError && <p role="status">正在读取知识详情…</p>}
+      <button type="button" onClick={() => pick('')}>返回知识库列表</button>
     </section> : <section className="panel knowledge-directory">
       <div className="panel-title"><h2>资料</h2><div className="button-row">
         <select aria-label="筛选版本" value={filter} onChange={event => updateParams({ filter: event.target.value, focusRecord: null, page: null })}>
@@ -232,11 +245,12 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
         <input type="search" aria-label="搜索知识" placeholder="搜索标题或正文"
           value={query} onChange={event => updateParams({ q: event.target.value, focusRecord: null, page: null })} />
       </div></div>
-      {!rows.length && !loadError && <p className="knowledge-empty">当前没有符合条件的资料</p>}
+      {!library && !loadError && <p className="knowledge-empty" role="status">正在读取知识目录…</p>}
+      {library && !rows.length && !loadError && <p className="knowledge-empty">当前没有符合条件的资料</p>}
       {!!rows.length && <div className="knowledge-column-titles" aria-hidden="true"><span>资料名称</span><span>状态与版本</span></div>}
       <ul className="knowledge-rows">
-        {pageRows.map(entry => {
-          const hit = knowledgeMatch(entry.body, query);
+        {rows.map(entry => {
+          const hit = entry.hit;
           return <li key={entry.id} className="knowledge-row">
           <button type="button" data-knowledge-id={entry.id} aria-label={entry.title || '未命名知识'} aria-describedby={hit ? 'knowledge-hit-' + entry.id : undefined} onClick={() => pick(entry.id, hit?.location)}>
             <BookOpen size={15} aria-hidden="true" /><span>{entry.title || '未命名知识'}
@@ -246,7 +260,7 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
           <small>{[entry.organizationName, entry.revision && '第 ' + entry.revision + ' 版', entryStatus(entry)].filter(Boolean).join(' · ')}</small>
         </li>; })}
       </ul>
-      {pageCount > 1 && <div className="pagination"><span>共 {rows.length} 条 · 每页 {pageSize} 条</span><div>
+      {pageCount > 1 && <div className="pagination"><span>共 {library?.total} 条 · 每页 {library?.pageSize} 条</span><div>
         <button type="button" aria-label="上一页" disabled={page === 1} onClick={() => updateParams({ page: String(page - 1), focusRecord: null })}><ChevronLeft size={16} /></button>
         <span>{page} / {pageCount}</span><button type="button" aria-label="下一页" disabled={page === pageCount}
           onClick={() => updateParams({ page: String(page + 1), focusRecord: null })}><ChevronRight size={16} /></button>

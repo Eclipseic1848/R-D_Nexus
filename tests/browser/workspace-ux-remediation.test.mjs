@@ -92,9 +92,79 @@ test('工作填报固定在顶部，分组可用键盘折叠，详情、刷新�
   await openSidebarItem(page, '我的账户', '修改密码');
   const passwordDialog = page.getByRole('dialog', { name: '修改密码', exact: true });
   await passwordDialog.getByLabel('当前密码').waitFor();
+  await passwordDialog.getByRole('button', { name: '新手教程' }).waitFor();
   await passwordDialog.press('Escape');
   await passwordDialog.waitFor({ state: 'hidden' });
   await nav.locator('button:focus').filter({ hasText: '修改密码' }).waitFor();
+}));
+
+test('暂时读不到新记录时可在原地址重试', { timeout: 40_000 }, () => workspace(async ({ app, page, url, login }) => {
+  await page.goto(url);
+  await login();
+  await page.getByRole('heading', { name: '需求池', exact: true }).waitFor();
+  const original = app.store.records().find(item => item.id === 'REQ-017');
+  const id = 'REQ-AFTER-WORKSPACE-LOAD';
+  app.store.save([{ ...original, id, data: { ...original.data, entityId: id, nameZh: '刚登记的巡检需求' } }]);
+  await page.route('**/api/records/' + id, route => route.abort(), { times: 1 });
+  await page.evaluate(id => { location.hash = 'record/' + id; }, id);
+  await page.getByRole('button', { name: '重新读取记录' }).click();
+  await page.getByRole('heading', { name: '刚登记的巡检需求', exact: true }).waitFor();
+  await page.evaluate(() => { location.hash = 'record/REQ-NONEXISTENT-UX'; });
+  await page.getByText('记录可能已移除，或不在当前账号的访问范围内。').waitFor();
+  assert.equal(await page.getByRole('button', { name: '重新读取记录' }).count(), 0);
+}));
+
+test('需求表单在途锁定，首次失败后保留输入并可重试', { timeout: 45_000 }, () => workspace(async ({ app, page, url, login }) => {
+  await page.goto(url);
+  await login();
+  await page.getByRole('button', { name: '新建需求', exact: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  const title = dialog.locator('#field-nameZh');
+  const save = dialog.getByRole('button', { name: '保存需求' });
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/records', async route => {
+    await waiting;
+    await route.fulfill({ status: 503, json: { error: '保存暂不可用' } });
+  }, { times: 1 });
+  await title.fill('巡检交付日期核对');
+  await save.click();
+  await dialog.getByRole('button', { name: '正在保存…' }).waitFor();
+  assert.equal(await title.isDisabled(), true);
+  release();
+  await dialog.getByRole('alert').filter({ hasText: '保存暂不可用' }).waitFor();
+  assert.equal(await title.isEditable(), true);
+  assert.equal(await title.inputValue(), '巡检交付日期核对');
+  await title.fill('确认后的巡检交付日期');
+  await save.click();
+  await page.getByRole('heading', { name: '确认后的巡检交付日期', exact: true }).waitFor();
+  assert.equal(app.store.records().filter(row => row.data.nameZh === '确认后的巡检交付日期').length, 1);
+}));
+
+test('入口脚本中断后显示原地址重试，全局搜索提供清晰焦点', { timeout: 40_000 }, () => workspace(async ({ page, url, login }) => {
+  await page.route('**/assets/index-*.js', route => route.abort(), { times: 1 });
+  await page.goto(url + '/#search');
+  const retry = page.getByRole('link', { name: '重新打开研枢' });
+  await retry.waitFor();
+  assert.equal(await retry.getAttribute('href'), url + '/#search');
+  await retry.click();
+  await login();
+  const input = page.getByRole('textbox', { name: '搜索当前记录' });
+  await input.waitFor();
+  await input.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await input.evaluate(node => getComputedStyle(node.parentElement).outlineColor), 'rgb(61, 121, 201)');
+}));
+
+test('关系追溯超过预览数量时可切到完整关联列表', { timeout: 40_000 }, () => workspace(async ({ page, url, login }) => {
+  await page.goto(url + '/#record/REQ-017');
+  await login();
+  await page.getByRole('tab', { name: '关系追溯', exact: true }).click();
+  await page.getByText('显示 10 个直接关联对象，共 11 个。', { exact: false }).waitFor();
+  assert.equal(await page.locator('.relation-node').count(), 10);
+  await page.getByRole('button', { name: '查看全部关联对象' }).click();
+  await page.getByRole('heading', { name: '直接关联' }).waitFor();
+  assert.equal(await page.getByRole('tab', { name: /^关联对象/ }).getAttribute('aria-selected'), 'true');
 }));
 
 test('手机需求台账在 390 与 320 宽度展示完整标题、状态、三个助手和独立编辑行', { timeout: 45_000 }, () => workspace(async ({ app, page, url, login }) => {
@@ -442,6 +512,14 @@ test('操作审计连续输入只读最终查询，旧查询迟到时保留当�
   await released.promise;
   assert.equal(await row('落后的查询').count(), 0);
   assert.equal(await row('最终目标').count(), 1);
+  await page.route('**/api/audit?**', route => route.abort(), { times: 1 });
+  await query.fill('当前无此对象');
+  const retry = page.getByRole('button', { name: '重新读取审计', exact: true });
+  await retry.waitFor();
+  assert.equal(await row('最终目标').count(), 0);
+  await retry.click();
+  await page.getByText('没有符合条件的操作记录', { exact: true }).waitFor();
+  assert.equal(await row('最终目标').count(), 0);
 }));
 
 test('人员编号可逐行填报，同一标签切换账号后清空编辑窗口', { timeout: 40_000 }, () => workspace(async ({ app, page, url, login }) => {

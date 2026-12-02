@@ -206,6 +206,9 @@ test('需求可打开本人原会话并下载原件，删除对话后正式采�
   const gone = page.waitForResponse(response => response.url().endsWith('/requirement-analysis/' + threadId) && response.request().method() === 'GET');
   await page.goto(new URL(savedChat, requirementUrl).href);
   assert.equal((await gone).status(), 404);
+  await page.getByRole('heading', { name: '无法打开原对话' }).waitFor();
+  assert.equal(await page.getByRole('textbox', { name: '需求或追问' }).count(), 0);
+  await page.getByRole('link', { name: '开始新分析' }).click();
   await page.getByText('客户想做什么？', { exact: true }).waitFor();
   assert.equal(await page.getByRole('log', { name: '对话消息' }).getByText('请核对巡检需求定稿', { exact: true }).count(), 0);
 });

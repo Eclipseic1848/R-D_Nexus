@@ -263,6 +263,7 @@ export default function OntologyGraph({ catalog, params, updateParams, navigate 
             </Suspense>}
           <div className="ontology-graph-legend">
             <span className="ontology-graph-gestures">滚轮缩放 · 拖动画布 · {overview ? '悬停查看领域关联' : '悬停查看关联'}</span>
+            <span className="ontology-graph-gestures-touch">双指缩放 · 单指平移 · {overview ? '点按打开领域' : '点按查看对象'}</span>
             {overview ? <span><i />跨领域关系</span>
               : <><span><i className="inheritance" />继承 · 是一种</span><span><i />对象关系 · 来源指向目标</span></>}
             {focus && <button type="button" className="text-button" onClick={() => chooseView('all')}>查看完整模型</button>}

@@ -45,6 +45,11 @@
 .ontology-object-dialog dd { margin: 3px 0 16px; color: var(--ink); line-height: 1.6; }
 .ontology-object-dialog dd:last-child { margin-bottom: 0; }
 .ontology-graph-gestures { margin-right: auto; }
+.ontology-graph-legend .ontology-graph-gestures-touch { display: none; margin-right: auto; }
+@media (pointer: coarse) {
+  .ontology-graph-legend .ontology-graph-gestures { display: none; }
+  .ontology-graph-legend .ontology-graph-gestures-touch { display: inline; }
+}
 .ontology-graph-page:fullscreen .ontology-graph-figure-content {
   display: flex;
   flex: 1;

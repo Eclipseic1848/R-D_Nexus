@@ -393,6 +393,26 @@ test('四岗从本体中心查看模型图，键盘和窄屏可完成并重播�
       assert.match(await relationships.ariaSnapshot(), /测试用例.*需求修订.*1\.\.\*/su);
       assert.equal(await session.panel.getByRole('button', { name: /新增|编辑/u }).count(), 0);
       await verifyRecordAccess(session.page, session.panel, role);
+      await button(graphViews, '领域总览').click();
+      await session.panel.getByText('双指缩放 · 单指平移 · 点按打开领域', { exact: true }).waitFor();
+      const overview = session.panel.locator('.ontology-graph-viewport svg');
+      await overview.scrollIntoViewIfNeeded();
+      const group = overview.locator('[data-overview-group]').first();
+      const overviewBefore = await center(group);
+      const bounds = await overview.boundingBox();
+      const anchor = { x: Math.round(bounds.x + bounds.width / 2), y: Math.round(bounds.y + bounds.height / 2) };
+      const touch = (x, dx) => [{ x, y: anchor.y, id: 1 }, { x: x + dx, y: anchor.y, id: 2 }];
+      const overviewCdp = await session.page.context().newCDPSession(session.page);
+      await overviewCdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: touch(anchor.x - 32, 64) });
+      await overviewCdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: touch(anchor.x - 48, 96) });
+      await overviewCdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      assert.ok(Math.abs((await center(group)).scale / overviewBefore.scale - 1.5) < .001);
+      const panned = await center(group);
+      await overviewCdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: touch(anchor.x, 0).slice(0, 1) });
+      await overviewCdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: touch(anchor.x + 35, 0).slice(0, 1) });
+      await overviewCdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await overviewCdp.detach();
+      assert.ok(Math.abs((await center(group)).x - panned.x - 35) < 1.5);
     }
     await session.page.close();
   }

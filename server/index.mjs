@@ -383,6 +383,14 @@ function visibleRecords(user, records) {
     return { ...record, data, canEdit: maintain && !record.archived && !record.deleted, canDelete: maintain && !record.deleted, canRestore: maintain && !!record.deleted };
   });
 }
+function recycledKnowledge(user, records, visibleIds) {
+  return records.filter(record => canRestoreKnowledgeDraft(user, record))
+    .map(({ id, type, version, deletedAt, updatedAt, data }) => ({
+      id, type, version, deletedAt, updatedAt, deleted: true, canRestore: true,
+      data: { nameZh: data.nameZh, ownedBy: visibleIds.has(data.ownedBy) ? data.ownedBy : undefined },
+      knowledgeLibrary: { status: 'draft' },
+    }));
+}
 function inboxNotifications(user, records, all) {
   const filing = user.role !== 'viewer' && user.personId
     ? applicationReminders(records).filter(item => item.followUp && item.application.data.ownedBy === user.personId) : [];
@@ -928,7 +936,10 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       }
       if (route === '/api/catalog' && req.method === 'GET') return await sendWorkspaceJson(req, res, catalogJson, elapsed, catalogEtag);
       if (route === '/api/knowledge-library' && ['GET', 'POST'].includes(req.method)) {
-        if (req.method === 'GET') return send(200, readKnowledgeLibrary(libraryContext(user)));
+        if (req.method === 'GET') {
+          const response = JSON.stringify(readKnowledgeLibrary(libraryContext(user), requestUrl.searchParams));
+          return await sendWorkspaceJson(req, res, response, elapsed);
+        }
         const input = await bodyOf(req), actor = store.session(token);
         if (!actor) fail(401, '请重新登录');
         return send(200, writeKnowledgeLibrary({ ...libraryContext(actor), input }));
@@ -2172,11 +2183,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           && (user.role === 'admin' || (!governanceRecords.has(type) && !isSensitivePersonnelRecord(type) && (!workDatabase || !isOrganizationAuthority(type)))));
         const planningRequirementIds = planning.eligibleRequirementIds(records);
         const inspectionHistory = isManagementRole(user.role) ? new Set(store.workflowContextIds(user.id, inspectionRectificationCapability.id)) : new Set();
-        const recycledKnowledgeDrafts = all.filter(record => canRestoreKnowledgeDraft(user, record))
-          .map(({ id, type, version, deletedAt, updatedAt, data }) => ({
-            id, type, version, deletedAt, updatedAt, deleted: true, canRestore: true,
-            data: { nameZh: data.nameZh, ownedBy: data.ownedBy }, knowledgeLibrary: { status: 'draft' },
-          }));
+        const recycledKnowledgeDrafts = recycledKnowledge(user, all, ids);
         const state = { records, recycledKnowledgeDrafts, user, workDatabase, catalogVersion: catalog.version, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
           canUseWence: !!wenceProfile(user, administrator, all, store.accounts()),
           canManageAssistantFeedback: feedbackAdmin(user, administrator),
@@ -2206,7 +2213,19 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         return await sendWorkspaceJson(req, res, JSON.stringify(state), elapsed);
       }
       if (route === '/api/export' && req.method === 'GET') {
-        const records = visibleRecords(user, store.records()).map(({ canEdit, canDelete, canRestore, ...r }) => r);
+        const all = store.records();
+        const visible = visibleRecords(user, all);
+        if (requestUrl.searchParams.get('recycle') === '1') {
+          const records = [...visible.filter(record => record.deleted), ...recycledKnowledge(user, all, new Set(visible.map(record => record.id)))]
+            .map(({ id, type, deletedAt, data }) => ({ id, type, deletedAt, deleted: true,
+              data: { nameZh: data.nameZh, ownedBy: data.ownedBy, currentStatus: data.currentStatus } }));
+          const references = new Set(records.flatMap(({ data }) => [data.ownedBy, data.currentStatus]).filter(Boolean));
+          const labels = visible.filter(record => references.has(record.id))
+            .map(({ id, data }) => ({ id, data: { nameZh: data.nameZh } }));
+          store.audit(user.id, 'export', '', '成功', `导出回收站授权范围内${records.length}条记录`);
+          return send(200, { records, labels });
+        }
+        const records = visible.map(({ canEdit, canDelete, canRestore, ...r }) => r);
         store.audit(user.id, 'export', '', '成功', `导出授权范围内${records.length}条记录`);
         return send(200, { version: catalog.version, exportedAt: date(), exportedBy: user.name, records });
       }

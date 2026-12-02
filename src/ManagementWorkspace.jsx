@@ -16,7 +16,7 @@ const mobileFields = {
   'D02/requirements': ['priorityRank', 'plannedEnd'],
   'D03/versions': ['versionLabel', 'versionOf'],
   'D04/projects': ['plannedEnd', 'supportsProduct'],
-  'D04/tasks': ['plannedEnd', 'taskInProject'],
+  'D04/tasks': ['ownedBy', 'plannedEnd', 'taskInProject'],
   'D05/executions': ['resultCode', 'actualEnd', 'recordedAt'],
   'D06/reservations': ['effectiveFrom', 'allocatedResource'],
   'D06/procurement': ['amount', 'suppliedBy', 'procurementLineOf'],
@@ -125,7 +125,8 @@ export function ManagementWorkspace({ route, params, updateParams, catalog, reco
   };
   const exportCurrent = async () => {
     try {
-      const result = await api('/export'), allowed = new Map((result.records || result).map(r => [r.id, r]));
+      const result = await api(recycled ? '/export?recycle=1' : '/export');
+      const allowed = new Map([...(result.labels || []), ...(result.records || result)].map(r => [r.id, r]));
       const rows = matched.map(r => allowed.get(r.id)).filter(r => r && (recycled ? r.deleted : !r.deleted && (!r.archived || showArchived)));
       download(`${module?.label || '回收站'}-${activeTab?.label || '记录'}.csv`, csv([['编号', '名称', '类型', ...(showStatus ? ['状态'] : []), '负责人', ...fields.map(fieldLabel)], ...rows.map(r => [r.id, titleOf(r), label(r.type), ...(showStatus ? [workflowStatus(r, allowed.get(r.data.currentStatus))] : []), titleOf(allowed.get(r.data.ownedBy)), ...fields.map(k => catalog.relations[k] ? [].concat(r.data[k] || []).map(id => allowed.has(id) ? titleOf(allowed.get(id)) : '').join('、') : fieldValue(r, k))])]), 'text/csv;charset=utf-8');
       notify(`已导出 ${rows.length} 条记录`);

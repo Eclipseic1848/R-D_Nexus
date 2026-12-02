@@ -120,7 +120,9 @@
 .aw-composer-footer{display:flex;justify-content:flex-end;margin-top:10px}
 .aw-send{font-size:14px;color:#fff;background:var(--primary);border-color:var(--primary);padding:8px 12px;border-radius:5px;white-space:nowrap}
 .aw-send:hover{background:var(--primary-hover);border-color:var(--primary-hover)}
-.aw-send:disabled{opacity:.55}
+.aw-send:disabled,.aw-send[aria-disabled="true"]{opacity:.55;cursor:not-allowed}
+.aw-completion-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.aw-message-assistant:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .aw-adjustment-note{font-size:14px;color:var(--primary);border:1px solid var(--border);background:var(--primary-tint);padding:8px 10px;border-radius:5px;margin-bottom:11px;line-height:1.8}
 .aw-settings{grid-column:3;grid-row:1;min-height:0;min-width:0;overflow-y:auto;background:var(--surface-soft);border-left:1px solid var(--border);padding:19px 17px;scrollbar-width:thin;scrollbar-color:var(--border) transparent}
 .aw-settings-heading{display:flex;align-items:center;gap:7px;color:var(--ink);margin-bottom:21px}

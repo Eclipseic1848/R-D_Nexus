@@ -46,6 +46,11 @@ test('业务列表按类显示结论、金额、预约和工时，手机保留�
     await row('REC-PROCUREMENT-LINE-001').getByRole('cell', { name: '800 CNY', exact: true }).waitFor();
 
     await page.setViewportSize({ width: 390, height: 844 });
+    await open('研发交付', '项目管理', /^任务/);
+    const task = app.store.records().find(item => item.id === 'TASK-031');
+    const owner = app.store.records().find(item => item.id === task.data.ownedBy);
+    await row(task.id).locator('.management-mobile-fields').getByText('负责人', { exact: true }).waitFor();
+    await row(task.id).locator('.management-mobile-fields').getByRole('button', { name: owner.data.nameZh, exact: true }).waitFor();
     await open('经营管理', '成本价值', /^实际成本/);
     const compact = id => row(id).locator('.management-mobile-fields');
     await compact('REC-COST-RECORD-001').getByText('126,000 CNY', { exact: true }).waitFor();

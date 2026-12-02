@@ -311,8 +311,11 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
             : '当天没有可关联的工作。可以先保存草稿，请主管在「组织人才 → 工作安排」中安排这项工作后再提交。'}</p>
         )}
         {rows.map((row, index) => {
-          const hoursError = row.hours != null && !validHours(row.hours);
-          const rowError = hoursError ? '请填写大于 0 且不超过 24 的实际人时。' : rowErrors[row.id];
+          const started = Boolean(row.workId || row.hours != null || row.description.trim());
+          const missingHours = started && row.hours == null;
+          const invalidHours = row.hours != null && !validHours(row.hours);
+          const missingDescription = started && !row.description.trim();
+          const hoursHint = missingHours ? '提交前请填写实际人时。' : invalidHours ? '请填写大于 0 且不超过 24 的实际人时。' : '';
           return <fieldset className="work-report-row" key={row.id} disabled={!!busy}>
           <legend>第 {index + 1} 项</legend>
           <div className="work-report-row-fields">
@@ -329,15 +332,20 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
             <div className="field">
               <label htmlFor={`work-report-hours-${row.id}`}>实际人时</label>
               <input id={`work-report-hours-${row.id}`} type="number" max="24" step="any" value={row.hours ?? ''}
-                aria-invalid={hoursError || undefined} aria-describedby={hoursError ? `work-report-error-${row.id}` : undefined}
+                aria-invalid={invalidHours || undefined} aria-describedby={hoursHint ? `work-report-hours-help-${row.id}` : undefined}
                 onChange={event => changeRow(row.id, { hours: event.target.value === '' ? null : event.target.valueAsNumber })} />
+              {hoursHint && <small id={`work-report-hours-help-${row.id}`} className={invalidHours ? 'error' : undefined}
+                role={invalidHours ? 'alert' : undefined}>{hoursHint}</small>}
             </div>
           </div>
           <div className="field">
             <label htmlFor={`work-report-description-${row.id}`}>工作内容</label>
-            <textarea id={`work-report-description-${row.id}`} rows={2} value={row.description} onChange={event => changeRow(row.id, { description: event.target.value })} />
+            <textarea id={`work-report-description-${row.id}`} rows={2} value={row.description}
+              aria-describedby={missingDescription ? `work-report-description-help-${row.id}` : undefined}
+              onChange={event => changeRow(row.id, { description: event.target.value })} />
+            {missingDescription && <small id={`work-report-description-help-${row.id}`}>提交前请填写工作内容。</small>}
           </div>
-          {rowError && <p id={`work-report-error-${row.id}`} className="error" role="alert">{rowError}</p>}
+          {rowErrors[row.id] && <p className="error" role="alert">{rowErrors[row.id]}</p>}
           <button type="button" className="text-button" aria-label={`移除第 ${index + 1} 项`} onClick={() => changeDraft({ rows: rows.filter(item => item.id !== row.id) })}>移除此项</button>
           </fieldset>;
         })}

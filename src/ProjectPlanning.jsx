@@ -1,6 +1,6 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { FollowUpInput } from './FollowUpInput.tsx';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, CalendarDays, ClipboardList, LoaderCircle, Plus, SendHorizontal, Sparkles, Trash2 } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api, newRequestId } from './api';
@@ -111,6 +111,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
   const url = `/project-planning/${encodeURIComponent(requirementId)}`;
   const [context, setContext] = useState(null);
   const [thread, setThread] = useState(null);
+  const drafts = useRef(new Map());
   const [threads, setThreads] = useState([]);
   const [nextCursor, setNextCursor] = useState(null);
   const [plan, setPlan] = useState(null);
@@ -139,16 +140,22 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
   }, [url]);
 
   function chooseConversation(id) {
+    const outgoingId = thread?.id || '';
+    if (id === outgoingId) return;
+    if (!receipt) drafts.current.set(outgoingId, { plan, modified, newSuggestion, targetKey, project, projectTitle, message });
     stream.cancel();
     setError('');
     const next = threads.find(item => item.id === id) || null;
+    const draft = next?.receipt ? undefined : drafts.current.get(id);
     setThread(next);
-    setPlan(next?.plan || null);
+    setPlan(draft?.plan ?? next?.plan ?? null);
     setReceipt(next?.receipt || null);
-    setTargetKey('');
-    setModified(false);
-    setNewSuggestion(false);
-    setMessage('');
+    setTargetKey(draft?.targetKey ?? '');
+    setModified(draft?.modified ?? false);
+    setNewSuggestion(draft?.newSuggestion ?? false);
+    setProject(draft?.project ?? context.source.project?.id ?? '');
+    setProjectTitle(draft?.projectTitle ?? '');
+    setMessage(draft?.message ?? '');
   }
 
   async function chat(input) {
@@ -159,6 +166,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
     try {
       const { thread: next } = await stream.request(`${url}/chat`, { message: content, ...(thread && { threadId: thread.id }),
         ...(targetKey && { targetKey }) });
+      if (!thread) drafts.current.delete('');
       setThread(next);
       setThreads(current => [next, ...current.filter(item => item.id !== next.id)]);
       setReceipt(next.receipt || null);
@@ -186,6 +194,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
         threadId: thread.id, updatedAt: thread.updatedAt, plan,
         ...(project === newProject ? { newProjectTitle: projectTitle.trim() } : { projectId: project }),
       });
+      drafts.current.delete(thread.id);
       setThread(result.thread);
       setThreads(current => [result.thread, ...current.filter(item => item.id !== result.thread.id)]);
       setPlan(result.thread.plan);
@@ -233,6 +242,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
           onChoose={chooseConversation} onDeleted={id => {
             setThreads(current => current.filter(item => item.id !== id));
             if (thread?.id === id) chooseConversation('');
+            drafts.current.delete(id);
           }}>
           <OlderConversations cursor={nextCursor} disabled={busy} load={async cursor => {
             const { threads: older, nextCursor: next } = await api(url + '?' + new URLSearchParams(conversationQuery(cursor)));

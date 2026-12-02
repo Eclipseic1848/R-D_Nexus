@@ -153,6 +153,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
     setComposers(current => ({ ...current, '': { message } }));
   }, [incoming, threadId]);
   const [loadError, setLoadError] = useState('');
+  const [missingThread, setMissingThread] = useState(false);
   const [inputError, setInputError] = useState('');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -191,6 +192,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
         });
       }
       setActiveId(requested?.id || '');
+      setMissingThread(Boolean(requestedId && !requested));
     } catch (error) {
       setLoadError(error.message);
     } finally {
@@ -300,6 +302,11 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
 
   return <>
     <header className="page-heading"><div className="heading-line"><h1>分析需求</h1></div></header>
+    {missingThread ? <section className="panel content-panel">
+      <h2>无法打开原对话</h2>
+      <p role="alert">这段需求分析对话已无法查看。</p>
+      <div className="button-row"><a className="button" href="#D02">返回需求池</a><a className="button primary" href="#analysis">开始新分析</a></div>
+    </section> : <>
     <div className="rna-workspace" data-tour-page={!loading && !loadError ? 'analysis' : undefined}>
     <section className="rna-panel rna-conversation" aria-label="需求分析对话">
       <header className="rna-panel-header">
@@ -307,8 +314,8 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
       </header>
       <div className="rna-messages" role="log" aria-label="对话消息" ref={messageList}>
         {loading && <p className="rna-progress" role="status"><LoaderCircle size={16} />正在读取对话</p>}
-        {loadError && <div className="rna-load-error"><p role="alert">{loadError}</p><button type="button" onClick={() => load(activeId)}>重试读取对话</button></div>}
-        {!loading && !messages.length && !pending && <div className="rna-welcome">
+        {loadError && <div className="rna-load-error"><p role="alert">{loadError}</p><button type="button" onClick={() => load(threadId || activeId)}>重试读取对话</button></div>}
+        {!loading && !loadError && !messages.length && !pending && <div className="rna-welcome">
           <h3>客户想做什么？</h3>
           <p>粘贴客户原话，或上传需求文档。助手会帮你拆分需求、找出要确认的问题，再评估能否承接和需要多少投入。</p>
         </div>}
@@ -346,13 +353,13 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
           </span>)}
         </div>}
         <FollowUpInput followUp={inputError || loadError || materials.length ? undefined : messages.at(-1)?.replyMeta}
-          onAccept={prediction => updateComposer({ message: prediction })} ref={input} aria-label="需求或追问" value={message} onChange={event => updateComposer({ message: event.target.value })} disabled={loading || submitting} rows={3} placeholder={thread ? '回答助手的问题，或继续追问人数、工期和成本…' : '粘贴客户原话，或说明要分析的需求…'} onKeyDown={event => {
+          onAccept={prediction => updateComposer({ message: prediction })} ref={input} aria-label="需求或追问" value={message} onChange={event => updateComposer({ message: event.target.value })} disabled={loading || submitting || !!loadError} rows={3} placeholder={thread ? '回答助手的问题，或继续追问人数、工期和成本…' : '粘贴客户原话，或说明要分析的需求…'} onKeyDown={event => {
           if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); form.current.requestSubmit(); }
         }} />
         {inputError && <p className="rna-input-error" role="alert">{inputError}</p>}
         <div className="rna-composer-actions">
           <input type="file" ref={fileInput} hidden multiple accept=".txt,.md,.csv,.pdf,.docx,.xlsx,.pptx" onChange={addMaterials} />
-          <button type="button" disabled={loading || submitting} onClick={() => fileInput.current.click()}><Paperclip size={16} />上传资料</button>
+          <button type="button" disabled={loading || submitting || !!loadError} onClick={() => fileInput.current.click()}><Paperclip size={16} />上传资料</button>
           <button type="submit" className="primary" {...assistantPurposeProps('analysis')} disabled={!canSend}><SendHorizontal size={16} />发送</button>
         </div>
       </form>
@@ -383,5 +390,6 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
     {thread && <AnalysisLearning thread={thread} user={user} openRecord={openRecord} />}
     {editing && !loading && <ReviewDialog item={editing} thread={thread} changes={drafts[editingId]} saved={thread.savedItems?.[editingId]} saving={saving} error={reviewError}
       onChange={updateDraft} onClose={closeReview} onSave={saveReview} onReload={reloadReview} />}
+    </>}
   </>;
 }

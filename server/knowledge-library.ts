@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { containsOrganization, effectiveManagementOrganizationId, isManagedOrganization } from '../shared/account-roles.mjs';
 import { canReadSharedKnowledge } from './knowledge-access.ts';
 import { canUseCenterWence } from './wence-scope.ts';
-import { knowledgeSourceTypes } from '../shared/knowledge-passages.mjs';
+import { knowledgeMatch, knowledgeSourceTypes } from '../shared/knowledge-passages.mjs';
 import type { DatabaseSync } from 'node:sqlite';
 
 type Actor = { id: string; name?: string; role: string; personId?: string; managementOrgId?: string };
@@ -25,6 +25,7 @@ type Input = { action?: unknown; id?: unknown; version?: unknown; title?: unknow
 const live = (record: Row) => !record.deleted && !record.archived;
 const managed = (record: Row): record is PublicationRow => !!record.knowledgeLibrary;
 const knowledgeTypes = new Set(knowledgeSourceTypes);
+const pageSize = 15;
 const defaultAdministrator = 'Eclipseic1848';
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 function fail(status: number, message: string): never { throw Object.assign(new Error(message), { status }); }
@@ -119,12 +120,16 @@ function canRevise(context: Context, item: PublicationRow, records: Row[]) {
   return context.user.role !== 'viewer' && (item.knowledgeLibrary.owner === context.user.id || canPublish(context, item, records));
 }
 
-function describe(context: Context, item: Row, records: Row[], latest: Map<string, PublicationRow>) {
+const knowledgeBody = (item: Row) => text(item.data.answerText || item.data.resolution || item.data.description);
+const isActive = (item: Row, latest: Map<string, PublicationRow>) => item.knowledgeLibrary?.status === 'published'
+  && latest.get(item.knowledgeLibrary.seriesId)?.id === item.id;
+
+function describe(context: Context, item: Row, records: Row[], latest: Map<string, PublicationRow>, withBody = true) {
   const publication = item.knowledgeLibrary;
   const owner = item.data.ownedBy;
   const name = (id: unknown) => text(records.find(record => live(record) && record.id === id)?.data.nameZh);
-  const active = publication?.status === 'published' && latest.get(publication.seriesId)?.id === item.id;
-  return { id: item.id, title: text(item.data.nameZh), body: text(item.data.answerText || item.data.resolution || item.data.description),
+  const active = isActive(item, latest);
+  return { id: item.id, title: text(item.data.nameZh), ...(withBody && { body: knowledgeBody(item) }),
     version: item.version, updatedAt: item.updatedAt, managed: !!publication, active, status: publication?.status || 'existing',
     sourceStatus: publication ? undefined : name(item.data.currentStatus) || (item.frozen ? '已冻结' : '草稿'),
     seriesId: publication?.seriesId, revision: publication?.revision, scope: publication?.scope,
@@ -135,13 +140,40 @@ function describe(context: Context, item: Row, records: Row[], latest: Map<strin
     canRevise: managed(item) && active && canRevise(context, item, records) };
 }
 
-export function readKnowledgeLibrary(context: Context) {
+export function readKnowledgeLibrary(context: Context, params?: URLSearchParams) {
   const { user, store, canRead } = context, records = store.records(), latest = latestRevisions(records);
-  const items = records.filter(item => live(item) && knowledgeTypes.has(item.type)
-    && (item.knowledgeLibrary ? knowledgeLibraryAccess(user, item, records, context.administrator) : canRead(user, item, records)))
-    .map(item => describe(context, item, records, latest));
+  const visible = (item: Row) => live(item) && knowledgeTypes.has(item.type)
+    && (item.knowledgeLibrary ? knowledgeLibraryAccess(user, item, records, context.administrator) : canRead(user, item, records));
   const organizationOptions = organizationsOf(user, records).map(record => ({ id: record.id, name: text(record.data.nameZh) }));
-  return { items, organizations: organizationOptions, centerId: centerOrganization(context, records), canDraft: user.role !== 'viewer' };
+  const options = { organizations: organizationOptions, centerId: centerOrganization(context, records), canDraft: user.role !== 'viewer' };
+  if (params?.has('entry')) {
+    const entry = records.find(item => item.id === params.get('entry') && visible(item));
+    if (!entry) return { ...options, item: null, versions: [] };
+    const seriesId = entry.knowledgeLibrary?.seriesId;
+    const versions = seriesId ? records.filter(managed).filter(item => item.id !== entry.id
+      && item.knowledgeLibrary.seriesId === seriesId && item.knowledgeLibrary.status === 'published' && visible(item))
+      .map(item => ({ id: item.id, revision: item.knowledgeLibrary.revision })).sort((a, b) => b.revision - a.revision) : [];
+    return { ...options, item: describe(context, entry, records, latest), versions };
+  }
+  if (!params?.has('filter')) return { ...options, items: records.filter(visible).map(item => describe(context, item, records, latest)) };
+
+  const filter = params.get('filter');
+  const query = (params.get('q') || '').trim().toLocaleLowerCase();
+  const source = records.filter(item => {
+    const status = item.knowledgeLibrary?.status;
+    if (!live(item) || !knowledgeTypes.has(item.type)) return false;
+    if (filter === 'current' && !isActive(item, latest)) return false;
+    if (filter === 'reference' && status) return false;
+    if (filter === 'previous' && (status !== 'published' || isActive(item, latest))) return false;
+    if (filter === 'drafts' && status !== 'draft' && status !== 'submitted') return false;
+    return visible(item) && (!query || (text(item.data.nameZh) + '\n' + knowledgeBody(item)).toLocaleLowerCase().includes(query));
+  }).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '') || text(a.data.nameZh).localeCompare(text(b.data.nameZh), 'zh'));
+  const pageCount = Math.max(1, Math.ceil(source.length / pageSize));
+  const page = Math.min(pageCount, Math.max(1, Number.parseInt(params.get('page') || '', 10) || 1));
+  const items = source.slice((page - 1) * pageSize, page * pageSize).map(item => ({
+    ...describe(context, item, records, latest, false), hit: query ? knowledgeMatch(knowledgeBody(item), query) : undefined,
+  }));
+  return { ...options, items, total: source.length, pageCount, page, pageSize };
 }
 
 export function writeKnowledgeLibrary(context: Context & { input: Input }) {

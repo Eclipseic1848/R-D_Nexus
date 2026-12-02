@@ -85,6 +85,7 @@ export default function StaffingMatchPage({ initialTaskId, plan, back, open, ref
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState<'match' | 'confirm' | ''>('');
   const [error, setError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [receipt, setReceipt] = useState<{ id: string; person: string; query: StaffingQuery } | null>(null);
   const reasonInput = useRef<HTMLInputElement>(null);
 
@@ -101,7 +102,7 @@ export default function StaffingMatchPage({ initialTaskId, plan, back, open, ref
       setDraft(values);
     }).catch((failure: Error) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [initialTaskId, plan]);
+  }, [initialTaskId, plan, loadAttempt]);
 
   const task = tasks?.find(item => item.id === taskId);
   const candidate = review?.preview.candidates.find(item => item.person.id === personId && item.status !== 'unavailable');
@@ -160,7 +161,9 @@ export default function StaffingMatchPage({ initialTaskId, plan, back, open, ref
       <h1>匹配人员与排期</h1>
     </div></header>
     {!tasks && !error && <section className="panel content-panel"><p role="status">正在读取任务…</p></section>}
-    {error && <p className="error" role="alert">{error}</p>}
+    {error && <div><p className="error" role="alert">{error}</p>
+      {!tasks && <button type="button" onClick={() => { setError(''); setLoadAttempt(value => value + 1); }}>重新读取任务</button>}
+    </div>}
     {receipt && <section className="panel content-panel sm-receipt" aria-label="已确认的工作安排">
       <h2 aria-live="polite"><CheckCircle2 size={18} aria-hidden="true" />人员安排已确认</h2>
       <p>{receipt.person} · {receipt.query.start} 至 {receipt.query.end} · {hoursText(receipt.query.hours)}</p>

@@ -7,6 +7,55 @@ import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 
+test('人员匹配、资源排期和报价首次读取失败后可从原页面续办', { timeout: 45_000 }, async t => {
+  const password = randomBytes(18).toString('base64url');
+  const app = createApp({ filename: ':memory:', initialPassword: password, seed: seedRecords });
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  t.after(async () => { await browser.close(); await app.close(); });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  let page;
+  const button = name => page.getByRole('button', { name, exact: true });
+  const tab = name => page.getByRole('tab', { name });
+  async function enter(role) {
+    await page?.close();
+    page = await returningUserPage(browser, app);
+    await page.goto('http://127.0.0.1:' + app.server.address().port);
+    await page.getByLabel('账号', { exact: true }).fill(role);
+    await page.getByLabel('密码', { exact: true }).fill(password);
+    await button('登录').click();
+    await page.getByRole('heading', { name: '需求池' }).waitFor();
+  }
+
+  async function recover(endpoint, entry, retry, field) {
+    const writeRequests = [];
+    const track = request => { if (request.method() !== 'GET' && endpoint.test(request.url())) writeRequests.push(request); };
+    page.on('request', track);
+    try {
+      await page.route(endpoint, route => route.abort(), { times: 1 });
+      await page.locator('.management-toolbar').getByRole('button', { name: entry, exact: true }).click();
+      await button(retry).waitFor();
+      const routeBefore = page.url();
+      await button(retry).click();
+      await page.getByRole('combobox', { name: field }).waitFor();
+      assert.equal(page.url(), routeBefore);
+      assert.equal(await button(retry).count(), 0);
+      assert.equal(writeRequests.length, 0);
+    } finally { page.off('request', track); }
+  }
+
+  await enter('manager');
+  await button('工作填报').click();
+  await tab(/^工作安排/u).click();
+  await recover(/\/api\/staffing-match(?:\?|$)/u, '匹配人员与排期', '重新读取任务', '任务');
+  await openSidebarItem(page, '组织与资源', '资源采购');
+  await tab(/^设备与环境/u).click();
+  await recover(/\/api\/resource-scheduling(?:\?|$)/u, '核对可用时段', '重新读取预约资料', '预约资源');
+  await enter('admin');
+  await openSidebarItem(page, '经营管理', '客户经营');
+  await tab(/^报价/u).click();
+  await recover(/\/api\/quote-preparation(?:\?|$)/u, '准备报价', '重新读取报价资料', '关联商机');
+});
+
 test('任务及设备的对话可连续查证并带入原确认表，成员只能核对本人周投入', { timeout: 65_000 }, async t => {
   const date = '2026-11-10', next = '2026-11-11', taskId = 'TASK-032';
   let resourceId, bookingId;

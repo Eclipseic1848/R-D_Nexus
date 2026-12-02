@@ -193,6 +193,7 @@ export function App() {
   const [syncError, setSyncError] = useState('');
   const [existingRecordId, setExistingRecordId] = useState('');
   const [unavailableRecord, setUnavailableRecord] = useState(null);
+  const [recordRetry, setRecordRetry] = useState(0);
   const [state, setState] = useState(null), [catalog, setCatalog] = useState(null), [loading, setLoading] = useState(true), [fatal, setFatal] = useState('');
   const [connected, setConnected] = useState(null);
   const [logoutState, setLogoutState] = useState('');
@@ -200,6 +201,10 @@ export function App() {
   const recordDirty = useRef(false);
   const workspaceHistory = useRef(null);
   const scrollPositions = useRef(new Map());
+  const listOpeners = useRef(new Map());
+  const explicitReturn = useRef(null);
+  const pendingReturnFocus = useRef(null);
+  const scheduledHash = useRef('');
   const pendingScroll = useRef(null);
   const pendingExit = useRef(null);
   const restoringLocation = useRef(false);
@@ -215,22 +220,29 @@ export function App() {
   const [routeRoot, routeRecord, routeAnchor] = route.split('/');
   const pageKey = routeRoot === 'record' ? routeRoot + '/' + routeRecord : routeRoot;
   const previousPage = useRef(pageKey);
-  useEffect(() => {
-    if (previousPage.current === pageKey) return;
-    previousPage.current = pageKey;
-    if (!matchMedia('(max-width: 700px)').matches && (routeRoot !== 'record' || !routeAnchor)) main.current?.focus();
-  }, [pageKey, routeRoot, routeAnchor]);
   useLayoutEffect(() => {
-    if (pendingScroll.current == null || navOpen || !main.current) return;
+    if (navOpen || !main.current) return;
     const position = pendingScroll.current;
+    const entered = previousPage.current !== pageKey;
+    previousPage.current = pageKey;
+    if (position == null) {
+      if (entered && routeRoot !== 'record' && !matchMedia('(max-width: 700px)').matches) main.current.focus();
+      return;
+    }
     pendingScroll.current = null;
+    const opener = pendingReturnFocus.current;
+    pendingReturnFocus.current = null;
     if (routeRoot !== 'record' || !routeAnchor) {
-      const heading = main.current.querySelector('h1') || main.current;
-      heading.setAttribute('tabindex', '-1');
-      heading.focus({ preventScroll: true });
+      const target = opener && main.current.querySelector(`[data-record-id="${CSS.escape(opener)}"] .object-name`);
+      if (target) target.focus({ preventScroll: true });
+      else {
+        const heading = main.current.querySelector('h1') || main.current;
+        heading.setAttribute('tabindex', '-1');
+        heading.focus({ preventScroll: true });
+      }
     }
     window.scrollTo(0, position);
-  }, [route, navOpen, routeRoot, routeAnchor]);
+  }, [route, navOpen, pageKey, routeRoot, routeAnchor]);
   useEffect(() => {
     if (!navOpen || !drawer.current) return;
     const mobile = matchMedia('(max-width: 700px)');
@@ -279,6 +291,9 @@ export function App() {
       setModal(null); setConfirmDiscard(false); setExistingRecordId(''); setError(''); setBusy(false);
       setToastText(''); setNavOpen(false); setLogoutState(''); setLoadedActions(null); setActionLoad('loading');
       setSyncError(''); setPasswordNotice('');
+      listOpeners.current.clear();
+      scrollPositions.current.clear();
+      pendingReturnFocus.current = null;
       clearRosterPreviews(username);
       workbenchReport.current = null;
       workbenchQuestion.current = '';
@@ -311,6 +326,8 @@ export function App() {
     workspaceHistory.current = { index, hash: window.location.hash };
     const changed = () => {
       const hash = window.location.hash;
+      const appNavigation = scheduledHash.current === hash;
+      scheduledHash.current = '';
       const current = workspaceHistory.current;
       const nextIndex = window.history.state?.workspaceIndex;
       if (current.hash === hash && current.index === nextIndex) {
@@ -335,8 +352,15 @@ export function App() {
         return;
       }
       const resolvedIndex = nextIndex ?? current.index + 1;
-      if (mobile.matches && nextIndex != null && readWorkspaceHash(hash).route !== readWorkspaceHash(current.hash).route) {
-        pendingScroll.current = scrollPositions.current.get(resolvedIndex) ?? 0;
+      if (readWorkspaceHash(hash).route !== readWorkspaceHash(current.hash).route) {
+        if (nextIndex != null) {
+          pendingScroll.current = scrollPositions.current.get(resolvedIndex) ?? 0;
+          pendingReturnFocus.current = listOpeners.current.get(resolvedIndex)?.recordId ?? null;
+        } else if (appNavigation && explicitReturn.current) {
+          const destination = explicitReturn.current;
+          explicitReturn.current = null;
+          listOpeners.current.set(resolvedIndex, destination);
+        } else if (!appNavigation && readWorkspaceHash(hash).route.startsWith('record/')) pendingScroll.current = 0;
       }
       if (nextIndex == null) window.history.replaceState({ ...window.history.state, workspaceIndex: resolvedIndex }, '');
       workspaceHistory.current = { index: resolvedIndex, hash };
@@ -346,15 +370,12 @@ export function App() {
       setModal(null);
       setError('');
     };
-    const mobile = matchMedia('(max-width: 700px)');
     const restoration = window.history.scrollRestoration;
-    const updateRestoration = () => { window.history.scrollRestoration = mobile.matches ? 'manual' : restoration; };
+    window.history.scrollRestoration = 'manual';
     const rememberScroll = () => {
       const current = workspaceHistory.current;
-      if (mobile.matches && current.hash === location.hash) scrollPositions.current.set(current.index, window.scrollY);
+      if (current.hash === location.hash) scrollPositions.current.set(current.index, window.scrollY);
     };
-    updateRestoration();
-    mobile.addEventListener('change', updateRestoration);
     window.addEventListener('scroll', rememberScroll, { passive: true });
     const beforeUnload = event => {
       if (recordDirty.current) {
@@ -366,7 +387,6 @@ export function App() {
     window.addEventListener('beforeunload', beforeUnload);
     return () => {
       window.history.scrollRestoration = restoration;
-      mobile.removeEventListener('change', updateRestoration);
       window.removeEventListener('scroll', rememberScroll);
       window.removeEventListener('hashchange', changed);
       window.removeEventListener('beforeunload', beforeUnload);
@@ -410,11 +430,17 @@ export function App() {
       const keepSource = assistantWorkspaces.some(item => item.listTabs && id.startsWith(item.path));
       const target = keepSource && !id.includes('?') && (listLabel(route) || route.startsWith('record/'))
         ? workspaceRoute(id, { from: current }) : id;
-      if (matchMedia('(max-width: 700px)').matches && parseWorkspaceRoute(target).route !== route) {
+      const nextRoute = parseWorkspaceRoute(target).route;
+      if (nextRoute !== route) {
         scrollPositions.current.set(workspaceHistory.current.index, window.scrollY);
-        pendingScroll.current = 0;
+        const destination = explicitReturn.current;
+        if (destination || nextRoute.startsWith('record/') || matchMedia('(max-width: 700px)').matches) {
+          pendingScroll.current = destination?.position ?? 0;
+          pendingReturnFocus.current = destination?.recordId ?? null;
+        }
       }
-      location.hash = encodeURIComponent(target);
+      scheduledHash.current = '#' + encodeURIComponent(target);
+      location.hash = scheduledHash.current;
       setLocation(readWorkspaceHash(location.hash));
     }
   };
@@ -444,16 +470,17 @@ export function App() {
   useEffect(() => {
     if (!recordLookup) return;
     let active = true;
-    setUnavailableRecord(null);
-    const unavailable = () => { if (active && sameSession()) setUnavailableRecord(recordLookup); };
+    const unavailable = transient => {
+      if (active && sameSession()) setUnavailableRecord({ lookup: recordLookup, attempt: recordRetry, transient });
+    };
     api('/records/' + encodeURIComponent(recordId)).then(({ record: receipt }) => {
       if (!active || !sameSession()) return;
-      if (!receipt || receipt.deleted) { unavailable(); return; }
+      if (!receipt || receipt.deleted) { unavailable(false); return; }
       setState(current => !current || current.records.some(item => item.id === recordId && !item.deleted) ? current
         : { ...current, records: [...current.records.filter(item => item.id !== recordId), receipt] });
-    }, unavailable);
+    }, failure => unavailable(failure.status == null || failure.status >= 500));
     return () => { active = false; };
-  }, [recordId, recordLookup, sameSession]);
+  }, [recordId, recordLookup, recordRetry, sameSession]);
   const actions = record && loadedActions?.id === record.id && loadedActions.version === record.version ? loadedActions.items : [];
   useEffect(() => {
     if (!record) return;
@@ -558,7 +585,12 @@ export function App() {
     if (route === 'data/roster' || route.split('/')[0] === 'ontology') returnParams.set('focusRecord', id);
     const origin = listLabel(route) ? workspaceRoute(route, returnParams) : source;
     const detailParams = {};
-    if (origin) detailParams.from = origin;
+    if (origin) {
+      detailParams.from = origin;
+      if (listLabel(route) && workspaceHistory.current) listOpeners.current.set(workspaceHistory.current.index, {
+        route: origin, position: window.scrollY, recordId: id,
+      });
+    }
     if (action) detailParams.action = action;
     if (detailView) detailParams.view = detailView;
     navigate(workspaceRoute(focus ? 'record/' + id + '/' + focus : 'record/' + id, detailParams));
@@ -626,7 +658,7 @@ export function App() {
     <thead><tr><th>业务对象</th><th>类型</th><th>当前状态</th><th>负责人</th><th>计划完成</th><th>{inInbox ? '下一步' : '操作'}</th></tr></thead>
     <tbody>{list.map(r => {
       const next = inInbox ? pendingById.get(r.id) : null;
-      return <tr key={r.id}>
+      return <tr key={r.id} data-record-id={r.id}>
         <td><button className="object-name" onClick={() => open(r.id)}>{titleOf(r)}</button><small>{r.id}{r.archived ? ' · 已归档' : ''}{r.frozen ? ' · 已冻结' : ''}</small></td>
         <td>{catalog.classes[r.type]?.name}</td><td>{showsWorkflowStatus(r.type) && <Badge>{status(r)}</Badge>}</td>
         <td><span className="owner-cell"><i>{titleOf(byId[r.data.ownedBy]).slice(0, 1)}</i>{titleOf(byId[r.data.ownedBy])}</span></td><td>{r.data.plannedEnd || '—'}</td>
@@ -706,6 +738,13 @@ export function App() {
   const activeDomain = (weeklyProjectId ? 'D04' : isDepartmentWeekly ? 'D01' : group?.id) || (record && homeRouteFor(record.type, catalog)) || focusedAssistant?.module || (isWorkReport ? workReportSource === 'organization' ? 'D01' : 'work' : (isResourceScheduling || isProcurementPreparation) ? 'D06' : preparationCaseId ? 'D07' : isQuotePreparation ? 'D08' : isIndicatorInquiry ? (inquirySource === 'home' ? 'home' : 'D10') : isGovernanceReview ? (['ontology', 'data'].includes(governanceEntry) ? governanceEntry : 'D11') : isStaffing ? staffingTaskId ? 'D04' : staffingFromWork ? 'work' : 'D01' : valueRecordId ? 'D09' : versionRequirementId ? 'D03' : planningRequirementId ? 'D04' : isAnalysis || feedbackSource ? 'D02' : route.split('/')[0]);
   const title = routeRoot === 'feedback-admin' && !state.canManageAssistantFeedback ? '工作空间' : record ? titleOf(record) : focusedTitle || names[routeRoot] || listLabels[routeRoot] || { 'feedback-analysis': '从反馈整理需求', recycle: '回收站', home: '管理统计', inbox: '我的待办', work: '工作填报', 'work-report': '工作填报', ontology: '本体中心', data: '数据管理', accounts: '账户管理', audit: '操作审计', assistant: '研发工作助手', 'value-measurement': '研发价值测算', 'staffing-match': '匹配人员与排期', 'resource-scheduling': '核对可用时段', 'procurement-preparation': '准备采购申请', 'application-preparation': '核对申报材料', 'quote-preparation': '准备报价', 'indicator-inquiry': '经营问数', 'governance-review': '核对治理影响', analysis: '需求分析', 'project-planning': '项目计划助手', 'product-version-planning': '产品能力与版本规划助手', search: '全局搜索' }[route.split('/')[0]] || '工作空间';
   const returnRoute = record && (source || recordHome(record.type, catalog));
+  const returnToList = () => {
+    const opener = [...listOpeners.current.entries()].filter(([index, entry]) =>
+      index < workspaceHistory.current.index && entry.route === returnRoute
+    ).sort(([left], [right]) => right - left)[0]?.[1];
+    explicitReturn.current = opener ?? null;
+    navigate(returnRoute);
+  };
   const related = record ? edges.filter(e => e.source === record.id || e.target === record.id) : [];
   const recentlyUpdated = route === 'home' ? visible.filter(item => ['D02', 'D03', 'D04'].includes(homeRouteFor(item.type, catalog)))
     .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).slice(0, 4) : [];
@@ -715,7 +754,7 @@ export function App() {
     position={currentPositionTitle(state.user.personId, records, byId) || roles[state.user.role]}
     pendingCount={pending.length} navigate={navigate} openPassword={() => openModal({ kind: 'password' })}
     logout={logout} logoutState={logoutState} /></aside>{navOpen && <button type="button" tabIndex={-1} className="nav-backdrop" onClick={closeDrawer} aria-label="关闭导航" />}
-  <div className="workspace" inert={navOpen || undefined}><header className="topbar"><button type="button" ref={drawerToggle} className="icon-button mobile-menu" onClick={() => setNavOpen(!navOpen)} aria-label="打开导航" aria-controls="navigation-drawer" aria-expanded={navOpen}><Menu size={20} /></button><div className="breadcrumb">工作空间<ChevronRight size={14} /><span>{record ? names[group?.id] || '业务管理' : title}</span>{record && <><ChevronRight size={14} /><span>{businessName(record.type)}详情</span></>}</div><div className="topbar-right">{tour && !navOpen && <Suspense fallback={null}><TourGuide key={JSON.stringify([state.user.id, state.user.role, route, tour.pageKey])} user={state.user.id} context={tour} /></Suspense>}<button className="search-trigger" onClick={() => route === 'search' ? searchField.current?.focus() : navigate('search')}><Search size={15} />搜索业务对象<span>全局</span></button><button className="icon-button notification-button" aria-label="查看待办" onClick={() => navigate('inbox')}><Bell size={19} />{pending.length > 0 && <i />}</button><span className="topbar-avatar">{state.user.name?.slice(0, 1)}</span></div></header><main id="workspace-main" ref={main} tabIndex={-1}><WorkspaceErrorBoundary key={JSON.stringify([sessionGeneration, route])} back={() => navigate('D02')}>{!isAnalysis && !isWorkReport && !planningRequirementId && !versionRequirementId && !valueRecordId && !isStaffing && !isResourceScheduling && !isProcurementPreparation && !preparationCaseId && !isQuotePreparation && !isIndicatorInquiry && !isGovernanceReview && <div className="page-heading"><div>{focusedCapability && <button className="back-link" onClick={() => assistantReturn ? navigate(assistantReturn) : assistantContextId ? open(assistantContextId) : navigate('D02/requirements')}><ArrowLeft size={14} />{assistantReturn ? '返回' + assistantReturnLabel : focusedAssistant.back}</button>}{record && <button className="back-link" onClick={() => navigate(returnRoute)}><ArrowLeft size={14} />返回{listLabel(parseWorkspaceRoute(returnRoute).route)}</button>}<div className="heading-line"><h1>{title}</h1>{record && showsWorkflowStatus(record.type) && <Badge>{status(record)}</Badge>}</div>{record && <p>{catalog.classes[record.type]?.name} · {record.id}{record.archived ? ' · 已归档' : ''}</p>}</div><div className="heading-actions">{(routeRoot === 'workbench' || route === 'wence' && state.canUseWence) && <button type="button" className="personal-history-jump" aria-controls="personal-chat-history" onClick={() => {
+  <div className="workspace" inert={navOpen || undefined}><header className="topbar"><button type="button" ref={drawerToggle} className="icon-button mobile-menu" onClick={() => setNavOpen(!navOpen)} aria-label="打开导航" aria-controls="navigation-drawer" aria-expanded={navOpen}><Menu size={20} /></button><div className="breadcrumb">工作空间<ChevronRight size={14} /><span>{record ? names[group?.id] || '业务管理' : title}</span>{record && <><ChevronRight size={14} /><span>{businessName(record.type)}详情</span></>}</div><div className="topbar-right">{tour && (!navOpen || modal?.kind === 'password') && <Suspense fallback={null}><TourGuide key={JSON.stringify([state.user.id, state.user.role, route, tour.pageKey])} user={state.user.id} context={tour} /></Suspense>}<button className="search-trigger" onClick={() => route === 'search' ? searchField.current?.focus() : navigate('search')}><Search size={15} />搜索业务对象<span>全局</span></button><button className="icon-button notification-button" aria-label="查看待办" onClick={() => navigate('inbox')}><Bell size={19} />{pending.length > 0 && <i />}</button><span className="topbar-avatar">{state.user.name?.slice(0, 1)}</span></div></header><main id="workspace-main" ref={main} tabIndex={-1}><WorkspaceErrorBoundary key={JSON.stringify([sessionGeneration, route])} back={() => navigate('D02')}>{!isAnalysis && !isWorkReport && !planningRequirementId && !versionRequirementId && !valueRecordId && !isStaffing && !isResourceScheduling && !isProcurementPreparation && !preparationCaseId && !isQuotePreparation && !isIndicatorInquiry && !isGovernanceReview && <div className="page-heading"><div>{focusedCapability && <button className="back-link" onClick={() => assistantReturn ? navigate(assistantReturn) : assistantContextId ? open(assistantContextId) : navigate('D02/requirements')}><ArrowLeft size={14} />{assistantReturn ? '返回' + assistantReturnLabel : focusedAssistant.back}</button>}{record && <button className="back-link" onClick={returnToList}><ArrowLeft size={14} />返回{listLabel(parseWorkspaceRoute(returnRoute).route)}</button>}<div className="heading-line"><h1>{title}</h1>{record && showsWorkflowStatus(record.type) && <Badge>{status(record)}</Badge>}</div>{record && <p>{catalog.classes[record.type]?.name} · {record.id}{record.archived ? ' · 已归档' : ''}</p>}</div><div className="heading-actions">{(routeRoot === 'workbench' || route === 'wence' && state.canUseWence) && <button type="button" className="personal-history-jump" aria-controls="personal-chat-history" onClick={() => {
       const conversationHistory = document.getElementById('personal-chat-history');
       if (!conversationHistory) return;
       conversationHistory.open = true;
@@ -833,7 +872,10 @@ export function App() {
     open={open} create={create} edit={edit} runAction={runAction} canMeasureValue={canMeasureValue} actions={actions} busy={busy} user={state.user}>
     {isA(catalog, record.type, 'Requirement') && <RequirementAnalysisOrigin key={record.id} recordId={record.id} />}
   </BusinessDetail>}
-  {tab === '关系追溯' && <section className="panel"><div className="panel-title"><div><h2>业务关系追溯</h2></div><button onClick={() => openModal({ kind: 'impact' })}><Network size={16} />查看多层关联</button></div><RelationGraph record={record} records={visible} edges={edges} catalog={catalog} open={open} /></section>}
+  {tab === '关系追溯' && <section className="panel"><div className="panel-title"><div><h2>业务关系追溯</h2></div><button onClick={() => openModal({ kind: 'impact' })}><Network size={16} />查看多层关联</button></div><RelationGraph record={record} records={visible} edges={edges} catalog={catalog} open={open} showAll={() => {
+    setTab('关联对象');
+    requestAnimationFrame(() => main.current?.querySelector('.detail-tabs [aria-selected="true"]')?.focus());
+  }} /></section>}
   {tab === '统计分析' && <><DomainInsights route={insightRoute} record={record} records={visible} status={status} open={open} catalog={catalog} /><section className="panel content-panel"><h2>当前记录</h2><p>直接关联 {related.length} 项业务记录。</p><button onClick={() => setTab('历史记录')}>查看办理历史</button></section></>}
   {tab === '全部字段' && <section className="panel content-panel"><h2>{catalog.classes[record.type]?.name}档案</h2><div className="property-grid">{catalog.effectiveSlots[record.type].filter(key => !['entityId', 'isSynthetic'].includes(key) && (key !== 'currentStatus' || showsWorkflowStatus(record.type))).map(key => <div key={key}><span>{catalog.attributes[key]?.name || catalog.relations[key]?.name || key}{catalog.schema.$defs[record.type].required?.includes(key) && ' *'}</span><div>{valueView(key, record.data[key])}</div></div>)}</div></section>}
   {tab === '关联对象' && <section className="panel"><div className="panel-title"><div><h2>直接关联</h2></div></div><div className="relationship-list">{related.map((e, i) => <div key={i}><span>{recordLink(e.source)}</span><span className="relation-label">{e.label}<ArrowRight size={16} /></span><span>{recordLink(e.target)}</span></div>)}</div>{!related.length && <Empty text="尚无关联对象" />}</section>}
@@ -862,10 +904,12 @@ export function App() {
     <p>反馈可能已移除，或不在当前账号的访问范围内。</p>
     <button type="button" onClick={() => navigate('D02/feedback')}>返回客户反馈</button>
   </section>}
-  {recordLookup && unavailableRecord !== recordLookup && <p role="status" className="panel content-panel">正在打开记录…</p>}
-  {!record && (!recordLookup || unavailableRecord === recordLookup) && (route.startsWith('record/') || !activeGroup && !workspaceSections.has(route.split('/')[0])) && <section className="panel content-panel">
+  {recordLookup && (unavailableRecord?.lookup !== recordLookup || unavailableRecord.attempt !== recordRetry) && <p role="status" className="panel content-panel">正在打开记录…</p>}
+  {!record && (!recordLookup || unavailableRecord?.lookup === recordLookup && unavailableRecord.attempt === recordRetry) && (route.startsWith('record/') || !activeGroup && !workspaceSections.has(route.split('/')[0])) && <section className="panel content-panel">
     <h2>{route.startsWith('record/') ? '暂时无法打开此记录' : '找不到这个页面'}</h2>
-    <p>{route.startsWith('record/') ? '记录可能已移除，或不在当前账号的访问范围内。' : '请从业务列表重新打开，或核对链接地址。'}</p>
+    {recordLookup && unavailableRecord?.transient
+      ? <><p role="alert">暂时无法读取这条记录，请检查网络后重试。</p><button type="button" onClick={() => setRecordRetry(value => value + 1)}>重新读取记录</button></>
+      : <p>{route.startsWith('record/') ? '记录可能已移除，或不在当前账号的访问范围内。' : '请从业务列表重新打开，或核对链接地址。'}</p>}
     <button type="button" onClick={() => navigate('D02')}>返回需求池</button>
   </section>}
   </WorkspaceErrorBoundary>

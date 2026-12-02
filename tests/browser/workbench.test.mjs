@@ -74,6 +74,15 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   const page = await returningUserPage(browser, app, { viewport: { width: 1366, height: 840 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  const historyWaiting = Promise.withResolvers(), finishHistory = Promise.withResolvers();
+  t.after(() => { finishHistory.resolve(); });
+  await page.route('**/api/workbench/history', async route => {
+    const response = await route.fetch();
+    historyWaiting.resolve();
+    await finishHistory.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await page.route('**/api/workbench/history', route => route.abort(), { times: 1 });
 
   await page.goto(origin);
   await page.getByLabel('账号', { exact: true }).fill('member');
@@ -103,7 +112,9 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   const historyRow = history.locator('.conversation-history-open').filter({ hasText: reportQuestion });
   const resumeReport = () => history.getByText(reportQuestion, { exact: true }).click();
   const question = page.getByRole('textbox', { name: '向工作助手提问' });
-  await history.getByText('暂无历史对话', { exact: true }).waitFor();
+  const retryHistory = page.getByRole('button', { name: '重新读取历史', exact: true });
+  await retryHistory.waitFor();
+  assert.equal(await history.getByText('暂无历史对话', { exact: true }).count(), 0);
   assert.ok((await history.boundingBox()).x > (await conversation.boundingBox()).x);
   await page.getByRole('button', { name: reportQuestion, exact: true }).click();
   await conversation.getByText(firstPart, { exact: true }).waitFor();
@@ -113,11 +124,19 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   await conversation.getByText('已停止接收', { exact: true }).waitFor();
   assert.equal(await question.inputValue(), reportQuestion);
   assert.equal(await historyRow.count(), 0);
+  await retryHistory.click();
+  await historyWaiting.promise;
+  await history.getByText('正在读取历史对话…', { exact: true }).waitFor();
+  assert.equal(await question.inputValue(), reportQuestion);
   await question.press('Enter');
   await conversation.getByRole('button', { name: '停止接收' }).waitFor();
   await conversation.getByText(firstPart, { exact: true }).waitFor();
   finishAnswer.resolve();
   await conversation.getByText(reportAnswer, { exact: true }).waitFor();
+  finishHistory.resolve();
+  await history.getByText('正在读取历史对话…', { exact: true }).waitFor({ state: 'detached' });
+  assert.equal(await historyRow.getAttribute('aria-current'), 'true');
+  assert.equal(await conversation.getByText(reportAnswer, { exact: true }).count(), 1);
   await conversation.getByRole('button', { name: /日报/u }).click();
   await page.getByRole('heading', { name: '帮我填日报', exact: true }).waitFor();
   await page.getByLabel('工作原文', { exact: true }).waitFor();
@@ -131,6 +150,17 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   await conversation.getByText(reportText, { exact: true }).waitFor();
   await conversation.getByText(supplement, { exact: true }).waitFor();
   assert.doesNotMatch(await conversation.innerText(), /work-report\/workbench|进入日报页后|成稿（30字）/u);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    document.addEventListener('copy', event => {
+      document.body.dataset.copied = document.activeElement.value;
+      event.preventDefault();
+    }, { once: true });
+  });
+  await conversation.getByRole('button', { name: '复制回复', exact: true }).last().click();
+  const copied = await page.locator('body').getAttribute('data-copied');
+  assert.ok(copied.includes('带入 ' + pastDate + ' 日报草稿'));
+  assert.ok(copied.includes(supplement));
   await question.fill(reviseQuestion);
   await question.press('Enter');
   await conversation.getByText(revisedText, { exact: true }).waitFor();

@@ -60,6 +60,18 @@ test('档案页签支持点击和键盘切换，刷新保留页签，返回列�
     await page.goBack();
     assert.equal(await filter.inputValue(), 'REQ');
     await page.waitForFunction(position => Math.abs(window.scrollY - position) < 2, previousScroll);
+    const record = rows.nth(3);
+    const name = (await record.locator('.object-name').innerText()).trim();
+    await record.locator('.object-name').scrollIntoViewIfNeeded();
+    const listPosition = await page.evaluate(() => window.scrollY);
+    await record.locator('.object-name').click();
+    const detailTitle = page.getByRole('heading', { name, exact: true, level: 1 });
+    await detailTitle.waitFor();
+    await page.waitForFunction(() => window.scrollY === 0 && document.activeElement?.tagName === 'H1');
+    await page.getByRole('button', { name: '返回需求管理' }).or(page.getByRole('button', { name: '返回需求池' })).click();
+    await record.locator('.object-name').waitFor();
+    await page.waitForFunction(position => Math.abs(window.scrollY - position) < 2, listPosition);
+    assert.equal(await record.locator('.object-name').evaluate(node => document.activeElement === node), true);
   } finally {
     await browser?.close();
     await app.close();
