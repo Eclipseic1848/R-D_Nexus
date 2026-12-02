@@ -118,6 +118,7 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   await knowledgeRow.getByRole('button', { name: '恢复', exact: true }).click();
   await employee.getByRole('button', { name: '确认恢复' }).click();
   await employee.getByRole('dialog').waitFor({ state: 'hidden' });
+  await employee.getByRole('heading', { level: 1, name: title, exact: true }).waitFor();
   await enterLibrary(employee);
   await employee.getByLabel('筛选版本').selectOption('drafts');
   await employee.getByRole('button', { name: title, exact: true }).click();
