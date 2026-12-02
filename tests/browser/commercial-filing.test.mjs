@@ -246,7 +246,7 @@ test('合同经办人登记原件价格，只读员工核对报价差额并从�
   await page.locator('.application-preparation').getByRole('button', { name: '查看待办' }).click();
   await page.getByRole('heading', { level: 1, name: '核对人才培养项目受理进度' }).waitFor();
   await page.goBack();
-  assert.equal(page.url(), preparationUrl);
+  await page.waitForURL(preparationUrl);
   await button('返回申报详情').click();
   await button('查看申报期限').click();
   await button('查询期限').click();
