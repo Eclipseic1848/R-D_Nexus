@@ -3,11 +3,34 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { createApp } from '../server/index.mjs';
 import { passwordCredentials } from '../server/store.mjs';
-import { personnelView } from '../server/wence-metrics.ts';
+import { financeView, personnelView } from '../server/wence-metrics.ts';
 import { wenceScope } from '../server/wence-scope.ts';
 import { staffingWeek } from './fixtures/wence-staffing.mjs';
 
 const row = (id, type, data) => ({ id, type, version: 1, frozen: data.currentStatus === 'confirmed', data: { nameZh: id, ...data } });
+test('中心公共成本只将未分摊部分留在内部成本，直接归属的成本仍去重', () => {
+  const posting = { currency: 'CNY', currentStatus: 'confirmed', confirmedDate: '2026-11-15' };
+  const records = [
+    row('confirmed', 'ControlledConcept', { nameZh: '已确认' }),
+    row('project-a', 'Project', {}),
+    row('project-b', 'Project', {}),
+    row('center-cost', 'CostRecord', { ...posting, amountFor: 'center', amount: 100 }),
+    row('part-a', 'CostAllocation', { ...posting, allocatedFromCost: 'center-cost', amountFor: 'project-a', amount: 60 }),
+  ];
+  const report = () => financeView(records, '2026-11-01', '2026-11-30').totals[0];
+  assert.equal(report().actualCosts, '100.00');
+  assert.equal(report().internalOrUnallocatedCosts, '40.00');
+  assert.equal(report().projects[0].costs, '60.00');
+  records.push(row('part-b', 'CostAllocation', { ...posting, allocatedFromCost: 'center-cost', amountFor: 'project-b', amount: 40 }));
+  assert.equal(report().actualCosts, '100.00');
+  assert.equal(report().internalOrUnallocatedCosts, '0.00');
+  assert.deepEqual(report().projects.map(project => project.costs), ['60.00', '40.00']);
+  records.push(row('direct', 'CostRecord', { ...posting, amountFor: 'project-a', amount: 50 }),
+    row('part-direct', 'CostAllocation', { ...posting, allocatedFromCost: 'direct', amountFor: 'project-a', amount: 50 }));
+  assert.equal(report().actualCosts, '150.00');
+  assert.equal(report().internalOrUnallocatedCosts, '0.00');
+  assert.equal(report().projects[0].costs, '110.00');
+});
 const seed = () => [
   row('org', 'Organization', {}),
   row('center', 'OrganizationalUnit', { nameZh: '研发中心', orgUnitOf: 'org' }),

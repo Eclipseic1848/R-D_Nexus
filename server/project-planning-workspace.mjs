@@ -2,6 +2,7 @@ import { isManagementRole } from '../shared/account-roles.mjs';
 import { projectPlanReplyText } from '../shared/planning-reply-text.mjs';
 import { randomUUID } from 'node:crypto';
 import { isA } from './catalog.mjs';
+import { currentAssistantStream } from './assistant-stream.mjs';
 import { generateProjectPlan, prepareProjectPlan } from './project-planning.mjs';
 import { conversationPage, conversationPageSize } from './conversation-page.mjs';
 
@@ -137,16 +138,28 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
         const messages = [...thread.messages, { id: randomUUID(), role: 'user', content: message, createdAt: time() }];
         if (input.targetKey && ![...(thread.plan?.tasks || []), ...(thread.plan?.milestones || [])].some(item => item.key === input.targetKey))
           fail(400, '请选择当前草稿中要调整的安排');
+        const review = () => {
+          const latestUser = currentUser();
+          if (latestUser?.id !== user.id) fail(401, '请重新登录后拟订计划');
+          const latest = context(latestUser, requirementId, store.records());
+          if (source.project && latest.fingerprint !== fingerprint) fail(409, '项目依据已更新，请重新拟订计划');
+          if (latest.revisionOnly && (!revisionOnly || latest.source.revision.id !== source.revision.id)) {
+            fail(409, '需求依据已更新，请从当前修订重新拟订');
+          }
+          return latest;
+        };
+        const stream = currentAssistantStream();
+        if (stream) {
+          const previewFingerprint = digest({ source, people });
+          stream.setPreviewCheck(() => {
+            const latest = review();
+            return digest({ source: latest.source, people: latest.people }) === previewFingerprint;
+          });
+        }
         const { reply, plan, runtime } = await generate({
           source, people, thread: { ...thread, messages }, targetKey: input.targetKey, sessionId: messages.at(-1).id,
         }, user);
-        const latestUser = currentUser();
-        if (latestUser?.id !== user.id) fail(401, '请重新登录后拟订计划');
-        const latest = context(latestUser, requirementId, store.records());
-        if (source.project && latest.fingerprint !== fingerprint) fail(409, '项目依据已更新，请重新拟订计划');
-        if (latest.revisionOnly && (!revisionOnly || latest.source.revision.id !== source.revision.id)) {
-          fail(409, '需求依据已更新，请从当前修订重新拟订');
-        }
+        review();
         const updatedAt = time();
         const updated = {
           ...thread, sourceFingerprint: fingerprint, revisionOnly, basisRevisionId: source.revision?.id,

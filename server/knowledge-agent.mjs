@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
 import { modelReplyExample } from './coremind-runtime.mjs';
+import { currentAssistantStream } from './assistant-stream.mjs';
 import { visibleThread } from './assistant.mjs';
 import { recordPassages, searchKnowledgePassages } from './knowledge-search.mjs';
 import { ordinaryKnowledgeSources } from './knowledge-library.ts';
@@ -38,12 +39,20 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
     title: question.split(/\r?\n/)[0].slice(0, 48), createdAt: new Date().toISOString(), messages: [] };
   const lastId = thread.messages.at(-1)?.id;
   const observed = new Map();
+  const observedFiles = new Map();
+  const findFile = store.db.prepare('SELECT recordId,sha256 FROM files WHERE id=?');
+  function observeFile(id, recordId) {
+    const current = findFile.get(id);
+    if (!current || current.recordId !== recordId) fail(409, '知识附件已更新，请重新提问');
+    observedFiles.set(id, current.sha256);
+  }
   function currentScope() {
     const actor = currentUser(), records = store.records();
     const knowledge = ordinaryKnowledgeSources(records, true).filter(record => canRead(actor, record, records));
     const byId = new Map(knowledge.map(record => [record.id, record]));
     if (contextId && !byId.has(contextId)) fail(404, '这条知识记录已移除或当前无权查看');
     for (const [id, version] of observed) if (byId.get(id)?.version !== version) fail(409, '知识资料或查看权限已变更，请重新提问');
+    for (const [id, digest] of observedFiles) if (findFile.get(id)?.sha256 !== digest) fail(409, '知识附件已更新，请重新提问');
     return { actor, records, knowledge, byId };
   }
   function checkConversation() {
@@ -68,17 +77,21 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
     return { thread: visibleThread(thread, store.records(), initial.actor, canRead) };
   }
   const history = thread.messages.filter(message => !message.personalCommand).slice(-12).flatMap(message => {
-    const sources = [...(message.knowledgeReadIds || []), ...(message.references || []).map(ref => ref.id)];
+    const citations = message.knowledgeCitations || message.knowledgeSources || [];
+    const sources = [...(message.knowledgeReadIds || []), ...(message.references || []).map(ref => ref.id), ...citations.map(ref => ref.recordId)];
     if (sources.some(id => !initial.byId.has(id))) return [];
+    if (citations.some(ref => ref.fileId && findFile.get(ref.fileId)?.recordId !== ref.recordId)) return [];
     for (const id of sources) observed.set(id, initial.byId.get(id).version);
+    for (const ref of citations) if (ref.fileId) observeFile(ref.fileId, ref.recordId);
     return [{ role: message.role, content: message.content.slice(0, 4000),
-      sources: (message.knowledgeCitations || message.knowledgeSources || []).map(({ recordId, fileId, location }) => ({ recordId, fileId, location })) }];
+      sources: citations.map(({ recordId, fileId, location }) => ({ recordId, fileId, location })) }];
   });
   const citations = new Map();
   const keys = new Map();
   let queried = false;
   function passage(record, file, location, excerpt) {
     observed.set(record.id, record.version);
+    if (file) observeFile(file.id, record.id);
     const source = { recordId: record.id, recordName: title(record), location, excerpt: excerpt.slice(0, 1800),
       ...(record.knowledgeLibrary && { revision: record.knowledgeLibrary.revision }),
       ...(file && { fileId: file.id, fileName: file.name }) };
@@ -117,6 +130,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
       const start = located >= 0 ? located : Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
       queried = true;
       const end = start + (located >= 0 ? 4 : 8);
+      if (!file) for (const attachment of files) observeFile(attachment.id, record.id);
       return { found: true, passages: parts.slice(start, end).map(part => passage(record, file, part.location, part.text)),
         nextOffset: end < parts.length ? end : null, incomplete: Boolean(file?.truncated || file?.unreadable),
         files: file ? undefined : files.map(item => ({ fileId: item.id, fileName: item.name })) };
@@ -129,6 +143,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
   const request = { assistantId: 'knowledge-search', sessionId: id, systemPrompt: prompt(), tools,
     previewText: value => supported(value) ? value.answer : undefined,
     input: { question, history, ...(context && { context: { recordId: context.id, title: title(context) } }) } };
+  currentAssistantStream()?.setPreviewCheck(() => { currentScope(); checkConversation(); return true; });
   let { value, runtime } = await run(request, { dataRoot });
   if (!supported(value)) {
     currentScope();

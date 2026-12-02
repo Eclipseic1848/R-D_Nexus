@@ -53,6 +53,7 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
 
   const item = library?.items.find(entry => entry.id === entryId);
   const editing = Boolean(draft && (entryId ? item?.canEdit : library?.canDraft));
+  const latestDraft = draft && item?.canEdit && draft.version !== item.version ? item : undefined;
   function updateDraft(patch: Partial<KnowledgeDraft>) {
     if (draft) writeDraft(JSON.stringify({ ...draft, ...patch }));
   }
@@ -117,7 +118,7 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
     finally { setBusy(false); }
   }
   async function act(action: 'save' | 'submit' | 'publish' | 'return' | 'revise') {
-    if (busy) return;
+    if (busy || (action === 'save' && latestDraft)) return;
     setBusy(true); setError(''); setNotice('');
     try {
       const payload = {
@@ -131,7 +132,11 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
       setNotice({ save: '草稿已保存', submit: '已提交发布确认', publish: '新版本已生效', return: '已退回起草人', revise: '已创建修订草稿' }[action]);
       setLoadAttempt(value => value + 1);
     } catch (cause) {
-      setError((cause as Error).message);
+      const failure = cause as Error & { status?: number };
+      if (action === 'save' && item && failure.status === 409) {
+        setError('草稿已有更新，请核对最新版后继续。');
+        setLoadAttempt(value => value + 1);
+      } else setError(failure.message);
     } finally { setBusy(false); }
   }
   async function removeAttachment(fileId: string) {
@@ -156,25 +161,41 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
       </button>}
     </div>
     {loadError && retry}
-    {error && <p className="error" role="alert">{error}</p>}
+    {error && !latestDraft && <p className="error" role="alert">{error}</p>}
     {library && entryId && !item && <p role="status">当前账号无法查看这份知识</p>}
     {notice && <p role="status">{notice}</p>}
     {editing && draft ? <form className="panel knowledge-editor" onSubmit={event => { event.preventDefault(); void act('save'); }}>
       <div className="panel-title"><h2>{item ? '修改草稿' : '起草知识'}</h2></div>
-      <label className="field"><span>标题</span><input required maxLength={160} value={draft.title} onChange={event => updateDraft({ title: event.target.value })} /></label>
-      <label className="field"><span id="knowledge-body-label">正文</span><textarea aria-labelledby="knowledge-body-label" rows={10} required maxLength={48000}
+      {latestDraft && <div className="field">
+        <p role="status">草稿已有更新。请核对最新内容后，继续修改自己的草稿或采用最新版。</p>
+        <details>
+          <summary>查看最新版</summary>
+          <strong>{latestDraft.title}</strong>
+          <p className="knowledge-passage">{latestDraft.body}</p>
+        </details>
+        <div className="button-row">
+          <button type="button" onClick={() => {
+            updateDraft({ version: latestDraft.version }); setError('');
+          }}>保留我的填写并继续修改</button>
+          <button type="button" onClick={() => {
+            updateDraft({ title: latestDraft.title, body: latestDraft.body, version: latestDraft.version }); setError('');
+          }}>采用最新版</button>
+        </div>
+      </div>}
+      <label className="field"><span>标题</span><input required maxLength={160} disabled={busy} value={draft.title} onChange={event => updateDraft({ title: event.target.value })} /></label>
+      <label className="field"><span id="knowledge-body-label">正文</span><textarea aria-labelledby="knowledge-body-label" rows={10} required maxLength={48000} disabled={busy}
         value={draft.body} onChange={event => updateDraft({ body: event.target.value })} /></label>
       {!item && <div className="button-row">
-        <label className="field"><span>发布范围</span><select value={draft.scope} onChange={event => updateDraft({ scope: event.target.value as Scope })}>
+        <label className="field"><span>发布范围</span><select value={draft.scope} disabled={busy} onChange={event => updateDraft({ scope: event.target.value as Scope })}>
           {Boolean(library?.organizations.length) && <option value="department">部门内使用</option>}
           {library?.centerId && <option value="center">研发中心统一使用</option>}
         </select></label>
-        {draft.scope === 'department' && <label className="field"><span>所属部门</span><select required value={draft.organizationId}
+        {draft.scope === 'department' && <label className="field"><span>所属部门</span><select required disabled={busy} value={draft.organizationId}
           onChange={event => updateDraft({ organizationId: event.target.value })}>
           {library?.organizations.map(organization => <option key={organization.id} value={organization.id}>{organization.name}</option>)}
         </select></label>}
       </div>}
-      <div className="button-row"><button className="primary" type="submit" disabled={busy}>保存草稿</button>
+      <div className="button-row"><button className="primary" type="submit" disabled={busy || !!latestDraft}>保存草稿</button>
         <button type="button" disabled={busy} onClick={() => writeDraft('')}>取消</button></div>
     </form> : item ? <section className="panel knowledge-detail">
       <div className="panel-title"><div><h2>{item.title}</h2>

@@ -21,6 +21,7 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
   };
   const followUp = '刚才第一条映射的原始编号是什么？';
   const revise = '把项目台账的核对步骤单独列出来。';
+  const changed = Promise.withResolvers(), finished = Promise.withResolvers();
   const run = async ({ assistantId, input, tools }) => {
     if (assistantId === 'governance-review') {
       currentAssistantUsage().prediction = revise;
@@ -43,11 +44,16 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
     }
     const conflict = input.本次办理依据.核对发现.find(item => item.问题 === '同一来源编号映射到不同对象');
     assert.ok(conflict.记录.includes('GOV-TWO'));
-    currentAssistantUsage().prediction = followUp;
+    const stream = currentAssistantUsage();
+    stream.prediction = followUp;
+    stream.delta('正在对照来源编号。');
+    await changed.promise;
+    stream.delta('两个项目的记录都已核对。');
+    await finished.promise;
     return { value: { hasConflict: true, answer: '同一个来源编号映射到两个项目。', sourceIds: ['GOV-ONE', 'GOV-TWO'] } };
   };
   const app = createApp({ filename: ':memory:', seed, initialPassword: password, governanceReviewRuntimeOptions: { run } });
-  t.after(() => app.close());
+  t.after(() => { changed.resolve(); finished.resolve(); return app.close(); });
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());
@@ -76,6 +82,12 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
   }
   await question.fill('为什么显示映射冲突？');
   await button('发送问题').click();
+  await page.getByText('正在对照来源编号。', { exact: true }).waitFor();
+  const person = app.store.records().find(record => record.type === 'Person');
+  app.store.save([{ ...person, data: { ...person.data, nameZh: '其他业务经办人' }, version: person.version + 1 }]);
+  changed.resolve();
+  await page.getByText(/正在对照来源编号。两个项目的记录都已核对。/u).waitFor();
+  finished.resolve();
   const log = page.getByRole('log', { name: '问答记录' });
   await log.getByText('同一个来源编号映射到两个项目。').waitFor();
   const composer = page.getByRole('textbox', { name: '继续追问', exact: true });

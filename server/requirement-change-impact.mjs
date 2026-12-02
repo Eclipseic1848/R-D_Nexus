@@ -89,10 +89,21 @@ function changeSource({ records, user, contextId, canRead, canWrite }) {
   return { change, requirement, baseline, candidate, impacts, projects, byId, statusOf };
 }
 
-export async function reviewRequirementChange(args, { run } = {}) {
-  const { change, requirement, baseline, candidate, impacts, projects, byId, statusOf } = changeSource(args);
-  const comparison = { change: { ...summaryOf(change), status: statusOf(change) }, requirement: summaryOf(requirement),
+function changeComparison({ change, requirement, baseline, candidate, impacts, projects, statusOf }) {
+  return { change: { ...summaryOf(change), status: statusOf(change) }, requirement: summaryOf(requirement),
     baseline: revisionOf(baseline), candidate: revisionOf(candidate), impacts, projects };
+}
+
+export async function reviewRequirementChange(args, { run, currentArgs } = {}) {
+  const initial = changeSource(args);
+  const { change, requirement, baseline, candidate, impacts, projects, byId } = initial;
+  const comparison = changeComparison(initial);
+  const snapshot = JSON.stringify([comparison, text(change.data.description)]);
+  const isCurrent = () => {
+    const latest = changeSource(currentArgs());
+    return snapshot === JSON.stringify([changeComparison(latest), text(latest.change.data.description)]);
+  };
+  if (currentArgs) currentAssistantStream()?.setPreviewCheck(isCurrent);
   const types = [...new Set(impacts.map(item => item.type))];
   const suggestionsExample = Object.fromEntries(types.map(type => [type, '填写本类对象的跟进建议']));
   const format = currentAssistantStream()
@@ -110,6 +121,7 @@ export async function reviewRequirementChange(args, { run } = {}) {
     input: { baseline: comparison.baseline, candidate: comparison.candidate, reason: text(change.data.description), impactTypes: types,
       impacts: impacts.map(({ id, type, title }) => ({ id, type, title })) },
   });
+  if (currentArgs && !isCurrent()) fail(409, '需求变更依据已有更新，请重新核对');
   const { summary: modelSummary } = restoreModelText(value ?? {}, ['summary']);
   const modelSuggestions = restoreModelText(value?.suggestions ?? {}, types);
   const summary = text(modelSummary);

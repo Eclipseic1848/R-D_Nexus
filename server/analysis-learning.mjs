@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { replyMetadata } from './assistant-feedback.mjs';
 import { defineTool } from 'coremind-ai';
 import { modelReplyExample, runCoreMindJson } from './coremind-runtime.mjs';
+import { currentAssistantStream } from './assistant-stream.mjs';
 import { revisedText } from './business-text-revision.mjs';
 
 const instructions = () => `
@@ -167,6 +168,12 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
       const id = randomUUID();
       const base = basedOnId && published(user, { threadId }).find(item => item.recordId === recordId && item.id === basedOnId);
       if (basedOnId && !base) fail(409, '已有更新的发布版本，请重新查看');
+      function checkOrigin() {
+        const live = findOrigin(currentUser(), threadId, recordId).origin;
+        if ((live.fingerprint || live.confirmedAt) !== (origin.fingerprint || origin.confirmedAt)) fail(409, '需求确认结果已有更新，请重新提炼');
+        return true;
+      }
+      currentAssistantStream()?.setPreviewCheck(checkOrigin);
       const { value, runtime } = base ? { value: base } : await model({
         assistantId: 'analysis-learning', sessionId: id, systemPrompt: instructions(),
         input: {
@@ -179,8 +186,7 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
       const evidence = evidenceOf(value?.knowledge?.evidence, sources);
       if (base && evidence.length !== base.knowledge.evidence.length) fail(409, '原版依据已更新，请根据最新需求重新提炼');
       if (!evidence.length) fail(502, '本次没有提炼出能核对原文的知识草稿，请重试');
-      const live = findOrigin(currentUser(), threadId, recordId).origin;
-      if ((live.fingerprint || live.confirmedAt) !== (origin.fingerprint || origin.confirmedAt)) fail(409, '需求确认结果已有更新，请重新提炼');
+      checkOrigin();
       const entry = {
         id, threadId, recordId, owner: user.id, createdAt: new Date().toISOString(),
         originStamp: origin.fingerprint || origin.confirmedAt,
@@ -208,6 +214,7 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
       const instruction = checkedText(input.instruction, 6000, '修改意见', 400);
       const current = contentOf(input, 400), sources = snapshotSources(origin, true);
       const existing = referencesFor(entry, input.revisionEvidence, sources, 400);
+      currentAssistantStream()?.setPreviewCheck(() => Boolean(check(currentUser())));
       const read = defineTool({ name: 'read_learning_source', description: '查询本需求确认时留存的材料段落及原句。可按关键词或原文编号查找。',
         parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false },
         effect: { operations: ['read'], reversible: true }, execute: ({ query }) => {

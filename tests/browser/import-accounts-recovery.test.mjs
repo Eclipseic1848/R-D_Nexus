@@ -84,7 +84,7 @@ with zipfile.ZipFile(path, "a") as archive:
     assert.equal(await page.getByRole('row').filter({ hasText: '二季度需求' }).getByRole('cell', { name: '需求', exact: true }).count(), 1);
     let imports = 0;
     page.on('request', request => { if (request.url() === url + '/api/import') imports++; });
-    await page.route('**/api/state', route => route.abort(), { times: 1 });
+    await page.route('**/api/state?includeAudit=0', route => route.abort(), { times: 1 });
     await submit.click();
     await page.getByRole('status').filter({ hasText: '已导入 1 条记录，列表刷新失败' }).waitFor();
     await page.getByRole('button', { name: '重新加载列表' }).click();

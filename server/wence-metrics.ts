@@ -203,14 +203,23 @@ export function financeView(records: WenceRecord[], from: string, to: string, pr
     const owners = strings(row.data.amountFor);
     return [{ row, kind, currency, cents: amountInCents(amount), owners }];
   });
-  const costKeys = new Set(prepared.filter(item => item.kind === '实际成本').map(item => item.row.id));
   const totals = [...new Set(prepared.map(item => item.currency))].map(currency => {
     const rows = prepared.filter(item => item.currency === currency);
+    const costs = rows.filter(item => item.kind === '实际成本');
+    const costKeys = new Set(costs.map(item => item.row.id));
     const centerCosts = rows.filter(item => item.kind === '实际成本' || (item.kind === '成本分摊'
       && !strings(item.row.data.allocatedFromCost).some(id => costKeys.has(id))));
     const income = rows.filter(item => item.kind === '已确认收入');
-    const projectCost = centerCosts.filter(item => item.owners.some(id => projectIds.has(id)));
+    const belongsToProject = (item: typeof rows[number]) => item.owners.some(id => projectIds.has(id));
+    const allocatedByCost = new Map<string, bigint>();
+    for (const item of rows) {
+      if (item.kind !== '成本分摊' || !belongsToProject(item)) continue;
+      const costId = strings(item.row.data.allocatedFromCost).find(id => costKeys.has(id));
+      if (costId) allocatedByCost.set(costId, (allocatedByCost.get(costId) ?? 0n) + item.cents);
+    }
     const sum = (values: typeof rows) => values.reduce((total, row) => total + row.cents, 0n);
+    const internalCost = centerCosts.filter(item => !belongsToProject(item)).reduce((total, item) =>
+      total + item.cents - (allocatedByCost.get(item.row.id) ?? 0n), 0n);
     const money = (kind: string) => moneyText(sum(rows.filter(item => item.kind === kind)));
     const projectSummary = projects.map(row => {
       const receipts = income.filter(item => item.owners.includes(row.id));
@@ -235,7 +244,7 @@ export function financeView(records: WenceRecord[], from: string, to: string, pr
     const scopedIncome = sum(income);
     const knownProjects = projectSummary.filter(row => row.balance !== null);
     return { currency, income: moneyText(scopedIncome), actualCosts: moneyText(sum(centerCosts)),
-      internalOrUnallocatedCosts: moneyText(sum(centerCosts) - sum(projectCost)), budget: money('预算'),
+      internalOrUnallocatedCosts: moneyText(internalCost), budget: money('预算'),
       contractTotal: money('合同额'), stageSettlement: money('阶段结算收入'), collected: money('回款'),
       recordedCenterBalance: income.length && centerCosts.length ? moneyText(scopedIncome - sum(centerCosts)) : null,
       projects: projectSummary, projectsWithCalculableBalance: knownProjects.length };

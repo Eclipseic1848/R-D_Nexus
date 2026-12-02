@@ -8,6 +8,10 @@ export default {
     }
 
     const indexUrl = new URL(request.url);
+    const { pathname } = indexUrl;
+    if (/^\/(?:api|assets)(?:\/|$)/u.test(pathname) || /[^/]+\.[^/]*\/?$/u.test(pathname)) {
+      return response;
+    }
     indexUrl.pathname = "/index.html";
     indexUrl.search = "";
     return env.ASSETS.fetch(new Request(indexUrl, request));

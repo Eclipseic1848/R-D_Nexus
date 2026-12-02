@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
 import { modelReplyExample } from './coremind-runtime.mjs';
+import { currentAssistantStream } from './assistant-stream.mjs';
 
 export const projectExecutionCapability = {
   id: 'project.execution', label: '项目执行与风险助手', description: '核对任务进展、交期和里程碑，安排风险跟进。', contextTypes: ['Project'], fields: [],
@@ -83,6 +84,16 @@ export async function reviewProjectExecution(args, { run } = {}) {
   const deliveries = [...byId.values()].filter(item => item.type === 'Deliverable'
     && list(item.data.deliverableOf).includes(project.id)).map(item => ({ ...summaryOf(item), status: statusOf(item), plannedEnd: item.data.plannedEnd }));
   const linked = milestones.filter(item => risk.milestoneIds.includes(item.id));
+  const countedIds = new Set();
+  if (args.checkPreviewSources) currentAssistantStream()?.setPreviewCheck(() => {
+    const ids = new Set([...evidenceIds, ...countedIds]);
+    for (const id of ids) {
+      const statusId = byId.get(id)?.data.currentStatus;
+      if (byId.has(statusId)) ids.add(statusId);
+    }
+    args.checkPreviewSources([...ids]);
+    return true;
+  });
   const readProgress = defineTool({ name: 'read_project_progress', description: '查看所选任务登记的阻塞问题及原因、日报、关联里程碑，或核对同项目交付情况。', effect: { operations: ['read'], reversible: true },
     parameters: { type: 'object', properties: { category: { type: 'string', enum: ['issues', 'logs', 'milestones', 'deliveries'] }, offset: { type: 'integer', minimum: 0 } }, required: ['category'], additionalProperties: false },
     execute: ({ category, offset = 0 }) => {
@@ -90,6 +101,7 @@ export async function reviewProjectExecution(args, { run } = {}) {
       const start = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
       const rows = entries.slice(start, start + 12).map(item => ({ ...item, ...(item.description && { description: item.description.slice(0, 2000) }) }));
       args.checkSources?.([project.id, risk.id, ...rows.map(item => item.id)]);
+      for (const item of entries) countedIds.add(item.id);
       for (const item of rows) evidenceIds.add(item.id);
       return { total: entries.length, rows };
     } });

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { analyzeRequirement } from './requirement-analysis.mjs';
 import { parseAnalysisMaterial } from './analysis-materials.mjs';
+import { currentAssistantStream } from './assistant-stream.mjs';
 import { conversationPage, conversationPageSize } from './conversation-page.mjs';
 import { requirementReplyText } from '../shared/planning-reply-text.mjs';
 
@@ -123,6 +124,19 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
         const { skills, knowledge } = learning.retrieve(user, topics);
         const knowledgeDependencies = [...new Set([...dependencies(thread), ...knowledge.map(entry => entry.recordId),
           ...skills.map(entry => entry.recordId), ...sources.filter(entry => entry.sourceType === 'confirmed-assessment').map(entry => entry.id.slice('confirmed-'.length))])];
+        const usedIds = new Set([...knowledgeDependencies, ...(thread.feedbackIds || [])]);
+        const versions = new Map(store.records().filter(record => usedIds.has(record.id)).map(record => [record.id, record.version]));
+        function checkSources() {
+          const actor = currentUser();
+          if (actor?.id !== username) fail(401, '请重新登录后分析需求');
+          if (input.threadId) findThread(username, input.threadId);
+          const records = store.records();
+          if (!canReadSources(actor, { ...thread, knowledgeDependencies }, records)) fail(403, '来源权限已更新，请重新分析');
+          const live = records.filter(record => versions.has(record.id) && versions.get(record.id) === record.version);
+          if (live.length !== versions.size) fail(409, '来源资料已更新，请重新分析');
+          return actor;
+        }
+        currentAssistantStream()?.setPreviewCheck(() => Boolean(checkSources()));
         const { reply, analysis, model, runtime } = await analyzeRequirement({
           messages, materials: sources, previousAnalysis: thread.analysis,
           sessionId: userMessage.id, skills, knowledge,
@@ -142,8 +156,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
             copyText: requirementReplyText(reply, analysis), createdAt: updatedAt }],
           materials, analysis, model, runtime, reuse, knowledgeDependencies, updatedAt,
         };
-        const actor = currentUser();
-        if (actor?.id !== username) fail(401, '请重新登录后分析需求');
+        const actor = checkSources();
         if (!canReadSources(actor, updated)) fail(403, '来源权限已更新，请重新分析');
         store.transaction(() => {
           store.saveThread(username, updated);

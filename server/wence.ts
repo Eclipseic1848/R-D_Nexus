@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
 import type { CoreMindToolDefinition } from 'coremind-ai';
+import { currentAssistantStream } from './assistant-stream.mjs';
 import { catalog, isA } from './catalog.mjs';
 import { applicationReminders } from './application-reminders.ts';
 import { testRequestProgress } from '../shared/test-request.ts';
@@ -396,6 +397,28 @@ export function createWence(context: Custody) {
         对话: dialogue.map(turn => ({ role: turn.role, message: turn.message, references: turn.references })) };
       const request = { assistantId: 'wence', sessionId: undefined, systemPrompt, input: modelInput, tools };
       const options = { dataRoot: context.dataRoot };
+      async function verifySources(latest: Context, live: ReturnType<typeof toolsFor>) {
+        if (JSON.stringify(latest.profile) !== JSON.stringify(actor.profile)
+            || live.center?.id !== scope.center?.id || live.center?.version !== scope.center?.version)
+          fail(409, '当前职责或研发中心档案已有更新，请重新提问');
+        if (signedScope) {
+          const different = JSON.stringify(signedCustomers) !== JSON.stringify(live.customerEvidence(true))
+            || JSON.stringify(unsignedContracts) !== JSON.stringify(live.customerEvidence(false).flatMap(customer =>
+              customer.contracts.filter(contract => !contract.signed).map(contract => ({ ...contract, customer: customer.title }))));
+          if (different) fail(409, '签约记录已有更新，请重新提问');
+        }
+        if (history.length !== (previous ? currentHistory(previous, latest.profile, live.visible).length : 0))
+          fail(409, '对话依据的访问范围已有变化，请重新发送');
+        for (const read of reads) {
+          const next = await live.tools.find(item => item.name === read.name)?.execute(...read.args);
+          if (JSON.stringify(next) !== read.result) fail(409, '相关业务记录已有更新，请重新提问');
+        }
+      }
+      currentAssistantStream()?.setPreviewCheck(async () => {
+        const latest = context.user();
+        await verifySources(latest, toolsFor(latest, context, message));
+        return true;
+      });
       const { value } = command ? { value: command } : await context.run(request, options).catch(error => {
         if (error?.code !== 'budget_exceeded' || !reads.length) throw error;
         return context.run({ ...request, tools: [],
@@ -407,17 +430,7 @@ export function createWence(context: Custody) {
       const latest = context.user();
       if (latest.user.id !== actor.user.id) fail(401, '请重新登录后继续');
       const live = toolsFor(latest, context, message);
-      if (signedScope) {
-        const different = JSON.stringify(signedCustomers) !== JSON.stringify(live.customerEvidence(true))
-          || JSON.stringify(unsignedContracts) !== JSON.stringify(live.customerEvidence(false).flatMap(customer =>
-            customer.contracts.filter(contract => !contract.signed).map(contract => ({ ...contract, customer: customer.title }))));
-        if (different) fail(409, '签约记录已有更新，请重新提问');
-      }
-      if (history.length !== (previous ? currentHistory(previous, latest.profile, live.visible).length : 0)) fail(409, '对话依据的访问范围已有变化，请重新发送');
-      for (const read of reads) {
-        const next = await live.tools.find(item => item.name === read.name)?.execute(...read.args);
-        if (JSON.stringify(next) !== read.result) fail(409, '相关业务记录已有更新，请重新提问');
-      }
+      await verifySources(latest, live);
       // 模型执行后再次检查会话是否被删除或已收到另一轮答复。
       const current = context.store.thread(actor.user.id, id);
       if (current?.requestId === input.requestId) return show(thread(id));

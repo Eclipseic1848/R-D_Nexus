@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
 import { projectOwners } from './project-execution.mjs';
 import { validCalendarDate } from './time.mjs';
+import { currentAssistantStream } from './assistant-stream.mjs';
 
 export const inspectionRectificationCapability = {
   id: 'inspection.rectify', label: '质量巡检整改助手', description: '根据巡检发现拟订整改要求和复验事项。',
@@ -69,14 +70,25 @@ function rectificationFields(input) {
     ? { title, requirements, verification } : null;
 }
 
-export async function reviewInspectionRectification(args, { run } = {}) {
-  const { finding, inspection, affected, evidence, projects, statusOf } = rectificationSource(args);
-  const source = {
+function rectificationFacts({ finding, inspection, affected, evidence, statusOf }) {
+  return {
     finding: { ...summaryOf(finding), status: statusOf(finding), description: finding.data.description || '' },
     inspection: { ...summaryOf(inspection), status: statusOf(inspection) },
     affected: affected.map(record => ({ ...summaryOf(record), type: record.type })),
     evidence: evidence.map(record => ({ ...summaryOf(record), type: record.type, description: record.data.description || '' })),
   };
+}
+
+export async function reviewInspectionRectification(args, { run, currentArgs } = {}) {
+  const initial = rectificationSource(args);
+  const { finding, inspection, affected, evidence, projects } = initial;
+  const source = rectificationFacts(initial);
+  const snapshot = JSON.stringify([source, projects, finding.version]);
+  const isCurrent = () => {
+    const latest = rectificationSource(currentArgs());
+    return snapshot === JSON.stringify([rectificationFacts(latest), latest.projects, latest.finding.version]);
+  };
+  if (currentArgs) currentAssistantStream()?.setPreviewCheck(isCurrent);
   const id = randomUUID();
   const execute = run ?? (await import('./coremind-runtime.mjs')).runCoreMindJson;
   const { value, runtime } = await execute({
@@ -84,6 +96,7 @@ export async function reviewInspectionRectification(args, { run } = {}) {
     systemPrompt: '你是研发巡检整改助手。依据巡检发现及所附证据，为一个整改任务拟订明确的整改要求和可执行的复验事项。写需要改变的业务结果、需要重新核对的操作和可观察的通过标准，围绕本次发现。只返回 JSON 对象 {"title":"整改任务名称","requirements":"整改要求","verification":"复验事项"}。整改及复验均写为待执行工作，真实整改和复验结论由责任人据实记录，负责人、承接项目和日期由项目经理确认。',
     input: { ...source, evidence: source.evidence.map(item => ({ ...item, description: item.description.slice(0, 3000) })) },
   });
+  if (currentArgs && !isCurrent()) fail(409, '巡检或整改依据已有更新，请重新核对');
   const recommendation = rectificationFields(value);
   if (!recommendation) fail(502, '整改要求和复验事项未整理完成，请重新拟订');
   const referencedRecords = new Map([finding, inspection, ...affected, ...evidence].map(record => [record.id, record]));

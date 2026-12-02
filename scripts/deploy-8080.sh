@@ -68,6 +68,11 @@ switch_release() (
     sudo rmdir "$release_hold"
   }
   sudo mkdir "$release_hold"
+  if [[ $(readlink -e "$deployment/current") != "$old" ]]; then
+    echo '候选构建期间正式版本已变化，请以当前版本为基线重新准备发布。' >&2
+    sudo rmdir "$release_hold"
+    exit 1
+  fi
   trap rollback EXIT
   sudo systemctl stop rd-nexus
   cd "$old"

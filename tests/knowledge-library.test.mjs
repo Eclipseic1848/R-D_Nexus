@@ -13,9 +13,9 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   const origin = `http://127.0.0.1:${app.server.address().port}`;
   function browser() {
     let cookie = '';
-    return async (path, body, status = 200) => {
+    return async (path, body, status = 200, method = 'POST') => {
       const response = await fetch(origin + '/api/' + path, body === undefined ? { headers: { cookie } }
-        : { method: 'POST', headers: { cookie, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        : { method, headers: { cookie, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const result = await response.json();
       assert.equal(response.status, status, JSON.stringify(result));
       cookie = response.headers.get('set-cookie')?.split(';')[0] || cookie;
@@ -46,7 +46,21 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   assert.equal((await reviewer(path)).items.some(item => item.id === draft.id), false);
   const { file: attachment } = await author('files', { recordId: draft.id, name: '测试附件.txt', mediaType: 'text/plain',
     content: Buffer.from('检查规则原件。', 'utf8').toString('base64') }, 201);
-  const { item: submitted } = await author(path, { action: 'submit', id: draft.id, version: draft.version });
+  const draftPath = 'records/' + draft.id;
+  await author(draftPath, { version: draft.version }, 200, 'DELETE');
+  const { records, recycledKnowledgeDrafts } = await author('state');
+  const removed = recycledKnowledgeDrafts.find(item => item.id === draft.id);
+  assert.equal(removed.canRestore, true);
+  assert.equal(removed.data.nameZh, draft.title);
+  assert.equal(removed.data.answerText, undefined);
+  assert.equal(records.some(item => item.id === draft.id), false);
+  assert.equal((await reviewer('state')).recycledKnowledgeDrafts.some(item => item.id === draft.id), false);
+  await author(draftPath + '/files', undefined, 404);
+  await author(draftPath + '/restore', { version: removed.version });
+  const restored = (await author(path)).items.find(item => item.id === draft.id);
+  assert.equal(restored.body, draft.body);
+  assert.equal((await author(draftPath + '/files')).files[0].id, attachment.id);
+  const { item: submitted } = await author(path, { action: 'submit', id: draft.id, version: restored.version });
   await other(path, { action: 'publish', id: draft.id, version: submitted.version }, 404);
   const { item: published } = await reviewer(path, { action: 'publish', id: draft.id, version: submitted.version });
   assert.equal(published.revision, 1);
@@ -102,4 +116,18 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   const { item: centerPublished } = await admin(path, { action: 'publish', id: centerReview.item.id, version: centerReview.item.version });
   assert.equal(centerPublished.scope, 'center');
   assert.equal((await other(path)).items.some(item => item.id === centerPublished.id && item.active), true);
+
+  const { item: obsolete } = await author(path, { action: 'revise', id: versionTwo.id, version: versionTwo.version });
+  await author('records/' + obsolete.id, { version: obsolete.version }, 200, 'DELETE');
+  const { item: replacement } = await author(path, { action: 'revise', id: versionTwo.id, version: versionTwo.version });
+  assert.notEqual(replacement.id, obsolete.id);
+  const trashed = (await author('state')).recycledKnowledgeDrafts.find(item => item.id === obsolete.id);
+  await author('records/' + obsolete.id + '/restore', { version: trashed.version }, 409);
+
+  const account = app.store.accounts().find(item => item.id === 'library.writer');
+  app.store.saveAccount({ ...account, role: 'viewer' });
+  await author('login', { username: 'library.writer', password });
+  assert.equal((await author('state')).recycledKnowledgeDrafts.length, 0);
+  assert.equal((await author(path)).items.find(item => item.id === versionTwo.id).canRevise, false);
+  await author(path, { action: 'revise', id: versionTwo.id, version: versionTwo.version }, 403);
 });

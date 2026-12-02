@@ -3,6 +3,7 @@ import { catalog, isA } from './catalog.mjs';
 import { approvedRevision } from './project-planning-workspace.mjs';
 import { verifiedCaseEvidence } from '../shared/test-design-coverage.ts';
 import { modelReplyExample } from './coremind-runtime.mjs';
+import { currentAssistantStream } from './assistant-stream.mjs';
 
 export const testDesignCapability = {
   id: 'test.design', label: '测试设计助手', description: '根据已确认修订的验收条件拟订用例。',
@@ -75,8 +76,14 @@ export function testCaseDescriptionForRevision(description, acceptanceCriteria) 
   return acceptanceCriteria?.includes(quote) ? description : description.slice(index + 2);
 }
 
-export async function generateTestDesign(args, { run } = {}) {
+export async function generateTestDesign(args, { run, currentArgs } = {}) {
   const { revision, requirement, relations } = testDesignSource(args);
+  const isCurrent = () => {
+    const latest = testDesignSource(currentArgs());
+    return latest.revision.id === revision.id && latest.revision.version === revision.version
+      && latest.requirement.id === requirement.id && latest.requirement.version === requirement.version;
+  };
+  if (currentArgs) currentAssistantStream()?.setPreviewCheck(isCurrent);
   const source = {
     requirement: { id: requirement.id, title: titleOf(requirement) },
     revision: { id: revision.id, title: titleOf(revision), versionLabel: revision.data.versionLabel || '', acceptanceCriteria: revision.data.acceptanceCriteria },
@@ -93,6 +100,7 @@ export async function generateTestDesign(args, { run } = {}) {
         coverage: [{ scenarioId: 1, step: '逐字摘录 steps 的对应整行', expected: '摘自该用例 expected 的对应结果' }] }] }, null, 2),
     input: source,
   });
+  if (currentArgs && !isCurrent()) fail(409, '测试设计依据已有更新，请重新打开');
   const cases = (Array.isArray(value?.cases) ? value.cases : []).flatMap(input => {
     const fields = editableFields(input);
     const quote = verifiedQuote(input?.quote, source.revision.acceptanceCriteria);

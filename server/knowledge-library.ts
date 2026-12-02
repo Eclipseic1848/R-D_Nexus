@@ -55,7 +55,25 @@ export function knowledgeLibraryAccess(user: Actor, record: Row, records: Row[],
 export function knowledgeLibraryWritable(user: Actor, record: Row): boolean | undefined {
   const publication = record?.knowledgeLibrary;
   if (!publication) return;
-  return live(record) && publication.status === 'draft' && publication.owner === user.id && user.role !== 'viewer';
+  return live(record) && ownsWritableDraft(user, publication);
+}
+
+function ownsWritableDraft(user: Actor, publication: Publication) {
+  return publication.status === 'draft' && publication.owner === user.id && user.role !== 'viewer';
+}
+
+export function canRestoreKnowledgeDraft(user: Actor, record: Row): boolean {
+  return !!record.knowledgeLibrary && !!record.deleted && !record.archived && !record.frozen
+    && ownsWritableDraft(user, record.knowledgeLibrary);
+}
+
+export function checkKnowledgeDraftRestore(item: Row, records: Row[]) {
+  if (!managed(item)) return;
+  const { seriesId, revision } = item.knowledgeLibrary;
+  if (records.filter(managed).some(record => live(record) && record.knowledgeLibrary.seriesId === seriesId
+    && (record.knowledgeLibrary.status !== 'published' || record.knowledgeLibrary.revision >= revision))) {
+    fail(409, '这份知识已有更新的修订，请在知识库打开当前版本');
+  }
 }
 
 function latestRevisions(records: Row[]) {
@@ -97,6 +115,10 @@ function canPublish({ user, administrator }: Context, item: PublicationRow, reco
     : departmentReviewer(user, item.knowledgeLibrary, records);
 }
 
+function canRevise(context: Context, item: PublicationRow, records: Row[]) {
+  return context.user.role !== 'viewer' && (item.knowledgeLibrary.owner === context.user.id || canPublish(context, item, records));
+}
+
 function describe(context: Context, item: Row, records: Row[], latest: Map<string, PublicationRow>) {
   const publication = item.knowledgeLibrary;
   const owner = item.data.ownedBy;
@@ -110,8 +132,7 @@ function describe(context: Context, item: Row, records: Row[], latest: Map<strin
     confirmedBy: publication?.confirmedBy && name(publication.confirmedBy),
     canEdit: knowledgeLibraryWritable(context.user, item) === true,
     canPublish: managed(item) && publication?.status === 'submitted' && canPublish(context, item, records),
-    canRevise: publication?.status === 'published' && active && (publication.owner === context.user.id
-      || (managed(item) && canPublish(context, item, records))) };
+    canRevise: managed(item) && active && canRevise(context, item, records) };
 }
 
 export function readKnowledgeLibrary(context: Context) {
@@ -181,7 +202,7 @@ export function writeKnowledgeLibrary(context: Context & { input: Input }) {
         }
       } else if (input.action === 'revise') {
         if (publication.status !== 'published' || latest.get(publication.seriesId)?.id !== before.id) fail(409, '请选择当前生效版本修订');
-        if (publication.owner !== user.id && !canPublish(context, before, records)) fail(403, '请由起草人或发布负责人修订');
+        if (!canRevise(context, before, records)) fail(403, '请由起草人或发布负责人修订');
         const draft = records.filter(managed).find(record => live(record) && record.knowledgeLibrary.seriesId === publication.seriesId
           && record.knowledgeLibrary.status !== 'published');
         if (draft) {

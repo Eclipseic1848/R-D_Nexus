@@ -1,6 +1,6 @@
 import { auditActionName } from '../src/audit-action.js';
 import { createServer as httpServer } from 'node:http';
-import { isAssistantInteraction, previewVersionReader, serveAssistantStream, wantsAssistantStream, withAssistantUsage } from './assistant-stream.mjs';
+import { currentAssistantStream, isAssistantInteraction, previewVersionReader, serveAssistantStream, wantsAssistantStream, withAssistantUsage } from './assistant-stream.mjs';
 import { createFeedback, feedbackAdmin } from './assistant-feedback.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -48,7 +48,7 @@ import { answerWorkbench, workbenchData } from './workbench.ts';
 import { createWorkbenchTools } from './workbench-tools.ts';
 import { canViewWenceTurn, createWence } from './wence.ts';
 import { wenceProfile } from './wence-scope.ts';
-import { knowledgeLibraryAccess, knowledgeLibraryWritable, ordinaryKnowledgeSources, readKnowledgeLibrary, writeKnowledgeLibrary } from './knowledge-library.ts';
+import { canRestoreKnowledgeDraft, checkKnowledgeDraftRestore, knowledgeLibraryAccess, knowledgeLibraryWritable, ordinaryKnowledgeSources, readKnowledgeLibrary, writeKnowledgeLibrary } from './knowledge-library.ts';
 import { searchKnowledgePassages } from './knowledge-search.mjs';
 import { createPersonalMemory } from './personal-memory.ts';
 import { handleConversationHistory, saveAssistantRun } from './conversation-history.mjs';
@@ -703,7 +703,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     const active = visibleRecords(user, all).filter(item => !item.deleted && !item.archived);
     return { all, records: active, desk: workbenchData(active, inboxNotifications(user, active, all)) };
   }
-  async function chatInWorkbench(token, input, offered) {
+  async function chatInWorkbench(token, input, offered, previousSources) {
     const currentUser = () => store.session(token) || fail(401, '请重新登录');
     const actor = currentUser();
     function toolScope(user, { all, records, desk }) {
@@ -717,41 +717,61 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         readReport: canReport ? day => workReports.view(user, day) : undefined });
     }
     const initial = readWorkbench(actor);
+    const initialRecords = new Map(initial.records.map(row => [row.id, row]));
+    const modelVisibleIds = new Set(initial.records.filter(row => !isSensitivePersonnelRecord(row.type)).map(row => row.id));
     const scope = toolScope(actor, initial);
     const reads = [];
+    const historySourceIds = new Set();
+    function collectSources(value, visibleIds) {
+      if (typeof value === 'string' && visibleIds.has(value)) historySourceIds.add(value);
+      else if (value && typeof value === 'object') Object.values(value).forEach(item => collectSources(item, visibleIds));
+    }
+    async function toolReadsStillMatch(user, workspace) {
+      if (!reads.length) return true;
+      const latest = toolScope(user, workspace);
+      for (const { name, args, fingerprint } of reads) {
+        const tool = latest.tools.find(item => item.name === name);
+        if (!tool || digest(await tool.execute(...args)) !== fingerprint) return false;
+      }
+      return true;
+    }
+    currentAssistantStream()?.setPreviewCheck(async () => {
+      const user = currentUser();
+      const historyIds = Array.isArray(input.history) ? input.history.flatMap(turn =>
+        turn?.role === 'assistant' && Array.isArray(turn.itemIds) && turn.itemIds.every(id => modelVisibleIds.has(id))
+          ? turn.itemIds : []) : [];
+      const priorIds = new Set([input.contextId, ...previousSources, ...historyIds].filter(Boolean));
+      if (!priorIds.size && !reads.length) return true;
+      const live = readWorkbench(user);
+      const liveRecords = new Map(live.records.map(row => [row.id, row]));
+      for (const id of priorIds) {
+        const before = initialRecords.get(id), row = liveRecords.get(id);
+        if (!before || !row || digest(row) !== digest(before)) return false;
+      }
+      return toolReadsStillMatch(user, live);
+    });
     const tools = scope.tools.map(definition => ({ ...definition, execute: async (...args) => {
       const user = currentUser();
-      const live = toolScope(user, readWorkbench(user));
+      const workspace = readWorkbench(user);
+      const live = toolScope(user, workspace);
       const tool = live.tools.find(item => item.name === definition.name);
       if (!tool) fail(403, '当前账号无法查询这项业务。');
       const result = await tool.execute(...args);
       for (const [id, item] of live.items) scope.items.set(id, item);
       for (const [id, link] of live.links) scope.links.set(id, link);
-      reads.push({ name: tool.name, args, fingerprint: digest(result), records: result });
+      collectSources(result, new Set(workspace.records.map(row => row.id)));
+      reads.push({ name: tool.name, args, fingerprint: digest(result) });
       return result;
     } }));
     const memoryReply = memoryCommand(actor, input?.message, input?.requestId, offered);
-    const reply = memoryReply ? { ...memoryReply, items: [], itemIds: [], personalCommand: true } : await answerWorkbench(input, { ...scope, tools, today: initial.desk.today,
-      visibleIds: new Set(initial.records.filter(item => !isSensitivePersonnelRecord(item.type)).map(item => item.id)) }, {
+    const reply = memoryReply ? { ...memoryReply, items: [], itemIds: [], personalCommand: true } : await answerWorkbench(input,
+      { ...scope, tools, today: initial.desk.today, visibleIds: modelVisibleIds }, {
       ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...workbenchRuntimeOptions,
       run: withModelAudit(actor, 'workbench', workbenchRuntimeOptions?.run),
     });
     const user = currentUser();
-    if (reads.length) {
-      // 回复正文也会引用业务事实，发回前核对模型实际读取的内容。
-      const latest = toolScope(user, readWorkbench(user));
-      for (const { name, args, fingerprint } of reads) {
-        const tool = latest.tools.find(item => item.name === name);
-        if (!tool || digest(await tool.execute(...args)) !== fingerprint) fail(409, '相关业务记录已更新，请重新提问。');
-      }
-    }
-    const visibleIds = new Set(initial.records.map(row => row.id));
-    const historySourceIds = new Set();
-    function collect(value) {
-      if (typeof value === 'string' && visibleIds.has(value)) historySourceIds.add(value);
-      else if (value && typeof value === 'object') Object.values(value).forEach(collect);
-    }
-    for (const read of reads) collect(read.records);
+    // 回复正文也会引用业务事实，发回前核对模型实际读取的内容。
+    if (reads.length && !await toolReadsStillMatch(user, readWorkbench(user))) fail(409, '相关业务记录已更新，请重新提问。');
     return { ...reply, historySourceIds: [...historySourceIds] };
   }
   function withModelAudit(user, context, run = runCoreMindJson, allowPreferences = true) {
@@ -781,11 +801,21 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     const path = req.url.split('?', 1)[0];
     if (!wantsAssistantStream(req, path)) return isAssistantInteraction(req, path)
       ? withAssistantUsage(() => handle(req, res)) : handle(req, res);
-    const token = tokenOf(req), before = previewVersion.get();
-    // 正文先于业务复核送达，只有本轮读取期间数据未变且会话仍有效时才展示增量。
-    const canPreview = () => {
-      const now = previewVersion.get();
-      return now.local === before.local && now.external === before.external && Boolean(store.session(token));
+    const token = tokenOf(req), actor = store.session(token);
+    let before = previewVersion.get(actor?.id ?? ''), previewBlocked = false;
+    const canPreview = check => {
+      if (previewBlocked || !actor || canonical(store.session(token)) !== canonical(actor)) return false;
+      const now = previewVersion.get(actor.id);
+      if (now.memory !== before.memory || now.external !== before.external) return false;
+      if (now.local === before.local) return true;
+      if (!check) return false;
+      // 只续送经过本轮来源复核的数据。复核期间再次写入时由整轮校验给出最终回执。
+      return Promise.resolve().then(check).then(allowed => {
+        const after = previewVersion.get(actor.id);
+        previewBlocked = !allowed || canonical(after) !== canonical(now) || canonical(store.session(token)) !== canonical(actor);
+        if (!previewBlocked) before = now;
+        return !previewBlocked;
+      }).catch(() => { previewBlocked = true; return false; });
     };
     return serveAssistantStream(res, path, canPreview, stream => handle(req, res, stream));
   });
@@ -942,7 +972,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       }
       const historyResponse = await handleConversationHistory({
         route, method: req.method, user, store, params: requestUrl.searchParams,
-        readBody: () => bodyOf(req), chatWorkbench: (input, offered) => chatInWorkbench(token, input, offered),
+        readBody: () => bodyOf(req), chatWorkbench: (input, offered, previousSources) => chatInWorkbench(token, input, offered, previousSources),
         offerMemory: (message, priorMessages) => personalMemory.suggestion(user.id, message, priorMessages),
         readWorkbenchContext: id => recordOf(store.records(), id, user),
         referenceReader: () => {
@@ -1114,14 +1144,21 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         user = store.session(token);
         if (!user) fail(401, '请先登录');
         const projectId = decodeURIComponent(weeklyProject[1]);
-        const inspect = () => {
+        const inspect = (actor = user) => {
           const before = store.records();
-          const view = projectWeeklyView({ projectId, date: input.date, records: before, user, canRead, canWrite });
+          const view = projectWeeklyView({ projectId, date: input.date, records: before, user: actor, canRead, canWrite });
           return { before, view: { ...view, basisToken: digest(view) } };
         };
         const { view } = inspect();
         if (!weeklyProject[2]) return send(200, view);
         if (input.basisToken !== view.basisToken) fail(409, '周报依据已更新，请重新打开核对');
+        const reviewedView = () => {
+          const actor = store.session(token) || fail(401, '请先登录');
+          const fresh = inspect(actor).view;
+          if (fresh.basisToken !== view.basisToken) fail(409, '周报依据已更新，请重新核对');
+          return fresh;
+        };
+        stream?.setPreviewCheck(() => Boolean(reviewedView()));
         if (weeklyProject[2] === 'revise') {
           const question = businessText(input.question, '周报调整要求'), draft = input.description;
           if (typeof draft !== 'string' || !draft.trim() || draft.length > 6000) fail(422, '请先填写或整理周报正文');
@@ -1132,13 +1169,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           })) : [];
           const run = withModelAudit(user, 'project-weekly-review', weeklyReportRuntimeOptions?.run);
           const { value } = await run({ assistantId: 'project-weekly-review', sessionId: undefined,
-            tools: [projectWeeklyEvidence(() => {
-              user = store.session(token);
-              if (!user) fail(401, '请先登录');
-              const fresh = inspect().view;
-              if (fresh.basisToken !== view.basisToken) fail(409, '周报依据已更新，请重新核对');
-              return fresh.facts;
-            })],
+            tools: [projectWeeklyEvidence(() => reviewedView().facts)],
             systemPrompt: '你是项目周报助手。根据实际项目事实、对话和经办人当前的正文回答问题。需要调整时，只改用户要求的段落，保留其他手工编辑。没有查实的原因写待核对。返回 JSON {"answer":"简短回复","changes":[{"original":"逐字复制需要替换的原文","replacement":"修订的文字"}]}。每个 original 在正文中必须唯一；有选择原文时仅在所选范围内修改。仅解释时 changes 为空。',
             input: { project: view.project.title, period: view.period, question, history, draft, selection,
               facts: view.facts.slice(0, 20).map(fact => ({ category: fact.category, text: fact.text, sources: fact.references.map(ref => ref.title) })), totalFacts: view.facts.length },
@@ -1234,7 +1265,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         if (!current) fail(401, '请先登录');
         const result = route.endsWith('/draft') ? workReports.update(current, input)
           : route.endsWith('/submit') ? workReports.submit(current, input)
-          : await workReports.organize(current, input, withModelAudit(current, 'employee-work-report', workReportRuntimeOptions?.run));
+          : await workReports.organize(current, input, withModelAudit(current, 'employee-work-report', workReportRuntimeOptions?.run), readCurrentUser);
         if (!store.session(token)) fail(401, '请重新登录');
         if (route.endsWith('/organize')) {
           const view = workReports.view(current, input.date);
@@ -1285,14 +1316,24 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           if (previous && !inquiryReadable(previous, all, actor)) fail(403, '统计范围已更新，请重新选择指标和统计对象');
           return all.filter(item => canRead(actor, item, all));
         };
+        const checks = [];
+        const checkRead = read => (...args) => {
+          const result = read(readableNow(), ...args);
+          checks.push({ hash: digest(result), read: visible => read(visible, ...args) });
+          return result;
+        };
+        const initial = digest(view);
+        const verifyInquirySources = () => {
+          const visible = readableNow();
+          return initial === digest(indicatorInquiry({ ...selection, records: visible }))
+            && checks.every(({ hash, read }) => hash === digest(read(visible)));
+        };
+        stream?.setPreviewCheck(verifyInquirySources);
         const result = await answerIndicatorInquiry(question, turns, { view,
-          periods: () => indicatorInquiry({ ...bound, records: readableNow() }).periods,
-          read: (periodId, comparisonPeriodId) => indicatorInquiry({ ...bound, periodId, comparisonPeriodId,
-            keyResultId: periodId === bound.periodId ? bound.keyResultId : undefined, records: readableNow() }),
-          originals: (periodFacts, ids) => {
-            const visible = readableNow();
-            return ids.map(id => indicatorSourceDetails(periodFacts, id, visible)).filter(Boolean);
-          },
+          periods: checkRead(visible => indicatorInquiry({ ...bound, records: visible }).periods),
+          read: checkRead((visible, periodId, comparisonPeriodId) => indicatorInquiry({ ...bound, periodId, comparisonPeriodId,
+            keyResultId: periodId === bound.periodId ? bound.keyResultId : undefined, records: visible })),
+          originals: checkRead((visible, periodFacts, ids) => ids.map(id => indicatorSourceDetails(periodFacts, id, visible)).filter(Boolean)),
         }, {
           ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...indicatorInquiryRuntimeOptions,
           run: withModelAudit(user, inquiryKind, indicatorInquiryRuntimeOptions?.run),
@@ -1303,6 +1344,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const currentUser = store.session(token);
         if (!currentUser || currentUser.id !== user.id) fail(401, '请重新登录后查询');
         if (!inquiryReadable(thread, store.records(), currentUser)) fail(403, '统计范围已更新，请重新选择指标和统计对象');
+        if (!verifyInquirySources()) fail(409, '指标或统计依据已更新，请重新查询');
         if (previous && (store.thread(user.id, previous.id)?.response.turns?.length || 1) !== turns.length)
           fail(409, '会话已有新回答，请从最近问数重新打开');
         const askedAt = date(), turn = { question, askedAt, answer: result.answer, citations: result.citations };
@@ -1345,8 +1387,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const { contextId, requestId, targetId } = input;
         const saving = route.endsWith('/save');
         const modification = businessText(input.modification, '拟修改内容');
-        const review = records => {
-          const view = inspectGovernance(records, user, saving ? { contextId } : input);
+        const review = (records, actor = user) => {
+          const view = inspectGovernance(records, actor, saving ? { contextId } : input);
           if (saving && !view.canSave) fail(403, '请从可办理的治理档案保存核对结果');
           if (view.reviewToken !== input.reviewToken) fail(409, '治理依据已更新，请重新核对相关记录');
           if (targetId && !view.targets.some(item => item.id === targetId)) fail(422, '请选择本次要核对的映射对象');
@@ -1354,6 +1396,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         };
         if (!saving) {
           const view = review(store.records());
+          stream?.setPreviewCheck(() => Boolean(review(store.records(), readCurrentUser())));
           const revision = textRevision(input.revision);
           const { run = runCoreMindJson, ...runtimeOptions } = governanceReviewRuntimeOptions || {};
           const { value } = await withModelAudit(user, 'governance-review', run)({ assistantId: 'governance-review', sessionId: undefined,
@@ -1415,20 +1458,21 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       const applicationRoute = /^\/api\/records\/([^/]+)\/application-preparation(?:\/(suggest|follow-up))?$/.exec(route);
       if (applicationRoute && ((!applicationRoute[2] && req.method === 'GET') || (applicationRoute[2] && req.method === 'POST'))) {
         const caseId = decodeURIComponent(applicationRoute[1]);
-        const inspect = records => applicationPreparation({ caseId, records, user, canRead, canWrite });
+        const inspect = (records, actor = user) => applicationPreparation({ caseId, records, user: actor, canRead, canWrite });
         if (req.method === 'GET') {
           const view = inspect(store.records());
           return send(200, { ...view, basisToken: digest(view) });
         }
         const input = await bodyOf(req);
-        const review = records => {
-          const view = inspect(records);
+        const review = (records, actor = user) => {
+          const view = inspect(records, actor);
           if (!view.canSave) fail(403, '请由申报经办人办理待办');
           if (input.basisToken !== digest(view)) fail(409, '申报要求、材料或期限已更新，请重新核对');
           return { view, basis: applicationFollowUpBasis(view, input) };
         };
         if (applicationRoute[2] === 'suggest') {
           const { view, basis } = review(store.records());
+          stream?.setPreviewCheck(() => Boolean(review(store.records(), readCurrentUser())));
           const draft = await draftApplicationFollowUp(view, basis, {
             ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...applicationPreparationRuntimeOptions,
             run: withModelAudit(user, 'application.note', applicationPreparationRuntimeOptions?.run),
@@ -1489,6 +1533,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         };
         if (route.endsWith('/suggest')) {
           const view = review(store.records());
+          stream?.setPreviewCheck(() => Boolean(review(store.records(), readCurrentUser())));
           const revision = textRevision(input.revision);
           const { run = runCoreMindJson, ...runtimeOptions } = quotePreparationRuntimeOptions || {};
           const source = item => ({ title: item.title, ...(item.revision && { 修订: item.revision }), description: item.description });
@@ -1860,7 +1905,9 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         let thread = previous && !changedRecordContext ? previous : { id: randomUUID(), title: '', messages: [], createdAt: date() };
         const args = { records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, canRead, canWrite };
         stream?.status('正在核对业务记录');
-        const modelForCapability = options => ({ run: withModelAudit(user, input.capabilityId, options?.run) });
+        const modelForCapability = options => ({ run: withModelAudit(user, input.capabilityId, options?.run),
+          currentArgs: () => ({ ...args, user: readCurrentUser() || fail(401, '请重新登录'), records: store.records() }),
+        });
         const daily = input.capabilityId === 'daily.compose' && input.compose === true ? await composeDailyReply(args, modelForCapability(dailyRuntimeOptions)) : null;
         const priorRisk = input.capabilityId === projectExecutionCapability.id && previous?.capabilityId === input.capabilityId && previous.contextId === input.contextId
           && previous.messages.findLast(item => item.execution)?.execution.risks[0]?.id === input.fields?.taskId ? previous : null;
@@ -1876,16 +1923,21 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             if (source.version !== records.find(item => item.id === id)?.version) fail(409, '项目依据已更新，请重新核对');
           }
         };
+        const historicalRiskIds = riskHistory.flatMap(item => [
+          ...(item.references || []).map(ref => ref.id), ...(item.businessReadIds || []),
+        ]);
+        const checkRiskPreviewSources = ids => {
+          checkRiskSources([...new Set([...ids, ...historicalRiskIds])]);
+          if (priorRisk && store.thread(user.id, priorRisk.id)?.messages.at(-1)?.id !== priorRisk.messages.at(-1)?.id)
+            fail(409, '会话已更新，请重新打开项目风险核对');
+        };
         const execution = input.capabilityId === projectExecutionCapability.id ? await reviewProjectExecution({ ...args,
-          checkSources: checkRiskSources,
+          checkSources: checkRiskSources, checkPreviewSources: checkRiskPreviewSources,
           history: riskHistory.map(({ role, content, execution: detail }) => ({ role, content, assessment: detail?.risks[0]?.assessment, suggestion: detail?.risks[0]?.suggestion })),
         }, modelForCapability(projectExecutionRuntimeOptions)) : null;
         if (execution) {
-          const refs = [...new Set([...execution.references.map(ref => ref.id),
-            ...riskHistory.flatMap(item => [...(item.references || []).map(ref => ref.id), ...(item.businessReadIds || [])])])];
-          checkRiskSources(refs);
-          if (priorRisk && store.thread(user.id, priorRisk.id)?.messages.at(-1)?.id !== priorRisk.messages.at(-1)?.id)
-            fail(409, '会话已更新，请重新打开项目风险核对');
+          const refs = [...new Set([...execution.references.map(ref => ref.id), ...historicalRiskIds])];
+          checkRiskPreviewSources(refs);
           execution.businessReadIds = refs;
         }
         const change = input.capabilityId === changeImpactCapability.id ? await reviewRequirementChange(args, modelForCapability(changeImpactRuntimeOptions)) : null;
@@ -2080,7 +2132,12 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           && (user.role === 'admin' || (!governanceRecords.has(type) && !isSensitivePersonnelRecord(type) && (!workDatabase || !isOrganizationAuthority(type)))));
         const planningRequirementIds = planning.eligibleRequirementIds(records);
         const inspectionHistory = isManagementRole(user.role) ? new Set(store.workflowContextIds(user.id, inspectionRectificationCapability.id)) : new Set();
-        const state = { records, user, workDatabase, catalogVersion: catalog.version, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
+        const recycledKnowledgeDrafts = all.filter(record => canRestoreKnowledgeDraft(user, record))
+          .map(({ id, type, version, deletedAt, updatedAt, data }) => ({
+            id, type, version, deletedAt, updatedAt, deleted: true, canRestore: true,
+            data: { nameZh: data.nameZh, ownedBy: data.ownedBy }, knowledgeLibrary: { status: 'draft' },
+          }));
+        const state = { records, recycledKnowledgeDrafts, user, workDatabase, catalogVersion: catalog.version, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
           canUseWence: !!wenceProfile(user, administrator, all, store.accounts()),
           canManageAssistantFeedback: feedbackAdmin(user, administrator),
           dailyTaskIds: dailyTaskIds(user, all, canWrite),
@@ -2101,7 +2158,9 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           indicatorInquiryIds: live.filter(item => !item.archived && ids.has(item.id) && indicatorContextTypes.has(item.type)).map(item => item.id),
           governanceReviewIds: records.filter(item => !item.deleted && !item.archived && governanceReviewTypes.has(item.type)
             && !isRegisteredRecordSource(item) && !isBuiltInSourceChannel(item)).map(item => item.id),
-          audit: store.auditPage({ user, workDatabase, visibleIds: [...ids], size: 300 }).items,
+          ...(requestUrl.searchParams.get('includeAudit') !== '0' && {
+            audit: store.auditPage({ user, workDatabase, visibleIds: [...ids], size: 300 }).items,
+          }),
           notifications, workflowCatalog };
         if (requestUrl.searchParams.get('includeCatalog') === '1') state.catalog = catalog;
         return await sendWorkspaceJson(req, res, JSON.stringify(state), elapsed);
@@ -2282,7 +2341,10 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       if (objectRoute) {
         const id = decodeURIComponent(objectRoute[1]), section = objectRoute[2], actionId = objectRoute[3] && decodeURIComponent(objectRoute[3]);
         const input = ['POST', 'PUT', 'DELETE'].includes(req.method) ? await bodyOf(req) : null;
-        const before = store.records(), target = recordOf(before, id, user);
+        const before = store.records();
+        const deletedDraft = section === 'restore' && req.method === 'POST'
+          ? before.find(record => record.id === id && canRestoreKnowledgeDraft(user, record)) : undefined;
+        const target = deletedDraft || recordOf(before, id, user);
         if (section === 'actions' && req.method === 'GET') {
           const actions = target.deleted ? [] : getActions(target, before.filter(r => !r.deleted), user);
           return send(200, { actions: actions.map(action => {
@@ -2306,12 +2368,13 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         if (section === 'files' && req.method === 'GET') return send(200, { files: filesForRecord(id) });
         if (!section && req.method === 'GET') return send(200, { record: visibleRecords(user, before).find(r => r.id === id) });
         if ((!section && req.method === 'DELETE') || (section === 'restore' && req.method === 'POST')) {
-          if (!canWrite(user, target, before)) fail(403, '无权删除或恢复此对象');
+          if (!deletedDraft && !canWrite(user, target, before)) fail(403, '无权删除或恢复此对象');
           checkVersion(target, input.version);
           if (systemRecords.has(target.type) || target.frozen) fail(403, '正式办理、审计及冻结记录不能删除或恢复');
           checkLineDraft(target, before);
           const restoring = section === 'restore';
           if (restoring ? !target.deleted : target.deleted) fail(409, restoring ? '记录不在回收站，无需恢复' : '记录已在回收站');
+          if (deletedDraft) checkKnowledgeDraftRestore(deletedDraft, before);
           if (restoring) checkReferences(target.data, before.map(r => r.id === id ? { ...r, deleted: false } : r), user);
           else {
             const referencing = referencesTo(id, before);
@@ -2324,8 +2387,10 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
               fail(409, '该组织仍用于账户授权，请先调整账户管理范围');
           }
           const next = { ...target, deleted: !restoring, deletedAt: restoring ? null : date(), deletedBy: restoring ? null : user.id };
-          const result = store.transaction(() => commit(before, before.map(r => r.id === id ? next : r), user, restoring ? 'record.restore' : 'record.delete', [id], randomUUID(), `${restoring ? '恢复' : '删除'}${target.data.nameZh || id}`));
-          return send(200, result);
+          const candidate = before.map(r => r.id === id ? next : r);
+          const result = store.transaction(() => commit(before, candidate, user, restoring ? 'record.restore' : 'record.delete', [id], randomUUID(), `${restoring ? '恢复' : '删除'}${target.data.nameZh || id}`));
+          const record = visibleRecords(user, candidate.map(r => r.id === id ? result.record : r)).find(r => r.id === id);
+          return send(200, { ...result, record });
         }
         if (!section && req.method === 'PUT') {
           editable(target, user, before);
@@ -2375,8 +2440,10 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             fail(409, '该组织仍用于账户授权，请先调整账户管理范围');
           const referencing = referencesTo(id, before);
           if (referencing.length) fail(409, `仍有${referencing.length}条有效记录引用此对象，请先处理关联`);
-          const result = store.transaction(() => commit(before, before.map(r => r.id === id ? { ...r, archived: true } : r), user, 'record.archive', [id], randomUUID(), `归档${target.data.nameZh || id}`));
-          return send(200, result);
+          const candidate = before.map(r => r.id === id ? { ...r, archived: true } : r);
+          const result = store.transaction(() => commit(before, candidate, user, 'record.archive', [id], randomUUID(), `归档${target.data.nameZh || id}`));
+          const record = visibleRecords(user, candidate.map(r => r.id === id ? result.record : r)).find(r => r.id === id);
+          return send(200, { ...result, record });
         }
         if (section === 'actions' && actionId && req.method === 'POST') {
           if (target.deleted) fail(409, '记录已删除，请先在回收站恢复');

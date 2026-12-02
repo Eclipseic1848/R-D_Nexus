@@ -14,6 +14,7 @@ import { applicationReminders } from './application-reminders.ts';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
 import { compareContractQuote } from './contract-quote-diff.ts';
 import { monthlyIndicatorObservations } from './indicator-inquiry.ts';
+import { currentAssistantStream } from './assistant-stream.mjs';
 
 const definitions = [
   { id: 'requirement.draft', label: '整理需求草稿', description: '整理客户需求与验收条件。', contextTypes: ['Project'], optionalContext: true, fields: [{ key: 'nameZh', label: '需求名称（留空使用描述首行）', type: 'text', required: false }, { key: 'acceptanceCriteria', label: '验收条件', type: 'textarea', required: true }] },
@@ -54,13 +55,18 @@ export function dailyTaskIds(user, records, canWrite) {
 
 const dailyContent = ({ progress, blockers }) => [progress && `工作进展\n${progress}`, blockers && `遇到的阻塞\n${blockers}`].filter(Boolean).join('\n\n');
 
-export async function composeDailyReply(args, { run } = {}) {
+export async function composeDailyReply(args, { run, currentArgs } = {}) {
   const { records, user, contextId, message, fields, canWrite } = args;
   if (!dailyTaskIds(user, records, canWrite).includes(contextId)) error(403, '请从本人负责的任务中选择填报对象');
   const original = { progress: text(message, '工作进展', false), blockers: text(fields?.blockers, '遇到的阻塞', false) };
   if (!original.progress && !original.blockers) error(400, '请填写工作进展或遇到的阻塞');
   if (!validCalendarDate(fields?.reportedDate)) error(400, '请填写有效的工作日期');
   const reply = assistantReply({ ...args, message: original.progress || original.blockers });
+  const canReport = () => {
+    const latest = currentArgs();
+    return dailyTaskIds(latest.user, latest.records, latest.canWrite).includes(contextId);
+  };
+  if (currentArgs) currentAssistantStream()?.setPreviewCheck(canReport);
   const execute = run ?? (await import('./coremind-runtime.mjs')).runCoreMindJson;
   const { value, runtime } = await execute({
     assistantId: 'daily-worklog', sessionId: reply.id,
@@ -68,6 +74,7 @@ export async function composeDailyReply(args, { run } = {}) {
     input: original,
   });
   const progress = original.progress && (typeof value?.progress === 'string' ? value.progress.trim() : '');
+  if (currentArgs && !canReport()) error(409, '填报任务已有更新，请重新选择任务');
   const blockers = original.blockers && (typeof value?.blockers === 'string' ? value.blockers.trim() : '');
   const description = dailyContent({ progress, blockers });
   if ((original.progress && !progress) || (original.blockers && !blockers) || description.length > 6000) error(502, '日报正文未整理完成，请重新整理');

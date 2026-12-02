@@ -20,13 +20,14 @@ test('问策按登录身份流式回复，正文早于终稿，变更或断开�
         throw Object.assign(new Error('本轮已停止'), { status: 409 });
       }
       stream.delta('；补充结论。');
+      if (input.问题 === '归纳计划') await gate.finish.promise;
       if (gate.changed) throw Object.assign(new Error('相关业务记录已有更新'), { status: 409 });
       return { value: { message: input.问题 + '；补充结论。', referenceIds: [] } };
     } },
   });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   t.after(() => {
-    for (const gate of gates.values()) gate.continue.resolve();
+    for (const gate of gates.values()) { gate.continue.resolve(); gate.finish.resolve(); }
     app.server.closeAllConnections();
     return app.close();
   });
@@ -38,7 +39,7 @@ test('问策按登录身份流式回复，正文早于终稿，变更或断开�
   }
   const cookie = await login('admin'), member = await login('member');
   function ask(message, session = cookie, signal) {
-    gates.set(message, { continue: Promise.withResolvers(), stopped: Promise.withResolvers() });
+    gates.set(message, { continue: Promise.withResolvers(), stopped: Promise.withResolvers(), finish: Promise.withResolvers() });
     return fetch(base + '/wence/chat', { method: 'POST', headers: { Accept: 'text/event-stream', Cookie: session, 'Content-Type': 'application/json' },
       body: JSON.stringify({ requestId: randomUUID(), message }), signal });
   }
@@ -53,9 +54,19 @@ test('问策按登录身份流式回复，正文早于终稿，变更或断开�
   assert.match(body, /event: delta/);
   assert.doesNotMatch(body, /event: result/);
   app.store.audit('member', 'read', '', '成功', '核对另一项业务');
+  app.store.save([{ id: 'parallel-note', type: 'Entity', version: 1, data: { nameZh: '同事正在整理的记录' } }]);
+  app.store.db.prepare('INSERT INTO personal_memories VALUES (?, ?, ?, ?, ?)').run('parallel-memory', 'member', '使用短句', 'short', new Date().toISOString());
   gates.get('归纳计划').continue.resolve();
+  while (!body.includes('；补充结论。')) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false);
+    body += chunk.value;
+  }
+  assert.doesNotMatch(body, /event: result/);
+  gates.get('归纳计划').finish.resolve();
   for (let chunk; !(chunk = await reader.read()).done;) body += chunk.value;
   assert.match(body, /event: result/);
+  assert.doesNotMatch(body, /event: reset/);
   assert.ok(body.includes('event: delta\ndata: {"text":"；补充结论。"}'));
   assert.equal(app.store.threads('admin', 'wence').length, 1);
 

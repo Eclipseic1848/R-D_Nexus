@@ -31,6 +31,10 @@ const migrations = [
       status TEXT NOT NULL CHECK(status IN ('pending','resolved')), updatedAt TEXT NOT NULL);
       CREATE INDEX feedback_by_time ON assistant_feedback(updatedAt DESC, id);`);
   },
+  (db: DatabaseSync) => {
+    db.exec(`CREATE INDEX assistant_threads_history_order ON assistant_threads(
+      username, COALESCE(json_extract(json, '$.kind'), 'workflow'), updatedAt DESC, id DESC);`);
+  },
 ];
 
 export function migrateStoreSchema(db: DatabaseSync) {

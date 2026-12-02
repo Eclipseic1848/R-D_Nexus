@@ -7,7 +7,7 @@ import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { answerFromRetrievedPassage } from './knowledge-model.mjs';
 
-test('员工从平台能力的知识库起草中心规则，管理员发布后可核对原文', { timeout: 50000 }, async t => {
+test('员工从知识库起草中心规则，核对并发编辑与恢复，管理员发布后可核对原文', { timeout: 65000 }, async t => {
   const password = randomBytes(18).toString('base64url');
   const administrator = { username: 'library.admin', name: '管理员' };
   const app = createApp({ filename: ':memory:', initialAdmin: administrator, initialPassword: password,
@@ -44,7 +44,8 @@ test('员工从平台能力的知识库起草中心规则，管理员发布后�
   const { record: center } = await post('records', { type: 'OrganizationalUnit', data: { nameZh: '研发中心' } });
   const { record: person } = await post('records', { type: 'Person', data: { nameZh: '测试员工', belongsToOrg: [center.id] } });
   await post('accounts', { username: 'library.member', name: '测试员工', role: 'member', personId: person.id, password });
-  const employee = await returningUserPage(browser, app);
+  const employeeContext = await browser.newContext();
+  const employee = await returningUserPage(employeeContext, app);
   await login(employee, 'library.member');
   async function enterLibrary(page) {
     const navigation = page.getByRole('navigation', { name: '主导航' });
@@ -69,8 +70,58 @@ test('员工从平台能力的知识库起草中心规则，管理员发布后�
   assert.equal(await employee.getByLabel('标题', { exact: true }).inputValue(), title);
   assert.equal(await employee.getByLabel('正文', { exact: true }).inputValue(), excerpt);
   assert.equal(await employee.getByLabel('发布范围').inputValue(), 'center');
-  await employee.setViewportSize({ width: 420, height: 820 });
   await employee.getByRole('button', { name: '保存草稿' }).click();
+  await employee.getByText('草稿已保存', { exact: true }).waitFor();
+  await employee.getByRole('button', { name: '修改草稿' }).click();
+  const otherTab = await returningUserPage(employee.context(), app);
+  await otherTab.goto(employee.url());
+  await otherTab.getByRole('button', { name: '修改草稿' }).click();
+  const originalTitle = employee.getByLabel('标题', { exact: true });
+  const originalBody = employee.getByLabel('正文', { exact: true });
+  const otherBody = otherTab.getByLabel('正文', { exact: true });
+  await originalBody.fill('第一份修改。');
+  await otherBody.fill(excerpt);
+  let completeSave, notifySaved;
+  const pendingSave = new Promise(resolve => { completeSave = resolve; });
+  const saved = new Promise(resolve => { notifySaved = resolve; });
+  await employee.route('**/api/knowledge-library', async route => {
+    const response = await route.fetch();
+    notifySaved(response.status());
+    await pendingSave;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  try {
+    await employee.getByRole('button', { name: '保存草稿' }).click();
+    assert.equal(await saved, 200);
+    assert.equal(await originalTitle.isDisabled(), true);
+    assert.equal(await originalBody.isDisabled(), true);
+  } finally { completeSave(); }
+  await employee.getByText('草稿已保存', { exact: true }).waitFor();
+  await otherTab.getByRole('button', { name: '保存草稿' }).click();
+  await otherTab.getByRole('status').filter({ hasText: '草稿已有更新' }).waitFor();
+  assert.equal(await otherBody.inputValue(), excerpt);
+  await otherTab.getByText('查看最新版', { exact: true }).click();
+  await otherTab.getByText('第一份修改。', { exact: true }).waitFor();
+  await otherTab.getByRole('button', { name: '保留我的填写并继续修改' }).click();
+  await otherTab.getByRole('button', { name: '保存草稿' }).click();
+  await otherTab.getByText('草稿已保存', { exact: true }).waitFor();
+
+  await employee.reload();
+  await openSidebarItem(employee, '研发交付', '知识成果');
+  await employee.getByRole('tab', { name: /知识与代码/u }).click();
+  const knowledgeRow = employee.getByRole('row').filter({ hasText: title });
+  await knowledgeRow.getByRole('button', { name: '删除', exact: true }).click();
+  await employee.getByRole('button', { name: '确认删除' }).click();
+  await knowledgeRow.waitFor({ state: 'hidden' });
+  await openSidebarItem(employee, '数据与治理', '回收站');
+  await knowledgeRow.getByRole('button', { name: '恢复', exact: true }).click();
+  await employee.getByRole('button', { name: '确认恢复' }).click();
+  await employee.getByRole('dialog').waitFor({ state: 'hidden' });
+  await enterLibrary(employee);
+  await employee.getByLabel('筛选版本').selectOption('drafts');
+  await employee.getByRole('button', { name: title, exact: true }).click();
+  await employee.getByText(excerpt, { exact: true }).waitFor();
+  await employee.setViewportSize({ width: 420, height: 820 });
   await employee.getByRole('button', { name: '提交发布确认' }).click();
   await employee.getByText('已提交发布确认', { exact: true }).waitFor();
   await enterLibrary(admin);

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
+import { currentAssistantStream } from './assistant-stream.mjs';
 import { dailyTaskIds } from './assistant.mjs';
 import { runCoreMindJson } from './coremind-runtime.mjs';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
@@ -128,24 +129,31 @@ export function createWorkReportWorkspace({ store, canRead, canWrite, submitWork
     return view(user, date);
   }
 
-  async function organize(user, input, execute = run) {
+  async function organize(user, input, execute = run, currentUser = () => user) {
     const date = reportDate(input.date);
     const { candidates, draft } = view(user, date);
     checkVersion(draft, input.version);
     const source = input.sourceText;
     if (typeof source !== 'string' || !source.trim() || source.length > maximumText) fail(400, '请填写1至6000字的原始工作记录');
     const preferred = candidates.find(item => item.id === input.preferredWorkId);
+    const review = () => {
+      const actor = currentUser();
+      if (actor?.id !== user.id || actor.personId !== user.personId) fail(401, '请重新登录后填报');
+      const latest = view(actor, date);
+      checkVersion(latest.draft, input.version);
+      return latest.candidates;
+    };
+    currentAssistantStream()?.setPreviewCheck(() => JSON.stringify(review()) === JSON.stringify(candidates));
     const { value } = await execute({ assistantId: 'employee-work-report', sessionId: randomUUID(),
       systemPrompt: '把员工的原始工作记录按不同工作整理成可核对的中文条目，保留原文里的进度、待办和阻塞。只返回 JSON 对象 {"rows":[{"workId":可选归属ID或null,"description":"正文","sourceQuote":"包含该项实际工作的连续原文","duration":"原文的实际时长表达或空字符串"}]}。归属仅从已给候选选，不能确定或名称重合时给 null。没有注明单项实际工时、只说上午下午、预计或合计时，duration 为空。不要拆分或推算工时，原文片段须逐字引用。每条只包含该项内容，最多30条。',
       input: { sourceText: source, candidates, preferredWorkId: preferred?.id ?? null },
     }, options);
-    checkVersion(load(user, date), input.version);
+    const latest = review();
     if (!Array.isArray(value?.rows) || !value.rows.length || value.rows.length > maximumRows
       || value.rows.some(item => typeof item?.description !== 'string' || !item.description.trim() || item.description.length > maximumText
         || typeof item.sourceQuote !== 'string' || !item.sourceQuote.trim() || !source.includes(item.sourceQuote))) {
       fail(502, '本次未整理出可核对的工作条目，请保留原文后重试');
     }
-    const latest = view(user, date).candidates;
     const used = new Set();
     return { rows: value.rows.map(item => {
       const candidate = latest.find(row => row.id === item.workId);

@@ -40,9 +40,14 @@ test("falls back to index.html for an unknown app route", async () => {
   assert.deepEqual(calls, ["/flow/step-two?source=share", "/index.html"]);
 });
 
-test("does not turn missing API or write requests into the app shell", async () => {
+test("does not turn missing API, assets, or write requests into the app shell", async () => {
   for (const request of [
     new Request("https://example.test/api/missing", { headers: { accept: "application/json" } }),
+    new Request("https://example.test/api/missing", { headers: { accept: "text/html" } }),
+    new Request("https://example.test/api", { headers: { accept: "text/html" } }),
+    new Request("https://example.test/assets/retired.js", { headers: { accept: "text/html" } }),
+    new Request("https://example.test/assets/missing", { headers: { accept: "text/html" } }),
+    new Request("https://example.test/missing.svg", { method: "HEAD", headers: { accept: "text/html" } }),
     new Request("https://example.test/flow", { method: "POST", headers: { accept: "text/html" } }),
   ]) {
     let calls = 0;

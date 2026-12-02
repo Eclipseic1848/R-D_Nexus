@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
 import { parseAnalysisMaterial } from './analysis-materials.mjs';
 import { isA } from './catalog.mjs';
+import { currentAssistantStream } from './assistant-stream.mjs';
 import { modelReplyExample, runCoreMindJson } from './coremind-runtime.mjs';
 import { versionPlanReplyText } from '../shared/planning-reply-text.mjs';
 import { conversationPage, conversationPageSize } from './conversation-page.mjs';
@@ -243,6 +244,25 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
       try {
         const { sources, files, signature } = evidenceSnapshot(current, chosen);
         const sameReference = previous?.selection.referenceVersionId === selection.referenceVersionId;
+        const accessIds = [...new Set([requirementId, ...(current.source.revision ? [current.source.revision.id] : []),
+          selection.productId, selection.referenceVersionId, selection.targetVersionId,
+          ...sources.map(item => item.record.id), ...(sameReference ? values(previous.accessIds) : [])])];
+        const review = () => {
+          const actor = currentUser();
+          if (actor?.id !== user.id) fail(401, '请重新登录后核对版本');
+          const latest = context(actor, requirementId, store.records());
+          if (latest.revisionOnly && !current.revisionOnly) fail(409, '需求依据已更新，请从当前修订重新核对');
+          if (!accessIds.every(id => latest.byId.has(id))) fail(403, '版本资料的查看范围已变更，请重新核对');
+          const latestSelection = select(latest, selection);
+          if (titleOf(latestSelection.target) !== titleOf(chosen.target) || evidenceSnapshot(latest, latestSelection).signature !== signature) {
+            fail(409, '版本核对依据已更新，请重新核对');
+          }
+          return latest;
+        };
+        currentAssistantStream()?.setPreviewCheck(() => {
+          const latest = review();
+          return !sameReference || values(previous.accessIds).every(id => latest.byId.get(id)?.version === current.byId.get(id)?.version);
+        });
         const currentMessage = { id: randomUUID(), role: 'user', content: message, createdAt: new Date().toISOString() };
         const turns = [...(sameReference ? previous.messages : []), currentMessage];
         const documents = sources.map(item => ({ id: item.record.id, recordId: item.record.id, title: titleOf(item.record),
@@ -270,18 +290,7 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
           input: { source: current.source, reference: titleOf(chosen.reference), target: titleOf(chosen.target),
             turns: turns.slice(-16).map(({ id, role, content, createdAt }) => ({ id, role, content, createdAt })),
             ...(sameReference && { previous: previous.items }) }, tools: [readEvidence] });
-        const actor = currentUser();
-        if (actor?.id !== user.id) fail(401, '请重新登录后核对版本');
-        const latest = context(actor, requirementId, store.records());
-        if (latest.revisionOnly && !current.revisionOnly) fail(409, '需求依据已更新，请从当前修订重新核对');
-        const accessIds = [...new Set([requirementId, ...(current.source.revision ? [current.source.revision.id] : []),
-          selection.productId, selection.referenceVersionId, selection.targetVersionId,
-          ...sources.map(item => item.record.id), ...(sameReference ? previous.accessIds : [])])];
-        if (!accessIds.every(id => latest.byId.has(id))) fail(403, '版本资料的查看范围已变更，请重新核对');
-        const latestSelection = select(latest, selection);
-        if (titleOf(latestSelection.target) !== titleOf(chosen.target) || evidenceSnapshot(latest, latestSelection).signature !== signature) {
-          fail(409, '版本核对依据已更新，请重新核对');
-        }
+        review();
         const reply = text(value?.reply, 4000);
         if (!reply) fail(502, '本轮未返回版本核对结果，请再发送一次');
         const items = draftItems(value.items, documents);

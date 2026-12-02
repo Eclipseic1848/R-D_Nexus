@@ -50,7 +50,8 @@ export function ManagementWorkspace({ route, params, updateParams, catalog, reco
   const byId = Object.fromEntries(records.map(r => [r.id, r]));
   const entriesFor = (r, t) => recordAssistantEntries(r, state, catalog).filter(entry => !t?.assistantPath || entry.route.startsWith(t.assistantPath));
   const belongsToTab = (r, t) => !r.deleted && (!r.archived || (showArchived && !t.assistantPath)) && t.types.includes(r.type) && (!t.assistantPath || entriesFor(r, t).length > 0);
-  const source = records.filter(r => recycled ? r.deleted : belongsToTab(r, activeTab));
+  const source = recycled ? [...records.filter(r => r.deleted), ...(state.recycledKnowledgeDrafts || [])]
+    : records.filter(r => belongsToTab(r, activeTab));
   const types = activeTab?.types || [...new Set(source.map(r => r.type))];
   const showStatus = recycled || types.some(showsWorkflowStatus);
   const available = activeTab?.assistantPath ? [] : types.filter(t => (state.createTypes || []).includes(t));

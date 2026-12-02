@@ -106,6 +106,7 @@ test('切换期间暂停写入，候选失败时按库结构恢复数据和旧�
       failure=$2
       sleep() { :; }
       curl() { return 22; }
+      readlink() { printf .; }
       sudo() {
         case "$1 $2" in
           "mkdir /var/lib/rd-nexus/.release-hold") echo "暂停业务" ;;
@@ -126,12 +127,34 @@ test('切换期间暂停写入，候选失败时按库结构恢复数据和旧�
   }
 });
 
+test('候选构建基线已过期时只解除本次维护标记，不触碰现役服务', { skip: !available }, () => {
+  const result = shell(String.raw`
+    source "$1"
+    held=0
+    readlink() {
+      if (( held )); then printf ./already-live; else printf .; fi
+    }
+    sudo() {
+      case "$1 $2" in
+        "mkdir /var/lib/rd-nexus/.release-hold") held=1; echo "取得维护标记" ;;
+        "rmdir /var/lib/rd-nexus/.release-hold") echo "解除维护标记" ;;
+        *) echo "不应执行 $1 $2"; return 17 ;;
+      esac
+    }
+    switch_release . ./candidate
+  `);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /正式版本已变化/u);
+  assert.deepEqual(result.stdout.trim().split(/\r?\n/u), ['取得维护标记', '解除维护标记']);
+});
+
 test('回读新服务的维护响应后才重新开放写入', { skip: !available }, () => {
   const result = shell(String.raw`
     source "$1"
     sleep() { :; }
     curl() { printf 'HTTP/1.1 200 OK\r\nX-RD-Nexus-Release-Hold: 1\r\n'; }
-    readlink() { printf ./new; }
+    current=.
+    readlink() { printf '%s' "$current"; }
     systemctl() { echo "核对新服务"; [[ "$1 $2" == 'is-active rd-nexus' ]]; }
     sudo() {
       case "$1 $2" in
@@ -139,7 +162,7 @@ test('回读新服务的维护响应后才重新开放写入', { skip: !availabl
         "rmdir /var/lib/rd-nexus/.release-hold") echo "恢复业务" ;;
         "systemctl stop") echo "停服" ;;
         "env RD_NEXUS_DATA_DIR=/var/lib/rd-nexus/work") echo "备份" ;;
-        "ln -sfnT") [[ "$3" == ./new ]]; echo "切换新链接" ;;
+        "ln -sfnT") [[ "$3" == ./new ]]; current=$3; echo "切换新链接" ;;
         "systemctl start") echo "启动新服务" ;;
         *) return 17 ;;
       esac

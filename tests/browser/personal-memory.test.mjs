@@ -49,4 +49,17 @@ test('业务成员从工作台记住偏好，再从个人入口更正和忘掉',
   await revised.getByRole('button', { name: '确认忘掉', exact: true }).click();
   await page.getByText('暂无个人记忆。', { exact: true }).waitFor();
   assert.equal(await revised.count(), 0);
+  const preference = page.getByRole('button', { name: '去工作台设置偏好' });
+  await preference.hover();
+  const purpose = page.getByRole('tooltip').filter({ hasText: '查自己的待办和提醒' });
+  await purpose.waitFor();
+  await page.mouse.move(0, 0);
+  await purpose.waitFor({ state: 'hidden' });
+  await page.getByRole('main').focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await preference.evaluate(button => document.activeElement === button), true);
+  await purpose.waitFor();
+  await page.keyboard.press('Enter');
+  await question.waitFor();
+  assert.match(await question.inputValue(), /以后/u);
 });

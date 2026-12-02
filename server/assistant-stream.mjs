@@ -23,15 +23,23 @@ export function wantsAssistantStream(req, route) {
 }
 
 export function previewVersionReader(db) {
-  // 业务资料变更时暂停预览。其他人登录、保存聊天或写审计不应打断正在生成的正文。
-  db.exec('CREATE TEMP TABLE assistant_preview_version (revision INTEGER NOT NULL); INSERT INTO assistant_preview_version VALUES (0)');
-  for (const table of ['records', 'files', 'users', 'analysis_learning', 'analysis_material_files', 'personal_memories']) {
+  db.exec(`CREATE TEMP TABLE assistant_preview_version (revision INTEGER NOT NULL);
+    INSERT INTO assistant_preview_version VALUES (0);
+    CREATE TEMP TABLE assistant_preview_memory (username TEXT PRIMARY KEY, revision INTEGER NOT NULL)`);
+  for (const table of ['records', 'files', 'users', 'analysis_learning', 'analysis_material_files']) {
     for (const action of ['INSERT', 'UPDATE', 'DELETE']) {
       db.exec(`CREATE TEMP TRIGGER preview_${table}_${action} AFTER ${action} ON main.${table}
         BEGIN UPDATE assistant_preview_version SET revision = revision + 1; END`);
     }
   }
-  return db.prepare('SELECT revision AS local, data_version AS external FROM assistant_preview_version, pragma_data_version');
+  for (const [action, owners] of [['INSERT', ['NEW']], ['UPDATE', ['OLD', 'NEW']], ['DELETE', ['OLD']]]) {
+    const changes = owners.map(row => `INSERT INTO assistant_preview_memory VALUES (${row}.username, 1)
+      ON CONFLICT (username) DO UPDATE SET revision = revision + 1;`).join('\n');
+    db.exec(`CREATE TEMP TRIGGER preview_memory_${action} AFTER ${action} ON main.personal_memories BEGIN ${changes} END`);
+  }
+  return db.prepare(`SELECT revision AS local, data_version AS external,
+    COALESCE((SELECT revision FROM assistant_preview_memory WHERE username=?), 0) AS memory
+    FROM assistant_preview_version, pragma_data_version`);
 }
 
 function createMeter() {
@@ -57,7 +65,7 @@ export function withAssistantUsage(handle) {
 export function serveAssistantStream(res, route, canPreview, handle) {
   const controller = new AbortController();
   res.once('close', () => { if (!res.writableEnded) controller.abort(); });
-  let preview = false, lastStatus = '';
+  let preview = false, lastStatus = '', generation = 0, queued, checkPreview;
   function emit(event, data) {
     if (res.destroyed || res.writableEnded) return;
     if (!res.headersSent) res.writeHead(200, {
@@ -66,20 +74,37 @@ export function serveAssistantStream(res, route, canPreview, handle) {
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   }
   function reset() {
+    generation += 1;
     if (preview) emit('reset', {});
     preview = false;
   }
+  function enqueue(action) {
+    const next = queued ? queued.then(action) : action();
+    if (!next) return;
+    queued = next;
+    void next.then(() => { if (queued === next) queued = undefined; });
+  }
   const stream = {
     route, signal: controller.signal, canPreview, reset, ...createMeter(),
+    setPreviewCheck(check) { checkPreview = check; },
     status(message) {
       if (message && message !== lastStatus) emit('status', { message });
       lastStatus = message;
     },
     delta(text) {
       if (!text || controller.signal.aborted) return;
-      if (!canPreview()) return reset();
-      emit('delta', { text });
-      preview = true;
+      const at = generation;
+      enqueue(() => {
+        if (at !== generation || res.destroyed || res.writableEnded) return;
+        const send = allowed => {
+          if (at !== generation || res.destroyed || res.writableEnded) return;
+          if (!allowed) return reset();
+          emit('delta', { text });
+          preview = true;
+        };
+        const allowed = canPreview(checkPreview);
+        return typeof allowed === 'boolean' ? send(allowed) : allowed.then(send);
+      });
     },
     finish(status, data) {
       if (!res.headersSent && status >= 400) return false;
@@ -87,7 +112,11 @@ export function serveAssistantStream(res, route, canPreview, handle) {
         reset();
         emit('error', { status, message: data.error, ...(data.details && { details: data.details }) });
       }
-      else emit('result', { value: data });
+      else {
+        // 终稿已复核，直接送达。仍在核验的预览片段不应推迟终稿。
+        generation += 1;
+        emit('result', { value: data });
+      }
       res.end();
       return true;
     },

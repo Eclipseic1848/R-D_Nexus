@@ -22,6 +22,9 @@ test('登录后一次读取压缩的工作区，个人数据不缓存，业务�
   assert.equal(state.user.id, 'member');
   assert.equal(catalog.version, state.catalogVersion);
   assert.deepEqual(state, await (await read('/state', { 'Accept-Encoding': 'identity' })).json());
+  const { audit, ...withoutAudit } = state;
+  assert.ok(Array.isArray(audit));
+  assert.deepEqual(withoutAudit, await (await read('/state?includeAudit=0')).json());
   const dictionary = await read('/catalog', { 'Accept-Encoding': 'identity' });
   assert.deepEqual(catalog, await dictionary.json());
   assert.equal(dictionary.headers.get('vary'), 'Accept-Encoding');

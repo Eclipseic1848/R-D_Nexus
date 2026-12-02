@@ -15,11 +15,23 @@ const invalid = { status: 'answered', answer: '备份在 /srv/rd-nexus/backups�
 
 function setup(run, canRead = () => true) {
   const saved = [], reads = [];
-  return { saved, reads, ask: (message = question, extra) => chatWithKnowledge({ message, ...extra }, { currentUser: () => ({ id: 'operator' }),
+  const attachments = new Map([[file.id, { recordId: record.id, sha256: 'md-fixture-sha256' }]]);
+  return { saved, reads, attachments, ask: (message = question, extra) => chatWithKnowledge({ message, ...extra }, { currentUser: () => ({ id: 'operator' }),
     store: { records: () => [record], thread: (_, id) => saved.findLast(item => item.id === id), transaction: fn => fn(),
+      db: { prepare: () => ({ get: id => attachments.get(id) }) },
       saveThread: (_, thread) => saved.push(structuredClone(thread)), audit() {} }, canRead,
     readAttachments: async ids => { reads.push(ids); return ids.includes(record.id) ? [file] : []; }, run }) };
 }
+
+test('知识原件在办理中被换下时，请经办人重新查询', async () => {
+  const { ask, saved, attachments } = setup(async ({ tools }) => {
+    const { passages } = await tools.find(tool => tool.name === 'read_knowledge_source').execute({ recordId: record.id, fileId: file.id, offset: 8 });
+    attachments.delete(file.id);
+    return { value: { status: 'answered', answer: file.excerpts[12].text, sourceIds: [passages[4].id] } };
+  });
+  await assert.rejects(ask(), { status: 409 });
+  assert.equal(saved.length, 0);
+});
 
 test('知识助手通过真实 CoreMind 处理格式修正后的虚构引用，再由模型按已读原文校准', async t => {
   const requests = [];

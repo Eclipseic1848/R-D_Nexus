@@ -109,7 +109,7 @@ export async function handleConversationHistory({
     : input.history;
   const last = previous?.messages.at(-1);
   const offered = last?.sourceIds?.every(canReadReference) ? last.memorySuggestion : undefined;
-  const { historySourceIds = [], personalCommand, ...answer } = await chatWorkbench({ ...input, history, requestId }, offered);
+  const { historySourceIds = [], personalCommand, ...answer } = await chatWorkbench({ ...input, history, requestId }, offered, previousSources);
   canReadReference = referenceReader();
   if (previousSources.some(id => !canReadReference(id))) fail(409, '对话依据的访问权限已更新，请重新提问');
   if (previous) {
