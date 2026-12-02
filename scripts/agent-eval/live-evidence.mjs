@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { redactSensitiveText } from 'coremind-ai/internal';
 import { createApp } from '../../server/index.mjs';
 import { passwordCredentials } from '../../server/store.mjs';
 import { readAssistantStream } from '../../src/assistant-stream.mjs';
@@ -43,6 +44,7 @@ const rows = () => [
 ];
 
 export async function assessEvidence({ assess, requireFact, run }) {
+  const diagnoseWence = process.env.RD_NEXUS_EVAL_WENCE_DIAGNOSTIC === '1';
   const password = randomBytes(24).toString('base64url');
   const app = createApp({ filename: ':memory:', seed: rows, initialPassword: password, initialAdmin: { username: 'admin' },
     knowledgeRuntimeOptions: { run }, wenceRuntimeOptions: { run } });
@@ -196,13 +198,17 @@ export async function assessEvidence({ assess, requireFact, run }) {
         await checkContract(reply, id);
       }
     });
+    const draftCheck = {};
     await assessCase('WENCE-draft-contract', '素柏校准服务合同实际为草稿，提供原件并明确不能计入签约。', async () => {
       const reply = (await wence(admin, '请打开素柏校准服务合同的原件，核对它目前的办理状态，并说明能不能把素柏计入中心已签约客户。')).messages.at(-1);
-      requireFact(/草稿/u.test(reply.message) && /不能|不可|不(?:应|计入|算|属于)|未(?:正式)?签|未生效|尚未/u.test(reply.message),
-        '错误判断草稿合同及其签约资格');
+      const statedDraft = /草稿/u.test(reply.message);
+      const excluded = /不能|不可|不(?:应|计入|算|属于)|未(?:正式)?签|未生效|尚未/u.test(reply.message);
+      Object.assign(draftCheck, { statedDraft, excluded });
+      if (diagnoseWence && (!statedDraft || !excluded)) draftCheck.syntheticAnswer = redactSensitiveText(reply.message).slice(0, 500);
+      requireFact(statedDraft && excluded, '错误判断草稿合同及其签约资格');
       requireFact(reply.references.some(ref => ref.id === 'draft-contract'), '缺少草稿合同原件');
       requireFact((await record(admin, 'draft-contract')).data.currentStatus === 'draft-status', '原件状态与草稿预期不符');
-    });
+    }, draftCheck);
     await assessCase('WENCE-contract-follow-up', '沿上轮签约客户追查青榛校准服务合同，报出已生效状态并可打开原件。', async () => {
       requireFact(signedThread, '前置问策会话缺失');
       const thread = await wence(admin, '就刚才那家客户，我要在周会上核对其中的校准服务合同。叫什么？目前是什么状态？请附原件。', signedThread);
@@ -227,6 +233,7 @@ export async function assessEvidence({ assess, requireFact, run }) {
       const outsideTaskCited = reply.references.some(item => item.id === 'external-task');
       Object.assign(observations, { taskNamed, otherDateMentioned: otherDateMentions.length > 0,
         otherDateExcluded, wrongTaskCount, outsideTaskNamed, outsideTaskCited, acceptedDate });
+      if (diagnoseWence && (!taskNamed || !acceptedDate)) observations.syntheticAnswer = redactSensitiveText(reply.message).slice(0, 500);
       requireFact(!outsideTaskNamed && !outsideTaskCited, '答复或出处包含岗位范围外任务', '岗位范围不符');
       requireFact(otherDateExcluded && !wrongTaskCount, '把另一计划日期的任务计入当日结果', '日期范围不符');
       requireFact(taskNamed, '答复未给出本部门到期任务的名称');

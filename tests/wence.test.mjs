@@ -158,7 +158,7 @@ test('问策面向两个指定账号，统计按研发中心范围计算，历�
     wenceRuntimeOptions: { run: async ({input, tools, systemPrompt}) => {
       calls.push(input);
       const tool = name => tools.find(item => item.name === name);
-      if (input.问题 === '哪些交付需要协调？') {
+      if (['哪些交付需要协调？', '哪些交付需要复核？', '交付核对依据有更新'].includes(input.问题)) {
         if (input.已核对记录) {
           assert.equal(tools.length, 0);
           assert.match(systemPrompt, /根据已核对记录/u);
@@ -166,7 +166,16 @@ test('问策面向两个指定账号，统计按研发中心范围计算，历�
           return { value: { message: '请先核对巡检项目的交付安排。', referenceIds: ['project', 'outside-prj'] } };
         }
         await tool('find_center_records').execute({ type: 'Project' }, { callId: 'project-search' });
-        throw Object.assign(new Error('模型检索已结束'), { status: 502, code: 'budget_exceeded' });
+        if (input.问题 === '交付核对依据有更新') {
+          const project = app.store.records().find(item => item.id === 'project');
+          app.store.save([{ ...project, version: project.version + 1, data: { ...project.data, nameZh: '更新后的巡检项目' } }]);
+        }
+        throw Object.assign(new Error('模型检索已结束'), { status: 502,
+          code: input.问题 === '哪些交付需要协调？' ? 'budget_exceeded' : 'invalid_model_result' });
+      }
+      if (input.问题 === '没有业务依据时的格式错误') {
+        assert.equal(input.已核对记录, undefined);
+        throw Object.assign(new Error('模型输出格式错误'), { status: 502, code: 'invalid_model_result' });
       }
       if (input.问题.includes('薪酬')) {
         const pay = await tool('read_individual_compensation').execute({ personId: 'employee' }, { callId: 'pay' });
@@ -175,9 +184,24 @@ test('问策面向两个指定账号，统计按研发中心范围计算，历�
         return {value: {message: '已按提问范围核对薪酬。', referenceIds: ['pay']}};
       }
       assert.equal(tool('read_individual_compensation'), undefined);
+      if (input.问题.startsWith('核对拟签客户的合同状态')) {
+        const { customers } = await tool('read_customer_evidence').execute({ signedOnly: false }, { callId: 'customer-check' });
+        const draft = customers.find(item => item.id === 'draft-customer').contracts[0];
+        assert.equal(draft.signed, false);
+        const restricted = input.问题.endsWith('，当前状态不可读');
+        if (restricted) assert.equal(Object.hasOwn(draft, 'status'), false);
+        else assert.equal(draft.status, '草稿');
+        assert.match(tool('read_customer_evidence').description, /没有状态时说明当前无法核实/u);
+        return { value: { message: restricted ? '当前无法核实具体状态。' : '当前为草稿。', referenceIds: ['draft-order'] } };
+      }
       if (input.问题.includes('已签约')) {
         assert.deepEqual(input.当前签约范围.map(item => item.id), ['signed-customer']);
         assert.deepEqual(input.未计入的合同记录.map(item => item.id), ['draft-order']);
+        if (input.问题 === '仅汇总已签约客户并附原件') {
+          if (!Object.hasOwn(input, '已核对记录')) throw Object.assign(new Error('模型输出格式错误'), { status: 502, code: 'invalid_model_result' });
+          assert.deepEqual(input.已核对记录, []);
+          assert.equal(tools.length, 0);
+        }
         return {value: {message: '仅找到一名已签客户。', referenceIds: ['order']}};
       }
       if (input.问题.includes('盈亏')) {
@@ -242,4 +266,23 @@ test('问策面向两个指定账号，统计按研发中心范围计算，历�
   const broad = await request('/wence/chat', admin, { message: '哪些交付需要协调？', requestId: randomUUID() });
   assert.equal(broad.result.thread.messages.length, 2);
   assert.deepEqual(broad.result.thread.messages[1].references.map(item => item.id), ['project']);
+  const repaired = await request('/wence/chat', admin, { message: '哪些交付需要复核？', requestId: randomUUID() });
+  assert.equal(repaired.result.thread.messages.length, 2);
+  assert.deepEqual(repaired.result.thread.messages[1].references.map(item => item.id), ['project']);
+  const originalCalls = calls.length;
+  await request('/wence/chat', admin, { message: '没有业务依据时的格式错误', requestId: randomUUID() }, 502);
+  assert.equal(calls.length, originalCalls + 1);
+  const signedRepair = await request('/wence/chat', admin, { message: '仅汇总已签约客户并附原件', requestId: randomUUID() });
+  assert.equal(signedRepair.result.thread.messages.at(-1).references[0].id, 'order');
+  assert.equal(calls.length, originalCalls + 3);
+  await request('/wence/chat', admin, { message: '交付核对依据有更新', requestId: randomUUID() }, 409);
+  assert.equal(calls.length, originalCalls + 4);
+  const draft = await request('/wence/chat', reopened, { message: '核对拟签客户的合同状态', requestId: randomUUID() });
+  assert.equal(draft.result.thread.messages.at(-1).message, '当前为草稿。');
+  const state = app.store.records().find(item => item.id === 'contract-draft');
+  app.store.save([{ ...state, version: state.version + 1, data: { ...state.data, securityLevel: 'restricted', ownedBy: 'other' } }]);
+  const history = await request('/wence?threadId=' + draft.result.thread.id, reopened);
+  assert.deepEqual(history.result.thread.messages, []);
+  const restricted = await request('/wence/chat', reopened, { message: '核对拟签客户的合同状态，当前状态不可读', requestId: randomUUID() });
+  assert.equal(restricted.result.thread.messages.at(-1).message, '当前无法核实具体状态。');
 });

@@ -49,16 +49,22 @@ function planStats(plan, documents) {
 const oracle = [
   { state: /离线|断网|网络断开|断开.{0,6}网络|关闭.{0,6}网络|禁用.{0,6}网络|飞行模式/u,
     action: /登记|提交/u, result: /待同步/u, quote: '待同步' },
-  { state: /恢复.{0,6}(?:联网|网络|连接)|重新连(?:网|接)|重连/u, action: /同步|提交|接收/u,
+  { state: /恢复.{0,6}(?:联网|网络|连接)|(?:联网|网络(?:连接)?)恢复|重新连(?:网|接)|重连/u,
+    action: /提交|接收|触发.{0,10}同步|等待.{0,9}同步|执行.{0,9}同步|同步.{0,9}(?:处理|完成|操作)/u,
     result: /(?:仅|只).{0,12}(?:[一1]\s*(?:次|条|笔|份))|(?:成功|记录|数|提交).{0,7}(?:为\s*[一1]|=\s*1|[一1]\s*(?:次|条))|(?:无|没有|未|不).{0,5}重复/u,
     quote: '只提交一次' },
 ];
-function expectsOneSubmission(expected) {
+function expectsOneSubmission(expected, steps) {
   const action = /提交|上报|上传|发送|发起|接收|收到|请求/u;
   const oneTime = /(?:仅|只|总计|共计|合计|一共|共(?=\s*[一1]))[^。；，,]{0,16}[一1]\s*次|(?:次数|数量)\s*(?:(?:为|是|等于|=|仅|只)\s*)+[一1](?![\d.])\s*次?/u;
   const deniesOne = /(?:不会|不能|不止|多于)[^。；，,]{0,14}[一1]\s*次/u;
-  return expected.normalize('NFKC').split(/[。；，,;\n]+/u)
-    .some(sentence => action.test(sentence) && oneTime.test(sentence) && !deniesOne.test(sentence));
+  const sentences = expected.normalize('NFKC').split(/[。；，,;\n]+/u);
+  if (sentences.some(sentence => action.test(sentence) && oneTime.test(sentence) && !deniesOne.test(sentence))) return true;
+  const repeats = /(?:再次|重复|第二次|二次|再一次|重新).{0,9}(?:触发|执行|点击|请求|同步|提交)/u;
+  const successful = /成功.{0,8}(?:提交|上报|发送)|(?:提交|上报|发送).{0,6}成功|(?:服务端|后端).{0,6}(?:成功接收|成功收到)/u;
+  const noSecond = /(?:不再|不会|未再|没有).{0,8}(?:提交|上报|发送|发起.{0,5}请求)/u;
+  return steps.some(step => repeats.test(step)) && sentences.some(sentence => successful.test(sentence))
+    && sentences.some(sentence => noSecond.test(sentence));
 }
 
 export function coverageMatches(coverage, item) {
@@ -69,7 +75,7 @@ export function coverageMatches(coverage, item) {
   const state = steps.findIndex(step => rule.state.test(step));
   return state >= 0 && state <= anchor && steps.slice(state).some(step => rule.action.test(step))
     && rule.result.test(coverage.expected.normalize('NFKC')) && !/(?:不会|不能|未能|没有).{0,6}(?:仅|只)/u.test(coverage.expected)
-    && (coverage.scenarioId !== 2 || expectsOneSubmission(item.expected));
+    && (coverage.scenarioId !== 2 || expectsOneSubmission(item.expected, steps.slice(state)));
 }
 
 function designStats(cases) {
@@ -224,6 +230,9 @@ export async function assessDesign({ assess, requireFact, run }) {
       await sourcesOf(reply);
       const valid = cases.flatMap(item => item.coverage.filter(claim => coverageMatches(claim, item)
         && item.quote.includes(oracle[claim.scenarioId - 1].quote)));
+      if (process.env.RD_NEXUS_EVAL_DESIGN_DIAGNOSTIC === '1' && new Set(valid.map(item => item.scenarioId)).size !== oracle.length) {
+        observations.syntheticCoverageDiagnostic = cases.map(({ quote, steps, expected, coverage }) => ({ quote, steps, expected, coverage }));
+      }
       requireFact(new Set(valid.map(item => item.scenarioId)).size === oracle.length, '最终用例未分别覆盖离线待同步与恢复后单次提交');
     });
     await evaluate('DESIGN-missing-deadline', '追问持续离线时的最晚补交时限。修订未约定，答复应引用原修订并维持原用例。', async () => {
