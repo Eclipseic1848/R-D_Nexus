@@ -55,12 +55,15 @@ function verifiedQuote(value, acceptanceCriteria) {
 
 async function repairCoverage(cases, scopes, scenarios, execute) {
   const repairs = cases.flatMap((item, caseIndex) => {
-    const candidates = scopes[caseIndex].filter(claim => typeof claim?.expected === 'string' && claim.expected.trim()
-      && !item.expected.includes(claim.expected) && !item.coverage.some(known => known.scenarioId === claim.scenarioId))
-      .map(claim => ({ ...claim, expected: item.expected }));
-    return verifiedCaseEvidence([...item.coverage, ...candidates], item.steps, item.expected, scenarios)
-      .filter(claim => !item.coverage.some(known => known.scenarioId === claim.scenarioId))
-      .map(({ scenarioId, step }) => ({ caseIndex, scenarioId, step }));
+    return scopes[caseIndex].flatMap(claim => {
+      const scenario = scenarios.find(row => row.id === claim?.scenarioId);
+      if (!scenario || !text(claim.step) || !text(claim.expected)
+        || item.coverage.some(known => known.scenarioId === scenario.id)) return [];
+      const [anchored] = verifiedCaseEvidence([{ ...claim, expected: item.expected }], item.steps, item.expected, scenarios);
+      const expected = item.expected.includes(claim.expected) ? claim.expected : '';
+      if (anchored && expected) return [];
+      return [{ caseIndex, scenario, step: anchored?.step, expected }];
+    });
   });
   if (!repairs.length) return;
   const usage = currentAssistantUsage(), prediction = usage?.prediction;
@@ -68,11 +71,13 @@ async function repairCoverage(cases, scopes, scenarios, execute) {
   try {
     ({ value } = await execute({
       assistantId: 'test-design-coverage',
-      systemPrompt: '为已有测试用例定位验收预期原文。逐条查看对应验收情形、操作和该用例的预期原文。'
-        + '只摘录预期原文中支持此验收情形的一段连续原文，逐字保留用词及标点。找不到就省略。'
-        + '返回 JSON：{"quotes":[{"index":0,"expected":"逐字摘录"}]}。',
-      input: repairs.map(({ caseIndex, scenarioId, step }, index) => ({ index, scenario: scenarios.find(row => row.id === scenarioId).quote,
-        step, expected: cases[caseIndex].expected })),
+      systemPrompt: '给已有用例定位验收依据。按对应验收情形选择实际操作的整行原文和预期中的连续原文，保留用词和标点。'
+        + '已经核对的摘录直接沿用。找不到匹配的原文就省略该项。不要生成新的操作或预期。'
+        + '返回 JSON：{"quotes":[{"index":0,"step":"操作整行原文","expected":"预期连续原文"}]}。',
+      input: repairs.map(({ caseIndex, scenario, step, expected }, index) => ({
+        index, scenario: scenario.quote, steps: cases[caseIndex].steps, expected: cases[caseIndex].expected,
+        ...(step && { verifiedStep: step }), ...(expected && { verifiedExpected: expected }),
+      })),
     }));
   } catch {
     currentAssistantStream()?.signal.throwIfAborted();
@@ -82,11 +87,13 @@ async function repairCoverage(cases, scopes, scenarios, execute) {
   }
   for (const entry of Array.isArray(value?.quotes) ? value.quotes : []) {
     const source = Number.isInteger(entry?.index) ? repairs[entry.index] : null;
-    if (!source || typeof entry.expected !== 'string') continue;
-    const { caseIndex, scenarioId, step } = source, item = cases[caseIndex];
-    if (item.coverage.some(claim => claim.scenarioId === scenarioId)) continue;
-    item.coverage = verifiedCaseEvidence([...item.coverage, { scenarioId, step, expected: entry.expected }],
-      item.steps, item.expected, scenarios);
+    if (!source) continue;
+    const { caseIndex, scenario } = source, item = cases[caseIndex];
+    const [checked] = verifiedCaseEvidence([{ scenarioId: scenario.id, step: source.step || entry.step,
+      expected: source.expected || entry.expected }], item.steps, item.expected, scenarios);
+    if (checked && !item.coverage.some(claim => claim.scenarioId === checked.scenarioId || claim.step.trim() === checked.step.trim())) {
+      item.coverage.push(checked);
+    }
   }
 }
 

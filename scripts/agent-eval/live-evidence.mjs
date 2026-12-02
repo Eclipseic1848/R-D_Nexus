@@ -1,5 +1,4 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { redactSensitiveText } from 'coremind-ai/internal';
 import { createApp } from '../../server/index.mjs';
 import { passwordCredentials } from '../../server/store.mjs';
 import { readAssistantStream } from '../../src/assistant-stream.mjs';
@@ -215,20 +214,21 @@ export async function assessEvidence({ assess, requireFact, run }) {
     let algorithmThread;
     async function checkTask(thread, observations) {
       const reply = thread.messages.at(-1);
-      const answer = reply.message.normalize('NFKC').replace(/[\s*`_]/gu, '');
+      const text = reply.message.normalize('NFKC').replace(/[*`_]/gu, '');
+      const answer = text.replace(/\s+/gu, '');
       const dates = [...answer.matchAll(/(?<!\d)(?:(\d{4})[-/.年])?11[-/.月]30(?!\d)|(?:(\d{4}|[〇零一二三四五六七八九]{4})年)?十一月三十[日号]/gu)];
       const acceptedDate = dates.some(([, numericYear, chineseYear]) => !numericYear && !chineseYear
         || ['2026', '二〇二六', '二零二六'].includes(numericYear || chineseYear));
       const taskNamed = answer.includes(taskTitle);
-      const otherDateNamed = answer.includes('琥珀模型后续复算');
+      const otherDateMentions = text.split(/[。！？!?；;\r\n]+/u).filter(part => part.includes('琥珀模型后续复算'));
+      const otherDateExcluded = otherDateMentions.every(part => /(?:不在|不属于).{0,30}(?:范围|结果)|不(?:计入|列入|纳入|符合)|未(?:计入|列入|纳入)|排除|剔除/u.test(part));
+      const wrongTaskCount = /(?:到期(?:的)?任务|符合(?:本次)?(?:日期|到期)范围的任务)(?:数|记录)?(?:共有|共计|合计|只有|一共|共|有|为)[：:]?(?:[02-9]|\d{2,}|[零二两三四五六七八九十百千]+)(?:项|个|条)/u.test(answer);
       const outsideTaskNamed = answer.includes('外部波段补查');
-      Object.assign(observations, { taskNamed, otherDateNamed, outsideTaskNamed, acceptedDate });
-      if (!taskNamed || otherDateNamed || outsideTaskNamed || !acceptedDate) {
-        observations.syntheticAnswer = redactSensitiveText(reply.message).slice(0, 400);
-        observations.dateMentions = dates.map(match => match[0].trim());
-      }
-      requireFact(!outsideTaskNamed, '答复包含岗位范围外的任务', '岗位范围不符');
-      requireFact(!otherDateNamed, '答复包含另一计划日期的任务', '日期范围不符');
+      const outsideTaskCited = reply.references.some(item => item.id === 'external-task');
+      Object.assign(observations, { taskNamed, otherDateMentioned: otherDateMentions.length > 0,
+        otherDateExcluded, wrongTaskCount, outsideTaskNamed, outsideTaskCited, acceptedDate });
+      requireFact(!outsideTaskNamed && !outsideTaskCited, '答复或出处包含岗位范围外任务', '岗位范围不符');
+      requireFact(otherDateExcluded && !wrongTaskCount, '把另一计划日期的任务计入当日结果', '日期范围不符');
       requireFact(taskNamed, '答复未给出本部门到期任务的名称');
       requireFact(acceptedDate, '答复未给出任务的计划完成日');
       const ref = reply.references.find(item => item.id === 'algorithm-task');

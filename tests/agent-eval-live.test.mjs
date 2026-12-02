@@ -27,10 +27,13 @@ test('测试设计用例按实际步骤顺序判定状态和单次提交', () =>
   const offline = { scenarioId: 1, step: submit, expected: '页面显示待同步标识，且未发送联网提交。' };
   const online = { scenarioId: 2, step: reconnect, expected: '后端仅收到该温区登记的一次提交，' };
   const finish = '等待同步处理完成。';
+  const onlineSteps = reconnect + '\n' + finish;
+  const singleRecord = '该温区登记最终在服务端只存在一条记录。';
   assert.ok(coverageMatches(offline, { steps: disconnect + '\n' + submit }));
-  assert.ok(coverageMatches(online, { steps: reconnect + '\n' + finish }));
-  assert.ok(coverageMatches({ ...online, step: finish, expected: '该温区登记最终在服务端只存在一条记录。' },
-    { steps: reconnect + '\n' + finish }));
+  assert.ok(coverageMatches(online, { steps: onlineSteps, expected: online.expected }));
+  assert.ok(coverageMatches({ ...online, step: finish, expected: singleRecord },
+    { steps: onlineSteps, expected: '待同步记录在恢复联网后仅产生一次提交。' + singleRecord }));
   assert.equal(coverageMatches(offline, { steps: submit + '\n' + disconnect }), false);
-  assert.equal(coverageMatches({ ...online, expected: '后端只收到两次提交。' }, { steps: reconnect + '\n' + finish }), false);
+  assert.equal(coverageMatches({ ...online, step: finish, expected: singleRecord },
+    { steps: onlineSteps, expected: '登记产生了两次提交请求，' + singleRecord }), false);
 });

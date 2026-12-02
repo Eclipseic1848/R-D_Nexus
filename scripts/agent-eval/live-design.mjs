@@ -53,6 +53,14 @@ const oracle = [
     result: /(?:仅|只).{0,12}(?:[一1]\s*(?:次|条|笔|份))|(?:成功|记录|数|提交).{0,7}(?:为\s*[一1]|=\s*1|[一1]\s*(?:次|条))|(?:无|没有|未|不).{0,5}重复/u,
     quote: '只提交一次' },
 ];
+function expectsOneSubmission(expected) {
+  const action = /提交|上报|上传|发送|发起|接收|收到|请求/u;
+  const oneTime = /(?:仅|只|总计|共计|合计|一共|共(?=\s*[一1]))[^。；，,]{0,16}[一1]\s*次|(?:次数|数量)\s*(?:(?:为|是|等于|=|仅|只)\s*)+[一1](?![\d.])\s*次?/u;
+  const deniesOne = /(?:不会|不能|不止|多于)[^。；，,]{0,14}[一1]\s*次/u;
+  return expected.normalize('NFKC').split(/[。；，,;\n]+/u)
+    .some(sentence => action.test(sentence) && oneTime.test(sentence) && !deniesOne.test(sentence));
+}
+
 export function coverageMatches(coverage, item) {
   const rule = oracle[coverage?.scenarioId - 1];
   if (!rule || typeof coverage.step !== 'string' || typeof coverage.expected !== 'string') return false;
@@ -60,7 +68,8 @@ export function coverageMatches(coverage, item) {
   const anchor = steps.indexOf(coverage.step.trim());
   const state = steps.findIndex(step => rule.state.test(step));
   return state >= 0 && state <= anchor && steps.slice(state).some(step => rule.action.test(step))
-    && rule.result.test(coverage.expected.normalize('NFKC')) && !/(?:不会|不能|未能|没有).{0,6}(?:仅|只)/u.test(coverage.expected);
+    && rule.result.test(coverage.expected.normalize('NFKC')) && !/(?:不会|不能|未能|没有).{0,6}(?:仅|只)/u.test(coverage.expected)
+    && (coverage.scenarioId !== 2 || expectsOneSubmission(item.expected));
 }
 
 function designStats(cases) {
