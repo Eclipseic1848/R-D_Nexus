@@ -7,6 +7,7 @@ import { api, dateText, newRequestId, shanghaiDate } from './api.js';
 import { workbenchMessageLimit } from '../shared/workbench.ts';
 import type { WorkBenchData, WorkBenchItem, WorkBenchLink, WorkBenchTurn } from '../shared/workbench.ts';
 import ConversationHistory from './ConversationHistory.tsx';
+import { mergeConversations } from './OlderConversations.tsx';
 import { FollowUpInput } from './FollowUpInput.tsx';
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
@@ -108,7 +109,7 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
     const query = context ? '?' + new URLSearchParams({ contextId: context.id }) : '';
     void api('/workbench/history' + query).then(({ threads: latest, nextCursor }: HistoryPage) => {
       if (!ignore) {
-        setThreads(latest);
+        setThreads(current => mergeConversations(current, latest));
         setHistoryCursor(nextCursor);
       }
     }, (error: Error) => {
@@ -147,7 +148,7 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
       if (context) query.set('contextId', context.id);
       const { threads: older, nextCursor }: HistoryPage = await api('/workbench/history?' + query);
       if (!active.current) return;
-      setThreads(current => [...current, ...older.filter(item => !current.some(known => known.id === item.id))]);
+      setThreads(current => mergeConversations(current, older));
       setHistoryCursor(nextCursor);
     } catch (failure) {
       if (active.current) setHistoryError((failure as Error).message);
@@ -158,7 +159,7 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
 
   async function ask(value: string, focusEditor = false) {
     const message = value.trim();
-    if (!message || sending.current || loadingHistory) return;
+    if (!message || sending.current) return;
     if (request.current?.message !== message) request.current = { message, id: newRequestId() };
     sending.current = true;
     setPending(message);
@@ -239,7 +240,8 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
             </button>;
           })}</div>}
           {entry.role === 'assistant' && <AssistantReplyActions meta={entry.replyMeta} text={[entry.message, entry.reportSupplement,
-            ...(entry.items?.map(item => [item.title, item.actionLabel, item.dueAt].filter(Boolean).join(' · ')) ?? [])].filter(Boolean).join('\n')} />}
+            ...(entry.items?.map(item => [item.title, item.actionLabel, item.dueAt, new URL('#' + encodeURIComponent('record/' + item.id), location.href).href].filter(Boolean).join(' · ')) ?? []),
+            ...(entry.links?.map(link => link.reportDraft ? link.label : link.label + ' · ' + new URL('#' + encodeURIComponent(link.route), location.href).href) ?? [])].filter(Boolean).join('\n')} />}
         </article>)}
         {pending && <article className="workbench-message workbench-user"><span className="workbench-speaker">你</span><p>{pending}</p></article>}
         <AssistantStreamFeedback stream={stream} />
@@ -250,7 +252,7 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
           <button type="button" className="text-button" onClick={event => { void ask(pending, event.detail === 0); }}>重试</button>
         </div>}
         {!messages.length && !pending && <div className="workbench-questions" role="group" aria-label="常用问法">
-          {prompts.map(question => <button key={question} type="button" {...assistantPurposeProps(purpose)} disabled={busy || loadingHistory} onClick={event => { void ask(question, event.detail === 0); }}>{question}</button>)}
+          {prompts.map(question => <button key={question} type="button" {...assistantPurposeProps(purpose)} disabled={busy} onClick={event => { void ask(question, event.detail === 0); }}>{question}</button>)}
         </div>}
         <form noValidate onSubmit={event => { event.preventDefault(); void ask(draft); }}>
           <label className="workbench-label" htmlFor={promptId}>向工作助手提问</label>
@@ -263,7 +265,7 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
                 void ask(draft);
               }
             }} />
-          <button type="submit" className="primary" {...assistantPurposeProps(purpose)} disabled={busy || loadingHistory || !draft.trim()}><SendHorizontal size={16} aria-hidden="true" />发送</button>
+          <button type="submit" className="primary" {...assistantPurposeProps(purpose)} disabled={busy || !draft.trim()}><SendHorizontal size={16} aria-hidden="true" />发送</button>
         </form>
         <p className="workbench-key-hint" id={hintId}>Enter 发送 · Shift + Enter 换行</p>
       </div>
@@ -271,12 +273,14 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
     <aside className="workbench-agenda" aria-label="历史对话与待办">
       <section className="workbench-history" aria-label="工作助手历史对话">
         <ConversationHistory id="personal-chat-history" threads={threads} activeId={threadId} disabled={busy || loadingHistory} onChoose={select}
+          emptyState={loadingHistory || !!historyError ? false : undefined}
           onDeleted={id => {
             setThreads(current => current.filter(item => item.id !== id));
             drafts.write(draftScope(id), '');
             if (threadId === id) select('');
           }}>
-          {historyCursor && <button type="button" className="text-button" disabled={loadingOlder || busy} onClick={() => void loadOlder()}>
+          {loadingHistory && <p role="status">正在读取历史对话…</p>}
+          {historyCursor && <button type="button" className="text-button" disabled={loadingHistory || loadingOlder || busy} onClick={() => void loadOlder()}>
             {loadingOlder ? '正在读取…' : '更早对话'}
           </button>}
         </ConversationHistory>

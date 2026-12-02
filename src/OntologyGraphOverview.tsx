@@ -3,6 +3,7 @@ import type { PointerEvent } from 'react';
 import OntologyGraphControls from './OntologyGraphControls.tsx';
 import OntologyGraphHint, { graphGroupColor } from './OntologyGraphHint.tsx';
 import type { GraphGroup, GraphGroupEdge } from './ontologyGraphModel.ts';
+import { pinchChange } from './ontologyGraphGesture.ts';
 
 type Point = { x: number; y: number };
 type View = { pan: Point; zoom: number };
@@ -33,7 +34,7 @@ function onBorder(center: Point, toward: Point) {
 
 export default function OntologyGraphOverview({ groups, edges, selectedEdge, onNode, onEdge }: Props) {
   const svg = useRef<SVGSVGElement>(null);
-  const drag = useRef<{ id: number; x: number; y: number } | null>(null);
+  const pointers = useRef(new Map<number, Point>());
   const [size, setSize] = useState({ x: 760, y: 420 });
   const [view, setView] = useState(centered);
   const [hover, setHover] = useState<{ id: string; point: Point } | null>(null);
@@ -76,32 +77,52 @@ export default function OntologyGraphOverview({ groups, edges, selectedEdge, onN
     return () => { observer.disconnect(); element.removeEventListener('wheel', wheel); };
   }, []);
 
-  function changeZoom(ratio: number, anchor: Point = { x: 0, y: 0 }) {
+  function changeZoom(ratio: number, before: Point = { x: 0, y: 0 }, after = before) {
     setView(current => {
       const zoom = Math.min(4, Math.max(0.45, current.zoom * ratio));
       const factor = zoom / current.zoom;
       return { zoom, pan: {
-        x: anchor.x + (current.pan.x - anchor.x) * factor,
-        y: anchor.y + (current.pan.y - anchor.y) * factor,
+        x: after.x + (current.pan.x - before.x) * factor,
+        y: after.y + (current.pan.y - before.y) * factor,
       } };
     });
   }
   function highlight(id: string, clientX: number, clientY: number) {
-    if (drag.current) return;
+    if (pointers.current.size) return;
     const { left, top } = svg.current!.getBoundingClientRect();
     setHover({ id, point: { x: clientX - left, y: clientY - top } });
   }
   function startDrag(event: PointerEvent<SVGSVGElement>) {
-    if (event.target !== event.currentTarget || event.button !== 0) return;
+    const { pointerId, pointerType, target, currentTarget } = event;
+    if (event.button !== 0 || (pointerType !== 'touch' && target !== currentTarget)) return;
     setHover(null);
-    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    pointers.current.set(pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.current.size > 1) {
+      for (const id of pointers.current.keys()) currentTarget.setPointerCapture(id);
+    } else if (target === currentTarget) currentTarget.setPointerCapture(pointerId);
   }
   function moveDrag(event: PointerEvent<SVGSVGElement>) {
-    const start = drag.current;
-    if (start?.id !== event.pointerId) return;
-    setView(current => panBy(current, event.clientX - start.x, event.clientY - start.y));
-    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    const { pointerId, clientX: x, clientY: y, currentTarget } = event;
+    const start = pointers.current.get(pointerId);
+    if (!start) return;
+    const next = { x, y };
+    if (pointers.current.size === 1 && !currentTarget.hasPointerCapture(pointerId)) {
+      if (Math.hypot(x - start.x, y - start.y) < 4) return;
+      currentTarget.setPointerCapture(pointerId);
+    }
+    pointers.current.set(pointerId, next);
+    if (pointers.current.size > 1) {
+      const pair = [...pointers.current.entries()].slice(0, 2);
+      if (!pair.some(([id]) => id === pointerId)) return;
+      const [, other] = pair.find(([id]) => id !== pointerId)!;
+      const change = pinchChange(start, next, other, currentTarget.getBoundingClientRect());
+      if (change) changeZoom(change.ratio, change.before, change.after);
+      return;
+    }
+    setView(current => panBy(current, x - start.x, y - start.y));
+  }
+  function endDrag(event: PointerEvent<SVGSVGElement>) {
+    pointers.current.delete(event.pointerId);
   }
 
   return <div className="ontology-graph-canvas">
@@ -112,7 +133,8 @@ export default function OntologyGraphOverview({ groups, edges, selectedEdge, onN
       }}>
       <svg ref={svg} width="100%" height="100%" viewBox={`0 0 ${size.x} ${size.y}`} role="group" aria-label="业务领域关系"
         style={{ display: 'block', touchAction: 'none' }}
-        onPointerDown={startDrag} onPointerMove={moveDrag} onLostPointerCapture={() => { drag.current = null; }}>
+        onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
+        onLostPointerCapture={event => { if (event.target === event.currentTarget) endDrag(event); }}>
         <defs>{['#8299b8', '#275cb2'].map((color, index) => <marker key={color} id={tip + index} viewBox="0 0 8 8"
           refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8Z" fill={color} /></marker>)}</defs>
         <g transform={`translate(${size.x / 2 + view.pan.x} ${size.y / 2 + view.pan.y}) scale(${scale * view.zoom}) translate(${-extentX / 2} ${-extentY / 2})`}>

@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowDownToLine, FileText, Layers, Upload } from 'lucide-react';
 import { api, dateText } from './api';
 
 export function RecordAttachments({ record, removeFile }) {
   const picker = useRef(null);
+  const heading = useRef(null);
+  const confirm = useRef(null);
+  const confirmTitle = useId();
+  const [pendingFile, setPendingFile] = useState(null);
   const [files, setFiles] = useState(null);
   const [attempt, setAttempt] = useState(0);
   const [loadingError, setLoadingError] = useState('');
@@ -49,20 +53,25 @@ export function RecordAttachments({ record, removeFile }) {
     }
   }
 
-  async function remove(file) {
-    if (uploading) return;
+  async function remove() {
+    if (uploading || !pendingFile) return;
     setUploadError(''); setMessage(''); setUploading(true);
     try {
-      await removeFile(file.id);
-      setFiles(current => current?.filter(item => item.id !== file.id) ?? null);
+      await removeFile(pendingFile.id);
+      confirm.current?.close();
+      setFiles(current => current?.filter(item => item.id !== pendingFile.id) ?? null);
       setMessage('附件已移除');
-    } catch (error) { setUploadError(error.message); }
+      heading.current?.focus({ preventScroll: true });
+    } catch (error) {
+      confirm.current?.close();
+      setUploadError(error.message);
+    }
     finally { setUploading(false); }
   }
 
   return <>
     <div className="panel-title">
-      <div><h2>证据与文件</h2></div>
+      <div><h2 ref={heading} tabIndex={-1}>证据与文件</h2></div>
       {record.canEdit && !record.frozen && <>
         <button type="button" disabled={uploading} onClick={() => picker.current.click()}>
           <Upload size={16} aria-hidden="true" />{uploading ? '正在上传…' : '上传文件'}
@@ -81,7 +90,23 @@ export function RecordAttachments({ record, removeFile }) {
       <a className="button" href={'/api/files/' + encodeURIComponent(file.id)} download aria-label={'下载 ' + file.name}>
         <ArrowDownToLine size={15} aria-hidden="true" />下载
       </a>
-      {removeFile && <button type="button" disabled={uploading} onClick={() => remove(file)} aria-label={'移除 ' + file.name}>移除</button>}
+      {removeFile && <button type="button" disabled={uploading} aria-label={'移除附件 ' + file.name} onClick={() => {
+        setPendingFile(file);
+        confirm.current.showModal();
+      }}>移除附件</button>}
     </div>)}</div>}
+    {removeFile && <dialog ref={confirm} className="dialog" aria-labelledby={confirmTitle}
+      onClose={() => setPendingFile(null)} onCancel={event => { if (uploading) event.preventDefault(); }}>
+      <header><h2 id={confirmTitle}>移除附件</h2></header>
+      <div className="dialog-content">
+        <p className="delete-record-name">移除「<b>{pendingFile?.name}</b>」？</p>
+        <div className="form-footer">
+          <button type="button" autoFocus disabled={uploading} onClick={() => confirm.current.close()}>取消</button>
+          <button type="button" className="danger-button" disabled={uploading} onClick={remove}>
+            {uploading ? '正在移除…' : '确认移除'}
+          </button>
+        </div>
+      </div>
+    </dialog>}
   </>;
 }

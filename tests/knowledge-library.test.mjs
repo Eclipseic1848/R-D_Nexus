@@ -55,6 +55,16 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   assert.equal(removed.data.answerText, undefined);
   assert.equal(records.some(item => item.id === draft.id), false);
   assert.equal((await reviewer('state')).recycledKnowledgeDrafts.some(item => item.id === draft.id), false);
+  const { record: expired } = await author('records', { type: 'Requirement', data: { nameZh: '已撤回需求', ownedBy: people.get('library.writer') } }, 201);
+  await author('records/' + expired.id, { version: expired.version }, 200, 'DELETE');
+  const recycled = await author('export?recycle=1');
+  assert.ok(recycled.records.some(item => item.id === expired.id));
+  const exportedDraft = recycled.records.find(item => item.id === draft.id);
+  assert.equal(exportedDraft?.data.nameZh, draft.title);
+  assert.equal(exportedDraft?.data.answerText, undefined);
+  assert.equal(recycled.labels.find(item => item.id === exportedDraft?.data.ownedBy)?.data.nameZh, 'library.writer');
+  assert.equal((await reviewer('export?recycle=1')).records.some(item => item.id === draft.id), false);
+  assert.equal((await author('export')).records.some(item => item.id === draft.id), false);
   await author(draftPath + '/files', undefined, 404);
   await author(draftPath + '/restore', { version: removed.version });
   const restored = (await author(path)).items.find(item => item.id === draft.id);
@@ -110,6 +120,17 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   const recalled = threads.find(item => item.id === crossDept.id);
   assert.doesNotMatch(JSON.stringify(recalled), /蓝灯|提测检查清单/u);
   await other('records/' + versionTwo.id + '/files', undefined, 404);
+  assert.equal((await other(path + '?entry=' + versionTwo.id)).item, null);
+  assert.equal((await other(path + '?filter=current&q=' + encodeURIComponent('蓝灯'))).total, 0);
+  const { items: summaries, total, pageSize } = await reviewer(path + '?filter=current&q=' + encodeURIComponent('蓝灯'));
+  assert.equal(total, 1);
+  assert.equal(pageSize, 15);
+  assert.equal(summaries[0].id, versionTwo.id);
+  assert.equal(summaries[0].body, undefined);
+  assert.equal(summaries[0].hit.match, '蓝灯');
+  const detail = await reviewer(path + '?entry=' + versionTwo.id);
+  assert.equal(detail.item.body, '提测前校验蓝灯。');
+  assert.deepEqual(detail.versions, [{ id: published.id, revision: 1 }]);
 
   const centerDraft = await author(path, { action: 'save', scope: 'center', title: '中心会议纪要', body: '先确认交付目标。' });
   const centerReview = await author(path, { action: 'submit', id: centerDraft.item.id, version: centerDraft.item.version });

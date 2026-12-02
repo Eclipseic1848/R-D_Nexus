@@ -49,8 +49,30 @@ test('平台入口恢复导入、账户、审计和旧记录的办理上下文',
   }), { times: 1 });
   await button(member, '下载JSON档案').click();
   await member.getByRole('alert').filter({ hasText: '档案暂时无法导出，请重试' }).waitFor();
+  await member.route('**/api/state?includeAudit=0', route => route.abort(), { times: 1 });
+  let exports = 0;
+  member.on('request', request => { if (new URL(request.url()).pathname === '/api/export') exports++; });
   const [download] = await Promise.all([member.waitForEvent('download'), button(member, '下载JSON档案').click()]);
   assert.match(download.suggestedFilename(), /^研发管理档案_/u);
+  assert.equal(await download.failure(), null);
+  await member.getByRole('status').filter({ hasText: '档案已开始下载，工作区暂未更新' }).waitFor();
+  assert.equal(await member.getByRole('alert').filter({ hasText: '暂时无法' }).count(), 0);
+  await button(member, '重新读取工作区').click();
+  await button(member, '重新读取工作区').waitFor({ state: 'hidden' });
+  assert.equal(exports, 1);
+
+  await openSidebarItem(member, '平台能力', '本体中心');
+  const directory = member.getByRole('group', { name: /^业务对象类型，使用上下方向键切换/u });
+  const types = directory.getByRole('button');
+  await types.first().press('Home');
+  assert.equal(await types.first().getAttribute('aria-pressed'), 'true');
+  await member.keyboard.press('ArrowDown');
+  assert.equal(await types.nth(1).getAttribute('aria-pressed'), 'true');
+  await member.keyboard.press('End');
+  assert.equal(await types.last().getAttribute('aria-pressed'), 'true');
+  assert.equal(await directory.locator('button[tabindex="0"]').count(), 1);
+  await member.keyboard.press('Tab');
+  assert.equal(await button(member, '核对治理影响').evaluate(element => element === document.activeElement), true);
 
   const admin = await login('admin', 390);
   const nav = async (group, name) => {

@@ -217,12 +217,15 @@ test('需求计划、项目目标拆解和产品版本规划各自恢复与删�
   ]) {
     const id = randomUUID(), title = action + '的范围', content = action + '已核对数据接口';
     const version = kind === 'product-version-planning';
-    app.store.saveThread('admin', { id, requirementId, kind, title, updatedAt: new Date().toISOString(),
+    const original = { id, requirementId, kind, title, updatedAt: new Date().toISOString(),
       revisionOnly: true, basisRevisionId: 'REV-017-2', messages: [{ id: randomUUID(), role: 'assistant', content }],
       ...(version ? { selection: { productId: 'PRODUCT-RD', referenceVersionId: reference.id, targetVersionId: target.id },
-        accessIds: [reference.id, target.id], items: [{ title: '核对接口兼容性', status: 'unknown', disposition: 'verify', acceptanceCriteria: '打开原版本回执。' }] }
-        : { plan: { tasks: [{ title: '核对接口兼容性', acceptanceCriteria: '打开原版本回执。' }], milestones: [] } }),
-    });
+        accessIds: [reference.id, target.id], items: [{ key: 'verify', title: '核对接口兼容性', status: 'unknown', disposition: 'verify', acceptanceCriteria: '打开原版本回执。' }] }
+        : { plan: { tasks: [{ key: 'verify', title: '核对接口兼容性', acceptanceCriteria: '打开原版本回执。' }], milestones: [] } }),
+    };
+    const otherTitle = action + '的上一轮';
+    app.store.saveThread('admin', original);
+    app.store.saveThread('admin', { ...original, id: randomUUID(), title: otherTitle });
     await page.goto(origin + '/#' + encodeURIComponent('record/' + requirementId));
     await page.getByRole('button', { name: action, exact: true }).click();
     await second.goto(page.url());
@@ -234,6 +237,17 @@ test('需求计划、项目目标拆解和产品版本规划各自恢复与删�
       await choice.click();
       await client.getByText(content, { exact: true }).waitFor();
     }
+    const fieldLabel = version ? '验收条件' : '完成标准';
+    const edited = page.locator('.pplan-item label').filter({ has: page.getByText(fieldLabel, { exact: true }) }).locator('textarea');
+    const choice = page.getByTitle(title, { exact: true });
+    await edited.fill('人工核对后的验收条件');
+    await choice.click();
+    assert.equal(await edited.inputValue(), '人工核对后的验收条件');
+    await page.getByTitle(otherTitle, { exact: true }).click();
+    assert.equal(await edited.inputValue(), '打开原版本回执。');
+    await choice.click();
+    assert.equal(await edited.inputValue(), '人工核对后的验收条件');
+    assert.match(JSON.stringify(app.store.thread('admin', id)), /打开原版本回执。/u);
     const captureCopy = () => second.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
       document.addEventListener('copy', event => {
@@ -257,6 +271,7 @@ test('需求计划、项目目标拆解和产品版本规划各自恢复与删�
     }
     await second.getByRole('button', { name: '删除对话 · ' + title }).click();
     await second.getByText(content, { exact: true }).waitFor({ state: 'detached' });
+    await second.getByRole('button', { name: '删除对话 · ' + otherTitle }).click();
     await page.reload();
     await page.getByText('暂无历史对话', { exact: true }).waitFor();
     assert.equal(app.store.thread('admin', id), null);
@@ -285,6 +300,11 @@ test('从客户反馈生成的分析能在需求池找回，跨浏览器删除�
   await history.getByText(feedback.data.nameZh, { exact: true }).click();
   await originalIn(reviewer).waitFor();
   assert.match(decodeURIComponent(direct), new RegExp(threadId));
+  const member = await login('member', secondBrowser);
+  await member.goto(direct);
+  await member.getByRole('heading', { name: '无法打开原对话' }).waitFor();
+  assert.equal(await member.getByText(original, { exact: true }).count(), 0);
+  assert.equal(await member.getByRole('textbox', { name: '需求或追问' }).count(), 0);
   const deleted = reviewer.waitForResponse(r => r.request().method() === 'DELETE' && r.url().endsWith(threadId));
   await history.getByRole('button', { name: '删除对话 · ' + feedback.data.nameZh }).click();
   assert.equal((await deleted).status(), 200);

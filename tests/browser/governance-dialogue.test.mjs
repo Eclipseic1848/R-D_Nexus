@@ -124,6 +124,17 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
   await log.getByText('第一条映射的原始来源编号是 XM-128').waitFor();
   assert.equal(await savedConversation.getAttribute('aria-current'), 'true');
   assert.ok(await savedConversation.isVisible());
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    document.addEventListener('copy', event => {
+      document.body.dataset.copied = document.activeElement.value;
+      event.preventDefault();
+    }, { once: true });
+  });
+  await log.getByRole('button', { name: '复制回复', exact: true }).last().click();
+  const copied = await page.locator('body').getAttribute('data-copied');
+  assert.match(copied, /第一条映射的原始来源编号是 XM-128/u);
+  assert.match(copied, /治理核对映射甲 · http:\/\/127\.0\.0\.1:\d+\/#record%2FGOV-ONE/u);
   await page.getByLabel('拟映射对象').selectOption('PRJ-B');
   await page.getByLabel('拟修改内容').fill('按原始台账核对来源编号。');
   await page.getByLabel('核对说明', { exact: true }).fill('保留首段。\n请复查编号。');

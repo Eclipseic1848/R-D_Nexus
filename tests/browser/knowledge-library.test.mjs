@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { openSidebarItem } from './sidebar.mjs';
@@ -65,6 +66,16 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   await employee.getByLabel('标题', { exact: true }).fill(title);
   await employee.getByLabel('正文', { exact: true }).fill(excerpt);
   await employee.getByLabel('发布范围').selectOption('center');
+  async function keepDraftOnReload(text) {
+    const cancelled = employee.waitForEvent('dialog').then(async prompt => {
+      assert.equal(prompt.type(), 'beforeunload');
+      await prompt.dismiss();
+    });
+    await employee.evaluate(() => { setTimeout(() => location.reload(), 0); });
+    await cancelled;
+    assert.equal(await employee.getByLabel('正文', { exact: true }).inputValue(), text);
+  }
+  await keepDraftOnReload(excerpt);
   await openSidebarItem(employee, '我的账户', '我的记忆');
   await employee.getByRole('heading', { name: '我的记忆' }).waitFor();
   await enterLibrary(employee);
@@ -73,6 +84,31 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   assert.equal(await employee.getByLabel('发布范围').inputValue(), 'center');
   await employee.getByRole('button', { name: '保存草稿' }).click();
   await employee.getByText('草稿已保存', { exact: true }).waitFor();
+  const uploadFile = async name => {
+    const chooser = employee.waitForEvent('filechooser');
+    await employee.getByRole('button', { name: '上传文件' }).click();
+    await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('周报附件内容 · ' + name, 'utf8') });
+    return employee.getByRole('link', { name: '下载 ' + name, exact: true }).getAttribute('href');
+  };
+  const removeUrl = await uploadFile('待移除.txt');
+  const keepUrl = await uploadFile('保留.txt');
+  const remove = employee.getByRole('button', { name: '移除附件 待移除.txt' });
+  const confirmation = employee.getByRole('dialog', { name: '移除附件' });
+  await remove.click();
+  await confirmation.getByText('待移除.txt', { exact: true }).waitFor();
+  assert.equal(await confirmation.getByRole('button', { name: '取消' }).evaluate(node => node === document.activeElement), true);
+  await employee.keyboard.press('Escape');
+  await confirmation.waitFor({ state: 'hidden' });
+  assert.equal((await employee.request.get(origin + removeUrl)).status(), 200);
+  await remove.click();
+  await confirmation.getByRole('button', { name: '取消' }).click();
+  assert.equal((await employee.request.get(origin + removeUrl)).status(), 200);
+  await remove.click();
+  await confirmation.getByRole('button', { name: '确认移除' }).click();
+  await employee.getByText('附件已移除', { exact: true }).waitFor();
+  assert.equal((await employee.request.get(origin + removeUrl)).status(), 404);
+  assert.equal((await employee.request.get(origin + keepUrl)).status(), 200);
+  assert.equal(await employee.getByRole('heading', { name: '证据与文件' }).evaluate(node => node === document.activeElement), true);
   await employee.getByRole('button', { name: '修改草稿' }).click();
   const otherTab = await returningUserPage(employee.context(), app);
   await otherTab.goto(employee.url());
@@ -81,6 +117,7 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   const originalBody = employee.getByLabel('正文', { exact: true });
   const otherBody = otherTab.getByLabel('正文', { exact: true });
   await originalBody.fill('第一份修改。');
+  await keepDraftOnReload('第一份修改。');
   await otherBody.fill(excerpt);
   let completeSave, notifySaved;
   const pendingSave = new Promise(resolve => { completeSave = resolve; });
@@ -115,6 +152,13 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   await employee.getByRole('button', { name: '确认删除' }).click();
   await knowledgeRow.waitFor({ state: 'hidden' });
   await openSidebarItem(employee, '数据与治理', '回收站');
+  await employee.getByRole('textbox', { name: '搜索当前记录' }).fill(title);
+  await knowledgeRow.waitFor();
+  const [report] = await Promise.all([employee.waitForEvent('download'), employee.getByRole('button', { name: '导出', exact: true }).click()]);
+  const exported = await readFile(await report.path(), 'utf8');
+  assert.match(exported, /研发周报检查规则/u);
+  assert.doesNotMatch(exported, /周报第一项/u);
+  await employee.getByText('已导出 1 条记录', { exact: true }).waitFor();
   await knowledgeRow.getByRole('button', { name: '恢复', exact: true }).click();
   await employee.getByRole('button', { name: '确认恢复' }).click();
   await employee.getByRole('dialog').waitFor({ state: 'hidden' });
@@ -181,7 +225,7 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   assert.ok((await (await employee.request.get(origin + '/api/knowledge-library')).json()).items.some(item => item.title === '交接计划'));
   await employee.getByRole('heading', { name: '交接计划' }).waitFor();
   await admin.goBack();
-  await admin.getByLabel('搜索知识').waitFor();
+  await openTitle('交接计划').waitFor();
   assert.equal(await admin.getByLabel('搜索知识').inputValue(), sharedTerm);
   assert.equal(await filter.inputValue(), 'reference');
   assert.equal(await openTitle('交接计划').evaluate(node => node === document.activeElement), true);
@@ -192,20 +236,28 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   await admin.getByRole('region', { name: '原文出处' }).locator('summary').click();
   await admin.getByRole('region', { name: '原文出处' }).getByText(/请在周五填写/u).waitFor();
   assert.equal(await admin.getByRole('region', { name: '原文出处' }).getByText(/客户另行确认/u).count(), 0);
-  for (let i = 1; i <= 18; i++) await post('records', { type: 'Document', data: { nameZh: '采购交接资料 ' + i } });
-  const apiPath = '**/api/knowledge-library';
+  const longBody = '采购交接原文'.repeat(200);
+  for (let i = 1; i <= 18; i++) await post('records', { type: 'Document', data: { nameZh: '采购交接资料 ' + i, description: longBody } });
+  const apiPath = '**/api/knowledge-library?*';
   await admin.route(apiPath, route => route.fulfill({ status: 503, json: { error: '知识目录暂时无法读取' } }), { times: 1 });
   await enterLibrary(admin);
   await admin.getByRole('alert').waitFor();
   assert.equal(await admin.getByText('当前没有符合条件的资料', { exact: true }).count(), 0);
   await openTitle('重新读取').click();
+  const pageRead = admin.waitForResponse(response => response.url().includes('/api/knowledge-library?filter=reference'));
   await filter.selectOption('reference');
+  const directory = await (await pageRead).json();
+  assert.equal(directory.items.length, 15);
+  assert.ok(directory.total >= 18);
+  assert.equal(directory.items.some(entry => Object.hasOwn(entry, 'body')), false);
+  assert.ok(JSON.stringify(directory).length < longBody.length * 10);
   await admin.locator('.knowledge-row').first().waitFor();
   assert.equal(await admin.locator('.knowledge-row').count(), 15);
   const firstStatus = await admin.locator('.knowledge-row > small').nth(0).boundingBox();
   const otherStatus = await admin.locator('.knowledge-row > small').nth(1).boundingBox();
   assert.equal(firstStatus.x, otherStatus.x);
   await openTitle('下一页').click();
+  await admin.getByText('2 / 2', { exact: true }).waitFor();
   const last = admin.locator('.knowledge-row button').last();
   const lastId = await last.getAttribute('data-knowledge-id');
   await admin.evaluate(() => { window.delayKnowledgeNavigation = true; });

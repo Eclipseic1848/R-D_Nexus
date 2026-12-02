@@ -79,6 +79,7 @@ export default function ResourceScheduling({ initialResourceId, allocationId, pl
   const [receipt, setReceipt] = useState<{ id: string; report: Preview } | null>(null);
   const [busy, setBusy] = useState<'review' | 'confirm' | ''>('');
   const [error, setError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [endError, setEndError] = useState('');
   const endDate = useRef<HTMLInputElement>(null);
 
@@ -99,7 +100,7 @@ export default function ResourceScheduling({ initialResourceId, allocationId, pl
       } : proposed);
     }).catch((failure: Error) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [initialResourceId, allocationId, plan]);
+  }, [initialResourceId, allocationId, plan, loadAttempt]);
 
   function update(key: keyof typeof blank, value: string) {
     setInput(current => ({ ...current, [key]: value }));
@@ -165,7 +166,9 @@ export default function ResourceScheduling({ initialResourceId, allocationId, pl
       <h1>核对可用时段</h1>
     </div></header>
     {!options && !error && <section className="panel content-panel"><p role="status">正在读取预约资料…</p></section>}
-    {error && <p className="error" role="alert">{error}</p>}
+    {error && <div><p className="error" role="alert">{error}</p>
+      {!options && <button type="button" onClick={() => { setError(''); setLoadAttempt(value => value + 1); }}>重新读取预约资料</button>}
+    </div>}
     {receipt && <section className="panel content-panel rs-receipt" aria-label="已确认资源预约">
       <h2 aria-live="polite"><CheckCircle2 size={18} aria-hidden="true" />资源预约已确认</h2>
       <p>{receipt.report.resource.title} · {period(receipt.report.window.start, receipt.report.window.end)} · {quantityText(receipt.report.quantity, receipt.report.unitCode)}</p>

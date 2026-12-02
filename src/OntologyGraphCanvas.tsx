@@ -2,6 +2,7 @@ import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent } from 'react';
 import OntologyGraphControls from './OntologyGraphControls.tsx';
 import OntologyGraphHint, { graphGroupColor } from './OntologyGraphHint.tsx';
+import { pinchChange } from './ontologyGraphGesture.ts';
 import './ontology-graph.css';
 
 type Point = { x: number; y: number };
@@ -438,12 +439,8 @@ export default function OntologyGraphCanvas({ nodes, edges, layoutKey, viewportK
       const firstTwo = Array.from(pointer.current.keys()).slice(0, 2);
       if (!firstTwo.includes(pointerId)) return;
       const other = pointer.current.get(firstTwo.find(id => id !== pointerId)!)!;
-      const before = Math.hypot(last.x - other.x, last.y - other.y);
-      const after = Math.hypot(x - other.x, y - other.y);
-      if (!before) return;
-      const box = currentTarget.getBoundingClientRect();
-      const center = (a: Point) => ({ x: (a.x + other.x - box.width) / 2 - box.left, y: (a.y + other.y - box.height) / 2 - box.top });
-      zoomAt(after / before, center(last), center(next), true);
+      const change = pinchChange(last, next, other, currentTarget.getBoundingClientRect());
+      if (change) zoomAt(change.ratio, change.before, change.after, true);
       return;
     }
     if (drag.current?.id !== pointerId) return;

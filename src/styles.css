@@ -150,6 +150,9 @@
 .skip-link{position:fixed;top:8px;left:8px;z-index:60;transform:translateY(calc(-100% - 10px));padding:9px 14px;border-radius:5px;background:white;color:var(--primary)}
 .skip-link:focus{transform:none;outline:2px solid var(--primary)}
 .tab-panel:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.record-form-controls{border:0;margin:0;padding:0;min-inline-size:0}
+.search-input:focus-within{outline:2px solid var(--focus);outline-offset:0}
+.search-input input:focus{outline:none}
 .inbox-table .inbox-action-reason{max-width:32ch;overflow-wrap:anywhere}
 @media(max-width:700px){
   .record-table:is(.inbox-table,.search-table){min-width:0}

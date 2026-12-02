@@ -15,6 +15,7 @@ import type { GovernanceCandidate, GovernanceFinding } from '../server/governanc
 type Saved = { id: string; title: string };
 type Thread = Saved & { messages: { id: string; role: string; content: string; replyMeta?: ReplyMeta; references: { id: string; name: string }[] }[] };
 type Scope = { contextId?: string; catalogKind?: string; catalogId?: string; candidate?: GovernanceCandidate };
+const recordHref = (id: string) => '#' + encodeURIComponent(`record/${id}`);
 
 export function GovernanceConversation({ scope, findings, recent, initialCursor }: {
   scope: Scope; findings: GovernanceFinding[]; recent: Saved[]; initialCursor?: ConversationCursor | null;
@@ -73,9 +74,10 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
       <b>{item.role === 'user' ? '你' : '治理助手'}</b>
       {item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>}
       {!!item.references?.length && <div className="governance-pages" aria-label="回答出处">{item.references.map(ref => <a key={ref.id}
-        className="text-button governance-link" href={`#${encodeURIComponent(`record/${ref.id}`)}`} target="_blank" rel="noreferrer">
+        className="text-button governance-link" href={recordHref(ref.id)} target="_blank" rel="noreferrer">
         {ref.name}<ArrowUpRight size={13} aria-hidden="true" /></a>)}</div>}
-      {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta} text={item.content} />}
+      {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta} text={[item.content,
+        ...(item.references?.map(ref => ref.name + ' · ' + new URL(recordHref(ref.id), location.href).href) ?? [])].filter(Boolean).join('\n')} />}
     </article>)}</div>}
     <AssistantStreamFeedback stream={stream} />
     <form className="governance-composer" onSubmit={ask}>

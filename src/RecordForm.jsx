@@ -128,7 +128,8 @@ export function RecordForm({ catalog, records, record, latest, onResolve, initia
       !catalog.relations[key] && Array.isArray(value) ? value.filter(item => typeof item !== 'string' || item.trim()) : value,
     ])), base);
   }
-  return <form onSubmit={submit}>
+  return <form onSubmit={submit} aria-busy={busy || undefined}>
+    <fieldset className="record-form-controls" disabled={busy}>
     {conflict && <section className="business-form-section" aria-labelledby="record-conflict-title">
       <h3 id="record-conflict-title">核对同事的更新</h3>
       {newerFields.length > 0 && <div className="table-wrap"><table><thead><tr><th scope="col">字段</th><th scope="col">最新内容</th><th scope="col">我的表单</th></tr></thead>
@@ -143,6 +144,7 @@ export function RecordForm({ catalog, records, record, latest, onResolve, initia
     {profile.description && <div className="form-intro">{profile.description}</div>}
     {sections.filter(item => item.fields.length).map(item => <fieldset className="business-form-section" key={item.id}><legend>{item.label}</legend><div className="form-grid">{item.fields.map(renderField)}</div></fieldset>)}
     {advanced.length > 0 && <><button className="text-button show-fields" type="button" aria-expanded={showAll} aria-controls="advanced-fields" onClick={() => setShowAll(!showAll)}>{showAll ? '收起高级字段' : `高级字段（${advanced.length}项${populated ? `，已填写${populated}项` : ''}）`}</button>{showAll && <fieldset className="business-form-section" id="advanced-fields"><legend>高级字段</legend><div className="form-grid">{advanced.map(renderField)}</div></fieldset>}</>}
+    </fieldset>
     <footer className="form-footer"><span>* 为必填项</span>{cancel && <button type="button" disabled={busy} onClick={cancel}>取消</button>}<button className="primary" type="submit" disabled={busy || !!conflict}>{busy ? '正在保存…' : `保存${profile.label}`}</button></footer>
   </form>;
 }
@@ -170,9 +172,9 @@ export function ActionForm({ action, catalog, record, records, initialInput, sav
     if (attempt.current?.signature !== signature) attempt.current = { signature, requestId: newRequestId() };
     save(payload, attempt.current.requestId);
   }
-  return <form onSubmit={submit}>
+  return <form onSubmit={submit} aria-busy={busy || undefined}>
     {action.description && action.description !== action.label && <div className="form-intro">{action.description}</div>}
-    <div className="form-grid">{(action.fields || []).map(field => {
+    <fieldset className="form-grid record-form-controls" disabled={busy}>{(action.fields || []).map(field => {
       const key = field.key || field.name, val = input[key] ?? field.default ?? '';
       if (action.id === 'metric.calculate' && key === 'asOf' && input.method !== '工单按时关单率') return null;
       const fieldRecords = field.optionIds ? records.filter(item => field.optionIds.includes(item.id))
@@ -183,7 +185,7 @@ export function ActionForm({ action, catalog, record, records, initialInput, sav
       if (field.type === 'select') return <label className="field" key={key}><span>{field.label}{field.required && ' *'}</span><select id={`field-${key}`} name={key} required={field.required} value={val} onChange={e => setInput({ ...input, [key]: e.target.value })}><option value="">请选择</option>{(field.options || []).map(o => <option key={typeof o === 'string' ? o : o.value} value={typeof o === 'string' ? o : o.value}>{typeof o === 'string' ? o : o.label}</option>)}</select><small>{field.description}</small></label>;
       if (field.type === 'textarea') return <label className="field wide-field" key={key}><span>{field.label}{field.required && ' *'}</span><textarea id={`field-${key}`} name={key} rows={4} required={field.required} value={val} onChange={e => setInput({ ...input, [key]: e.target.value })} /><small>{field.description}</small></label>;
       return <Field key={key} name={key} definition={{ name: field.label }} spec={{ type: field.multiple ? 'array' : field.type === 'number' ? 'number' : 'string', format: field.type === 'date' ? 'date' : undefined, minimum: field.min }} help={field.description} relation={field.type === 'reference' ? { to: Array.isArray(field.targetType) ? field.targetType : [field.targetType || 'Entity'] } : null} value={field.multiple && val === '' ? [] : val} onChange={value => changeField(key, value)} records={fieldRecords} catalog={catalog} required={field.required} />;
-    })}</div>
+    })}</fieldset>
     {materials && <fieldset className="business-form-section"><legend>核对提测材料</legend>
       <dl className="bd-fields">
         <div className="bd-field"><dt>提测版本</dt><dd>{titleOf(record)}</dd></div>

@@ -59,8 +59,13 @@ test('需求草稿改稿可以放弃或接续，重试成功才替换原稿', { 
   await text.fill('设备报修回执要求');
   await page.getByLabel('验收条件').fill('记录提交时间及回复');
   const submit = button(page, '整理草稿');
-  await submit.click();
+  await submit.press('Enter');
   const adjust = button(page, '调整内容');
+  const reply = page.getByRole('article', { name: '助手回复', exact: true });
+  await reply.and(page.locator(':focus')).waitFor();
+  assert.equal(await page.locator('.aw-completion-status').innerText(), '需求草稿已生成');
+  await page.keyboard.press('Tab');
+  assert.equal(await reply.locator(':focus').count(), 1);
   await adjust.click();
   const save = button(page, '保存草稿');
   await save.waitFor();
@@ -74,12 +79,23 @@ test('需求草稿改稿可以放弃或接续，重试成功才替换原稿', { 
   await page.locator('.aw-thread-open').filter({ hasText: '设备报修回执要求' }).click();
   assert.equal(await text.inputValue(), '设备报修回执须可追溯');
   await failFirstRead(page, '**/api/assistant/chat');
-  await submit.click();
+  await submit.press('Enter');
   await page.getByRole('alert').filter({ hasText: '业务数据暂时无法读取' }).waitFor();
   await save.waitFor();
+  assert.equal(await submit.and(page.locator(':focus')).count(), 1);
   assert.equal(await text.inputValue(), '设备报修回执须可追溯');
-  await submit.click();
+  const requestHeld = Promise.withResolvers(), release = Promise.withResolvers();
+  await page.route('**/api/assistant/chat', async route => {
+    requestHeld.resolve();
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  await submit.press('Enter');
+  await requestHeld.promise;
+  try { await page.locator('main').focus(); }
+  finally { release.resolve(); }
   await page.getByText('已替换', { exact: true }).waitFor();
+  assert.equal(await page.locator('main:focus').count(), 1);
   assert.equal(await save.count(), 1);
   await page.getByText('已整理「设备报修回执要求」的需求内容和验收条件。', { exact: true }).first().waitFor();
   assert.equal(await page.getByText('设备报修回执须可追溯', { exact: true }).count(), 2);
@@ -376,6 +392,8 @@ test('日报首读可重试，零人时草稿可跨日保留且不阻塞其他�
     const row = page.getByRole('group', { name: '第 ' + index + ' 项', exact: true });
     await row.getByLabel('关联工作').selectOption('TASK-031');
     await row.getByLabel('实际人时').fill(hours);
+    await row.getByText('提交前请填写工作内容。').waitFor();
+    if (index === 1) assert.equal(await button(page, '提交齐备条目').isDisabled(), true);
     await row.getByLabel('工作内容').fill(index === 1 ? '联调需求接口' : '核查验收记录');
   }
   await button(page, '提交齐备条目').click();

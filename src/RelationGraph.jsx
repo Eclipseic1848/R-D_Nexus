@@ -2,10 +2,11 @@ import { useLayoutEffect, useRef } from 'react';
 import { ArrowUpRight, Network } from 'lucide-react';
 import { titleOf } from './api';
 
-export function RelationGraph({ record, records, edges, catalog, open }) {
+export function RelationGraph({ record, records, edges, catalog, open, showAll }) {
   const root = useRef(), canvas = useRef();
   const connected = edges.filter(e => e.source === record.id || e.target === record.id);
-  const nodes = [...new Set(connected.flatMap(e => [e.source, e.target]))].filter(id => id !== record.id).map(id => records.find(r => r.id === id)).filter(Boolean).slice(0, 10);
+  const visibleNodes = [...new Set(connected.flatMap(e => [e.source, e.target]))].filter(id => id !== record.id).map(id => records.find(r => r.id === id)).filter(Boolean);
+  const nodes = visibleNodes.slice(0, 10);
   useLayoutEffect(() => {
     const draw = () => {
       const el = root.current, c = canvas.current, box = el.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
@@ -31,7 +32,7 @@ export function RelationGraph({ record, records, edges, catalog, open }) {
       return <button key={node.id} data-node={node.id} onClick={() => open(node.id)} className="relation-node"><span>{catalog.classes[node.type]?.name}<ArrowUpRight size={13} /></span><b>{titleOf(node)}</b><small>{edge?.source === record.id ? '→ ' : '← '}{edge?.label}</small></button>;
     })}</div>
     {!nodes.length && <p className="muted">尚无直接关联记录</p>}
-    <div className="graph-caption">显示 {nodes.length} 个直接关联对象</div>
+    <div className="graph-caption">显示 {nodes.length} 个直接关联对象{visibleNodes.length > nodes.length && <>，共 {visibleNodes.length} 个。 <button type="button" className="text-button" onClick={showAll}>查看全部关联对象</button></>}</div>
   </div>;
 }
 

@@ -5,10 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="preload" as="fetch" href="/api/state?includeCatalog=1&amp;includeAudit=0" crossorigin="anonymous" />
     <link rel="icon" href="/rd-center-mark.png" type="image/png" />
+    <script defer src="/workspace-start.js"></script>
     <title>华苏科技 · 研发中心管理平台</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main id="workspace-start" style="min-height:100vh;display:grid;align-content:center;justify-items:center;gap:1rem;color:#243852">
+        <p role="status">正在打开研枢…</p>
+        <a href="" hidden>重新打开研枢</a>
+        <noscript>请启用浏览器的 JavaScript 后重新打开研枢。</noscript>
+      </main>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
