@@ -29,8 +29,10 @@ export async function assessLive(dataRoot, family, trial = 1) {
     catch (error) {
       const status = Number.isInteger(error.status) ? ' HTTP ' + error.status : '';
       reason = error.assessment ?? ('模型或业务执行失败' + status);
-      failureType = error.assessment ? error.classification : error.status >= 400 && error.status < 500
-        ? '请求未通过业务办理' : '模型或运行失败';
+      failureType = error.assessment ? error.classification
+        : error.code === 'invalid_model_result' ? '模型输出格式'
+          : error.code === 'budget_exceeded' ? '模型运行预算'
+            : error.status >= 400 && error.status < 500 ? '请求未通过业务办理' : '模型或运行失败';
     }
     const result = { id, trial, expectation, passed: !failureType, failureType, reason, observations,
       elapsedMs: Math.round(performance.now() - start) };

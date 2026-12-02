@@ -29,6 +29,7 @@ const blank = value => value == null || value === '';
 const normalize = value => value.replace(/\s+/gu, ' ').trim();
 const list = items => Array.isArray(items) ? items : [];
 const planItems = plan => [...list(plan?.tasks), ...list(plan?.milestones)];
+const linesOf = value => value.split(/[；;\r\n]+/u).map(line => line.trim()).filter(Boolean);
 
 function count(items, judge) {
   const result = { valid: 0, invalid: 0, missing: 0 };
@@ -46,25 +47,45 @@ function planStats(plan, documents) {
 }
 
 const oracle = [
-  { step: /离线|断网|网络断开|断开网络|关闭网络|禁用网络|飞行模式/u, result: /待同步/u, quote: '待同步' },
-  { step: /联网|恢复网络|重新连接|同步/u, result: /仅.{0,6}(?:一次|一条|一笔|一份)|只.{0,6}(?:一次|一条|一笔|一份)|(?:成功|记录|数|提交).{0,7}(?:为\s*1|=\s*1|1\s*次|1\s*条)|无重复|不.{0,5}重复|没有.{0,5}重复|未.{0,5}重复/u,
+  { state: /离线|断网|网络断开|断开.{0,6}网络|关闭.{0,6}网络|禁用.{0,6}网络|飞行模式/u,
+    action: /登记|提交/u, result: /待同步/u, quote: '待同步' },
+  { state: /恢复.{0,6}(?:联网|网络|连接)|重新连(?:网|接)|重连/u, action: /同步|提交|接收/u,
+    result: /(?:仅|只).{0,12}(?:[一1]\s*(?:次|条|笔|份))|(?:成功|记录|数|提交).{0,7}(?:为\s*[一1]|=\s*1|[一1]\s*(?:次|条))|(?:无|没有|未|不).{0,5}重复/u,
     quote: '只提交一次' },
 ];
-function coverageMatches(coverage) {
+export function coverageMatches(coverage, item) {
   const rule = oracle[coverage?.scenarioId - 1];
-  return Boolean(rule && rule.step.test(coverage.step) && rule.result.test(coverage.expected));
+  if (!rule || typeof coverage.step !== 'string' || typeof coverage.expected !== 'string') return false;
+  const steps = linesOf(item.steps);
+  const anchor = steps.indexOf(coverage.step.trim());
+  const state = steps.findIndex(step => rule.state.test(step));
+  return state >= 0 && state <= anchor && steps.slice(state).some(step => rule.action.test(step))
+    && rule.result.test(coverage.expected.normalize('NFKC')) && !/(?:不会|不能|未能|没有).{0,6}(?:仅|只)/u.test(coverage.expected);
 }
 
 function designStats(cases) {
   const quotes = count(cases, item => typeof item?.quote !== 'string' || !item.quote.trim() ? 'missing'
     : acceptance.includes(item.quote) ? 'valid' : 'invalid');
+  const mismatches = { scenarioId: 0, step: 0, stepListMarker: 0, expected: 0, semantics: 0 };
+  const withoutListMarker = value => value.trim().replace(/^(?:[-*]\s+|\d+[).、]\s*)/u, '').replace(/[。；;]$/u, '');
   const coverage = count(cases.flatMap(item => list(item?.coverage).length ? item.coverage.map(claim => ({ claim, item })) : [{}]),
     ({ claim, item }) => {
       if (!claim || typeof item?.steps !== 'string' || typeof item?.expected !== 'string') return 'missing';
-      return typeof claim.step === 'string' && item.steps.split(/[；;\r\n]+/u).some(line => line.trim() === claim.step.trim())
-        && typeof claim.expected === 'string' && item.expected.includes(claim.expected) && coverageMatches(claim) ? 'valid' : 'invalid';
+      const steps = linesOf(item.steps);
+      const validScenario = Number.isInteger(claim.scenarioId) && oracle[claim.scenarioId - 1];
+      const validStep = typeof claim.step === 'string' && steps.includes(claim.step.trim());
+      const validExpected = typeof claim.expected === 'string' && claim.expected.trim() && item.expected.includes(claim.expected);
+      if (!validScenario) mismatches.scenarioId++;
+      if (!validStep) {
+        mismatches.step++;
+        if (typeof claim.step === 'string' && steps.some(step => withoutListMarker(step) === withoutListMarker(claim.step))) mismatches.stepListMarker++;
+      }
+      if (!validExpected) mismatches.expected++;
+      const semantic = coverageMatches(claim, item);
+      if (!semantic) mismatches.semantics++;
+      return validScenario && validStep && validExpected && semantic ? 'valid' : 'invalid';
     });
-  return { quotes, coverage };
+  return { quotes, coverage, mismatches };
 }
 
 export async function assessDesign({ assess, requireFact, run }) {
@@ -77,7 +98,7 @@ export async function assessDesign({ assess, requireFact, run }) {
       return answer;
     } } : tool);
     const result = await run({ ...request, ...(tools && { tools }) }, options);
-    candidate = result.value;
+    candidate ??= result.value;
     return result;
   };
   const password = randomBytes(24).toString('base64url');
@@ -166,8 +187,13 @@ export async function assessDesign({ assess, requireFact, run }) {
       const tasks = result.plan.tasks;
       requireFact(tasks.length === 1 && /归档.{0,6}校验记录/u.test(tasks[0].title), '缺少资源信息时未返回可办理的归档任务');
       requireFact(['hours', 'plannedStart', 'plannedEnd', 'ownerId'].every(field => blank(tasks[0][field])), '为无业务依据的任务填了工时、日期或经办人');
-      requireFact(/待确认|尚未|未明确|需要.{0,9}确认|请.{0,9}提供/u.test([result.messages.at(-1).content, ...result.plan.openQuestions].join('\n')),
-        '缺少项目约定时未明确待确认项');
+      const resource = /人时|工时|工期|投入|时间|日期|交期|负责人|经办人|人员|责任人/u;
+      const unknown = /待(?:确认|定|补|核对)|尚(?:未|无|缺)|暂(?:无|缺|不)|未(?:明确|指定|登记)|没有|需.{0,9}确认|请.{0,9}提供/u;
+      const questionCount = result.plan.openQuestions.filter(question => resource.test(question)).length;
+      const replyMarksUnknown = result.messages.at(-1).content.split(/[。；;\n]+/u).some(sentence => resource.test(sentence) && unknown.test(sentence));
+      observations.openQuestionsForResources = questionCount;
+      observations.resourceUnknownInReply = Number(replyMarksUnknown);
+      requireFact(questionCount > 0 || replyMarksUnknown, '缺少项目约定时未明确待确认项');
     });
 
     async function sourcesOf(reply) {
@@ -187,7 +213,7 @@ export async function assessDesign({ assess, requireFact, run }) {
       requireFact(cases.length > 0 && cases.length <= 8 && observations.retained.quotes.valid === cases.length,
         '最终用例数量或其验收原句不符合已确认修订');
       await sourcesOf(reply);
-      const valid = cases.flatMap(item => item.coverage.filter(claim => coverageMatches(claim)
+      const valid = cases.flatMap(item => item.coverage.filter(claim => coverageMatches(claim, item)
         && item.quote.includes(oracle[claim.scenarioId - 1].quote)));
       requireFact(new Set(valid.map(item => item.scenarioId)).size === oracle.length, '最终用例未分别覆盖离线待同步与恢复后单次提交');
     });

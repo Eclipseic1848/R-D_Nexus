@@ -3,7 +3,7 @@ import { catalog, isA } from './catalog.mjs';
 import { approvedRevision } from './project-planning-workspace.mjs';
 import { verifiedCaseEvidence } from '../shared/test-design-coverage.ts';
 import { modelReplyExample } from './coremind-runtime.mjs';
-import { currentAssistantStream } from './assistant-stream.mjs';
+import { currentAssistantStream, currentAssistantUsage } from './assistant-stream.mjs';
 
 export const testDesignCapability = {
   id: 'test.design', label: '测试设计助手', description: '根据已确认修订的验收条件拟订用例。',
@@ -51,6 +51,43 @@ function editableFields(input) {
 function verifiedQuote(value, acceptanceCriteria) {
   const quote = text(value);
   return quote && quote.length <= 160 && acceptanceCriteria.includes(quote) ? quote : '';
+}
+
+async function repairCoverage(cases, scopes, scenarios, execute) {
+  const repairs = cases.flatMap((item, caseIndex) => {
+    const candidates = scopes[caseIndex].filter(claim => typeof claim?.expected === 'string' && claim.expected.trim()
+      && !item.expected.includes(claim.expected) && !item.coverage.some(known => known.scenarioId === claim.scenarioId))
+      .map(claim => ({ ...claim, expected: item.expected }));
+    return verifiedCaseEvidence([...item.coverage, ...candidates], item.steps, item.expected, scenarios)
+      .filter(claim => !item.coverage.some(known => known.scenarioId === claim.scenarioId))
+      .map(({ scenarioId, step }) => ({ caseIndex, scenarioId, step }));
+  });
+  if (!repairs.length) return;
+  const usage = currentAssistantUsage(), prediction = usage?.prediction;
+  let value;
+  try {
+    ({ value } = await execute({
+      assistantId: 'test-design-coverage',
+      systemPrompt: '为已有测试用例定位验收预期原文。逐条查看对应验收情形、操作和该用例的预期原文。'
+        + '只摘录预期原文中支持此验收情形的一段连续原文，逐字保留用词及标点。找不到就省略。'
+        + '返回 JSON：{"quotes":[{"index":0,"expected":"逐字摘录"}]}。',
+      input: repairs.map(({ caseIndex, scenarioId, step }, index) => ({ index, scenario: scenarios.find(row => row.id === scenarioId).quote,
+        step, expected: cases[caseIndex].expected })),
+    }));
+  } catch {
+    currentAssistantStream()?.signal.throwIfAborted();
+    return;
+  } finally {
+    if (usage) usage.prediction = prediction;
+  }
+  for (const entry of Array.isArray(value?.quotes) ? value.quotes : []) {
+    const source = Number.isInteger(entry?.index) ? repairs[entry.index] : null;
+    if (!source || typeof entry.expected !== 'string') continue;
+    const { caseIndex, scenarioId, step } = source, item = cases[caseIndex];
+    if (item.coverage.some(claim => claim.scenarioId === scenarioId)) continue;
+    item.coverage = verifiedCaseEvidence([...item.coverage, { scenarioId, step, expected: entry.expected }],
+      item.steps, item.expected, scenarios);
+  }
 }
 
 function acceptanceScenarios(criteria) {
@@ -101,14 +138,18 @@ export async function generateTestDesign(args, { run, currentArgs } = {}) {
     input: source,
   });
   if (currentArgs && !isCurrent()) fail(409, '测试设计依据已有更新，请重新打开');
-  const cases = (Array.isArray(value?.cases) ? value.cases : []).flatMap(input => {
+  const accepted = (Array.isArray(value?.cases) ? value.cases : []).flatMap(input => {
     const fields = editableFields(input);
     const quote = verifiedQuote(input?.quote, source.revision.acceptanceCriteria);
     if (!fields || !quote) return [];
-    return [{ id: `${caseIdPrefix}${randomUUID()}`, ...fields, quote,
-      coverage: verifiedCaseEvidence(input.coverage, fields.steps, fields.expected, source.scenarios) }];
+    const item = { id: caseIdPrefix + randomUUID(), ...fields, quote,
+      coverage: verifiedCaseEvidence(input.coverage, fields.steps, fields.expected, source.scenarios) };
+    return [{ item, candidates: Array.isArray(input.coverage) ? input.coverage : [] }];
   }).slice(0, maxCases);
+  const cases = accepted.map(({ item }) => item);
   if (!cases.length) fail(502, '未整理出可核对验收条件的用例，请重新拟订');
+  await repairCoverage(cases, accepted.map(({ candidates }) => candidates), source.scenarios, execute);
+  if (currentArgs && !isCurrent()) fail(409, '测试设计依据已有更新，请重新打开');
   return {
     id, role: 'assistant', content: `已拟订 ${cases.length} 条测试用例。`, steps: [], runtime,
     references: [requirement, revision].map(record => ({ id: record.id, name: titleOf(record), type: record.type })),

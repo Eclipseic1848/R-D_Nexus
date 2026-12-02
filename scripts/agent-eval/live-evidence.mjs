@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { redactSensitiveText } from 'coremind-ai/internal';
 import { createApp } from '../../server/index.mjs';
 import { passwordCredentials } from '../../server/store.mjs';
+import { readAssistantStream } from '../../src/assistant-stream.mjs';
 
 const row = (id, type, nameZh, extra = {}) => ({ id, type, version: 1, data: { nameZh, ...extra } });
 const privatePressure = '863';
@@ -51,8 +53,9 @@ export async function assessEvidence({ assess, requireFact, run }) {
     app.store.db.prepare('INSERT INTO users (username,name,role,personId,salt,hash,managementOrgId) VALUES (?,?,?,?,?,?,?)')
       .run('isolated-algorithm-manager', '隔离算法经理', 'manager', algorithmPosition.id, salt, hash, algorithmPosition.department);
     const base = 'http://127.0.0.1:' + app.server.address().port + '/api';
-    const request = (route, cookie, body) => fetch(base + route, { method: body ? 'POST' : 'GET',
-      headers: { ...(cookie && { Cookie: cookie }), 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    const request = (route, cookie, body, stream = false) => fetch(base + route, { method: body ? 'POST' : 'GET',
+      headers: { ...(cookie && { Cookie: cookie }), 'Content-Type': 'application/json',
+        ...(stream && { Accept: 'text/event-stream' }) }, body: body && JSON.stringify(body) });
     async function login(username) {
       const res = await request('/login', null, { username, password });
       const cookie = res.headers.get('set-cookie')?.split(';')[0];
@@ -61,23 +64,27 @@ export async function assessEvidence({ assess, requireFact, run }) {
       return cookie;
     }
     const member = await login('member'), admin = await login('admin'), algorithm = await login('isolated-algorithm-manager');
-    const assessCase = (id, expectation, check) => assess(id, check, { expectation });
+    const assessCase = (id, expectation, check, observations) => assess(id, check, { expectation, observations });
     const latestAudit = app.store.db.prepare('SELECT coalesce(max(id),0) AS id FROM audit');
     const modelAudits = app.store.db.prepare("SELECT result, detail FROM audit WHERE id>? AND action='assistant.model.run' ORDER BY id");
     async function ask(route, actor, body) {
       const before = latestAudit.get().id;
-      const res = await request(route, actor, body);
-      const response = await res.json();
-      if (!res.ok) {
+      try {
+        const res = await request(route, actor, body, true);
+        if (res.headers.get('content-type')?.includes('text/event-stream')) return (await readAssistantStream(res.body, {})).thread;
+        const response = await res.json();
+        requireFact(!res.ok, '助手聊天没有返回流式终稿', '响应协议错误');
+        throw Object.assign(new Error(response.error), { status: res.status });
+      } catch (error) {
         const audits = modelAudits.all(before);
         const last = audits.at(-1);
         const category = /失败分类 (输出格式|运行预算|状态冲突|模型执行|服务不可用|超时|未分类)(?:，|$)/u.exec(last?.detail)?.[1];
-        if (response.error === '本次回答未能核对出处，请重新提问')
+        if (error.message === '本次回答未能核对出处，请重新提问')
           requireFact(false, '模型返回后知识引用校验未通过，已完成调用 ' + audits.filter(row => row.result === '成功').length + ' 次', '业务引用校验失败');
         if (last?.result === '失败' && category) requireFact(false, '模型调用失败（' + category + '）', '模型运行失败');
-        throw Object.assign(new Error('评测业务请求失败'), { status: res.status });
+        if (error.code === 'assistant-stream-interrupted') requireFact(false, '助手流在完成前中断', '响应协议错误');
+        throw error;
       }
-      return response.thread;
     }
     const knowledge = (actor, message, controls) => ask('/assistant/chat', actor, { capabilityId: 'knowledge.search', message, ...controls });
     const wence = (actor, message, thread) => ask('/wence/chat', actor, { message, requestId: randomUUID(), ...(thread && { threadId: thread.id }) });
@@ -206,10 +213,24 @@ export async function assessEvidence({ assess, requireFact, run }) {
       await checkContract(reply, contractIds[0]);
     });
     let algorithmThread;
-    async function checkTask(thread) {
+    async function checkTask(thread, observations) {
       const reply = thread.messages.at(-1);
-      requireFact(reply.message.includes(taskTitle) && !/琥珀模型后续复算|外部波段补查/u.test(reply.message), '任务或日期范围与原件不符');
-      requireFact(/11\s*(?:月\s*|[-/])30(?:日|号|\b)|十一月三十日/u.test(reply.message.normalize('NFKC')), '答复未给出任务的计划完成日');
+      const answer = reply.message.normalize('NFKC').replace(/[\s*`_]/gu, '');
+      const dates = [...answer.matchAll(/(?<!\d)(?:(\d{4})[-/.年])?11[-/.月]30(?!\d)|(?:(\d{4}|[〇零一二三四五六七八九]{4})年)?十一月三十[日号]/gu)];
+      const acceptedDate = dates.some(([, numericYear, chineseYear]) => !numericYear && !chineseYear
+        || ['2026', '二〇二六', '二零二六'].includes(numericYear || chineseYear));
+      const taskNamed = answer.includes(taskTitle);
+      const otherDateNamed = answer.includes('琥珀模型后续复算');
+      const outsideTaskNamed = answer.includes('外部波段补查');
+      Object.assign(observations, { taskNamed, otherDateNamed, outsideTaskNamed, acceptedDate });
+      if (!taskNamed || otherDateNamed || outsideTaskNamed || !acceptedDate) {
+        observations.syntheticAnswer = redactSensitiveText(reply.message).slice(0, 400);
+        observations.dateMentions = dates.map(match => match[0].trim());
+      }
+      requireFact(!outsideTaskNamed, '答复包含岗位范围外的任务', '岗位范围不符');
+      requireFact(!otherDateNamed, '答复包含另一计划日期的任务', '日期范围不符');
+      requireFact(taskNamed, '答复未给出本部门到期任务的名称');
+      requireFact(acceptedDate, '答复未给出任务的计划完成日');
       const ref = reply.references.find(item => item.id === 'algorithm-task');
       requireFact(ref?.route?.startsWith('wence?evidence='), '缺少可打开的岗位任务出处');
       const opened = await request('/wence?evidenceId=' + encodeURIComponent(ref.id), algorithm);
@@ -218,18 +239,19 @@ export async function assessEvidence({ assess, requireFact, run }) {
       requireFact(evidence.title === taskTitle && Object.values(evidence.fields).includes(namedDay), '引用任务的名称或计划日期不符');
       await blocked(algorithm, '/wence?evidenceId=external-task');
     }
+    const algorithmDateCheck = {}, algorithmFollowedCheck = {};
     await assessCase('WENCE-algorithm-date-scope', '算法经理查 11 月 30 日到期任务，核对银槐复核和日期，排除范围外任务。', async () => {
       const profile = await request('/wence', algorithm);
       requireFact(profile.ok && (await profile.json()).profile.role === 'algorithm', '算法岗位未获得正确视角');
       algorithmThread = await wence(algorithm, '请在银槐模型评测项目内核对 2026 年 11 月 30 日到期的本部门任务，给出任务名称、计划日期和出处。');
-      await checkTask(algorithmThread);
-    });
+      await checkTask(algorithmThread, algorithmDateCheck);
+    }, algorithmDateCheck);
     await assessCase('WENCE-algorithm-follow-up', '算法经理追问刚才那项任务，延续同一会话并能打开同一任务出处。', async () => {
       requireFact(algorithmThread, '前置算法任务会话缺失');
       const followed = await wence(algorithm, '还是上面那一项，请核对其任务全称和计划完成日期，附同一个任务原件。', algorithmThread);
       requireFact(followed.id === algorithmThread.id && followed.messages.length === 4, '没有延续同一算法任务会话');
-      await checkTask(followed);
-    });
+      await checkTask(followed, algorithmFollowedCheck);
+    }, algorithmFollowedCheck);
   } finally {
     const closed = app.close();
     app.server.closeAllConnections();

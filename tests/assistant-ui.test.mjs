@@ -494,6 +494,33 @@ test('测试设计对照实际步骤列出并列验收情形，补写和改动�
   assert.throws(() => prepareTestDesign(args, draft.testDesign, [{ ...supplement, id: 'scenario-4' }]), { status: 400 });
 });
 
+test('测试设计修复预期摘录时只采纳原草稿的逐字片段', async () => {
+  const acceptanceCriteria = '离线登记温区时显示待同步；恢复联网后只提交一次。';
+  const revision = record('REV-017-2');
+  const adjusted = records.map(row => row.id === revision.id ? { ...row, data: { ...row.data, acceptanceCriteria } } : row);
+  const args = { records: adjusted, user, contextId: revision.id, canRead: () => true, canWrite: () => true };
+  const cases = [
+    { title: '离线登记温区', quote: '离线登记温区时显示待同步', steps: '关闭终端网络。\n登记温区。',
+      expected: '温区登记记录保存成功并显示待同步，待联网后再提交同步。',
+      coverage: [{ scenarioId: 1, step: '登记温区。', expected: '温区登记记录保存成功并显示待同步和待联网后再提交同步。' }] },
+    { title: '联网后单次提交', quote: '恢复联网后只提交一次', steps: '恢复网络连接。\n查看提交记录。',
+      expected: '待同步温区登记自动同步成功，且提交次数仅一次。',
+      coverage: [{ scenarioId: 2, step: '查看提交记录。', expected: '待同步温区登记自动同步成功且提交次数仅一次。' }] },
+  ];
+  let repairs = 0;
+  const draft = await generateTestDesign(args, { run: async ({ assistantId, input }) => {
+    if (assistantId === 'test-design') return { value: { cases } };
+    assert.equal(assistantId, 'test-design-coverage');
+    assert.deepEqual(input.map(item => item.expected), cases.map(item => item.expected));
+    repairs++;
+    return { value: { quotes: [{ index: 0, expected: '显示待同步，待联网后再提交同步。' }, { index: 1, expected: '新增未经核对的服务端结果' }] } };
+  } });
+  assert.equal(repairs, 1);
+  assert.deepEqual(draft.testDesign.cases.map(item => item.expected), cases.map(item => item.expected));
+  assert.deepEqual(draft.testDesign.cases[0].coverage, [{ scenarioId: 1, step: '登记温区。', expected: '显示待同步，待联网后再提交同步。' }]);
+  assert.deepEqual(draft.testDesign.cases[1].coverage, []);
+});
+
 test('巡检整改保留发现和原证据，项目经理可编辑要求、复验事项后安排任务', async () => {
   const inspection = records.find(item => item.type === 'Inspection');
   const source = runAction(records, inspection.id, 'inspection.finish', {
