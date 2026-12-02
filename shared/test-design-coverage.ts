@@ -1,9 +1,11 @@
 export type AcceptanceScenario = { id: number; quote: string };
 type CaseEvidence = { scenarioId: number; step: string; expected: string };
 
+export const caseStepLines = (steps: string) => steps.split(/[；;\r\n]+/u).map(line => line.trim()).filter(Boolean);
+
 export function verifiedCaseEvidence(input: unknown, steps: string, expected: string, scenarios: AcceptanceScenario[]) {
   if (!Array.isArray(input)) return [];
-  const lines = new Set(steps.split(/[；;\r\n]+/u).map(line => line.trim()).filter(Boolean));
+  const lines = new Set(caseStepLines(steps));
   const entries = input.filter((entry): entry is CaseEvidence =>
     Number.isInteger(entry?.scenarioId) && scenarios.some(scenario => scenario.id === entry.scenarioId)
     && typeof entry.step === 'string' && lines.has(entry.step.trim())

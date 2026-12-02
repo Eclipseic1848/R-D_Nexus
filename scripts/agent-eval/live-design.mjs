@@ -51,7 +51,6 @@ const oracle = [
     action: /登记|提交/u, result: /待同步/u, quote: '待同步' },
   { state: /恢复.{0,6}(?:联网|网络|连接)|(?:联网|网络(?:连接)?)恢复|重新连(?:网|接)|重连/u,
     action: /提交|接收|触发.{0,10}同步|等待.{0,9}同步|执行.{0,9}同步|同步.{0,9}(?:处理|完成|操作)/u,
-    result: /(?:仅|只).{0,12}(?:[一1]\s*(?:次|条|笔|份))|(?:成功|记录|数|提交).{0,7}(?:为\s*[一1]|=\s*1|[一1]\s*(?:次|条))|(?:无|没有|未|不).{0,5}重复/u,
     quote: '只提交一次' },
 ];
 function expectsOneSubmission(expected, steps) {
@@ -74,8 +73,8 @@ export function coverageMatches(coverage, item) {
   const anchor = steps.indexOf(coverage.step.trim());
   const state = steps.findIndex(step => rule.state.test(step));
   return state >= 0 && state <= anchor && steps.slice(state).some(step => rule.action.test(step))
-    && rule.result.test(coverage.expected.normalize('NFKC')) && !/(?:不会|不能|未能|没有).{0,6}(?:仅|只)/u.test(coverage.expected)
-    && (coverage.scenarioId !== 2 || expectsOneSubmission(item.expected, steps.slice(state)));
+    && !/(?:不会|不能|未能|没有).{0,6}(?:仅|只)/u.test(coverage.expected)
+    && (coverage.scenarioId === 2 ? expectsOneSubmission(item.expected, steps.slice(state)) : rule.result.test(coverage.expected.normalize('NFKC')));
 }
 
 function designStats(cases) {

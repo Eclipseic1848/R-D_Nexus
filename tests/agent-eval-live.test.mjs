@@ -33,6 +33,9 @@ test('测试设计用例按实际步骤顺序判定状态和单次提交', () =>
   assert.ok(coverageMatches(online, { steps: onlineSteps, expected: online.expected }));
   assert.ok(coverageMatches({ ...online, step: finish, expected: singleRecord },
     { steps: onlineSteps, expected: '待同步记录在恢复联网后仅产生一次提交。' + singleRecord }));
+  const synchronized = '该温区登记记录同步成功且状态变为“已同步”，';
+  assert.ok(coverageMatches({ ...online, step: finish, expected: synchronized },
+    { steps: onlineSteps, expected: synchronized + '服务端仅收到一次该温区登记提交。' }));
   const repeatedStep = '重复触发同步操作一次。';
   const noSecond = '重复触发同步时不再重复提交该记录。';
   assert.ok(coverageMatches({ ...online, step: repeatedStep, expected: noSecond }, {

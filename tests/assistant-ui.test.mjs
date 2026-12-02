@@ -517,11 +517,13 @@ test('测试设计只用原草稿的操作整行和预期片段修复摘录', as
     assert.deepEqual(input.map(item => item.expected), cases.map(item => item.expected));
     assert.equal(input[0].verifiedStep, '登记温区。');
     assert.equal(input[1].verifiedExpected, '提交次数仅一次。');
+    assert.deepEqual(input[1].steps, [{ line: 1, text: '恢复网络连接。' }, { line: 2, text: '查看提交记录。' }]);
     repairs++;
     return { value: { quotes: [
-      { index: 0, step: '替换已经核对的操作', expected: '显示待同步，待联网后再提交同步。' },
-      { index: 1, step: '查看提交记录。', expected: '替换已经核对的预期' },
-      { index: 2, step: '新增未经核对的操作', expected: cases[2].expected },
+      { index: 0, stepLine: 1, expected: '显示待同步，待联网后再提交同步。' },
+      { index: 1, stepLine: 2, expected: '替换已经核对的预期' },
+      { index: 2, stepLine: 0, expected: cases[2].expected },
+      { index: 2, stepLine: 99, expected: cases[2].expected },
     ] } };
   } });
   assert.equal(repairs, 1);

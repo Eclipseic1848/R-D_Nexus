@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
 import { approvedRevision } from './project-planning-workspace.mjs';
-import { verifiedCaseEvidence } from '../shared/test-design-coverage.ts';
+import { caseStepLines, verifiedCaseEvidence } from '../shared/test-design-coverage.ts';
 import { modelReplyExample } from './coremind-runtime.mjs';
 import { currentAssistantStream, currentAssistantUsage } from './assistant-stream.mjs';
 
@@ -71,11 +71,12 @@ async function repairCoverage(cases, scopes, scenarios, execute) {
   try {
     ({ value } = await execute({
       assistantId: 'test-design-coverage',
-      systemPrompt: '给已有用例定位验收依据。按对应验收情形选择实际操作的整行原文和预期中的连续原文，保留用词和标点。'
+      systemPrompt: '给已有用例定位验收依据。按对应验收情形选择操作整行的行号，并从预期摘录连续原文，保留用词和标点。'
         + '已经核对的摘录直接沿用。找不到匹配的原文就省略该项。不要生成新的操作或预期。'
-        + '返回 JSON：{"quotes":[{"index":0,"step":"操作整行原文","expected":"预期连续原文"}]}。',
+        + '返回 JSON：{"quotes":[{"index":0,"stepLine":1,"expected":"预期连续原文"}]}。stepLine 从 1 开始。',
       input: repairs.map(({ caseIndex, scenario, step, expected }, index) => ({
-        index, scenario: scenario.quote, steps: cases[caseIndex].steps, expected: cases[caseIndex].expected,
+        index, scenario: scenario.quote, steps: caseStepLines(cases[caseIndex].steps).map((text, line) => ({ line: line + 1, text })),
+        expected: cases[caseIndex].expected,
         ...(step && { verifiedStep: step }), ...(expected && { verifiedExpected: expected }),
       })),
     }));
@@ -89,7 +90,8 @@ async function repairCoverage(cases, scopes, scenarios, execute) {
     const source = Number.isInteger(entry?.index) ? repairs[entry.index] : null;
     if (!source) continue;
     const { caseIndex, scenario } = source, item = cases[caseIndex];
-    const [checked] = verifiedCaseEvidence([{ scenarioId: scenario.id, step: source.step || entry.step,
+    const step = source.step || (Number.isInteger(entry.stepLine) && entry.stepLine >= 1 ? caseStepLines(item.steps)[entry.stepLine - 1] : undefined);
+    const [checked] = verifiedCaseEvidence([{ scenarioId: scenario.id, step,
       expected: source.expected || entry.expected }], item.steps, item.expected, scenarios);
     if (checked && !item.coverage.some(claim => claim.scenarioId === checked.scenarioId || claim.step.trim() === checked.step.trim())) {
       item.coverage.push(checked);
