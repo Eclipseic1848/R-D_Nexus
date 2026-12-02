@@ -34,7 +34,7 @@ test('问策入口按十个指定账号与当前任职授权，中心知识发�
   const password = randomBytes(18).toString('base64url');
   let pauseProductLookup;
   const app = createApp({ filename: ':memory:', initialPassword: password, initialAdmin: { username: 'center-admin', name: '系统管理员' },
-    wenceRuntimeOptions: { run: async ({ input, tools }) => {
+    wenceRuntimeOptions: { run: async ({ input, tools, systemPrompt }) => {
       assert.equal(tools.some(item => item.name === 'read_individual_compensation'), false);
       assert.equal(tools.some(item => item.name === 'read_center_finance'), false);
       if (input.问题 === filingQuestion) {
@@ -62,6 +62,7 @@ test('问策入口按十个指定账号与当前任职授权，中心知识发�
         return { value: { message: '一项失败，一项待执行。', referenceIds: ['fixture-test-result'] } };
       }
       if (input.问题 === algorithmDueQuestion) {
+        assert.match(systemPrompt, /追问同一项任务的计划完成日.*核对当前记录的计划结束日期.*写出完整年月日/u);
         const find = tools.find(item => item.name === 'find_center_records');
         const { records } = await find.execute({ type: 'Task', project: '算法标注项目', dueOn: '2026-11-30' }, { callId: 'dated-algorithm-work' });
         assert.deepEqual(records.map(item => [item.id, item.title, item.plannedEnd]), [['fixture-algorithm-task', '评测复核', '2026-11-30']]);
