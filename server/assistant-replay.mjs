@@ -1,0 +1,73 @@
+import { assistantReply } from './assistant.mjs';
+import { catalog } from './catalog.mjs';
+import { readOperationsBrief, selectedBriefObservation } from './operations-brief-discussion.mjs';
+import { validCalendarDate } from './time.mjs';
+
+export const replayCapabilities = new Set(['ops.brief', 'cost.period', 'requirement.impact']);
+
+export function replayFields(capabilityId, fields, references = [], readResult) {
+  if (capabilityId === 'cost.period') return { periodStart: fields.periodStart, periodEnd: fields.periodEnd };
+  if (capabilityId === 'ops.brief' && fields.observationId)
+    return { observationId: readResult?.[selectedBriefObservation] ??
+      (references.some(ref => ref.id === fields.observationId) ? fields.observationId : true) };
+  return {};
+}
+
+export function readDiscussionBasis(args) {
+  if (args.capabilityId === 'ops.brief') return readOperationsBrief(args.user, args.records, args.fields, args.canRead, args.asOf);
+  const { content, references, costLedger } = assistantReply({ ...args, includeCostLedger: true });
+  return { content, references, ledger: costLedger };
+}
+
+function scope(user) {
+  return [user.role, user.personId ?? null, user.managementOrgId ?? null];
+}
+
+function finalResult(reply) {
+  return [reply.content, reply.references, reply.operationsBrief ?? null,
+    reply.costPeriod ? replayFields('cost.period', reply.costPeriod) : null];
+}
+
+export function makeReplayReceipt({ args, reply, sourceIds, reads, runtime, digest }) {
+  const ids = new Set([args.contextId, ...sourceIds].filter(Boolean));
+  const modelRunId = runtime?.framework === 'CoreMind' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(runtime.runId)
+    ? runtime.runId : undefined;
+  return {
+    version: 1, capabilityId: args.capabilityId, contextId: args.contextId || null, businessDate: args.asOf,
+    scope: digest(scope(args.user)), catalogVersion: catalog.version, finalState: 'completed',
+    sources: args.records.filter(record => ids.has(record.id)).map(record => [record.id, record.version]),
+    output: digest(finalResult(reply)),
+    ...(reads ? { reads, modelRunId } : { fields: replayFields(args.capabilityId, args.fields || {}) }),
+  };
+}
+
+export function replayRecordedTurn({ receipt, question, original, owner, records, canRead, canWrite, digest, executeRule = assistantReply }) {
+  if (receipt.version !== 1 || receipt.finalState !== 'completed' || !replayCapabilities.has(receipt.capabilityId)
+    || !validCalendarDate(receipt.businessDate) || !Array.isArray(receipt.sources)
+    || receipt.sources.some(source => !Array.isArray(source) || typeof source[0] !== 'string' || !Number.isInteger(source[1]))
+    || !question?.content || (receipt.reads === undefined ? !receipt.fields
+      : !Array.isArray(receipt.reads) || !receipt.reads.length
+        || receipt.reads.some(read => !read?.fields || typeof read.fingerprint !== 'string'))) return 'evidenceMissing';
+  if (!owner) return 'permissionChanged';
+  const byId = new Map(records.map(row => [row.id, row]));
+  const sources = receipt.sources.map(([id]) => byId.get(id));
+  if (receipt.scope !== digest(scope(owner)) || sources.some(row => row && !row.deleted && !row.archived && !canRead(owner, row, records)))
+    return 'permissionChanged';
+  if (sources.some((row, i) => !row || row.deleted || row.archived || row.version !== receipt.sources[i][1]))
+    return 'sourcesChanged';
+  if (receipt.catalogVersion !== catalog.version) return 'catalogChanged';
+  if (digest(finalResult(original)) !== receipt.output) return 'storedResultChanged';
+  const args = { records, user: owner, capabilityId: receipt.capabilityId, contextId: receipt.contextId,
+    message: question.content, asOf: receipt.businessDate, canRead, canWrite };
+  try {
+    if (receipt.reads)
+      return receipt.reads.every(({ fields, fingerprint }) => digest(readDiscussionBasis({ ...args, fields })) === fingerprint)
+        ? 'basisReconstructed' : 'basisChanged';
+    return digest(finalResult(executeRule({ ...args, fields: receipt.fields }))) === receipt.output
+      ? 'reconstructed' : 'basisChanged';
+  } catch (error) {
+    if ([403, 404].includes(error.status)) return 'permissionChanged';
+    if (error.status === 400) return 'basisChanged';
+    throw error;
+  }
+}

@@ -42,7 +42,7 @@ export function readFormEvidence(capabilityId, scope, fields) {
   return { evidence, references: [...references.values()] };
 }
 
-export async function discussBusiness(input, { store, currentUser, canRead, read, run, digest, dataRoot }) {
+export async function discussBusiness(input, { store, currentUser, canRead, read, run, digest, dataRoot, replay }) {
   const { capabilityId, contextId = null } = input;
   const question = text(input.message);
   if (!question || question.length > 6000) fail(400, '请输入 1 至 6000 字的问题');
@@ -60,17 +60,30 @@ export async function discussBusiness(input, { store, currentUser, canRead, read
   const historyIds = new Set(history.flatMap(message => message.businessReadIds || (message.references || []).map(ref => ref.id)));
   const historyVersions = new Map(records.filter(row => historyIds.has(row.id)).map(row => [row.id, row.version]));
   const references = new Map(), reads = new Map();
+  const readVersions = replay && new Map(historyVersions);
   function consult(fields) {
-    const result = read(currentUser(), store.records(), fields);
-    for (const ref of result.references) references.set(ref.id, ref);
-    reads.set(JSON.stringify(fields), digest(result));
+    const rows = store.records();
+    const result = read(currentUser(), rows, fields);
+    const key = JSON.stringify(fields), fingerprint = digest(result);
+    const existing = reads.get(key);
+    if (existing && existing.fingerprint !== fingerprint) fail(409, '办理依据已更新，请重新提问');
+    const versions = replay && new Map(rows.map(row => [row.id, row.version]));
+    for (const ref of result.references) {
+      if (readVersions) {
+        const version = versions.get(ref.id);
+        if (readVersions.has(ref.id) && readVersions.get(ref.id) !== version) fail(409, '办理依据已更新，请重新提问');
+        readVersions.set(ref.id, version);
+      }
+      references.set(ref.id, ref);
+    }
+    reads.set(key, { result, fingerprint, fields: replay?.fields(fields, result.references, result) });
     return result;
   }
   const fields = input.fields || {};
   const current = consult(fields);
   function recheck() {
     const actor = currentUser(), latest = store.records();
-    for (const [key, fingerprint] of reads) {
+    for (const [key, { fingerprint }] of reads) {
       if (digest(read(actor, latest, JSON.parse(key))) !== fingerprint) fail(409, '办理依据已更新，请重新提问');
     }
     if (prior && store.thread(user.id, prior.id)?.messages.at(-1)?.id !== tailId) fail(409, '对话已更新，请刷新后继续');
@@ -78,6 +91,8 @@ export async function discussBusiness(input, { store, currentUser, canRead, read
     const byId = new Map(latest.map(row => [row.id, row]));
     if (sourceIds.some(id => { const row = byId.get(id); return !row || row.archived || row.deleted || !canRead(actor, row, latest); }))
       fail(409, '来源可见范围已变化，请重新提问');
+    if (readVersions && [...readVersions].some(([id, version]) => byId.get(id)?.version !== version))
+      fail(409, '办理依据已更新，请重新提问');
     return { actor, latest, sourceIds, byId };
   }
   currentAssistantStream()?.setPreviewCheck(() => {
@@ -116,10 +131,10 @@ export async function discussBusiness(input, { store, currentUser, canRead, read
     input: { 当前问题: question, 已有对话: dialogue(history), 本次办理依据: current } };
   if (verdict) request.systemPrompt += '\n核对发现和冲突判定是当前业务规则的正式结果。正文须说明其实际含义，历史问答不能替代本次判定。在 answer 前返回布尔字段 hasConflict，与冲突判定.存在冲突一致。';
   if (noCurrentObservation) request.systemPrompt += '\n本月暂无已发布的指标观测。用户只询问当月指标读数或与前期比较时，直接返回 {"sourceIds":[],"noCurrentObservation":true}，不要引用无关项目和目标。有关项目或目标的问题仍需先给真实出处，再给正文。';
-  let { value } = await run(request, { dataRoot });
+  let { value, runtime } = await run(request, { dataRoot });
   if (!supported(value)) {
-    const evidence = [...reads.keys()].map(key => read(currentUser(), store.records(), JSON.parse(key)));
-    ({ value } = await run({ ...request, tools: [], input: { 当前问题: question, 已有对话: request.input.已有对话,
+    const evidence = [...reads.values()].map(({ result }) => result);
+    ({ value, runtime } = await run({ ...request, tools: [], input: { 当前问题: question, 已有对话: request.input.已有对话,
       已查办理依据: evidence, 修订要求: '重新据实回答。sourceIds 逐字使用支持答复的 references.id；没有可引用记录时返回空数组。'
         + (verdict ? '重新核对冲突判定，用完整正文解释本次结果及原字段，并返回一致的 hasConflict。' : '') } }, { dataRoot }));
   }
@@ -127,12 +142,15 @@ export async function discussBusiness(input, { store, currentUser, canRead, read
     fail(502, '本次答复的业务依据不完整，请重新提问');
   const answer = replyText(value);
   const { actor, latest, sourceIds } = recheck();
+  const answerReferences = [...new Set(value.sourceIds)].map(id => references.get(id));
+  const receipt = replay?.complete({ actor, reads: [...reads.values()].map(({ fields, fingerprint }) => ({ fields, fingerprint })),
+    sourceIds, latest, answer, references: answerReferences, runtime });
   const at = new Date().toISOString();
   const thread = prior || { id: randomUUID(), kind: 'workflow', capabilityId, contextId, title: question.slice(0, 48), createdAt: at, messages: [] };
   if (capabilityId === 'procurement.prepare' && fields.orderId) thread.formOrderId = fields.orderId;
   thread.messages.push({ id: randomUUID(), role: 'user', content: question, references: [], steps: [], businessReadIds: sourceIds, createdAt: at },
-    { id: randomUUID(), role: 'assistant', content: answer, references: [...new Set(value.sourceIds)].map(id => references.get(id)), steps: [],
-      businessReadIds: sourceIds, createdAt: at, ...(periods && { costPeriod: fields }) });
+    { id: randomUUID(), role: 'assistant', content: answer, references: answerReferences, steps: [],
+      businessReadIds: sourceIds, createdAt: at, ...(periods && { costPeriod: fields }), ...(receipt && { replay: receipt }) });
   thread.updatedAt = at;
   store.transaction(() => { store.saveThread(actor.id, thread); store.audit(actor.id, 'assistant.chat', contextId || '', '成功', capabilityId); });
   return { thread: visibleThread(thread, latest, actor, canRead) };

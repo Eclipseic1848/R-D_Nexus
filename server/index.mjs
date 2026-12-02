@@ -22,7 +22,7 @@ import { knowledgeAttachmentReader } from './knowledge-attachments.ts';
 import { chatWithKnowledge } from './knowledge-agent.mjs';
 import { continueReview } from './review-dialogue.mjs';
 import { discussBusiness, readFormEvidence } from './business-discussion.mjs';
-import { readOperationsBrief } from './operations-brief-discussion.mjs';
+import { makeReplayReceipt, readDiscussionBasis, replayCapabilities, replayFields } from './assistant-replay.mjs';
 import { readApplicationDeadlines } from './application-discussion.mjs';
 import { discussionCapabilities } from '../shared/discussion-capabilities.mjs';
 import { canReadSharedKnowledge, knowledgeReadGrant } from './knowledge-access.ts';
@@ -1869,19 +1869,47 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
             dataRoot: options?.dataRoot ?? (workDatabase ? resolve(dirname(filename), 'coremind') : undefined) }));
         }
         if (input.discuss === true && [...discussionCapabilities, 'procurement.prepare', 'value.measure'].includes(input.capabilityId)) {
+          const asOf = replayCapabilities.has(input.capabilityId) ? shanghaiDate() : undefined;
           const read = (actor, records, fields) => {
-            if (input.capabilityId === 'ops.brief') return readOperationsBrief(actor, records, fields, canRead);
             if (input.capabilityId === 'application.deadlines') return readApplicationDeadlines(actor, records, fields, canRead, canWrite, input.contextId);
-            const args = { records, fields, user: actor, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, canRead, canWrite };
+            const args = { records, fields, user: actor, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, canRead, canWrite, asOf };
+            if (asOf) return readDiscussionBasis(args);
             if (['procurement.prepare', 'value.measure'].includes(input.capabilityId)) return readFormEvidence(input.capabilityId, { ...args, filesForRecord }, fields);
             const result = input.capabilityId === 'cost.check' ? reviewCost(costCheckAccess(args))
               : input.capabilityId === 'delivery.check' ? reviewDelivery({ ...args, filesForRecord }) : assistantReply({ ...args, includeCostLedger: true });
             return { content: result.content, references: result.references, ledger: result.costLedger, costCheck: result.costCheck,
               versionRelease: result.versionRelease, deliveryCheck: result.deliveryCheck };
           };
-          return send(200, await discussBusiness(input, { store, currentUser: () => store.session(token) || fail(401, '请重新登录'),
-            canRead, read, digest, run: withModelAudit(user, input.capabilityId, businessDiscussionRuntimeOptions?.run),
-            dataRoot: businessDiscussionRuntimeOptions?.dataRoot ?? (workDatabase ? resolve(dirname(filename), 'coremind') : undefined) }));
+          const auditedRun = withModelAudit(user, input.capabilityId, businessDiscussionRuntimeOptions?.run);
+          const replay = asOf && {
+            fields: (fields, refs, result) => replayFields(input.capabilityId, fields, refs, result),
+            complete: ({ actor, reads, sourceIds, latest, answer, references, runtime }) => makeReplayReceipt({
+              args: { user: actor, records: latest, capabilityId: input.capabilityId, contextId: input.contextId, asOf },
+              reply: { content: answer, references, ...(input.capabilityId === 'cost.period' && { costPeriod: input.fields || {} }) },
+              sourceIds, reads, runtime, digest,
+            }),
+          };
+          let completedRun;
+          let result;
+          try {
+            result = await discussBusiness(input, { store, currentUser: () => store.session(token) || fail(401, '请重新登录'), replay,
+              canRead, read, digest, run: replay ? async (...args) => {
+                completedRun = undefined;
+                const reply = await auditedRun(...args);
+                completedRun = reply?.runtime?.framework === 'CoreMind' ? reply.runtime.runId ?? '' : '';
+                return reply;
+              } : auditedRun,
+              dataRoot: businessDiscussionRuntimeOptions?.dataRoot ?? (workDatabase ? resolve(dirname(filename), 'coremind') : undefined) });
+          } catch (error) {
+            const outcome = ({ 401: '登录状态已变更', 403: '办理权限已变更', 409: '业务依据或会话已变更', 502: '业务依据校验未通过' })[error.status];
+            if (completedRun !== undefined && outcome) {
+              const correlation = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(completedRun)
+                ? '，运行编号 ' + completedRun : '';
+              store.audit(user.id, 'assistant.business.result', input.capabilityId, '失败', outcome + correlation);
+            }
+            throw error;
+          }
+          return send(200, result);
         }
         if (input.capabilityId === 'knowledge.search') return send(200, await chatWithKnowledge(input, {
           personalCommand: (question, requestId) => memoryCommand(user, question, requestId),
@@ -1913,7 +1941,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const changedRecordContext = previous && [input.capabilityId, previous.capabilityId].some(usesRecordHistory)
           && (previous.capabilityId !== input.capabilityId || (previous.contextId || null) !== (input.contextId || null));
         let thread = previous && !changedRecordContext ? previous : { id: randomUUID(), title: '', messages: [], createdAt: date() };
-        const args = { records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, canRead, canWrite };
+        const asOf = replayCapabilities.has(input.capabilityId) ? shanghaiDate() : undefined;
+        const args = { records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, canRead, canWrite, asOf };
         stream?.status('正在核对业务记录');
         const modelForCapability = options => ({ run: withModelAudit(user, input.capabilityId, options?.run),
           currentArgs: () => ({ ...args, user: readCurrentUser() || fail(401, '请重新登录'), records: store.records() }),
@@ -1986,6 +2015,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           || (daily ? reply.proposal.operations[0].data.nameZh : original.split(/\r?\n/)[0].slice(0, 48));
         thread.capabilityId = input.capabilityId; thread.contextId = input.contextId || null; thread.updatedAt = date();
         if (reply.proposal) reply.proposal.personId = user.personId;
+        if (asOf) reply.replay = makeReplayReceipt({ args, reply, sourceIds: reply.references.map(ref => ref.id), digest });
         thread.messages.push({ id: randomUUID(), role: 'user', content: original, createdAt: date(), steps: [], references: daily || execution ? reply.references : [] }, { ...reply, createdAt: date() });
         const action = reviewLabel || (daily ? '整理日报正文' : `工作流查询与草稿：${input.capabilityId}`);
         store.transaction(() => { store.saveThread(user.id, thread); store.audit(user.id, 'assistant.chat', input.contextId || '', '成功', action); });

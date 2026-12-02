@@ -14,7 +14,7 @@ function fixture(t) {
   const path = join(dir, 'isolated.sqlite');
   const db = new DatabaseSync(path);
   db.exec(`CREATE TABLE assistant_threads(username TEXT,json TEXT);
-    CREATE TABLE records(json TEXT); CREATE TABLE audit(action TEXT,result TEXT,detail TEXT);
+    CREATE TABLE records(json TEXT); CREATE TABLE audit(action TEXT,result TEXT,detail TEXT,subject TEXT DEFAULT '');
     CREATE TABLE users(username TEXT,name TEXT,role TEXT,personId TEXT,managementOrgId TEXT,active INTEGER,expiresAt INTEGER)`);
   return { path, db };
 }
@@ -43,10 +43,11 @@ test('历史评测从只读快照执行规则，分开缺原输入、模型存�
   put({ kind: 'deleted-thread' });
   put({ kind: 'unknown-' + privateValue });
   db.prepare('INSERT INTO assistant_threads VALUES(?,?)').run(privateValue, '{');
-  db.prepare("INSERT INTO audit VALUES('assistant.model.run',?,?)").run('成功', '模型调用耗时 121 毫秒，' + privateValue);
-  db.prepare("INSERT INTO audit VALUES('assistant.model.run',?,?)").run('失败', '模型调用耗时 322 毫秒');
-  db.prepare("INSERT INTO audit VALUES('assistant.model.run',?,?)").run('失败', '模型调用耗时 238 毫秒，失败分类 输出格式，CoreMind 2.4.0');
-  db.prepare("INSERT INTO audit VALUES('assistant.model.run',?,?)").run('失败', '模型调用耗时 91 毫秒，失败分类 ' + privateValue);
+  const audit = db.prepare("INSERT INTO audit(action,result,detail) VALUES('assistant.model.run',?,?)");
+  audit.run('成功', '模型调用耗时 121 毫秒，' + privateValue);
+  audit.run('失败', '模型调用耗时 322 毫秒');
+  audit.run('失败', '模型调用耗时 238 毫秒，失败分类 输出格式，CoreMind 2.4.0');
+  audit.run('失败', '模型调用耗时 91 毫秒，失败分类 ' + privateValue);
   db.close();
   const digest = () => createHash('sha256').update(readFileSync(path)).digest('hex');
   const original = digest();
