@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
@@ -13,7 +14,7 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   const app = createApp({ filename: ':memory:', initialAdmin: administrator, initialPassword: password,
     knowledgeRuntimeOptions: { run: answerFromRetrievedPassage } });
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
-  t.after(() => app.close());
+  t.after(() => closeBrowserApp(app));
   const origin = `http://127.0.0.1:${app.server.address().port}`;
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());

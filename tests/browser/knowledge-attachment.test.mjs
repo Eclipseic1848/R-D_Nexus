@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
@@ -13,7 +14,7 @@ test('两名获授权的运维人员查询同一份手册，撤回授权后收�
   const password = randomBytes(18).toString('base64url');
   const initialAdmin = { username: 'pilot.admin', name: '试点管理员' };
   const app = createApp({ filename: ':memory:', initialAdmin, initialPassword: password, knowledgeRuntimeOptions: { run: answerFromRetrievedPassage } });
-  t.after(() => app.close());
+  t.after(() => closeBrowserApp(app));
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const origin = `http://127.0.0.1:${app.server.address().port}`;
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });

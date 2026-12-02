@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
@@ -59,7 +60,7 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
   };
   const app = createApp({ filename: ':memory:', seed, initialPassword: password,
     indicatorInquiryRuntimeOptions: { run: inquiryRun }, businessDiscussionRuntimeOptions: { run: discuss } });
-  t.after(() => app.close());
+  t.after(() => closeBrowserApp(app));
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const origin = 'http://127.0.0.1:' + app.server.address().port;
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });

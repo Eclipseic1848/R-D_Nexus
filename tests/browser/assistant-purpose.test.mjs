@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
@@ -18,7 +19,7 @@ test('同一助手在列表、记录和详情说明一致，键盘和窄屏滚�
     return records;
   };
   const app = createApp({ filename: ':memory:', initialPassword: password, seed });
-  t.after(() => app.close());
+  t.after(() => closeBrowserApp(app));
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
@@ -36,7 +37,7 @@ test('从客户工单关单日期计算并发布业务指标', { timeout: 60_000
     return { value: { answer: original.source.title + '计划在 ' + original.fields.计划结束 + ' 关单。', citations: [original.source.id] } };
   };
   const app = createApp({ filename: ':memory:', seed, initialPassword: password, indicatorInquiryRuntimeOptions: { run: inquiryRun } });
-  t.after(() => app.close());
+  t.after(() => closeBrowserApp(app));
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const origin = 'http://127.0.0.1:' + app.server.address().port;
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });

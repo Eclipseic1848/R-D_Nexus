@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
@@ -11,7 +12,7 @@ test('业务成员从工作台记住偏好，再从个人入口更正和忘掉',
   const password = randomBytes(18).toString('base64url');
   const app = createApp({ filename: ':memory:', initialPassword: password, seed: seedRecords,
     workbenchRuntimeOptions: { run: async () => ({ value: { message: '项目概览' } }) } });
-  t.after(() => app.close());
+  t.after(() => closeBrowserApp(app));
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());

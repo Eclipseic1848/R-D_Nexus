@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
@@ -10,7 +11,7 @@ test('首访、重播、跳过全部和变更岗位分别保留正确进度', { 
   const password = randomBytes(16).toString('hex');
   const app = createApp({ filename: ':memory:', initialPassword: password, seed: seedRecords });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
-  t.after(() => app.close());
+  t.after(() => closeBrowserApp(app));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 640 }, reducedMotion: 'reduce' });

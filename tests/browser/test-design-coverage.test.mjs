@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
@@ -25,7 +26,7 @@ test('测试经办人从已批准修订发现遗漏情形、补写用例并回�
     ],
   }] } });
   const app = createApp({ filename: ':memory:', seed, initialPassword: password, testDesignRuntimeOptions: { run } });
-  t.after(() => app.close());
+  t.after(() => closeBrowserApp(app));
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());

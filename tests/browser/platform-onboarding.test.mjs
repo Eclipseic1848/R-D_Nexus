@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
@@ -26,7 +27,7 @@ test('按岗位进入数据管理、名册、知识起草和问策历史，各�
   const { salt, hash } = await passwordCredentials(password);
   app.store.db.prepare('INSERT INTO users (username,name,role,personId,salt,hash,managementOrgId) VALUES (?,?,?,?,?,?,?)')
     .run('product-director', '产品负责人 RnD', 'manager', 'TOUR-DIRECTOR', salt, hash, 'TOUR-DEPT');
-  t.after(() => app.close());
+  t.after(() => closeBrowserApp(app));
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const url = 'http://127.0.0.1:' + app.server.address().port;
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });

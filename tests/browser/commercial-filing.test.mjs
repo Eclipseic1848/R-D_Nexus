@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -70,7 +71,7 @@ test('合同经办人登记原件价格，只读员工核对报价差额并从�
   };
   const app = createApp({ filename: ':memory:', seed, initialPassword: password, businessDiscussionRuntimeOptions: { run: discussionRun },
     applicationPreparationRuntimeOptions: { run: reviseFollowUp } });
-  t.after(() => app.close());
+  t.after(() => closeBrowserApp(app));
   app.store.saveAccount({ username: 'pilot.wang', name: '小王', role: 'member', personId: 'PILOT-WANG', active: true, expiresAt: null, managementOrgId: null }, await passwordCredentials(password));
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const origin = 'http://127.0.0.1:' + app.server.address().port;
