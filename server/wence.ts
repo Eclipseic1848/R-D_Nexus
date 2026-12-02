@@ -110,15 +110,21 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
   const signed = new Set(['已生效', '已完成', '履行中', '已签约']);
   function customerEvidence(signedOnly: boolean) {
     return customers.flatMap(customer => {
-      const relevant = contracts.filter(contract => relatedCustomers(contract).includes(customer.id));
-      const accepted = relevant.filter(contract => strings(contract.data.currentStatus)
-        .some(id => visible.has(id) && signed.has(label(visible.get(id)!))));
-      if (signedOnly && !accepted.length) return [];
+      const relevant = contracts.filter(contract => relatedCustomers(contract).includes(customer.id)).map(contract => {
+        const states = strings(contract.data.currentStatus).flatMap(id => {
+          const state = visible.get(id);
+          return state ? [state] : [];
+        });
+        const status = states.flatMap(state => strings(state.data.nameZh))[0];
+        return { states, facts: { ...ref(contract), signed: states.some(state => signed.has(label(state))), ...(status && { status }) } };
+      });
+      const accepted = relevant.some(({ facts }) => facts.signed);
+      if (signedOnly && !accepted) return [];
       const evidence = records.filter(row => ['Feedback', 'Requirement', 'CustomerRequirement'].includes(row.type)
         && relatedCustomers(row).includes(customer.id));
-      cite([customer.id, ...relevant.map(row => row.id), ...evidence.map(row => row.id)]);
-      return [{ ...ref(customer), signed: accepted.length > 0, contracts: relevant.map(contract => ({ ...ref(contract),
-        signed: accepted.includes(contract) })), feedback: evidence.map(ref) }];
+      cite([customer.id, ...relevant.map(({ facts }) => facts.id), ...evidence.map(row => row.id)]);
+      for (const { states } of relevant) for (const state of states) dependencies.add(state.id);
+      return [{ ...ref(customer), signed: accepted, contracts: relevant.map(({ facts }) => facts), feedback: evidence.map(ref) }];
     });
   }
   const search = ({ query, type, offset: start, projectDuty, project, dueOn }: Record<string, unknown>) => {
@@ -150,7 +156,7 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
     defineTool({ name, description, parameters: { type: 'object', properties, required, additionalProperties: false },
       effect: { operations: ['read'], reversible: true }, execute });
   const tools = [
-    tool('read_customer_evidence', '按客户核实合同是否已签约、原始反馈及相关需求。询价、报价、草稿或待签约合同不能作为签约依据。问已签范围必须使用本工具。', {
+    tool('read_customer_evidence', '按客户核实合同是否已签约、原始反馈及相关需求。合同办理状态见 status；没有状态时说明当前无法核实。询价、报价、草稿或待签约合同不能作为签约依据。问已签范围必须使用本工具。', {
       signedOnly: { type: 'boolean' },
     }, ({ signedOnly }) => ({ customers: customerEvidence(signedOnly === true) })),
     tool('find_center_records', '按业务类型、名称、描述或编号查当前职责范围内的档案。query 支持短关键词。用 nextOffset 分页。', {
@@ -383,10 +389,11 @@ export function createWence(context: Custody) {
         ...(actor.profile.role === 'quality' ? ['查提测或回归执行进度时，先找提测单，再用 read_test_request_progress 按已登记结果核对。草稿计划不能当作已提测、通过或阻塞的依据。'] : []),
         ...(actor.profile.role === 'product' ? ['问共管依据或负责人时，先读取产品详情中的任命关系，再以生效任命的责任人和角色为准。'] : []),
         ...(actor.profile.role === 'project' ? ['用户问本人负责的项目时，用 find_center_records 的 projectDuty=本人负责 取数。明确区分本人负责与本部协作，只列工具核实的项目和交付，按用户所问范围引用。'] : []),
-        ...(['algorithm', 'project'].includes(actor.profile.role) ? ['问某项目在某天到期的任务，用 find_center_records 的 type=Task、project 和 dueOn 按项目和日期查。使用列表返回的日期、人员、所属部门，必要时用完整任务名称打开详情，不能补造缺失日期。'] : []),
+        ...(['algorithm', 'project'].includes(actor.profile.role) ? ['问某项目在某天到期的任务，用 find_center_records 的 type=Task、project 和 dueOn 按项目和日期查。使用列表返回的日期、人员、所属部门，必要时用完整任务名称打开详情。',
+          '追问同一项任务的计划完成日时，沿用上轮出处定位任务，用 read_center_record 核对当前记录的计划结束日期，并在正文中写出完整年月日。当前记录缺少计划日期时说明未登记。'] : []),
         '涉及中心事实时，用业务工具核对。整理上文已有结论时，可沿用对话中已经核对的依据。需要补充事实时，先找最相关的业务记录，再查关键关联。通用方案要说明假设。',
         '宽泛问题先核对与问题最相关的少量业务记录，按紧急程度给出结论和覆盖范围。拿到足够支撑结论的依据后就作答，按用户追问再查其他方向。',
-        ...(centerAccess ? ['用户限定已签约时以当前签约范围为准，空名单只说明未核实已签约客户。须按未计入的合同记录解释哪些资料是拟签或尚未生效。立项、拟签合同、报价或同一项目的多条关联记录都不能当作另一家已签客户。',
+        ...(centerAccess ? ['用户限定已签约时以当前签约范围为准，空名单只说明未核实已签约客户。按已读的合同办理状态解释未计入原因。立项、拟签合同、报价或同一项目的多条关联记录都不能当作另一家已签客户。',
           '针对人数、工时、财务、个人薪酬、设备优先选对应工具。查特定团队必须把组织名称或编号传给人员工具，以工具返回的名册、有效任职和待核对的计数回答，避免从文字列表另行推算。若在岗数据不足，说明无法确认在岗人数。排期空档只能推荐核实。财务给出范围、币种与缺口，已登记小计不能作为完整年度盈亏。'] : []),
         '管理材料使用用户偏好，清晰区分事实、原因、假设和建议。正式决定到对应业务流程办理。正文用业务名称、业务编号和状态名称。内部记录 ID 和引用统一通过 referenceIds 交给页面展示，正文使用普通换行和列表序号。',
         '先写 message 的业务正文，再写 referenceIds。referenceIds 填入本轮工具返回或前文实际用到的记录 ID，整理周会材料等承接上文的答复也要填。',
@@ -419,8 +426,13 @@ export function createWence(context: Custody) {
         await verifySources(latest, toolsFor(latest, context, message));
         return true;
       });
-      const { value } = command ? { value: command } : await context.run(request, options).catch(error => {
-        if (error?.code !== 'budget_exceeded' || !reads.length) throw error;
+      const { value } = command ? { value: command } : await context.run(request, options).catch(async error => {
+        const repairFormat = error?.code === 'invalid_model_result' && (reads.length > 0 || signedScope);
+        const finishWithinBudget = error?.code === 'budget_exceeded' && reads.length > 0;
+        if (!repairFormat && !finishWithinBudget) throw error;
+        const latest = context.user();
+        if (latest.user.id !== actor.user.id) fail(401, '请重新登录后继续');
+        await verifySources(latest, toolsFor(latest, context, message));
         return context.run({ ...request, tools: [],
           systemPrompt: systemPrompt + '\n检索已完成。根据已核对记录先回答原问题，标明目前覆盖范围和还需核对的事项。',
           input: { ...modelInput, 已核对记录: reads.map(read => ({ 查询: read.name, 结果: JSON.parse(read.result) })) },

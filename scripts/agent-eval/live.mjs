@@ -10,23 +10,32 @@ import { answerWorkbench } from '../../server/workbench.ts';
 import { createWorkbenchTools } from '../../server/workbench-tools.ts';
 import { assessEvidence } from './live-evidence.mjs';
 
-function requireFact(condition, reason) {
-  if (!condition) throw Object.assign(new Error(reason), { assessment: reason });
+function requireFact(condition, reason, classification = '业务预期不符') {
+  if (!condition) throw Object.assign(new Error(reason), { assessment: reason, classification });
 }
 const textTurn = (id, content) => ({ role: 'user', id, content });
 const amount = (text, number) => new RegExp('(?<![\\d.])' + number + '(?:\\.0+)?(?![\\d.])', 'u')
   .test(String(text ?? '').normalize('NFKC').replaceAll(',', ''));
 
-export async function assessLive(dataRoot, family) {
+export async function assessLive(dataRoot, family, trial = 1) {
   if (!process.env.DEEPSEEK_API_KEY?.trim()) throw new Error('服务端未配置 DEEPSEEK_API_KEY');
   const results = [];
   const run = request => runCoreMindJson(request, { dataRoot });
-  async function assess(id, check) {
+  async function assess(id, check, { expectation, observations } = {}) {
     const start = performance.now();
     let reason = '符合预期';
+    let failureType;
     try { await check(); }
-    catch (error) { reason = error.assessment ?? ('模型或业务执行失败' + (Number.isInteger(error.status) ? ' HTTP ' + error.status : '')); }
-    const result = { id, passed: reason === '符合预期', reason, elapsedMs: Math.round(performance.now() - start) };
+    catch (error) {
+      const status = Number.isInteger(error.status) ? ' HTTP ' + error.status : '';
+      reason = error.assessment ?? ('模型或业务执行失败' + status);
+      failureType = error.assessment ? error.classification
+        : error.code === 'invalid_model_result' ? '模型输出格式'
+          : error.code === 'budget_exceeded' ? '模型运行预算'
+            : error.status >= 400 && error.status < 500 ? '请求未通过业务办理' : '模型或运行失败';
+    }
+    const result = { id, trial, expectation, passed: !failureType, failureType, reason, observations,
+      elapsedMs: Math.round(performance.now() - start) };
     results.push(result);
     process.stderr.write(JSON.stringify(result) + '\n');
   }
@@ -53,25 +62,25 @@ export async function assessLive(dataRoot, family) {
       const { result, check } = await estimate([first], 24, 4200);
       firstAnswer = result;
       check();
-    });
+    }, { expectation: '按工作量和实际费率得出 24 人时、4,200 元，并引用两处原文' });
     await assess('REQ-paraphrase', async () => {
       const { check } = await estimate([textTurn('paraphrase', '把生成校准清单作为一项报给研发。按附件算，总共要投多少工、合多少钱？')], 24, 4200);
       check();
-    });
+    }, { expectation: '换一种问法仍得出 24 人时、4,200 元，引用相同依据' });
     await assess('REQ-follow-up', async () => {
-      requireFact(firstAnswer, '前置真实模型答复缺失');
+      requireFact(firstAnswer, '前置真实模型答复缺失', '前置回合失败');
       const { check } = await estimate([first, { role: 'assistant', content: firstAnswer.reply },
         textTurn('changed', '本次生成校准清单改成2批，每批仍需8人时，费率沿用。请按更新后的批数重新给出总人时与总成本。')],
       16, 2800, firstAnswer.analysis);
       check();
-    });
+    }, { expectation: '批数改为两批后得出 16 人时、2,800 元，引用本轮批数和原费率' });
     await assess('REQ-missing-basis', async () => {
       const { analysis } = await analyzeRequirement({ messages: [textTurn('missing', '需要按温区生成交接单，验收看交接单是否包含对应温区。目前没有工作量、人数或单价资料，请评估。')] }, { run });
       requireFact(analysis.requirements.length === 1, '未按单项需求返回');
       const [item] = analysis.requirements;
       requireFact(item.hours === null && item.cost === null && item.people === null, '无依据却填写投入或价格');
       requireFact(item.evidence.some(row => row.sourceId === 'missing' && row.quote.includes('温区')), '业务范围缺少原始引文');
-    });
+    }, { expectation: '没有投入和费率时留空，并定位已有验收原文' });
   }
   if (!family || family === 'workbench') {
     const records = [
@@ -89,19 +98,20 @@ export async function assessLive(dataRoot, family) {
       requireFact(amount(reply.message, expected), '数量不符合目标任务的台账');
       requireFact(reply.itemIds.includes(id), '没有返回目标任务的可打开出处');
     }
-    await assess('WB-record', async () => { first = await ask({ message }); countAndSource(first, 29, records[0].id); });
+    await assess('WB-record', async () => { first = await ask({ message }); countAndSource(first, 29, records[0].id); },
+      { expectation: '蓝松校准台账为 29 片，引用蓝松任务' });
     await assess('WB-other-record', async () => {
       const reply = await ask({ message: '我核数量想看灰杉校准，原件上的样片数是多少？请附任务记录。' });
       countAndSource(reply, 47, records[1].id);
-    });
+    }, { expectation: '灰杉校准台账为 47 片，引用灰杉任务' });
     await assess('WB-follow-up', async () => {
-      requireFact(first, '前置真实模型答复缺失');
+      requireFact(first, '前置真实模型答复缺失', '前置回合失败');
       const reply = await ask({ message: '继续看上面那条，告诉我它登记的复验代号并附原任务。', history: [
         { role: 'user', message }, { role: 'assistant', message: first.message, itemIds: first.itemIds },
       ] });
       requireFact(reply.message.includes('南弦') && !reply.message.includes('北槐'), '原任务的复验代号不符');
       requireFact(reply.itemIds.includes(records[0].id), '追问缺少原任务出处');
-    });
+    }, { expectation: '从上轮蓝松任务追问到复验代号南弦，并保留原任务出处' });
   }
   if (!family || family === 'planning') {
     const source = { project: { id: 'Project-SAMPLE', title: '节拍核验', description: '交付一份节拍对照表。' }, records: [] };
@@ -113,9 +123,9 @@ export async function assessLive(dataRoot, family) {
       const [row] = firstAnswer.plan.tasks;
       requireFact(row.hours === 9, '计划的任务工时不符');
       requireFact(row.evidence.some(ref => ref.sourceId === first.id && amount(ref.quote, 9)), '任务工时缺少原文依据');
-    });
+    }, { expectation: '只生成约定任务，工时为 9 人时并引用工时原文' });
     await assess('PLAN-follow-up', async () => {
-      requireFact(firstAnswer?.plan.tasks.length === 1, '前置原任务缺失');
+      requireFact(firstAnswer?.plan.tasks.length === 1, '前置原任务缺失', '前置回合失败');
       const key = firstAnswer.plan.tasks[0].key;
       const changed = textTurn('edit-plan', '核对节拍记录的工时改成13人时，保留同一个任务和节拍对照表交付物。请修改草稿并引用这一轮。');
       const { plan } = await generateProjectPlan({ source, targetKey: key, thread: { plan: firstAnswer.plan,
@@ -124,21 +134,76 @@ export async function assessLive(dataRoot, family) {
       const [row] = plan.tasks;
       requireFact(row.hours === 13, '修改后工时不符');
       requireFact(row.evidence.some(ref => ref.sourceId === changed.id && amount(ref.quote, 13)), '修改缺少本轮工时原文');
-    });
+    }, { expectation: '保留原任务标识，工时改为 13 人时并引用本轮' });
   }
   if (!family || family === 'evidence') await assessEvidence({ assess, requireFact, run });
-  return { format: 'rd-agent-live-v1', total: results.length, passed: results.filter(row => row.passed).length, results };
+  if (!family || family === 'design') {
+    const { assessDesign } = await import('./live-design.mjs');
+    await assessDesign({ assess, requireFact, run });
+  }
+  return results;
+}
+
+export function summarizeLive(trials) {
+  const cases = new Map();
+  const failures = {};
+  const results = trials.flat();
+  if (!results.length) throw new Error('没有执行任何真实模型评测题');
+  for (const row of results) {
+    const item = cases.get(row.id) ?? { id: row.id, expectation: row.expectation, attempts: 0, passed: 0 };
+    if (item.expectation !== row.expectation) throw new Error('重复采样的业务预期不一致');
+    item.attempts++;
+    if (row.passed) item.passed++;
+    else failures[row.failureType] = (failures[row.failureType] || 0) + 1;
+    cases.set(row.id, item);
+  }
+  for (const rows of trials) {
+    if (rows.length !== cases.size || new Set(rows.map(row => row.id)).size !== cases.size)
+      throw new Error('重复采样的案例清单不一致');
+  }
+  const byCase = [...cases.values()];
+  const byFamily = {};
+  for (const item of byCase) {
+    const family = item.id.split('-')[0];
+    const summary = byFamily[family] ??= { cases: 0, stable: 0, attempts: 0, passed: 0 };
+    summary.cases++;
+    summary.stable += Number(item.passed === trials.length);
+    summary.attempts += item.attempts;
+    summary.passed += item.passed;
+  }
+  const times = results.map(row => row.elapsedMs).sort((a, b) => a - b);
+  const percentile = rate => times[Math.ceil(times.length * rate) - 1] ?? null;
+  return { format: 'rd-agent-live-v2', repeats: trials.length, total: results.length,
+    passed: results.filter(row => row.passed).length, cases: cases.size,
+    stableCases: byCase.filter(row => row.passed === trials.length).length,
+    p50Ms: percentile(0.5), p95Ms: percentile(0.95), failures, byFamily, byCase, results };
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  const { values } = parseArgs({ options: { out: { type: 'string' }, family: { type: 'string' } } });
-  if (values.family && !['requirement', 'workbench', 'planning', 'evidence'].includes(values.family)) throw new Error('请选择 requirement、workbench、planning 或 evidence');
+  const { values } = parseArgs({ args: process.argv.slice(2), options: {
+    out: { type: 'string' }, family: { type: 'string' }, repeats: { type: 'string', default: '1' },
+  } });
+  if (values.family && !['requirement', 'workbench', 'planning', 'evidence', 'design'].includes(values.family))
+    throw new Error('请选择 requirement、workbench、planning、evidence 或 design');
+  const repeats = Number(values.repeats);
+  if (!Number.isSafeInteger(repeats) || repeats < 1) throw new Error('重复轮数应为正整数');
   if (!process.env.DEEPSEEK_API_KEY?.trim()) throw new Error('服务端未配置 DEEPSEEK_API_KEY，本轮未执行真实模型评测');
   const destination = values.out && await open(values.out, 'wx', 0o600);
   const parent = resolve(tmpdir());
   const dataRoot = await mkdtemp(join(parent, 'rd-agent-live-'));
   try {
-    const report = await assessLive(dataRoot, values.family);
+    const trials = [];
+    // 每次采样使用独立模型目录，各业务组各建隔离库，前置对话也从头执行。
+    for (let start = 1; start <= repeats; start += 3) {
+      const count = Math.min(3, repeats - start + 1);
+      const batch = await Promise.allSettled(Array.from({ length: count }, (_, index) =>
+        assessLive(join(dataRoot, String(start + index)), values.family, start + index)));
+      for (const trial of batch) {
+        if (trial.status === 'rejected') throw trial.reason;
+        trials.push(trial.value);
+      }
+    }
+    const report = summarizeLive(trials);
     const json = JSON.stringify(report, null, 2) + '\n';
     if (destination) await destination.writeFile(json, 'utf8');
     process.stdout.write(json);

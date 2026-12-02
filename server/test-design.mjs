@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
 import { approvedRevision } from './project-planning-workspace.mjs';
-import { verifiedCaseEvidence } from '../shared/test-design-coverage.ts';
+import { caseStepLines, verifiedCaseEvidence } from '../shared/test-design-coverage.ts';
 import { modelReplyExample } from './coremind-runtime.mjs';
-import { currentAssistantStream } from './assistant-stream.mjs';
+import { currentAssistantStream, currentAssistantUsage } from './assistant-stream.mjs';
 
 export const testDesignCapability = {
   id: 'test.design', label: '测试设计助手', description: '根据已确认修订的验收条件拟订用例。',
@@ -53,6 +53,52 @@ function verifiedQuote(value, acceptanceCriteria) {
   return quote && quote.length <= 160 && acceptanceCriteria.includes(quote) ? quote : '';
 }
 
+async function repairCoverage(cases, scopes, scenarios, execute) {
+  const repairs = cases.flatMap((item, caseIndex) => {
+    return scopes[caseIndex].flatMap(claim => {
+      const scenario = scenarios.find(row => row.id === claim?.scenarioId);
+      if (!scenario || !text(claim.step) || !text(claim.expected)
+        || item.coverage.some(known => known.scenarioId === scenario.id)) return [];
+      const [anchored] = verifiedCaseEvidence([{ ...claim, expected: item.expected }], item.steps, item.expected, scenarios);
+      const expected = item.expected.includes(claim.expected) ? claim.expected : '';
+      if (anchored && expected) return [];
+      return [{ caseIndex, scenario, step: anchored?.step, expected }];
+    });
+  });
+  if (!repairs.length) return;
+  const usage = currentAssistantUsage(), prediction = usage?.prediction;
+  let value;
+  try {
+    ({ value } = await execute({
+      assistantId: 'test-design-coverage',
+      systemPrompt: '给已有用例定位验收依据。按对应验收情形选择操作整行的行号，并从预期摘录连续原文，保留用词和标点。'
+        + '已经核对的摘录直接沿用。找不到匹配的原文就省略该项。不要生成新的操作或预期。'
+        + '返回 JSON：{"quotes":[{"index":0,"stepLine":1,"expected":"预期连续原文"}]}。stepLine 从 1 开始。',
+      input: repairs.map(({ caseIndex, scenario, step, expected }, index) => ({
+        index, scenario: scenario.quote, steps: caseStepLines(cases[caseIndex].steps).map((text, line) => ({ line: line + 1, text })),
+        expected: cases[caseIndex].expected,
+        ...(step && { verifiedStep: step }), ...(expected && { verifiedExpected: expected }),
+      })),
+    }));
+  } catch {
+    currentAssistantStream()?.signal.throwIfAborted();
+    return;
+  } finally {
+    if (usage) usage.prediction = prediction;
+  }
+  for (const entry of Array.isArray(value?.quotes) ? value.quotes : []) {
+    const source = Number.isInteger(entry?.index) ? repairs[entry.index] : null;
+    if (!source) continue;
+    const { caseIndex, scenario } = source, item = cases[caseIndex];
+    const step = source.step || (Number.isInteger(entry.stepLine) && entry.stepLine >= 1 ? caseStepLines(item.steps)[entry.stepLine - 1] : undefined);
+    const [checked] = verifiedCaseEvidence([{ scenarioId: scenario.id, step,
+      expected: source.expected || entry.expected }], item.steps, item.expected, scenarios);
+    if (checked && !item.coverage.some(claim => claim.scenarioId === checked.scenarioId || claim.step.trim() === checked.step.trim())) {
+      item.coverage.push(checked);
+    }
+  }
+}
+
 function acceptanceScenarios(criteria) {
   const clauses = criteria.split(/[；;。！？\r\n]+/u)
     .map(clause => clause.trim().replace(/^(?:\d+[）.)、]|[（(]\d+[）)])\s*/u, ''));
@@ -93,7 +139,11 @@ export async function generateTestDesign(args, { run, currentArgs } = {}) {
   const execute = run ?? (await import('./coremind-runtime.mjs')).runCoreMindJson;
   const { value, runtime } = await execute({
     assistantId: 'test-design', sessionId: id,
-    systemPrompt: '你是研发测试设计助手。按需求修订和列出的验收情形拟订 1 至 8 条可执行用例。并列条件分别设计操作和输入，steps 中每行只写一种具体操作和输入。每条用例先逐字引用 acceptanceCriteria 的连续原文，最长 160 字，再写标题、步骤和预期。coverage 的每条对应 scenarios 中一个情形，expected 必须是本用例预期结果的连续原文，两个情形分别关联不同的具体操作或输入。缺少独立步骤或对应预期时省略该条。按下列字段顺序和换行格式输出 JSON：\n'
+    systemPrompt: '你是研发测试设计助手。按需求修订和列出的验收情形拟订 1 至 8 条可执行用例。并列条件分别设计操作和输入，steps 中每行只写一种具体操作和输入。'
+      + '状态类用例写清如何建立初始状态、执行操作并观察结果，分别换行。验收要求包含次数、时限或上下限时，写出通过哪个观察步骤核对，以验收规定的动作或对象为计数单位。'
+      + '每条用例先逐字引用 acceptanceCriteria 的连续原文，最长 160 字，再写标题、步骤和预期。coverage 的每条对应 scenarios 中一个情形。'
+      + 'coverage.step 从完成后的操作步骤里逐字摘录完整一行，保留用词和标点，expected 必须是本用例预期结果的连续原文。两个情形分别关联不同的具体操作或输入。'
+      + '缺少独立步骤或对应预期时省略该条。按下列字段顺序和换行格式输出 JSON：\n'
       + JSON.stringify({ cases: [{ quote: '验收条件的连续原文片段', title: '用例标题',
         steps: JSON.parse(modelReplyExample('填入这个情形的测试数据。\n', '执行相应操作。')),
         expected: JSON.parse(modelReplyExample('说明可观察到的结果，', '以及对应的处理状态。')),
@@ -101,14 +151,18 @@ export async function generateTestDesign(args, { run, currentArgs } = {}) {
     input: source,
   });
   if (currentArgs && !isCurrent()) fail(409, '测试设计依据已有更新，请重新打开');
-  const cases = (Array.isArray(value?.cases) ? value.cases : []).flatMap(input => {
+  const accepted = (Array.isArray(value?.cases) ? value.cases : []).flatMap(input => {
     const fields = editableFields(input);
     const quote = verifiedQuote(input?.quote, source.revision.acceptanceCriteria);
     if (!fields || !quote) return [];
-    return [{ id: `${caseIdPrefix}${randomUUID()}`, ...fields, quote,
-      coverage: verifiedCaseEvidence(input.coverage, fields.steps, fields.expected, source.scenarios) }];
+    const item = { id: caseIdPrefix + randomUUID(), ...fields, quote,
+      coverage: verifiedCaseEvidence(input.coverage, fields.steps, fields.expected, source.scenarios) };
+    return [{ item, candidates: Array.isArray(input.coverage) ? input.coverage : [] }];
   }).slice(0, maxCases);
+  const cases = accepted.map(({ item }) => item);
   if (!cases.length) fail(502, '未整理出可核对验收条件的用例，请重新拟订');
+  await repairCoverage(cases, accepted.map(({ candidates }) => candidates), source.scenarios, execute);
+  if (currentArgs && !isCurrent()) fail(409, '测试设计依据已有更新，请重新打开');
   return {
     id, role: 'assistant', content: `已拟订 ${cases.length} 条测试用例。`, steps: [], runtime,
     references: [requirement, revision].map(record => ({ id: record.id, name: titleOf(record), type: record.type })),
