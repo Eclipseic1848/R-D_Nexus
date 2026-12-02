@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
@@ -34,7 +35,7 @@ test('问策打开登录后新登记的原件', { timeout: 25_000 }, async t => 
     assert.ok(Object.values(evidence.fields).includes(body));
     return { value: { message: '已核对评测原文。', referenceIds: [evidence.id] } };
   } } });
-  t.after(() => app.close());
+  t.after(() => closeBrowserApp(app));
   const { salt, hash } = await passwordCredentials(password);
   app.store.db.prepare('INSERT INTO users (username,name,role,personId,salt,hash,managementOrgId) VALUES (?,?,?,?,?,?,?)')
     .run('wence-algorithm', '隔离算法负责人', 'manager', 'WENCE-ALGORITHM-LEAD', salt, hash, 'WENCE-ALGORITHM-DEPT');

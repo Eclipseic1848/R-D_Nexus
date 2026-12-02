@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
@@ -17,7 +18,7 @@ test('项目计划教程随实际可用操作变化，访客看建议、成员�
       plan: { tasks: [{ key: 'verify', title: '复核交付范围', evidence: proof ? [{ sourceId: proof.id, quote: proof.text.slice(0, 10) }] : [] }], milestones: [] } } };
   };
   const app = createApp({ filename: ':memory:', seed: seedRecords, projectPlanningRuntimeOptions: { run } });
-  t.after(() => { app.server.closeAllConnections(); return app.close(); });
+  t.after(() => closeBrowserApp(app));
   const version = app.store.records().find(record => record.id === 'VER-012');
   const planId = 'VersionPlan-guide';
   app.store.save([{ ...version, id: planId, type: 'ProductPlan', frozen: true, data: { entityId: planId,
@@ -115,7 +116,7 @@ test('业务管理每个分类有独立教程，模块首页与首个分类共�
 test('从侧栏逐个进入全部业务分类并播放对应教程', { timeout: 120_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
   const app = createApp({ filename: ':memory:', initialPassword: password, seed: seedRecords });
-  t.after(() => { app.server.closeAllConnections(); return app.close(); });
+  t.after(() => closeBrowserApp(app));
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());
@@ -144,7 +145,7 @@ test('从侧栏逐个进入全部业务分类并播放对应教程', { timeout: 
 test('手机从已批准修订打开测试设计教程，记录表单可重播，访客只学习可见操作', { timeout: 60_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
   const app = createApp({ filename: ':memory:', initialPassword: password, seed: seedRecords });
-  t.after(() => { app.server.closeAllConnections(); return app.close(); });
+  t.after(() => closeBrowserApp(app));
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const url = 'http://127.0.0.1:' + app.server.address().port;
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
@@ -202,7 +203,7 @@ test('手机从已批准修订打开测试设计教程，记录表单可重播�
 test('列表按按钮顺序讲解当前岗位的全部助手，访客只看自己能用的入口', { timeout: 60_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
   const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password });
-  t.after(() => app.close());
+  t.after(() => closeBrowserApp(app));
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const url = 'http://127.0.0.1:' + app.server.address().port;
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });

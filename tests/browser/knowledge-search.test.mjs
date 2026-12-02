@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
@@ -10,7 +11,7 @@ import { answerFromRetrievedPassage } from './knowledge-model.mjs';
 test('只读员工从知识列表和详情检索，刷新后返回原列表或原记录', { timeout: 45_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
   const app = createApp({ filename: ':memory:', initialPassword: password, seed: seedRecords, knowledgeRuntimeOptions: { run: answerFromRetrievedPassage } });
-  t.after(() => app.close());
+  t.after(() => closeBrowserApp(app));
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());

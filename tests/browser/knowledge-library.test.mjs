@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
@@ -13,7 +14,7 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   const app = createApp({ filename: ':memory:', initialAdmin: administrator, initialPassword: password,
     knowledgeRuntimeOptions: { run: answerFromRetrievedPassage } });
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
-  t.after(() => app.close());
+  t.after(() => closeBrowserApp(app));
   const origin = `http://127.0.0.1:${app.server.address().port}`;
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());
@@ -117,6 +118,7 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   await knowledgeRow.getByRole('button', { name: '恢复', exact: true }).click();
   await employee.getByRole('button', { name: '确认恢复' }).click();
   await employee.getByRole('dialog').waitFor({ state: 'hidden' });
+  await employee.getByRole('heading', { level: 1, name: title, exact: true }).waitFor();
   await enterLibrary(employee);
   await employee.getByLabel('筛选版本').selectOption('drafts');
   await employee.getByRole('button', { name: title, exact: true }).click();

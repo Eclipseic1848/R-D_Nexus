@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
@@ -53,7 +54,7 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
     return { value: { hasConflict: true, answer: '同一个来源编号映射到两个项目。', sourceIds: ['GOV-ONE', 'GOV-TWO'] } };
   };
   const app = createApp({ filename: ':memory:', seed, initialPassword: password, governanceReviewRuntimeOptions: { run } });
-  t.after(() => { changed.resolve(); finished.resolve(); return app.close(); });
+  t.after(() => { changed.resolve(); finished.resolve(); return closeBrowserApp(app); });
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());

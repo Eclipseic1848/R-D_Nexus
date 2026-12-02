@@ -72,17 +72,18 @@ async function checkGraphInteraction(page, graph, node) {
   const dragged = await center(node);
   assert.ok(Math.hypot(dragged.x - zoomed.x - 18, dragged.y - zoomed.y - 20) < 2, '对象能够拖到新位置');
   const detail = page.getByRole('dialog', { name: '对象详情' });
+  const waitForClosedDetail = () => page.locator('dialog.ontology-object-dialog header').waitFor({ state: 'detached' });
   assert.equal(await detail.count(), 0, '拖动后松开不能误开详情');
   const beforeOpen = await canvasState(graph);
   await page.mouse.click(dragged.x, dragged.y);
   await detail.getByRole('heading', { name: '需求修订', exact: true }).waitFor();
   assert.match(await detail.ariaSnapshot(), /RequirementRevision[\s\S]*需求管理[\s\S]*入向 2 条 · 出向 4 条/u);
   await page.keyboard.press('Escape');
-  await detail.waitFor({ state: 'hidden' });
+  await waitForClosedDetail();
   assert.deepEqual(await canvasState(graph), beforeOpen, '关闭详情后，缩放、平移、每个节点和页面滚动位置应全部恢复');
   await node.press('Enter');
   await button(detail, '关闭对象详情').click();
-  await detail.waitFor({ state: 'hidden' });
+  await waitForClosedDetail();
   assert.deepEqual(await canvasState(graph), beforeOpen);
 
   await node.evaluate((element, wheelAnchor) => {
@@ -92,7 +93,7 @@ async function checkGraphInteraction(page, graph, node) {
     element.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   }, dragged);
   await button(detail, '关闭对象详情').click();
-  await detail.waitFor({ state: 'hidden' });
+  await waitForClosedDetail();
   const afterBurst = await center(node);
   const expectedScale = dragged.scale * (zoomed.scale / anchor.scale) ** 4;
   assert.ok(Math.abs(afterBurst.scale - expectedScale) < 1e-5, '连续滚轮后立即打开详情，返回时应保留全部缩放量');
