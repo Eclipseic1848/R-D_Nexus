@@ -1,23 +1,66 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { evaluateHistory } from '../scripts/agent-eval/history.mjs';
+import { evaluateHistory, historyErrors } from '../scripts/agent-eval/history.mjs';
 import { assistantReply } from '../server/assistant.mjs';
+import { makeReplayReceipt } from '../server/assistant-replay.mjs';
+import { digest } from '../server/index.mjs';
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'rd-agent-history-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'isolated.sqlite');
   const db = new DatabaseSync(path);
+  t.after(() => {
+    if (db.isOpen) db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
   db.exec(`CREATE TABLE assistant_threads(username TEXT,json TEXT);
     CREATE TABLE records(json TEXT); CREATE TABLE audit(action TEXT,result TEXT,detail TEXT,subject TEXT DEFAULT '');
     CREATE TABLE users(username TEXT,name TEXT,role TEXT,personId TEXT,managementOrgId TEXT,active INTEGER,expiresAt INTEGER)`);
   return { path, db };
 }
+
+test('历史命令区分旧轮次、来源更新、回执损坏、已存终稿变化和未知会话', t => {
+  const { path, db } = fixture(t);
+  const user = { id: 'owner', role: 'admin', personId: 'P' };
+  db.prepare("INSERT INTO users VALUES('owner','经办人','admin','P',NULL,1,NULL)").run();
+  db.prepare('INSERT INTO records VALUES(?)').run(JSON.stringify({ id: 'R', type: 'Requirement', version: 2, data: { nameZh: '需求' } }));
+  const question = { role: 'user', content: '核对需求关联' };
+  const reply = { role: 'assistant', content: '核对结果', references: [] };
+  const capabilityId = 'requirement.impact';
+  const receipt = makeReplayReceipt({ args: { capabilityId, contextId: 'R', asOf: '2026-11-28', user,
+    records: [{ id: 'R', version: 1 }] }, reply, sourceIds: [], digest });
+  const row = db.prepare("INSERT INTO assistant_threads VALUES('owner',?)");
+  const set = result => {
+    db.exec('DELETE FROM assistant_threads');
+    row.run(JSON.stringify({ capabilityId, contextId: 'R', messages: [question, result] }));
+  };
+  const cli = () => spawnSync(process.execPath,
+    ['scripts/agent-eval/history.mjs', '--database', path], { encoding: 'utf8' });
+  set({ ...reply, replay: receipt });
+  const errors = () => historyErrors(evaluateHistory(path));
+  assert.deepEqual(errors(), []);
+  assert.deepEqual(evaluateHistory(path).recordedReplay[capabilityId], { sourcesChanged: 1 });
+  set({ ...reply, content: '被改过的存档', replay: receipt });
+  assert.equal(cli().status, 1);
+  assert.deepEqual(evaluateHistory(path).recordedReplay[capabilityId], { storedResultChanged: 1 });
+  for (const replay of [null, {}, { ...receipt, capabilityId: '缺少类型定义' }, { ...receipt, scope: null },
+    { ...receipt, catalogVersion: '' }, { ...receipt, output: null }, { ...receipt, fields: [] },
+    { ...receipt, reads: [{ fields: {}, fingerprint: '' }] }]) {
+    set({ ...reply, replay });
+    assert.equal(errors().length, 1);
+    assert.deepEqual(evaluateHistory(path).recordedReplay[capabilityId], { evidenceMissing: 1 });
+  }
+  set(reply);
+  assert.deepEqual(errors(), []);
+  row.run(JSON.stringify({ kind: '未识别的会话结构' }));
+  assert.equal(cli().status, 1);
+});
 
 test('历史评测从只读快照执行规则，分开缺原输入、模型存档、已删除与无生成记录', t => {
   const { path, db } = fixture(t);
@@ -48,6 +91,7 @@ test('历史评测从只读快照执行规则，分开缺原输入、模型存�
   audit.run('失败', '模型调用耗时 322 毫秒');
   audit.run('失败', '模型调用耗时 238 毫秒，失败分类 输出格式，CoreMind 2.4.0');
   audit.run('失败', '模型调用耗时 91 毫秒，失败分类 ' + privateValue);
+  audit.run('失败', '模型调用耗时 100 毫秒，失败分类 模型服务暂时异常，CoreMind 2.4.0');
   db.close();
   const digest = () => createHash('sha256').update(readFileSync(path)).digest('hex');
   const original = digest();
@@ -61,8 +105,8 @@ test('历史评测从只读快照执行规则，分开缺原输入、模型存�
   assert.deepEqual(report.analysisEvidence, { exactQuote: 1, sourceUnavailable: 1, quoteNotInStoredSource: 1 });
   assert.deepEqual(report.ruleReplay, { matched: 1, differentOnCurrentSnapshot: 1, unavailableModelOrUnpaired: 1 });
   assert.equal(report.unavailableTurns.originalFormOrModeNotRetained, 1);
-  assert.deepEqual(report.modelCallAudit, { succeeded: 1, failed: 3, unknown: 0, measured: 4, p50Ms: 121, p95Ms: 322,
-    failureClasses: { 历史未分类: 2, 输出格式: 1 } });
+  assert.deepEqual(report.modelCallAudit, { succeeded: 1, failed: 4, unknown: 0, measured: 5, p50Ms: 121, p95Ms: 322,
+    failureClasses: { 历史未分类: 2, 输出格式: 1, 模型服务暂时异常: 1 } });
   assert.ok(!JSON.stringify(report).includes(privateValue));
 });
 

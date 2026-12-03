@@ -28,6 +28,9 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
   if (!question || question.length > 6000) fail(400, '请输入 1 至 6000 个字符的问题');
   if ([input.threadId, input.contextId, input.previousMessageId].some(id => id != null && typeof id !== 'string'))
     fail(400, '请重新选择知识记录或历史对话');
+  if (input.sourceOnly !== undefined && typeof input.sourceOnly !== 'boolean')
+    fail(400, '请选择知识检索范围');
+  if (input.sourceOnly && !text(input.contextId)) fail(400, '请先选择要查询的知识原件');
   if (Object.hasOwn(input, 'replacesProposalId')) fail(400, '知识问答没有待调整的草稿');
   const user = currentUser();
   const previous = input.threadId && store.thread(user.id, input.threadId);

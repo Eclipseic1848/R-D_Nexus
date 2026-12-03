@@ -23,7 +23,8 @@ export async function evaluateSpecialized() {
       for (const [index, sample] of samples.entries()) {
         for (const [mode, category] of [...scenarios, ...httpScenarios].entries()) {
           const started = performance.now();
-          const result = { id: taskType + '-' + (index + 1) + '-' + (mode + 1), taskType, category, passed: true };
+          const result = { id: taskType + '-' + (index + 1) + '-' + (mode + 1), taskType, category,
+            method: mode < scenarios.length ? '业务执行器' : '隔离 HTTP', passed: true };
           try {
             if (mode < scenarios.length) await check(sample, mode);
             else await httpCheck(sample, mode - scenarios.length);

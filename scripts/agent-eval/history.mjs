@@ -11,6 +11,7 @@ import { applicationPreparation } from '../../server/application-preparation.ts'
 import { canRead, canWrite, digest } from '../../server/index.mjs';
 import { shanghaiDate } from '../../server/time.mjs';
 import { projectWeeklyView } from '../../server/weekly-review.ts';
+import { storedFailureClass } from './model-audit.mjs';
 
 const capabilities = new Set([...assistantCapabilities({ role: 'manager' }).map(row => row.id),
   'governance.note', 'governance.review', 'quote.note', 'application.note', 'project-weekly-review',
@@ -24,17 +25,28 @@ const bump = (counts, key, by = 1) => { counts[key] = (counts[key] || 0) + by; }
 const ms = start => Math.round((performance.now() - start) * 100) / 100;
 const defaultDb = resolve('data/workspace.sqlite');
 
+export function historyErrors(h) {
+  const errors = [];
+  if (h.malformed || h.unknown || h.storedContract.invalid || h.analysisEvidence.invalid || h.analysisEvidence.quoteNotInStoredSource
+    || h.ruleReplay.invalidResult || h.ruleReplay.executionError || h.runFingerprint.mismatch
+    || h.runFingerprint.invalidReceipt || h.runBasisReplay.executionError) errors.push('历史数据或业务契约校验失败');
+  for (const [type, counts] of Object.entries(h.recordedReplay)) {
+    if (counts.evidenceMissing) errors.push(`${type} 有 ${counts.evidenceMissing} 份已保存的回执缺少必要依据`);
+    if (counts.storedResultChanged) errors.push(`${type} 有 ${counts.storedResultChanged} 轮答复与保存时的摘要不符`);
+  }
+  return errors;
+}
+
 function historicalCalls(db) {
   const calls = { succeeded: 0, failed: 0, unknown: 0, failureClasses: {} };
   const times = [];
   const rows = db.prepare(`SELECT result, substr(detail,1,instr(detail,' 毫秒')+2) AS timing,
-    CASE WHEN result='失败' AND instr(detail,'，失败分类 ')>0 THEN substr(detail,instr(detail,'，失败分类 '),12) END AS classification
+    CASE WHEN result='失败' AND instr(detail,'，失败分类 ')>0 THEN substr(detail,instr(detail,'，失败分类 '),16) END AS classification
     FROM audit WHERE action='assistant.model.run'`);
   for (const row of rows.iterate()) {
     bump(calls, row.result === '成功' ? 'succeeded' : row.result === '失败' ? 'failed' : 'unknown');
     if (row.result === '失败') {
-      const category = /^，失败分类 (输出格式|运行预算|状态冲突|模型执行|服务不可用|超时|未分类)(?:，|$)/u.exec(row.classification);
-      bump(calls.failureClasses, category?.[1] || '历史未分类');
+      bump(calls.failureClasses, storedFailureClass(row.classification) || '历史未分类');
     }
     const match = /^模型调用耗时 (\d+) 毫秒/u.exec(row.timing);
     if (match) times.push(Number(match[1]));
@@ -104,7 +116,7 @@ function replayQuery(thread, owner, records, read, counts, times, hash, rowid, e
     const question = thread.messages[i];
     if (question.role !== 'user') continue;
     const original = thread.messages[i+1];
-    if (original?.replay) continue;
+    if (original && Object.hasOwn(original, 'replay')) continue;
     // 有 businessReadIds 的轮次走模型追问，首轮也可能有相同的 capabilityId。
     if (original?.role !== 'assistant' || original.businessReadIds || question.businessReadIds) {
       bump(counts, 'unavailableModelOrUnpaired'); continue;
@@ -253,6 +265,11 @@ export function evaluateHistory(filename = defaultDb, { seeded = resolve(filenam
         for (const [i, original] of thread.messages.entries()) {
           if (original?.role !== 'assistant') continue;
           const receipt = original.replay;
+          if (Object.hasOwn(original, 'replay') && !replayCapabilities.has(receipt?.capabilityId)) {
+            const group = replayCapabilities.has(thread.capabilityId) ? thread.capabilityId : 'other';
+            bump(report.recordedReplay[group] ??= {}, 'evidenceMissing');
+            continue;
+          }
           const capability = receipt?.capabilityId ?? thread.capabilityId;
           if (!replayCapabilities.has(capability)) continue;
           const counts = report.recordedReplay[capability] ??= {};
@@ -293,7 +310,6 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   const json = JSON.stringify(report, null, 2) + '\n';
   if (values.out) writeFileSync(values.out, json, { encoding: 'utf8', flag: 'wx' });
   process.stdout.write(json);
-  if (report.malformed || report.storedContract.invalid || report.analysisEvidence.invalid || report.analysisEvidence.quoteNotInStoredSource
-    || report.ruleReplay.invalidResult || report.ruleReplay.executionError || report.runFingerprint.invalidReceipt
-    || report.runFingerprint.mismatch || report.runBasisReplay.executionError) process.exitCode = 1;
+  const errors = historyErrors(report);
+  if (errors.length) { process.stderr.write(errors.join('\n') + '\n'); process.exitCode = 1; }
 }

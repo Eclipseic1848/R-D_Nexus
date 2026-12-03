@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assistantCapabilities, assistantReply } from '../server/assistant.mjs';
+import { assistantCapabilities, assistantDraftType, assistantReply } from '../server/assistant.mjs';
 
 test('岗位目录公开草稿表单，已登记的类型保留原输入、归属和确认条件', () => {
   const user = { role: 'manager', personId: 'person' };
@@ -12,12 +12,14 @@ test('岗位目录公开草稿表单，已登记的类型保留原输入、归�
   const catalog = structuredClone(assistantCapabilities(user));
   const viewer = { role: 'viewer', personId: 'visitor' };
   const readOnly = assistantCapabilities(viewer);
+  assert.equal(assistantDraftType('version.check'), undefined);
   for (const [id, type, contextId, fields, keys, title] of [
     ['requirement.draft', 'Requirement', 'project', { acceptanceCriteria: '原件可查' }, ['nameZh', 'acceptanceCriteria'], '核对原件'],
     ['project.tasks', 'Task', 'project', {}, ['taskTitles'], '核对原件'],
     ['daily.compose', 'WorkLog', 'task', { effortValue: '2.5', reportedDate: '2024-02-29' }, ['effortValue', 'reportedDate'], '2024-02-29 · 登记联调结果'],
   ]) {
     const descriptor = catalog.find(item => item.id === id);
+    assert.equal(assistantDraftType(id), type);
     assert.deepEqual(descriptor.fields.map(field => field.key), keys);
     assert.ok(!readOnly.some(item => item.id === id));
     const args = { records, user, capabilityId: descriptor.id, contextId, fields, message: '核对原件', canRead: () => true, canWrite: () => true };

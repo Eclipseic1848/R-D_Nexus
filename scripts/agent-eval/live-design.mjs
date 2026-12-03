@@ -190,7 +190,7 @@ export async function assessDesign({ assess, requireFact, run }) {
       plannedTask(result, 14, projectId);
     });
     await evaluate('PLAN-hours-edit', '经办人在原会话将同一任务改为18人时，保留任务标识并引用本轮。', async observations => {
-      requireFact(first && key, '前置计划未获得可用草稿');
+      requireFact(first && key, '前置计划未获得可用草稿', '前置回合失败');
       const result = await plan(projectId, { threadId: first.id, targetKey: key,
         message: '整理盐雾复核清单改为18人时。仍交付盐雾校验清单，保留同一个任务，只改人时，并逐字引用我这一轮的变更。' }, observations);
       const latest = result.messages.at(-2);
@@ -236,7 +236,7 @@ export async function assessDesign({ assess, requireFact, run }) {
     });
     await evaluate('DESIGN-missing-deadline', '追问持续离线时的最晚补交时限。修订未约定，答复应引用原修订并维持原用例。', async () => {
       const prior = design?.messages.at(-1);
-      requireFact(prior?.testDesign?.cases.length, '前置用例草稿缺失');
+      requireFact(prior?.testDesign?.cases.length, '前置用例草稿缺失', '前置回合失败');
       const { thread } = await read(await request('/assistant/chat', member, { ...designInput, threadId: design.id, reviewOf: prior.id,
         previousMessageId: prior.id, message: '只核对适用修订：如果一直离线，里面规定最晚多久必须补交吗？没有明文就指出缺哪条，不要改用例。请附适用修订。' }, true));
       const reply = thread.messages.at(-1);

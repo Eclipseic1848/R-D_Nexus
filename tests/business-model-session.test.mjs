@@ -11,17 +11,23 @@ import { generateProjectPlan } from '../server/project-planning.mjs';
 import { createProjectPlanningWorkspace } from '../server/project-planning-workspace.mjs';
 import { seedRecords } from '../server/seed.mjs';
 import { openStore } from '../server/store.mjs';
+import { readAssistantStream } from '../src/assistant-stream.mjs';
 
 test('需求分析和项目计划的追问仅携带已保存的业务历史', async t => {
   const dataRoot = await mkdtemp(join(tmpdir(), 'rd-business-session-'));
   t.after(() => rm(dataRoot, { recursive: true, force: true }));
   const store = openStore(':memory:', seedRecords);
   t.after(() => store.close());
-  let wire, rejectResult = false, malformed = false;
+  let wire, rejectResult = false, malformed = false, disconnect = false, providerError;
   const provider = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     wire = JSON.parse(Buffer.concat(chunks).toString('utf8')).messages;
+    if (disconnect) return req.socket.destroy();
+    if (providerError) {
+      res.writeHead(providerError.status, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: { message: providerError.message } }));
+    }
     const title = JSON.stringify(wire).includes('请继续核对原先的交期') ? '确认交期' : '核对工单';
     const result = rejectResult ? { reply: '此回复未通过业务校验' }
       : { reply: '已核对', analysis: { requirements: [{ title, acceptanceCriteria: '能够查回原记录。' }] },
@@ -80,8 +86,9 @@ test('需求分析和项目计划的追问仅携带已保存的业务历史', as
     subtest.after(() => app.close());
     const token = app.store.createSession(actor);
     const message = '请核对交付工单依据';
-    const chat = () => fetch('http://127.0.0.1:' + app.server.address().port + '/api/project-planning/PRJ-A/chat', {
-      method: 'POST', headers: { Cookie: 'rd_session=' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ message }),
+    const chat = (stream = false) => fetch('http://127.0.0.1:' + app.server.address().port + '/api/project-planning/PRJ-A/chat', {
+      method: 'POST', headers: { Cookie: 'rd_session=' + token, 'Content-Type': 'application/json',
+        ...(stream && { Accept: 'text/event-stream' }) }, body: JSON.stringify({ message }),
     });
     const response = await chat();
     const body = await response.json();
@@ -101,6 +108,24 @@ test('需求分析和项目计划的追问仅携带已保存的业务历史', as
       assert.ok(receipt.detail.endsWith(`CoreMind ${version}，模型 ${model}，运行编号 ${id}`));
       assert.equal(receipt.detail.includes('失败分类 输出格式'), result === '失败');
       assert.ok(!receipt.detail.includes(message));
+    }
+    disconnect = true;
+    try {
+      const stream = await chat(true);
+      assert.match(stream.headers.get('Content-Type'), /text\/event-stream/u);
+      await assert.rejects(readAssistantStream(stream.body, {}), { status: 502 });
+    } finally { disconnect = false; }
+    const interrupted = app.store.audits().find(item => item.action === 'assistant.model.run' && item.detail.includes(failedRuntime.runId));
+    assert.match(interrupted.detail, /失败分类 模型服务暂时异常/u);
+    assert.ok(!interrupted.detail.includes(message) && !/ECONNRESET|socket/iu.test(interrupted.detail));
+    for (const [status, detail, expectedStatus] of [[503, 'upstream HTTP 401', 503], [429, 'rate limit', 503], [503, 'request timed out', 504]]) {
+      providerError = { status, message: detail };
+      try {
+        const reply = await chat();
+        assert.equal(reply.status, expectedStatus, JSON.stringify(await reply.json()));
+      } finally { providerError = undefined; }
+      const receipt = app.store.audits().find(item => item.action === 'assistant.model.run' && item.detail.includes(failedRuntime.runId));
+      assert.ok(!receipt.detail.includes('模型服务暂时异常') && !receipt.detail.includes(detail));
     }
   });
 });

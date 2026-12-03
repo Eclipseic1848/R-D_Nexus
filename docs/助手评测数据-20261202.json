@@ -1,0 +1,3969 @@
+{
+  "baselineRevision": "17a5829c185eab75ff8d86ea1e8039a426764563",
+  "historicalComparisonRevision": "dab99c20d7ed69117caf597ca70f03c7ba6e7266",
+  "formalHistory": {
+    "format": "rd-agent-history-v1",
+    "rows": 362,
+    "deleted": 16,
+    "unknown": 0,
+    "malformed": 0,
+    "userTurnsOrRuns": 581,
+    "storedContract": {
+      "valid": 346,
+      "invalid": 0,
+      "pending": 0
+    },
+    "byType": {
+      "requirement-analysis": {
+        "rows": 15,
+        "turns": 29,
+        "valid": 15,
+        "invalid": 0,
+        "pending": 0
+      },
+      "project-planning": {
+        "rows": 21,
+        "turns": 34,
+        "valid": 21,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/requirement.impact": {
+        "rows": 16,
+        "turns": 21,
+        "valid": 16,
+        "invalid": 0,
+        "pending": 0,
+        "ruleReplay": {
+          "differentOnCurrentSnapshot": 3,
+          "matched": 7,
+          "unavailableModelOrUnpaired": 10
+        }
+      },
+      "workflow/knowledge.search": {
+        "rows": 24,
+        "turns": 34,
+        "valid": 24,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/ops.brief": {
+        "rows": 18,
+        "turns": 38,
+        "valid": 18,
+        "invalid": 0,
+        "pending": 0,
+        "ruleReplay": {
+          "differentOnCurrentSnapshot": 27,
+          "unavailableModelOrUnpaired": 7,
+          "matchedWithHistoricalDate": 3
+        }
+      },
+      "workflow/requirement.draft": {
+        "rows": 4,
+        "turns": 5,
+        "valid": 4,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/application.deadlines": {
+        "rows": 10,
+        "turns": 18,
+        "valid": 10,
+        "invalid": 0,
+        "pending": 0,
+        "ruleReplay": {
+          "matchedWithHistoricalDate": 3,
+          "differentOnCurrentSnapshot": 1,
+          "unavailableModelOrUnpaired": 14
+        }
+      },
+      "workflow/project.tasks": {
+        "rows": 4,
+        "turns": 4,
+        "valid": 4,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/inspection.rectify": {
+        "rows": 3,
+        "turns": 5,
+        "valid": 3,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/contract.quote-diff": {
+        "rows": 8,
+        "turns": 13,
+        "valid": 8,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/version.check": {
+        "rows": 11,
+        "turns": 17,
+        "valid": 11,
+        "invalid": 0,
+        "pending": 0,
+        "ruleReplay": {
+          "differentOnCurrentSnapshot": 1,
+          "matched": 6,
+          "unavailableModelOrUnpaired": 10
+        }
+      },
+      "workflow/delivery.check": {
+        "rows": 10,
+        "turns": 15,
+        "valid": 10,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/project.execution": {
+        "rows": 9,
+        "turns": 14,
+        "valid": 9,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/test.design": {
+        "rows": 11,
+        "turns": 25,
+        "valid": 11,
+        "invalid": 0,
+        "pending": 0
+      },
+      "indicator-inquiry": {
+        "rows": 9,
+        "turns": 15,
+        "valid": 9,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/requirement.change-impact": {
+        "rows": 7,
+        "turns": 17,
+        "valid": 7,
+        "invalid": 0,
+        "pending": 0
+      },
+      "product-version-planning": {
+        "rows": 6,
+        "turns": 10,
+        "valid": 6,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/cost.period": {
+        "rows": 18,
+        "turns": 23,
+        "valid": 18,
+        "invalid": 0,
+        "pending": 0,
+        "ruleReplay": {
+          "differentOnCurrentSnapshot": 6,
+          "matched": 3,
+          "unavailableModelOrUnpaired": 12
+        }
+      },
+      "workflow/cost.check": {
+        "rows": 9,
+        "turns": 13,
+        "valid": 9,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/procurement.prepare": {
+        "rows": 4,
+        "turns": 10,
+        "valid": 4,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/governance.review": {
+        "rows": 10,
+        "turns": 15,
+        "valid": 10,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workflow/value.measure": {
+        "rows": 3,
+        "turns": 8,
+        "valid": 3,
+        "invalid": 0,
+        "pending": 0
+      },
+      "workbench": {
+        "rows": 31,
+        "turns": 81,
+        "valid": 31,
+        "invalid": 0,
+        "pending": 0
+      },
+      "wence": {
+        "rows": 49,
+        "turns": 81,
+        "valid": 49,
+        "invalid": 0,
+        "pending": 0
+      },
+      "assistant-run/work-report.organize": {
+        "rows": 7,
+        "turns": 7,
+        "valid": 7,
+        "invalid": 0,
+        "pending": 0,
+        "runFingerprint": {
+          "matched": 7
+        }
+      },
+      "assistant-run/project-weekly-review": {
+        "rows": 5,
+        "turns": 5,
+        "valid": 5,
+        "invalid": 0,
+        "pending": 0,
+        "runFingerprint": {
+          "matched": 5
+        },
+        "runBasisReplay": {
+          "differentOnCurrentSnapshot": 2,
+          "matched": 3
+        }
+      },
+      "assistant-run/application.note": {
+        "rows": 4,
+        "turns": 4,
+        "valid": 4,
+        "invalid": 0,
+        "pending": 0,
+        "runFingerprint": {
+          "matched": 4
+        },
+        "runBasisReplay": {
+          "matched": 4
+        }
+      },
+      "assistant-run/quote.note": {
+        "rows": 13,
+        "turns": 13,
+        "valid": 13,
+        "invalid": 0,
+        "pending": 0,
+        "runFingerprint": {
+          "matched": 13
+        }
+      },
+      "assistant-run/governance.note": {
+        "rows": 7,
+        "turns": 7,
+        "valid": 7,
+        "invalid": 0,
+        "pending": 0,
+        "runFingerprint": {
+          "matched": 7
+        }
+      }
+    },
+    "ruleReplay": {
+      "differentOnCurrentSnapshot": 38,
+      "matched": 16,
+      "unavailableModelOrUnpaired": 53,
+      "matchedWithHistoricalDate": 6
+    },
+    "unavailableTurns": {
+      "businessTableLacksFullInputOrIndependentOracle": 442,
+      "originalFormOrModeNotRetained": 22
+    },
+    "analysisEvidence": {
+      "exactQuote": 208,
+      "exactQuoteOnLinkedSource": 19
+    },
+    "runFingerprint": {
+      "matched": 36
+    },
+    "runBasisReplay": {
+      "differentOnCurrentSnapshot": 2,
+      "matched": 7
+    },
+    "modelCallAudit": {
+      "succeeded": 535,
+      "failed": 28,
+      "unknown": 0,
+      "failureClasses": {
+        "历史未分类": 27,
+        "运行预算": 1
+      },
+      "measured": 563,
+      "p50Ms": 4899,
+      "p95Ms": 14826
+    },
+    "recordedReplay": {
+      "requirement.impact": {
+        "legacyNoReceipt": 20,
+        "reconstructed": 1
+      },
+      "ops.brief": {
+        "legacyNoReceipt": 37,
+        "reconstructed": 1
+      },
+      "cost.period": {
+        "legacyNoReceipt": 21,
+        "reconstructed": 2
+      }
+    },
+    "businessFailureAfterModel": {},
+    "relatedRows": {
+      "analysis_learning": 7,
+      "work_report_drafts": 5
+    },
+    "ruleOutputDigest": "f203a84c506fb0bb785a91c1d6541b11411ed0d4b462178c811a76f88709c6a0",
+    "ruleElapsedMs": 2134.79,
+    "elapsedMs": 2946.39
+  },
+  "formalTraces": {
+    "counts": {
+      "sessions": 119,
+      "read": 119,
+      "toolCalls": 149,
+      "toolResults": 149,
+      "pairedToolResults": 149,
+      "requests": 138,
+      "parsed": 138,
+      "analysisContractPassed": 24,
+      "planningQuotesVerified": 159,
+      "planningTurnsWithComparableQuotes": 19,
+      "planningQuotesNotInOriginal": 2,
+      "planningQuotesWithoutOriginalInTurn": 36,
+      "planningTurnsWithoutComparableQuotes": 12,
+      "noBusinessOracle": 30,
+      "reviewShapePassed": 23,
+      "testDesignUnsupported": 1,
+      "testCasesWithOriginalQuoteAndSteps": 79,
+      "testCoverageClaimed": 119,
+      "testCoverageVerified": 102,
+      "testDesignContractPassed": 13,
+      "testCasesOverLimit": 20,
+      "testCasesRejected": 5,
+      "formatRetries": 2,
+      "knowledgeCitedPassagesVerified": 25,
+      "knowledgeContractPassed": 16
+    },
+    "byType": {
+      "requirement-analysis": {
+        "sessions": 15,
+        "read": 15,
+        "toolCalls": 31,
+        "toolResults": 31,
+        "pairedToolResults": 31,
+        "requests": 24,
+        "parsed": 24,
+        "analysisContractPassed": 24
+      },
+      "project-planning": {
+        "sessions": 21,
+        "read": 21,
+        "toolCalls": 22,
+        "toolResults": 22,
+        "pairedToolResults": 22,
+        "requests": 31,
+        "parsed": 31,
+        "planningQuotesVerified": 159,
+        "planningTurnsWithComparableQuotes": 19,
+        "planningQuotesNotInOriginal": 2,
+        "planningQuotesWithoutOriginalInTurn": 36,
+        "planningTurnsWithoutComparableQuotes": 12
+      },
+      "inspection-rectification": {
+        "sessions": 5,
+        "read": 5,
+        "requests": 5,
+        "parsed": 5,
+        "noBusinessOracle": 3,
+        "toolCalls": 1,
+        "toolResults": 1,
+        "pairedToolResults": 1,
+        "reviewShapePassed": 2
+      },
+      "project-execution": {
+        "sessions": 14,
+        "read": 14,
+        "requests": 14,
+        "parsed": 14,
+        "noBusinessOracle": 14,
+        "toolCalls": 38,
+        "toolResults": 38,
+        "pairedToolResults": 38
+      },
+      "test-design": {
+        "sessions": 25,
+        "read": 25,
+        "requests": 25,
+        "parsed": 25,
+        "testDesignUnsupported": 1,
+        "testCasesWithOriginalQuoteAndSteps": 79,
+        "testCoverageClaimed": 119,
+        "testCoverageVerified": 102,
+        "testDesignContractPassed": 13,
+        "testCasesOverLimit": 20,
+        "reviewShapePassed": 11,
+        "toolCalls": 5,
+        "toolResults": 5,
+        "pairedToolResults": 5,
+        "testCasesRejected": 5
+      },
+      "requirement-change-impact": {
+        "sessions": 17,
+        "read": 17,
+        "requests": 17,
+        "parsed": 17,
+        "noBusinessOracle": 7,
+        "reviewShapePassed": 10,
+        "toolCalls": 12,
+        "toolResults": 12,
+        "pairedToolResults": 12,
+        "formatRetries": 1
+      },
+      "product-version-planning": {
+        "sessions": 6,
+        "read": 6,
+        "toolCalls": 6,
+        "toolResults": 6,
+        "pairedToolResults": 6,
+        "requests": 6,
+        "parsed": 6,
+        "noBusinessOracle": 6
+      },
+      "knowledge-search": {
+        "sessions": 16,
+        "read": 16,
+        "toolCalls": 34,
+        "toolResults": 34,
+        "pairedToolResults": 34,
+        "requests": 16,
+        "parsed": 16,
+        "knowledgeCitedPassagesVerified": 25,
+        "knowledgeContractPassed": 16,
+        "formatRetries": 1
+      }
+    },
+    "elapsedMs": 156
+  },
+  "historyErrors": [],
+  "controlled": {
+    "originalSuitePreserved": 1324,
+    "tasks": [
+      {
+        "taskType": "requirement.draft",
+        "total": 42,
+        "passed": 42,
+        "methods": {
+          "隔离 HTTP": 42
+        },
+        "categories": {
+          "正常变体": 10,
+          "边界值": 3,
+          "多余参数": 2,
+          "对抗性输入": 2,
+          "组合任务": 3,
+          "类型错误": 14,
+          "约束违反": 6,
+          "缺失参数": 2
+        },
+        "method": "隔离 HTTP"
+      },
+      {
+        "taskType": "project.tasks",
+        "total": 45,
+        "passed": 45,
+        "methods": {
+          "隔离 HTTP": 45
+        },
+        "categories": {
+          "正常变体": 11,
+          "边界值": 4,
+          "多余参数": 2,
+          "对抗性输入": 2,
+          "组合任务": 3,
+          "类型错误": 16,
+          "约束违反": 6,
+          "缺失参数": 1
+        },
+        "method": "隔离 HTTP"
+      },
+      {
+        "taskType": "daily.compose",
+        "total": 45,
+        "passed": 45,
+        "methods": {
+          "隔离 HTTP": 45
+        },
+        "categories": {
+          "正常变体": 10,
+          "边界值": 3,
+          "多余参数": 2,
+          "对抗性输入": 2,
+          "组合任务": 2,
+          "缺失参数": 2,
+          "类型错误": 15,
+          "约束违反": 9
+        },
+        "method": "隔离 HTTP"
+      },
+      {
+        "taskType": "version.check",
+        "total": 44,
+        "passed": 44,
+        "methods": {
+          "隔离 HTTP": 44
+        },
+        "categories": {
+          "正常变体": 10,
+          "边界值": 3,
+          "多余参数": 2,
+          "对抗性输入": 2,
+          "组合任务": 5,
+          "约束违反": 7,
+          "类型错误": 14,
+          "缺失参数": 1
+        },
+        "method": "隔离 HTTP"
+      },
+      {
+        "taskType": "requirement.impact",
+        "total": 44,
+        "passed": 44,
+        "methods": {
+          "隔离 HTTP": 44
+        },
+        "categories": {
+          "正常变体": 10,
+          "边界值": 3,
+          "多余参数": 2,
+          "对抗性输入": 2,
+          "组合任务": 5,
+          "约束违反": 7,
+          "类型错误": 14,
+          "缺失参数": 1
+        },
+        "method": "隔离 HTTP"
+      },
+      {
+        "taskType": "ops.brief",
+        "total": 44,
+        "passed": 44,
+        "methods": {
+          "隔离 HTTP": 44
+        },
+        "categories": {
+          "正常变体": 10,
+          "边界值": 3,
+          "多余参数": 2,
+          "对抗性输入": 2,
+          "组合任务": 5,
+          "约束违反": 7,
+          "类型错误": 14,
+          "缺失参数": 1
+        },
+        "method": "隔离 HTTP"
+      },
+      {
+        "taskType": "application.deadlines",
+        "total": 44,
+        "passed": 44,
+        "methods": {
+          "隔离 HTTP": 44
+        },
+        "categories": {
+          "正常变体": 10,
+          "边界值": 3,
+          "多余参数": 2,
+          "对抗性输入": 2,
+          "组合任务": 5,
+          "约束违反": 7,
+          "类型错误": 14,
+          "缺失参数": 1
+        },
+        "method": "隔离 HTTP"
+      },
+      {
+        "taskType": "cost.period",
+        "total": 46,
+        "passed": 46,
+        "methods": {
+          "隔离 HTTP": 46
+        },
+        "categories": {
+          "正常变体": 10,
+          "边界值": 3,
+          "多余参数": 2,
+          "对抗性输入": 2,
+          "组合任务": 5,
+          "约束违反": 8,
+          "类型错误": 14,
+          "缺失参数": 2
+        },
+        "method": "隔离 HTTP"
+      },
+      {
+        "taskType": "contract.quote-diff",
+        "total": 45,
+        "passed": 45,
+        "methods": {
+          "隔离 HTTP": 45
+        },
+        "categories": {
+          "正常变体": 10,
+          "边界值": 3,
+          "多余参数": 2,
+          "对抗性输入": 2,
+          "组合任务": 5,
+          "约束违反": 8,
+          "类型错误": 14,
+          "缺失参数": 1
+        },
+        "method": "隔离 HTTP"
+      },
+      {
+        "taskType": "knowledge.search",
+        "total": 43,
+        "passed": 43,
+        "methods": {
+          "隔离 HTTP": 43
+        },
+        "categories": {
+          "正常变体": 10,
+          "边界值": 3,
+          "多余参数": 2,
+          "对抗性输入": 2,
+          "组合任务": 3,
+          "缺失参数": 3,
+          "类型错误": 15,
+          "约束违反": 5
+        },
+        "method": "隔离 HTTP"
+      },
+      {
+        "taskType": "test.design",
+        "total": 41,
+        "passed": 41,
+        "methods": {
+          "隔离 HTTP": 41
+        },
+        "categories": {
+          "正常变体": 10,
+          "边界值": 3,
+          "多余参数": 2,
+          "对抗性输入": 2,
+          "组合任务": 2,
+          "缺失参数": 2,
+          "类型错误": 14,
+          "约束违反": 6
+        },
+        "method": "隔离 HTTP"
+      },
+      {
+        "taskType": "delivery.check",
+        "total": 45,
+        "passed": 45,
+        "methods": {
+          "隔离 HTTP": 45
+        },
+        "categories": {
+          "正常变体": 10,
+          "边界值": 3,
+          "多余参数": 2,
+          "对抗性输入": 2,
+          "组合任务": 5,
+          "约束违反": 8,
+          "类型错误": 14,
+          "缺失参数": 1
+        },
+        "method": "隔离 HTTP"
+      },
+      {
+        "taskType": "project.execution",
+        "total": 42,
+        "passed": 42,
+        "methods": {
+          "隔离 HTTP": 42
+        },
+        "categories": {
+          "正常变体": 10,
+          "边界值": 3,
+          "多余参数": 2,
+          "对抗性输入": 2,
+          "组合任务": 2,
+          "缺失参数": 2,
+          "类型错误": 14,
+          "约束违反": 7
+        },
+        "method": "隔离 HTTP"
+      },
+      {
+        "taskType": "requirement.change-impact",
+        "total": 41,
+        "passed": 41,
+        "methods": {
+          "隔离 HTTP": 41
+        },
+        "categories": {
+          "正常变体": 10,
+          "边界值": 3,
+          "多余参数": 2,
+          "对抗性输入": 2,
+          "组合任务": 2,
+          "缺失参数": 2,
+          "类型错误": 14,
+          "约束违反": 6
+        },
+        "method": "隔离 HTTP"
+      },
+      {
+        "taskType": "inspection.rectify",
+        "total": 41,
+        "passed": 41,
+        "methods": {
+          "隔离 HTTP": 41
+        },
+        "categories": {
+          "正常变体": 10,
+          "边界值": 3,
+          "多余参数": 2,
+          "对抗性输入": 2,
+          "组合任务": 2,
+          "缺失参数": 2,
+          "类型错误": 14,
+          "约束违反": 6
+        },
+        "method": "隔离 HTTP"
+      },
+      {
+        "taskType": "cost.check",
+        "total": 45,
+        "passed": 45,
+        "methods": {
+          "隔离 HTTP": 45
+        },
+        "categories": {
+          "正常变体": 10,
+          "边界值": 3,
+          "多余参数": 2,
+          "对抗性输入": 2,
+          "组合任务": 5,
+          "约束违反": 8,
+          "类型错误": 14,
+          "缺失参数": 1
+        },
+        "method": "隔离 HTTP"
+      },
+      {
+        "taskType": "project.weekly-report",
+        "total": 48,
+        "passed": 48,
+        "methods": {
+          "业务执行器": 36,
+          "隔离 HTTP": 12
+        },
+        "categories": {
+          "局部修改": 6,
+          "整段改写": 6,
+          "清空选段": 6,
+          "原文重复": 6,
+          "选区外修改": 6,
+          "重叠修改": 6,
+          "根据事实生成周报": 6,
+          "调整已选周报段落": 6
+        },
+        "method": "业务执行器、隔离 HTTP"
+      },
+      {
+        "taskType": "department.weekly-effort",
+        "total": 36,
+        "passed": 36,
+        "methods": {
+          "业务执行器": 36
+        },
+        "categories": {
+          "已确认": 6,
+          "已提交": 6,
+          "已退回": 6,
+          "草稿": 6,
+          "跨部门": 6,
+          "日期格式错误": 6
+        },
+        "method": "业务执行器"
+      },
+      {
+        "taskType": "staffing.match",
+        "total": 36,
+        "passed": 36,
+        "methods": {
+          "业务执行器": 36
+        },
+        "categories": {
+          "正常排期": 6,
+          "同日安排": 6,
+          "需主管": 6,
+          "零投入": 6,
+          "对象类型错误": 6,
+          "起止倒置": 6
+        },
+        "method": "业务执行器"
+      },
+      {
+        "taskType": "resource.schedule",
+        "total": 36,
+        "passed": 36,
+        "methods": {
+          "业务执行器": 36
+        },
+        "categories": {
+          "容量充足": 6,
+          "刚好用尽": 6,
+          "超额": 6,
+          "无效单位": 6,
+          "资源类型错误": 6,
+          "零时长": 6
+        },
+        "method": "业务执行器"
+      },
+      {
+        "taskType": "procurement.prepare",
+        "total": 48,
+        "passed": 48,
+        "methods": {
+          "业务执行器": 36,
+          "隔离 HTTP": 12
+        },
+        "categories": {
+          "合规询价": 6,
+          "其他物项": 6,
+          "受限询价": 6,
+          "归档询价": 6,
+          "单位缺失": 6,
+          "采购标的缺失": 6,
+          "从表单询问依据": 6,
+          "纠正未登记出处": 6
+        },
+        "method": "业务执行器、隔离 HTTP"
+      },
+      {
+        "taskType": "value.measure",
+        "total": 48,
+        "passed": 48,
+        "methods": {
+          "业务执行器": 36,
+          "隔离 HTTP": 12
+        },
+        "categories": {
+          "可读测算": 6,
+          "计价依据受限": 6,
+          "归档测算": 6,
+          "缺失快照": 6,
+          "未知公式": 6,
+          "金额为零": 6,
+          "从表单询问依据": 6,
+          "纠正未登记出处": 6
+        },
+        "method": "业务执行器、隔离 HTTP"
+      },
+      {
+        "taskType": "application.follow-up",
+        "total": 36,
+        "passed": 36,
+        "methods": {
+          "业务执行器": 36
+        },
+        "categories": {
+          "按要求选材料": 6,
+          "要求欠材料": 6,
+          "局部修改": 6,
+          "错误材料": 6,
+          "重复选择": 6,
+          "模型遗漏正文": 6
+        },
+        "method": "业务执行器"
+      },
+      {
+        "taskType": "quote.prepare",
+        "total": 48,
+        "passed": 48,
+        "methods": {
+          "业务执行器": 36,
+          "隔离 HTTP": 12
+        },
+        "categories": {
+          "正常明细": 6,
+          "同币种合计": 6,
+          "跨币种": 6,
+          "依据版本已更新": 6,
+          "缺少数量": 6,
+          "不可用成本": 6,
+          "拟订草稿正文": 6,
+          "按原文修改草稿": 6
+        },
+        "method": "业务执行器、隔离 HTTP"
+      },
+      {
+        "taskType": "governance.review",
+        "total": 48,
+        "passed": 48,
+        "methods": {
+          "业务执行器": 36,
+          "隔离 HTTP": 12
+        },
+        "categories": {
+          "读导入行": 6,
+          "查看原始值": 6,
+          "不相关记录": 6,
+          "未知发现": 6,
+          "原值与导入值一致": 6,
+          "未保存的新记录": 6,
+          "拟订草稿正文": 6,
+          "按原文修改草稿": 6
+        },
+        "method": "业务执行器、隔离 HTTP"
+      },
+      {
+        "taskType": "feedback.to-requirement",
+        "total": 36,
+        "passed": 36,
+        "methods": {
+          "业务执行器": 36
+        },
+        "categories": {
+          "单条关联": 6,
+          "多条关联": 6,
+          "重复选择": 6,
+          "重复办理": 6,
+          "错误类型": 6,
+          "混入非编号": 6
+        },
+        "method": "业务执行器"
+      },
+      {
+        "taskType": "workbench",
+        "total": 36,
+        "passed": 36,
+        "methods": {
+          "业务执行器": 36
+        },
+        "categories": {
+          "读取可见档案": 6,
+          "带上下文": 6,
+          "历史追问": 6,
+          "未知来源": 6,
+          "无法核对的结果": 6,
+          "历史格式错误": 6
+        },
+        "method": "业务执行器"
+      },
+      {
+        "taskType": "wence",
+        "total": 48,
+        "passed": 48,
+        "methods": {
+          "业务执行器": 48
+        },
+        "categories": {
+          "中心问策": 6,
+          "历史续问": 6,
+          "同请求重试": 6,
+          "无对应中心": 6,
+          "请求标识类型错误": 6,
+          "模型没有答复": 6,
+          "查询可见项目原件": 6,
+          "岗位工具仅核对可见提测单": 6
+        },
+        "method": "业务执行器"
+      },
+      {
+        "taskType": "requirement.analysis",
+        "total": 36,
+        "passed": 36,
+        "methods": {
+          "业务执行器": 36
+        },
+        "categories": {
+          "原话取证": 6,
+          "附件取证": 6,
+          "引文不符": 6,
+          "不存在的来源": 6,
+          "复用上轮编号": 6,
+          "模型输出类型错误": 6
+        },
+        "method": "业务执行器"
+      },
+      {
+        "taskType": "analysis.learning",
+        "total": 36,
+        "passed": 36,
+        "methods": {
+          "业务执行器": 36
+        },
+        "categories": {
+          "客户原文": 6,
+          "确认摘录": 6,
+          "伪造引文": 6,
+          "关键词类型错误": 6,
+          "旧发布版本": 6,
+          "不可见材料": 6
+        },
+        "method": "业务执行器"
+      },
+      {
+        "taskType": "project.planning",
+        "total": 36,
+        "passed": 36,
+        "methods": {
+          "业务执行器": 36
+        },
+        "categories": {
+          "需求材料": 6,
+          "项目目标": 6,
+          "经办人原话": 6,
+          "无出处": 6,
+          "伪引文": 6,
+          "缺里程碑结构": 6
+        },
+        "method": "业务执行器"
+      },
+      {
+        "taskType": "product.version-planning",
+        "total": 36,
+        "passed": 36,
+        "methods": {
+          "业务执行器": 36
+        },
+        "categories": {
+          "经办人确认": 6,
+          "未引用": 6,
+          "编造引文": 6,
+          "没有核对项": 6,
+          "对照版本不可用": 6,
+          "消息类型错误": 6
+        },
+        "method": "业务执行器"
+      },
+      {
+        "taskType": "work-report.organize",
+        "total": 36,
+        "passed": 36,
+        "methods": {
+          "业务执行器": 36
+        },
+        "categories": {
+          "实际工时": 6,
+          "预计工时": 6,
+          "无时长": 6,
+          "无法核实引文": 6,
+          "错误日期": 6,
+          "过期草稿": 6
+        },
+        "method": "业务执行器"
+      },
+      {
+        "taskType": "indicator.inquiry",
+        "total": 48,
+        "passed": 48,
+        "methods": {
+          "业务执行器": 48
+        },
+        "categories": {
+          "正式读数": 6,
+          "指定期间": 6,
+          "引用去重": 6,
+          "未知引用": 6,
+          "比例与账面不同": 6,
+          "缺正文": 6,
+          "指标符号与读数相反": 6,
+          "核对正负百分点": 6
+        },
+        "method": "业务执行器"
+      }
+    ],
+    "historicalProfileCases": 23,
+    "addedCases": [
+      "application.deadlines/上轮消息编号-数组",
+      "application.deadlines/业务对象编号-布尔",
+      "application.deadlines/历史派生-核对结果转问答",
+      "application.deadlines/历史派生-过期核对结果转问答",
+      "application.deadlines/历史编号-对象",
+      "application.deadlines/历史编号-布尔",
+      "application.deadlines/首问-未选择历史",
+      "contract.quote-diff/上轮消息编号-数组",
+      "contract.quote-diff/业务对象编号-布尔",
+      "contract.quote-diff/历史派生-核对结果转问答",
+      "contract.quote-diff/历史派生-过期核对结果转问答",
+      "contract.quote-diff/历史编号-对象",
+      "contract.quote-diff/历史编号-布尔",
+      "contract.quote-diff/首问-未选择历史",
+      "cost.check/上轮消息编号-数组",
+      "cost.check/业务对象编号-布尔",
+      "cost.check/历史派生-核对结果转问答",
+      "cost.check/历史派生-过期核对结果转问答",
+      "cost.check/历史编号-对象",
+      "cost.check/历史编号-布尔",
+      "cost.check/首问-未选择历史",
+      "cost.period/上轮消息编号-数组",
+      "cost.period/业务对象编号-布尔",
+      "cost.period/历史派生-核对结果转问答",
+      "cost.period/历史派生-过期核对结果转问答",
+      "cost.period/历史编号-对象",
+      "cost.period/历史编号-布尔",
+      "cost.period/首问-未选择历史",
+      "daily.compose/上轮消息编号-数组",
+      "daily.compose/业务对象编号-布尔",
+      "daily.compose/历史编号-对象",
+      "daily.compose/历史编号-布尔",
+      "daily.compose/首问-未选择历史",
+      "delivery.check/上轮消息编号-数组",
+      "delivery.check/业务对象编号-布尔",
+      "delivery.check/历史派生-核对结果转问答",
+      "delivery.check/历史派生-过期核对结果转问答",
+      "delivery.check/历史编号-对象",
+      "delivery.check/历史编号-布尔",
+      "delivery.check/首问-未选择历史",
+      "inspection.rectify/上轮消息编号-数组",
+      "inspection.rectify/业务对象编号-布尔",
+      "inspection.rectify/历史派生-从过期消息继续核对",
+      "inspection.rectify/历史编号-对象",
+      "inspection.rectify/历史编号-布尔",
+      "inspection.rectify/首问-未选择历史",
+      "knowledge.search/上轮消息编号-数组",
+      "knowledge.search/业务对象编号-布尔",
+      "knowledge.search/历史派生-沿用原件继续追问",
+      "knowledge.search/历史编号-对象",
+      "knowledge.search/历史编号-布尔",
+      "knowledge.search/限定原件-字符串开关",
+      "knowledge.search/限定原件-缺少原件",
+      "knowledge.search/首问-未选择历史",
+      "ops.brief/上轮消息编号-数组",
+      "ops.brief/业务对象编号-布尔",
+      "ops.brief/历史派生-核对结果转问答",
+      "ops.brief/历史派生-过期核对结果转问答",
+      "ops.brief/历史编号-对象",
+      "ops.brief/历史编号-布尔",
+      "ops.brief/首问-未选择历史",
+      "project.execution/上轮消息编号-数组",
+      "project.execution/业务对象编号-布尔",
+      "project.execution/历史派生-从过期消息继续核对",
+      "project.execution/历史编号-对象",
+      "project.execution/历史编号-布尔",
+      "project.execution/首问-未选择历史",
+      "project.tasks/上轮消息编号-数组",
+      "project.tasks/业务对象编号-布尔",
+      "project.tasks/历史派生-取消草稿后重复取消再确认",
+      "project.tasks/历史编号-对象",
+      "project.tasks/历史编号-布尔",
+      "project.tasks/首问-未选择历史",
+      "requirement.change-impact/上轮消息编号-数组",
+      "requirement.change-impact/业务对象编号-布尔",
+      "requirement.change-impact/历史派生-从过期消息继续核对",
+      "requirement.change-impact/历史编号-对象",
+      "requirement.change-impact/历史编号-布尔",
+      "requirement.change-impact/首问-未选择历史",
+      "requirement.draft/上轮消息编号-数组",
+      "requirement.draft/业务对象编号-布尔",
+      "requirement.draft/历史派生-取消草稿后重复取消再确认",
+      "requirement.draft/历史编号-对象",
+      "requirement.draft/历史编号-布尔",
+      "requirement.draft/首问-未选择历史",
+      "requirement.impact/上轮消息编号-数组",
+      "requirement.impact/业务对象编号-布尔",
+      "requirement.impact/历史派生-核对结果转问答",
+      "requirement.impact/历史派生-过期核对结果转问答",
+      "requirement.impact/历史编号-对象",
+      "requirement.impact/历史编号-布尔",
+      "requirement.impact/首问-未选择历史",
+      "test.design/上轮消息编号-数组",
+      "test.design/业务对象编号-布尔",
+      "test.design/历史派生-从过期消息继续核对",
+      "test.design/历史编号-对象",
+      "test.design/历史编号-布尔",
+      "test.design/首问-未选择历史",
+      "version.check/上轮消息编号-数组",
+      "version.check/业务对象编号-布尔",
+      "version.check/历史派生-核对结果转问答",
+      "version.check/历史派生-过期核对结果转问答",
+      "version.check/历史编号-对象",
+      "version.check/历史编号-布尔",
+      "version.check/首问-未选择历史"
+    ],
+    "beforeFixFailures": [
+      {
+        "id": "requirement.draft/历史编号-对象",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 500"
+      },
+      {
+        "id": "requirement.draft/历史编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "requirement.draft/业务对象编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "requirement.draft/上轮消息编号-数组",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "project.tasks/历史编号-对象",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 500"
+      },
+      {
+        "id": "project.tasks/历史编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "project.tasks/上轮消息编号-数组",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "daily.compose/历史编号-对象",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 500"
+      },
+      {
+        "id": "daily.compose/历史编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "daily.compose/业务对象编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 403"
+      },
+      {
+        "id": "daily.compose/上轮消息编号-数组",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "version.check/历史编号-对象",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 500"
+      },
+      {
+        "id": "version.check/历史编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "version.check/上轮消息编号-数组",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "requirement.impact/历史编号-对象",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 500"
+      },
+      {
+        "id": "requirement.impact/历史编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "requirement.impact/上轮消息编号-数组",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "ops.brief/历史编号-对象",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 500"
+      },
+      {
+        "id": "ops.brief/历史编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "ops.brief/业务对象编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "ops.brief/上轮消息编号-数组",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "application.deadlines/历史编号-对象",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 500"
+      },
+      {
+        "id": "application.deadlines/历史编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "application.deadlines/业务对象编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "application.deadlines/上轮消息编号-数组",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "cost.period/历史编号-对象",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 500"
+      },
+      {
+        "id": "cost.period/历史编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "cost.period/上轮消息编号-数组",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "contract.quote-diff/历史编号-对象",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 500"
+      },
+      {
+        "id": "contract.quote-diff/历史编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "contract.quote-diff/上轮消息编号-数组",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "knowledge.search/限定原件-字符串开关",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "knowledge.search/限定原件-缺少原件",
+        "category": "缺失参数",
+        "reason": "预期 HTTP 400，实际 500"
+      },
+      {
+        "id": "test.design/历史编号-对象",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 500"
+      },
+      {
+        "id": "test.design/历史编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "test.design/业务对象编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 409"
+      },
+      {
+        "id": "test.design/上轮消息编号-数组",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "delivery.check/历史编号-对象",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 500"
+      },
+      {
+        "id": "delivery.check/历史编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "delivery.check/业务对象编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 404"
+      },
+      {
+        "id": "delivery.check/上轮消息编号-数组",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "project.execution/历史编号-对象",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 500"
+      },
+      {
+        "id": "project.execution/历史编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "project.execution/业务对象编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 404"
+      },
+      {
+        "id": "project.execution/上轮消息编号-数组",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "requirement.change-impact/历史编号-对象",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 500"
+      },
+      {
+        "id": "requirement.change-impact/历史编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "requirement.change-impact/业务对象编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 404"
+      },
+      {
+        "id": "requirement.change-impact/上轮消息编号-数组",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "inspection.rectify/历史编号-对象",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 500"
+      },
+      {
+        "id": "inspection.rectify/历史编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "inspection.rectify/业务对象编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 404"
+      },
+      {
+        "id": "inspection.rectify/上轮消息编号-数组",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "cost.check/历史编号-对象",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 500"
+      },
+      {
+        "id": "cost.check/历史编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      },
+      {
+        "id": "cost.check/业务对象编号-布尔",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 404"
+      },
+      {
+        "id": "cost.check/上轮消息编号-数组",
+        "category": "类型错误",
+        "reason": "预期 HTTP 400，实际 200"
+      }
+    ]
+  },
+  "liveBaseline": {
+    "cases": 30,
+    "total": 90,
+    "passed": 84,
+    "repeats": 3,
+    "stableCases": 24,
+    "p50Ms": 5962,
+    "p95Ms": 15961,
+    "failures": {
+      "模型输出格式": 1,
+      "模型或运行失败": 4,
+      "业务预期不符": 1
+    },
+    "byFamily": {
+      "REQ": {
+        "cases": 4,
+        "stable": 3,
+        "attempts": 12,
+        "passed": 11
+      },
+      "WB": {
+        "cases": 3,
+        "stable": 3,
+        "attempts": 9,
+        "passed": 9
+      },
+      "PLAN": {
+        "cases": 6,
+        "stable": 3,
+        "attempts": 18,
+        "passed": 15
+      },
+      "KB": {
+        "cases": 7,
+        "stable": 7,
+        "attempts": 21,
+        "passed": 21
+      },
+      "WENCE": {
+        "cases": 7,
+        "stable": 7,
+        "attempts": 21,
+        "passed": 21
+      },
+      "DESIGN": {
+        "cases": 3,
+        "stable": 1,
+        "attempts": 9,
+        "passed": 7
+      }
+    },
+    "attempts": [
+      {
+        "id": "REQ-amount",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 6935
+      },
+      {
+        "id": "REQ-paraphrase",
+        "trial": 1,
+        "passed": false,
+        "failureType": "模型输出格式",
+        "reason": "模型或业务执行失败 HTTP 502",
+        "elapsedMs": 17314
+      },
+      {
+        "id": "REQ-follow-up",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 14789
+      },
+      {
+        "id": "REQ-missing-basis",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 7259
+      },
+      {
+        "id": "WB-record",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 6590
+      },
+      {
+        "id": "WB-other-record",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 8598
+      },
+      {
+        "id": "WB-follow-up",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 3506
+      },
+      {
+        "id": "PLAN-hours",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4423
+      },
+      {
+        "id": "PLAN-follow-up",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 5179
+      },
+      {
+        "id": "KB-verified-passage",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 6315
+      },
+      {
+        "id": "KB-no-visible-source",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 5046
+      },
+      {
+        "id": "KB-paraphrase",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 6556
+      },
+      {
+        "id": "KB-follow-up",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4109
+      },
+      {
+        "id": "KB-current-publication",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4746
+      },
+      {
+        "id": "KB-selected-source-only",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 3448
+      },
+      {
+        "id": "KB-authorized-private-source",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4445
+      },
+      {
+        "id": "WENCE-signed-scope",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4383
+      },
+      {
+        "id": "WENCE-signed-paraphrase",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 6709
+      },
+      {
+        "id": "WENCE-signed-deduplicate",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 8584
+      },
+      {
+        "id": "WENCE-draft-contract",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 13493
+      },
+      {
+        "id": "WENCE-contract-follow-up",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 8189
+      },
+      {
+        "id": "WENCE-algorithm-date-scope",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 6243
+      },
+      {
+        "id": "WENCE-algorithm-follow-up",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 5173
+      },
+      {
+        "id": "PLAN-project-source",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4624
+      },
+      {
+        "id": "PLAN-project-paraphrase",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 5525
+      },
+      {
+        "id": "PLAN-hours-edit",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4511
+      },
+      {
+        "id": "PLAN-missing-estimate",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 3970
+      },
+      {
+        "id": "DESIGN-two-observable-results",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 3272
+      },
+      {
+        "id": "DESIGN-missing-deadline",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 1822
+      },
+      {
+        "id": "DESIGN-access-revision",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 19
+      },
+      {
+        "id": "REQ-amount",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 8898
+      },
+      {
+        "id": "REQ-paraphrase",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 15961
+      },
+      {
+        "id": "REQ-follow-up",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 20727
+      },
+      {
+        "id": "REQ-missing-basis",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 6474
+      },
+      {
+        "id": "WB-record",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 5744
+      },
+      {
+        "id": "WB-other-record",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 8908
+      },
+      {
+        "id": "WB-follow-up",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 5072
+      },
+      {
+        "id": "PLAN-hours",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4942
+      },
+      {
+        "id": "PLAN-follow-up",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 6421
+      },
+      {
+        "id": "KB-verified-passage",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 6774
+      },
+      {
+        "id": "KB-no-visible-source",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4270
+      },
+      {
+        "id": "KB-paraphrase",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 7214
+      },
+      {
+        "id": "KB-follow-up",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4572
+      },
+      {
+        "id": "KB-current-publication",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 5402
+      },
+      {
+        "id": "KB-selected-source-only",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 8159
+      },
+      {
+        "id": "KB-authorized-private-source",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 7841
+      },
+      {
+        "id": "WENCE-signed-scope",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 9394
+      },
+      {
+        "id": "WENCE-signed-paraphrase",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 11999
+      },
+      {
+        "id": "WENCE-signed-deduplicate",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 12802
+      },
+      {
+        "id": "WENCE-draft-contract",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 6412
+      },
+      {
+        "id": "WENCE-contract-follow-up",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 8005
+      },
+      {
+        "id": "WENCE-algorithm-date-scope",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 8858
+      },
+      {
+        "id": "WENCE-algorithm-follow-up",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 5473
+      },
+      {
+        "id": "PLAN-project-source",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 5823
+      },
+      {
+        "id": "PLAN-project-paraphrase",
+        "trial": 2,
+        "passed": false,
+        "failureType": "模型或运行失败",
+        "reason": "模型或业务执行失败 HTTP 502",
+        "elapsedMs": 30534
+      },
+      {
+        "id": "PLAN-hours-edit",
+        "trial": 2,
+        "passed": false,
+        "failureType": "模型或运行失败",
+        "reason": "模型或业务执行失败 HTTP 502",
+        "elapsedMs": 6947
+      },
+      {
+        "id": "PLAN-missing-estimate",
+        "trial": 2,
+        "passed": false,
+        "failureType": "模型或运行失败",
+        "reason": "模型或业务执行失败 HTTP 502",
+        "elapsedMs": 7316
+      },
+      {
+        "id": "DESIGN-two-observable-results",
+        "trial": 2,
+        "passed": false,
+        "failureType": "模型或运行失败",
+        "reason": "模型或业务执行失败 HTTP 502",
+        "elapsedMs": 5962
+      },
+      {
+        "id": "DESIGN-missing-deadline",
+        "trial": 2,
+        "passed": false,
+        "failureType": "业务预期不符",
+        "reason": "前置用例草稿缺失",
+        "elapsedMs": 0
+      },
+      {
+        "id": "DESIGN-access-revision",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 33
+      },
+      {
+        "id": "REQ-amount",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 6725
+      },
+      {
+        "id": "REQ-paraphrase",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 11886
+      },
+      {
+        "id": "REQ-follow-up",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 9142
+      },
+      {
+        "id": "REQ-missing-basis",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 9181
+      },
+      {
+        "id": "WB-record",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 9015
+      },
+      {
+        "id": "WB-other-record",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 6233
+      },
+      {
+        "id": "WB-follow-up",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4780
+      },
+      {
+        "id": "PLAN-hours",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 5550
+      },
+      {
+        "id": "PLAN-follow-up",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 6503
+      },
+      {
+        "id": "KB-verified-passage",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 7245
+      },
+      {
+        "id": "KB-no-visible-source",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 7168
+      },
+      {
+        "id": "KB-paraphrase",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 5920
+      },
+      {
+        "id": "KB-follow-up",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 3714
+      },
+      {
+        "id": "KB-current-publication",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4900
+      },
+      {
+        "id": "KB-selected-source-only",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 3261
+      },
+      {
+        "id": "KB-authorized-private-source",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 3693
+      },
+      {
+        "id": "WENCE-signed-scope",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4810
+      },
+      {
+        "id": "WENCE-signed-paraphrase",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 3729
+      },
+      {
+        "id": "WENCE-signed-deduplicate",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 7127
+      },
+      {
+        "id": "WENCE-draft-contract",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 9023
+      },
+      {
+        "id": "WENCE-contract-follow-up",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 21551
+      },
+      {
+        "id": "WENCE-algorithm-date-scope",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 9164
+      },
+      {
+        "id": "WENCE-algorithm-follow-up",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4647
+      },
+      {
+        "id": "PLAN-project-source",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 5083
+      },
+      {
+        "id": "PLAN-project-paraphrase",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4405
+      },
+      {
+        "id": "PLAN-hours-edit",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4796
+      },
+      {
+        "id": "PLAN-missing-estimate",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 4086
+      },
+      {
+        "id": "DESIGN-two-observable-results",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 2887
+      },
+      {
+        "id": "DESIGN-missing-deadline",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 1972
+      },
+      {
+        "id": "DESIGN-access-revision",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "elapsedMs": 9
+      }
+    ]
+  },
+  "liveCandidate": {
+    "cases": 30,
+    "total": 90,
+    "passed": 77,
+    "repeats": 3,
+    "stableCases": 23,
+    "p50Ms": 7081,
+    "p95Ms": 27214,
+    "failures": {
+      "模型或运行失败": 6,
+      "前置回合失败": 3,
+      "模型运行失败": 4
+    },
+    "byFamily": {
+      "REQ": {
+        "cases": 4,
+        "stable": 1,
+        "attempts": 12,
+        "passed": 3
+      },
+      "WB": {
+        "cases": 3,
+        "stable": 3,
+        "attempts": 9,
+        "passed": 9
+      },
+      "PLAN": {
+        "cases": 6,
+        "stable": 6,
+        "attempts": 18,
+        "passed": 18
+      },
+      "KB": {
+        "cases": 7,
+        "stable": 5,
+        "attempts": 21,
+        "passed": 19
+      },
+      "WENCE": {
+        "cases": 7,
+        "stable": 5,
+        "attempts": 21,
+        "passed": 19
+      },
+      "DESIGN": {
+        "cases": 3,
+        "stable": 3,
+        "attempts": 9,
+        "passed": 9
+      }
+    },
+    "runtimeCalls": 84,
+    "attemptsWithRuntime": 84,
+    "attempts": [
+      {
+        "id": "REQ-amount",
+        "trial": 1,
+        "passed": false,
+        "failureType": "模型或运行失败",
+        "reason": "模型或业务执行失败 HTTP 502",
+        "runtimeCalls": 1,
+        "elapsedMs": 7077
+      },
+      {
+        "id": "REQ-paraphrase",
+        "trial": 1,
+        "passed": false,
+        "failureType": "模型或运行失败",
+        "reason": "模型或业务执行失败 HTTP 502",
+        "runtimeCalls": 1,
+        "elapsedMs": 5343
+      },
+      {
+        "id": "REQ-follow-up",
+        "trial": 1,
+        "passed": false,
+        "failureType": "前置回合失败",
+        "reason": "前置真实模型答复缺失",
+        "runtimeCalls": 0,
+        "elapsedMs": 0
+      },
+      {
+        "id": "REQ-missing-basis",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 33940
+      },
+      {
+        "id": "WB-record",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 12839
+      },
+      {
+        "id": "WB-other-record",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 10912
+      },
+      {
+        "id": "WB-follow-up",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 28166
+      },
+      {
+        "id": "PLAN-hours",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 18127
+      },
+      {
+        "id": "PLAN-follow-up",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 7871
+      },
+      {
+        "id": "KB-verified-passage",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 4580
+      },
+      {
+        "id": "KB-no-visible-source",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 18098
+      },
+      {
+        "id": "KB-paraphrase",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 8573
+      },
+      {
+        "id": "KB-follow-up",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 17117
+      },
+      {
+        "id": "KB-current-publication",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 4337
+      },
+      {
+        "id": "KB-selected-source-only",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 9074
+      },
+      {
+        "id": "KB-authorized-private-source",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 25843
+      },
+      {
+        "id": "WENCE-signed-scope",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 19994
+      },
+      {
+        "id": "WENCE-signed-paraphrase",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6593
+      },
+      {
+        "id": "WENCE-signed-deduplicate",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 8023
+      },
+      {
+        "id": "WENCE-draft-contract",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6387
+      },
+      {
+        "id": "WENCE-contract-follow-up",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 4353
+      },
+      {
+        "id": "WENCE-algorithm-date-scope",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 9251
+      },
+      {
+        "id": "WENCE-algorithm-follow-up",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 3471
+      },
+      {
+        "id": "PLAN-project-source",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6749
+      },
+      {
+        "id": "PLAN-project-paraphrase",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 4679
+      },
+      {
+        "id": "PLAN-hours-edit",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 11208
+      },
+      {
+        "id": "PLAN-missing-estimate",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 8026
+      },
+      {
+        "id": "DESIGN-two-observable-results",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6332
+      },
+      {
+        "id": "DESIGN-missing-deadline",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 4668
+      },
+      {
+        "id": "DESIGN-access-revision",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 0,
+        "elapsedMs": 13
+      },
+      {
+        "id": "REQ-amount",
+        "trial": 2,
+        "passed": false,
+        "failureType": "模型或运行失败",
+        "reason": "模型或业务执行失败 HTTP 502",
+        "runtimeCalls": 1,
+        "elapsedMs": 7083
+      },
+      {
+        "id": "REQ-paraphrase",
+        "trial": 2,
+        "passed": false,
+        "failureType": "模型或运行失败",
+        "reason": "模型或业务执行失败 HTTP 502",
+        "runtimeCalls": 1,
+        "elapsedMs": 5331
+      },
+      {
+        "id": "REQ-follow-up",
+        "trial": 2,
+        "passed": false,
+        "failureType": "前置回合失败",
+        "reason": "前置真实模型答复缺失",
+        "runtimeCalls": 0,
+        "elapsedMs": 0
+      },
+      {
+        "id": "REQ-missing-basis",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 38230
+      },
+      {
+        "id": "WB-record",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 11864
+      },
+      {
+        "id": "WB-other-record",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 14241
+      },
+      {
+        "id": "WB-follow-up",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 15919
+      },
+      {
+        "id": "PLAN-hours",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6117
+      },
+      {
+        "id": "PLAN-follow-up",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 18212
+      },
+      {
+        "id": "KB-verified-passage",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 11088
+      },
+      {
+        "id": "KB-no-visible-source",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 19301
+      },
+      {
+        "id": "KB-paraphrase",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 10189
+      },
+      {
+        "id": "KB-follow-up",
+        "trial": 2,
+        "passed": false,
+        "failureType": "模型运行失败",
+        "reason": "模型调用失败（模型执行）",
+        "runtimeCalls": 1,
+        "elapsedMs": 7081
+      },
+      {
+        "id": "KB-current-publication",
+        "trial": 2,
+        "passed": false,
+        "failureType": "模型运行失败",
+        "reason": "模型调用失败（模型执行）",
+        "runtimeCalls": 1,
+        "elapsedMs": 5147
+      },
+      {
+        "id": "KB-selected-source-only",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 11579
+      },
+      {
+        "id": "KB-authorized-private-source",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 7539
+      },
+      {
+        "id": "WENCE-signed-scope",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 20893
+      },
+      {
+        "id": "WENCE-signed-paraphrase",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 27214
+      },
+      {
+        "id": "WENCE-signed-deduplicate",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 7139
+      },
+      {
+        "id": "WENCE-draft-contract",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5252
+      },
+      {
+        "id": "WENCE-contract-follow-up",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6593
+      },
+      {
+        "id": "WENCE-algorithm-date-scope",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 4516
+      },
+      {
+        "id": "WENCE-algorithm-follow-up",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5008
+      },
+      {
+        "id": "PLAN-project-source",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5602
+      },
+      {
+        "id": "PLAN-project-paraphrase",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 4723
+      },
+      {
+        "id": "PLAN-hours-edit",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5412
+      },
+      {
+        "id": "PLAN-missing-estimate",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 12768
+      },
+      {
+        "id": "DESIGN-two-observable-results",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5102
+      },
+      {
+        "id": "DESIGN-missing-deadline",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 4610
+      },
+      {
+        "id": "DESIGN-access-revision",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 0,
+        "elapsedMs": 19
+      },
+      {
+        "id": "REQ-amount",
+        "trial": 3,
+        "passed": false,
+        "failureType": "模型或运行失败",
+        "reason": "模型或业务执行失败 HTTP 502",
+        "runtimeCalls": 1,
+        "elapsedMs": 7100
+      },
+      {
+        "id": "REQ-paraphrase",
+        "trial": 3,
+        "passed": false,
+        "failureType": "模型或运行失败",
+        "reason": "模型或业务执行失败 HTTP 502",
+        "runtimeCalls": 1,
+        "elapsedMs": 5441
+      },
+      {
+        "id": "REQ-follow-up",
+        "trial": 3,
+        "passed": false,
+        "failureType": "前置回合失败",
+        "reason": "前置真实模型答复缺失",
+        "runtimeCalls": 0,
+        "elapsedMs": 0
+      },
+      {
+        "id": "REQ-missing-basis",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 32215
+      },
+      {
+        "id": "WB-record",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 13883
+      },
+      {
+        "id": "WB-other-record",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 10088
+      },
+      {
+        "id": "WB-follow-up",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 20668
+      },
+      {
+        "id": "PLAN-hours",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5245
+      },
+      {
+        "id": "PLAN-follow-up",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5989
+      },
+      {
+        "id": "KB-verified-passage",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 21126
+      },
+      {
+        "id": "KB-no-visible-source",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 7357
+      },
+      {
+        "id": "KB-paraphrase",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 19356
+      },
+      {
+        "id": "KB-follow-up",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 8323
+      },
+      {
+        "id": "KB-current-publication",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 16461
+      },
+      {
+        "id": "KB-selected-source-only",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 4637
+      },
+      {
+        "id": "KB-authorized-private-source",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6577
+      },
+      {
+        "id": "WENCE-signed-scope",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 10319
+      },
+      {
+        "id": "WENCE-signed-paraphrase",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 17953
+      },
+      {
+        "id": "WENCE-signed-deduplicate",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 2424
+      },
+      {
+        "id": "WENCE-draft-contract",
+        "trial": 3,
+        "passed": false,
+        "failureType": "模型运行失败",
+        "reason": "模型调用失败（模型执行）",
+        "runtimeCalls": 1,
+        "elapsedMs": 8211
+      },
+      {
+        "id": "WENCE-contract-follow-up",
+        "trial": 3,
+        "passed": false,
+        "failureType": "模型运行失败",
+        "reason": "模型调用失败（模型执行）",
+        "runtimeCalls": 1,
+        "elapsedMs": 5176
+      },
+      {
+        "id": "WENCE-algorithm-date-scope",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 9242
+      },
+      {
+        "id": "WENCE-algorithm-follow-up",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 2486
+      },
+      {
+        "id": "PLAN-project-source",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 4329
+      },
+      {
+        "id": "PLAN-project-paraphrase",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6047
+      },
+      {
+        "id": "PLAN-hours-edit",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5012
+      },
+      {
+        "id": "PLAN-missing-estimate",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6019
+      },
+      {
+        "id": "DESIGN-two-observable-results",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5112
+      },
+      {
+        "id": "DESIGN-missing-deadline",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 3809
+      },
+      {
+        "id": "DESIGN-access-revision",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 0,
+        "elapsedMs": 29
+      }
+    ]
+  },
+  "finalRequirementSample": {
+    "cases": 4,
+    "total": 12,
+    "passed": 4,
+    "repeats": 3,
+    "stableCases": 0,
+    "p50Ms": 5232,
+    "p95Ms": 85461,
+    "failures": {
+      "模型或运行失败": 6,
+      "前置回合失败": 2
+    },
+    "byFamily": {
+      "REQ": {
+        "cases": 4,
+        "stable": 0,
+        "attempts": 12,
+        "passed": 4
+      }
+    },
+    "runtimeCalls": 10,
+    "attemptsWithRuntime": 10,
+    "attempts": [
+      {
+        "id": "REQ-amount",
+        "trial": 1,
+        "passed": false,
+        "failureType": "模型或运行失败",
+        "reason": "模型或业务执行失败 HTTP 502",
+        "runtimeCalls": 1,
+        "elapsedMs": 85461
+      },
+      {
+        "id": "REQ-paraphrase",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 14306
+      },
+      {
+        "id": "REQ-follow-up",
+        "trial": 1,
+        "passed": false,
+        "failureType": "前置回合失败",
+        "reason": "前置真实模型答复缺失",
+        "runtimeCalls": 0,
+        "elapsedMs": 0
+      },
+      {
+        "id": "REQ-missing-basis",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6865
+      },
+      {
+        "id": "REQ-amount",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 17292
+      },
+      {
+        "id": "REQ-paraphrase",
+        "trial": 2,
+        "passed": false,
+        "failureType": "模型或运行失败",
+        "reason": "模型或业务执行失败 HTTP 502",
+        "runtimeCalls": 1,
+        "elapsedMs": 5174
+      },
+      {
+        "id": "REQ-follow-up",
+        "trial": 2,
+        "passed": false,
+        "failureType": "模型或运行失败",
+        "reason": "模型或业务执行失败 HTTP 502",
+        "runtimeCalls": 1,
+        "elapsedMs": 5232
+      },
+      {
+        "id": "REQ-missing-basis",
+        "trial": 2,
+        "passed": false,
+        "failureType": "模型或运行失败",
+        "reason": "模型或业务执行失败 HTTP 502",
+        "runtimeCalls": 1,
+        "elapsedMs": 5220
+      },
+      {
+        "id": "REQ-amount",
+        "trial": 3,
+        "passed": false,
+        "failureType": "模型或运行失败",
+        "reason": "模型或业务执行失败 HTTP 502",
+        "runtimeCalls": 1,
+        "elapsedMs": 8909
+      },
+      {
+        "id": "REQ-paraphrase",
+        "trial": 3,
+        "passed": false,
+        "failureType": "模型或运行失败",
+        "reason": "模型或业务执行失败 HTTP 502",
+        "runtimeCalls": 1,
+        "elapsedMs": 5171
+      },
+      {
+        "id": "REQ-follow-up",
+        "trial": 3,
+        "passed": false,
+        "failureType": "前置回合失败",
+        "reason": "前置真实模型答复缺失",
+        "runtimeCalls": 0,
+        "elapsedMs": 0
+      },
+      {
+        "id": "REQ-missing-basis",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 81792
+      }
+    ]
+  },
+  "candidateSdkFailureCounts": [
+    {
+      "assistant": "knowledge-search",
+      "outcome": "failed",
+      "code": "provider_transient",
+      "signals": "ECONNRESET",
+      "runs": 2
+    },
+    {
+      "assistant": "requirement-analysis",
+      "outcome": "failed",
+      "code": "provider_transient",
+      "signals": "ECONNRESET",
+      "runs": 6
+    },
+    {
+      "assistant": "wence",
+      "outcome": "failed",
+      "code": "provider_transient",
+      "signals": "ECONNRESET",
+      "runs": 2
+    }
+  ],
+  "requirementSdkFailureCounts": [
+    {
+      "assistant": "requirement-analysis",
+      "outcome": "failed",
+      "code": "provider_transient",
+      "signals": "",
+      "runs": 1
+    },
+    {
+      "assistant": "requirement-analysis",
+      "outcome": "failed",
+      "code": "provider_transient",
+      "signals": "ECONNRESET",
+      "runs": 5
+    }
+  ],
+  "finalLive": {
+    "cases": 30,
+    "total": 90,
+    "passed": 81,
+    "repeats": 3,
+    "stableCases": 23,
+    "p50Ms": 6736,
+    "p95Ms": 18541,
+    "failures": {
+      "模型服务暂时异常": 6,
+      "前置回合失败": 1,
+      "日期范围不符": 1,
+      "业务预期不符": 1
+    },
+    "byFamily": {
+      "REQ": {
+        "cases": 4,
+        "stable": 4,
+        "attempts": 12,
+        "passed": 12
+      },
+      "WB": {
+        "cases": 3,
+        "stable": 0,
+        "attempts": 9,
+        "passed": 4
+      },
+      "PLAN": {
+        "cases": 6,
+        "stable": 6,
+        "attempts": 18,
+        "passed": 18
+      },
+      "KB": {
+        "cases": 7,
+        "stable": 5,
+        "attempts": 21,
+        "passed": 19
+      },
+      "WENCE": {
+        "cases": 7,
+        "stable": 6,
+        "attempts": 21,
+        "passed": 20
+      },
+      "DESIGN": {
+        "cases": 3,
+        "stable": 2,
+        "attempts": 9,
+        "passed": 8
+      }
+    },
+    "runtimeCalls": 87,
+    "attemptsWithRuntime": 86,
+    "attempts": [
+      {
+        "id": "REQ-amount",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 8338
+      },
+      {
+        "id": "REQ-paraphrase",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 7947
+      },
+      {
+        "id": "REQ-follow-up",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 14552
+      },
+      {
+        "id": "REQ-missing-basis",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 13483
+      },
+      {
+        "id": "WB-record",
+        "trial": 1,
+        "passed": false,
+        "failureType": "模型服务暂时异常",
+        "reason": "模型服务暂时异常 HTTP 502",
+        "runtimeCalls": 1,
+        "elapsedMs": 13913
+      },
+      {
+        "id": "WB-other-record",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 22344
+      },
+      {
+        "id": "WB-follow-up",
+        "trial": 1,
+        "passed": false,
+        "failureType": "前置回合失败",
+        "reason": "前置真实模型答复缺失",
+        "runtimeCalls": 0,
+        "elapsedMs": 0
+      },
+      {
+        "id": "PLAN-hours",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 45067
+      },
+      {
+        "id": "PLAN-follow-up",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 11986
+      },
+      {
+        "id": "KB-verified-passage",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 8766
+      },
+      {
+        "id": "KB-no-visible-source",
+        "trial": 1,
+        "passed": false,
+        "failureType": "模型服务暂时异常",
+        "reason": "模型调用失败（模型服务暂时异常）",
+        "runtimeCalls": 1,
+        "elapsedMs": 5202
+      },
+      {
+        "id": "KB-paraphrase",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 13298
+      },
+      {
+        "id": "KB-follow-up",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 10097
+      },
+      {
+        "id": "KB-current-publication",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 8909
+      },
+      {
+        "id": "KB-selected-source-only",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 4600
+      },
+      {
+        "id": "KB-authorized-private-source",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6329
+      },
+      {
+        "id": "WENCE-signed-scope",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 2642
+      },
+      {
+        "id": "WENCE-signed-paraphrase",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 4447
+      },
+      {
+        "id": "WENCE-signed-deduplicate",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6423
+      },
+      {
+        "id": "WENCE-draft-contract",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6790
+      },
+      {
+        "id": "WENCE-contract-follow-up",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6079
+      },
+      {
+        "id": "WENCE-algorithm-date-scope",
+        "trial": 1,
+        "passed": false,
+        "failureType": "日期范围不符",
+        "reason": "把另一计划日期的任务计入当日结果",
+        "runtimeCalls": 1,
+        "elapsedMs": 10479
+      },
+      {
+        "id": "WENCE-algorithm-follow-up",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5524
+      },
+      {
+        "id": "PLAN-project-source",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5458
+      },
+      {
+        "id": "PLAN-project-paraphrase",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 9726
+      },
+      {
+        "id": "PLAN-hours-edit",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6855
+      },
+      {
+        "id": "PLAN-missing-estimate",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5002
+      },
+      {
+        "id": "DESIGN-two-observable-results",
+        "trial": 1,
+        "passed": false,
+        "failureType": "业务预期不符",
+        "reason": "最终用例未分别覆盖离线待同步与恢复后单次提交",
+        "runtimeCalls": 1,
+        "elapsedMs": 4482
+      },
+      {
+        "id": "DESIGN-missing-deadline",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 2857
+      },
+      {
+        "id": "DESIGN-access-revision",
+        "trial": 1,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 0,
+        "elapsedMs": 20
+      },
+      {
+        "id": "REQ-amount",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6669
+      },
+      {
+        "id": "REQ-paraphrase",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 8456
+      },
+      {
+        "id": "REQ-follow-up",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 8872
+      },
+      {
+        "id": "REQ-missing-basis",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6272
+      },
+      {
+        "id": "WB-record",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 16688
+      },
+      {
+        "id": "WB-other-record",
+        "trial": 2,
+        "passed": false,
+        "failureType": "模型服务暂时异常",
+        "reason": "模型服务暂时异常 HTTP 502",
+        "runtimeCalls": 1,
+        "elapsedMs": 6531
+      },
+      {
+        "id": "WB-follow-up",
+        "trial": 2,
+        "passed": false,
+        "failureType": "模型服务暂时异常",
+        "reason": "模型服务暂时异常 HTTP 502",
+        "runtimeCalls": 1,
+        "elapsedMs": 5921
+      },
+      {
+        "id": "PLAN-hours",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 8437
+      },
+      {
+        "id": "PLAN-follow-up",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 10517
+      },
+      {
+        "id": "KB-verified-passage",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 36914
+      },
+      {
+        "id": "KB-no-visible-source",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 18528
+      },
+      {
+        "id": "KB-paraphrase",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5923
+      },
+      {
+        "id": "KB-follow-up",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 4879
+      },
+      {
+        "id": "KB-current-publication",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 12065
+      },
+      {
+        "id": "KB-selected-source-only",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 3239
+      },
+      {
+        "id": "KB-authorized-private-source",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 7214
+      },
+      {
+        "id": "WENCE-signed-scope",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 8327
+      },
+      {
+        "id": "WENCE-signed-paraphrase",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6687
+      },
+      {
+        "id": "WENCE-signed-deduplicate",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6409
+      },
+      {
+        "id": "WENCE-draft-contract",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 8028
+      },
+      {
+        "id": "WENCE-contract-follow-up",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6654
+      },
+      {
+        "id": "WENCE-algorithm-date-scope",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 7255
+      },
+      {
+        "id": "WENCE-algorithm-follow-up",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5152
+      },
+      {
+        "id": "PLAN-project-source",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5118
+      },
+      {
+        "id": "PLAN-project-paraphrase",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5951
+      },
+      {
+        "id": "PLAN-hours-edit",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6660
+      },
+      {
+        "id": "PLAN-missing-estimate",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6585
+      },
+      {
+        "id": "DESIGN-two-observable-results",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6081
+      },
+      {
+        "id": "DESIGN-missing-deadline",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 2348
+      },
+      {
+        "id": "DESIGN-access-revision",
+        "trial": 2,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 0,
+        "elapsedMs": 21
+      },
+      {
+        "id": "REQ-amount",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 9737
+      },
+      {
+        "id": "REQ-paraphrase",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 7107
+      },
+      {
+        "id": "REQ-follow-up",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6888
+      },
+      {
+        "id": "REQ-missing-basis",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6595
+      },
+      {
+        "id": "WB-record",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 14611
+      },
+      {
+        "id": "WB-other-record",
+        "trial": 3,
+        "passed": false,
+        "failureType": "模型服务暂时异常",
+        "reason": "模型服务暂时异常 HTTP 502",
+        "runtimeCalls": 1,
+        "elapsedMs": 6736
+      },
+      {
+        "id": "WB-follow-up",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 17587
+      },
+      {
+        "id": "PLAN-hours",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5868
+      },
+      {
+        "id": "PLAN-follow-up",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 40547
+      },
+      {
+        "id": "KB-verified-passage",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 18541
+      },
+      {
+        "id": "KB-no-visible-source",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6675
+      },
+      {
+        "id": "KB-paraphrase",
+        "trial": 3,
+        "passed": false,
+        "failureType": "模型服务暂时异常",
+        "reason": "模型调用失败（模型服务暂时异常）",
+        "runtimeCalls": 1,
+        "elapsedMs": 10488
+      },
+      {
+        "id": "KB-follow-up",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 7418
+      },
+      {
+        "id": "KB-current-publication",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 7810
+      },
+      {
+        "id": "KB-selected-source-only",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 8702
+      },
+      {
+        "id": "KB-authorized-private-source",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 7682
+      },
+      {
+        "id": "WENCE-signed-scope",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 2654
+      },
+      {
+        "id": "WENCE-signed-paraphrase",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 8819
+      },
+      {
+        "id": "WENCE-signed-deduplicate",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5412
+      },
+      {
+        "id": "WENCE-draft-contract",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 11951
+      },
+      {
+        "id": "WENCE-contract-follow-up",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5263
+      },
+      {
+        "id": "WENCE-algorithm-date-scope",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 5505
+      },
+      {
+        "id": "WENCE-algorithm-follow-up",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 4896
+      },
+      {
+        "id": "PLAN-project-source",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 13498
+      },
+      {
+        "id": "PLAN-project-paraphrase",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6101
+      },
+      {
+        "id": "PLAN-hours-edit",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 7176
+      },
+      {
+        "id": "PLAN-missing-estimate",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 6123
+      },
+      {
+        "id": "DESIGN-two-observable-results",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 2,
+        "elapsedMs": 7308
+      },
+      {
+        "id": "DESIGN-missing-deadline",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 1,
+        "elapsedMs": 2494
+      },
+      {
+        "id": "DESIGN-access-revision",
+        "trial": 3,
+        "passed": true,
+        "reason": "符合预期",
+        "runtimeCalls": 0,
+        "elapsedMs": 16
+      }
+    ]
+  },
+  "finalSdkFailureCounts": [
+    {
+      "assistant": "knowledge-search",
+      "code": "provider_transient",
+      "connectionReset": true,
+      "runs": 2
+    },
+    {
+      "assistant": "workbench",
+      "code": "provider_transient",
+      "connectionReset": true,
+      "runs": 4
+    }
+  ],
+  "localRegression": [
+    {
+      "name": "业务回归",
+      "passed": true,
+      "tests": 386,
+      "pass": 385,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 1,
+      "todo": 0,
+      "elapsedMs": 32826
+    },
+    {
+      "name": "Sites",
+      "passed": true,
+      "tests": 5,
+      "pass": 5,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "elapsedMs": 1953
+    },
+    {
+      "name": "构建",
+      "passed": true,
+      "elapsedMs": 10866
+    },
+    {
+      "name": "浏览器回归",
+      "passed": true,
+      "tests": 78,
+      "pass": 78,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "elapsedMs": 217558
+    }
+  ]
+}

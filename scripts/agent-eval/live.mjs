@@ -17,24 +17,80 @@ const textTurn = (id, content) => ({ role: 'user', id, content });
 const amount = (text, number) => new RegExp('(?<![\\d.])' + number + '(?:\\.0+)?(?![\\d.])', 'u')
   .test(String(text ?? '').normalize('NFKC').replaceAll(',', ''));
 
+function estimateMatches(value, expected, field) {
+  if (typeof value === 'number') return value === expected;
+  if (typeof value !== 'string') return false;
+  const text = value.normalize('NFKC').trim().replaceAll('−', '-').replace(/(?<=\d),(?=\d{3}(?:\D|$))/gu, '');
+  if (/^[+-]?\d+(?:\.\d+)?$/u.test(text)) return Number(text) === expected;
+  const measures = /(?:(人民币|CNY|RMB|¥)\s*)?([+-]?\d+(?:\.\d+)?)\s*(万元(?:人民币)?|元(?:人民币)?|人民币元?|CNY|RMB|人\s*(?:工时|小时|时)|工时|小时)?/giu;
+  const facts = [];
+  for (const match of text.matchAll(measures)) {
+    const [, currency, number, unit = ''] = match;
+    const after = text.slice(match.index + match[0].length).trimStart();
+    const before = text.slice(0, match.index).trimEnd();
+    if (/^(?:\/|每)/u.test(after) || /(?:单价|时薪|费率|每人时|每批)\s*(?:为|是)?\s*$/u.test(before)) continue;
+    if (/(?:不是|并非|不等于|不应为|原为|原先为|旧值为)\s*$/u.test(before) || /^(?:不成立|有误)/u.test(after)) continue;
+    // 明确的最终结论优先于初估和算式中间项；同级数值有冲突时不判通过。
+    const final = /(?:最终|实际)(?:成本|工时|总额|金额|投入)?\s*(?:为|是|计为)?\s*[:：]?\s*$/u.test(before);
+    const total = /(?:=|总成本|总工时|合计|共计|总计|总额)\s*(?:为|是)?\s*[:：]?\s*$/u.test(before);
+    if (!final && !total && (/[×*÷+]\s*$/u.test(before) || /^[×*÷+]/u.test(after))) continue;
+    const priority = final ? 2 : total ? 1 : 0;
+    const hour = !currency && /时$/u.test(unit);
+    const yuan = currency && !unit && /^(?:$|[，,。；;）)(（×*=])/u.test(after)
+      || /^(?:万元(?:人民币)?|元(?:人民币)?|人民币元?|CNY|RMB)$/iu.test(unit);
+    const correctUnit = field === 'hours' ? hour : yuan;
+    if (correctUnit || priority) {
+      const implicitUnit = priority && !unit && !currency && /^(?:$|[，,。；;（）()])/u.test(after);
+      const alternative = /\d\s*(?:元|万元|人时|小时)?\s*[或至到]$/u.test(before)
+        || /^[或至到]\s*(?:人民币|CNY|RMB|¥)?\s*[+-]?\d/iu.test(after);
+      facts.push({ priority, matches: !alternative && (correctUnit || implicitUnit) && Number(number) === expected / (unit.startsWith('万') ? 10_000 : 1) });
+    }
+  }
+  const strongest = Math.max(...facts.map(fact => fact.priority));
+  return facts.length > 0 && facts.filter(fact => fact.priority === strongest).every(fact => fact.matches);
+}
+
+export function checkEstimate(analysis, { hours, cost, batches, workloadSource }) {
+  const item = analysis.requirements[0];
+  requireFact(analysis.requirements.length === 1, '具体需求条数不符');
+  requireFact(estimateMatches(item?.hours, hours, 'hours'), '总人时与合成工作量不符');
+  requireFact(estimateMatches(item.cost, cost, 'cost'), '总成本与已确认费率不符');
+  requireFact(item.evidence.some(row => row.fields.includes('hours') && row.sourceId === workloadSource
+    && new RegExp('(?<!\\d)' + batches + '\\s*批', 'u').test(row.quote.normalize('NFKC'))), '工时缺少适用批数的工作量原文');
+  requireFact(item.evidence.some(row => row.fields.includes('cost') && row.sourceId === 'rate'), '成本缺少费率原文出处');
+}
+
+export function liveFailure(error, lastRuntimeCode) {
+  if (error.assessment) return { reason: error.assessment, failureType: error.classification };
+  const status = Number.isInteger(error.status) ? ' HTTP ' + error.status : '';
+  if (error.code === 'provider_transient' || (error.status === 502 && lastRuntimeCode === 'provider_transient'))
+    return { reason: '模型服务暂时异常' + status, failureType: '模型服务暂时异常' };
+  const failureType = error.code === 'invalid_model_result' ? '模型输出格式' : error.code === 'budget_exceeded' ? '模型运行预算'
+    : error.status >= 400 && error.status < 500 ? '请求未通过业务办理' : '模型或运行失败';
+  return { reason: '模型或业务执行失败' + status, failureType };
+}
+
 export async function assessLive(dataRoot, family, trial = 1) {
   if (!process.env.DEEPSEEK_API_KEY?.trim()) throw new Error('服务端未配置 DEEPSEEK_API_KEY');
   const results = [];
-  const run = request => runCoreMindJson(request, { dataRoot });
+  let runtimeCalls = 0, lastRuntimeCode;
+  const run = async request => {
+    runtimeCalls++;
+    lastRuntimeCode = undefined;
+    try { return await runCoreMindJson(request, { dataRoot }); }
+    catch (error) { lastRuntimeCode = error.code; throw error; }
+  };
   async function assess(id, check, { expectation, observations } = {}) {
     const start = performance.now();
+    const callsBefore = runtimeCalls;
+    lastRuntimeCode = undefined;
     let reason = '符合预期';
     let failureType;
     try { await check(); }
     catch (error) {
-      const status = Number.isInteger(error.status) ? ' HTTP ' + error.status : '';
-      reason = error.assessment ?? ('模型或业务执行失败' + status);
-      failureType = error.assessment ? error.classification
-        : error.code === 'invalid_model_result' ? '模型输出格式'
-          : error.code === 'budget_exceeded' ? '模型运行预算'
-            : error.status >= 400 && error.status < 500 ? '请求未通过业务办理' : '模型或运行失败';
+      ({ reason, failureType } = liveFailure(error, lastRuntimeCode));
     }
-    const result = { id, trial, expectation, passed: !failureType, failureType, reason, observations,
+    const result = { id, trial, expectation, passed: !failureType, failureType, reason, observations, runtimeCalls: runtimeCalls - callsBefore,
       elapsedMs: Math.round(performance.now() - start) };
     results.push(result);
     process.stderr.write(JSON.stringify(result) + '\n');
@@ -46,32 +102,26 @@ export async function assessLive(dataRoot, family, trial = 1) {
     ];
     const first = textTurn('initial', '请基于确认工作量和核价单，分析生成校准清单这一项需求。算出总人时和总成本。');
     let firstAnswer;
-    async function estimate(messages, expectedHours, expectedCost, previousAnalysis) {
+    async function estimate(messages, expected, previousAnalysis) {
       const result = await analyzeRequirement({ messages, materials, previousAnalysis }, { run });
-      const item = result.analysis.requirements[0];
-      const check = () => {
-        requireFact(result.analysis.requirements.length === 1, '具体需求条数不符');
-        requireFact(amount(item?.hours, expectedHours), '总人时与合成工作量不符');
-        requireFact(amount(item.cost, expectedCost), '总成本与已确认费率不符');
-        requireFact(item.evidence.some(row => row.fields.includes('hours') && ['workload', 'changed'].includes(row.sourceId)), '工时缺少原文出处');
-        requireFact(item.evidence.some(row => row.fields.includes('cost') && row.sourceId === 'rate'), '成本缺少费率原文出处');
-      };
+      const check = () => checkEstimate(result.analysis, expected);
       return { result, check };
     }
+    const initialEstimate = { hours: 24, cost: 4200, batches: 3, workloadSource: 'workload' };
     await assess('REQ-amount', async () => {
-      const { result, check } = await estimate([first], 24, 4200);
+      const { result, check } = await estimate([first], initialEstimate);
       firstAnswer = result;
       check();
     }, { expectation: '按工作量和实际费率得出 24 人时、4,200 元，并引用两处原文' });
     await assess('REQ-paraphrase', async () => {
-      const { check } = await estimate([textTurn('paraphrase', '把生成校准清单作为一项报给研发。按附件算，总共要投多少工、合多少钱？')], 24, 4200);
+      const { check } = await estimate([textTurn('paraphrase', '把生成校准清单作为一项报给研发。按附件算，总共要投多少工、合多少钱？')], initialEstimate);
       check();
     }, { expectation: '换一种问法仍得出 24 人时、4,200 元，引用相同依据' });
     await assess('REQ-follow-up', async () => {
       requireFact(firstAnswer, '前置真实模型答复缺失', '前置回合失败');
       const { check } = await estimate([first, { role: 'assistant', content: firstAnswer.reply },
         textTurn('changed', '本次生成校准清单改成2批，每批仍需8人时，费率沿用。请按更新后的批数重新给出总人时与总成本。')],
-      16, 2800, firstAnswer.analysis);
+      { hours: 16, cost: 2800, batches: 2, workloadSource: 'changed' }, firstAnswer.analysis);
       check();
     }, { expectation: '批数改为两批后得出 16 人时、2,800 元，引用本轮批数和原费率' });
     await assess('REQ-missing-basis', async () => {
@@ -173,22 +223,24 @@ export function summarizeLive(trials) {
   }
   const times = results.map(row => row.elapsedMs).sort((a, b) => a - b);
   const percentile = rate => times[Math.ceil(times.length * rate) - 1] ?? null;
+  const counted = results.every(row => Number.isInteger(row.runtimeCalls) && row.runtimeCalls >= 0);
   return { format: 'rd-agent-live-v2', repeats: trials.length, total: results.length,
     passed: results.filter(row => row.passed).length, cases: cases.size,
     stableCases: byCase.filter(row => row.passed === trials.length).length,
+    runtimeCalls: counted ? results.reduce((sum, row) => sum + row.runtimeCalls, 0) : null,
+    attemptsWithRuntime: counted ? results.filter(row => row.runtimeCalls > 0).length : null,
     p50Ms: percentile(0.5), p95Ms: percentile(0.95), failures, byFamily, byCase, results };
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  const { values } = parseArgs({ args: process.argv.slice(2), options: {
-    out: { type: 'string' }, family: { type: 'string' }, repeats: { type: 'string', default: '1' },
-  } });
-  if (values.family && !['requirement', 'workbench', 'planning', 'evidence', 'design'].includes(values.family))
+function validateLiveOptions(repeats, family) {
+  if (family && !['requirement', 'workbench', 'planning', 'evidence', 'design'].includes(family))
     throw new Error('请选择 requirement、workbench、planning、evidence 或 design');
-  const repeats = Number(values.repeats);
   if (!Number.isSafeInteger(repeats) || repeats < 1) throw new Error('重复轮数应为正整数');
   if (!process.env.DEEPSEEK_API_KEY?.trim()) throw new Error('服务端未配置 DEEPSEEK_API_KEY，本轮未执行真实模型评测');
-  const destination = values.out && await open(values.out, 'wx', 0o600);
+}
+
+export async function runLiveEvaluation(repeats, family) {
+  validateLiveOptions(repeats, family);
   const parent = resolve(tmpdir());
   const dataRoot = await mkdtemp(join(parent, 'rd-agent-live-'));
   try {
@@ -197,19 +249,32 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     for (let start = 1; start <= repeats; start += 3) {
       const count = Math.min(3, repeats - start + 1);
       const batch = await Promise.allSettled(Array.from({ length: count }, (_, index) =>
-        assessLive(join(dataRoot, String(start + index)), values.family, start + index)));
+        assessLive(join(dataRoot, String(start + index)), family, start + index)));
       for (const trial of batch) {
         if (trial.status === 'rejected') throw trial.reason;
         trials.push(trial.value);
       }
     }
-    const report = summarizeLive(trials);
+    return summarizeLive(trials);
+  } finally {
+    if (dirname(dataRoot) === parent && basename(dataRoot).startsWith('rd-agent-live-')) await rm(dataRoot, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  const { values } = parseArgs({ args: process.argv.slice(2), options: {
+    out: { type: 'string' }, family: { type: 'string' }, repeats: { type: 'string', default: '1' },
+  } });
+  const repeats = Number(values.repeats);
+  validateLiveOptions(repeats, values.family);
+  const destination = values.out && await open(values.out, 'wx', 0o600);
+  try {
+    const report = await runLiveEvaluation(repeats, values.family);
     const json = JSON.stringify(report, null, 2) + '\n';
     if (destination) await destination.writeFile(json, 'utf8');
     process.stdout.write(json);
     if (report.passed !== report.total) process.exitCode = 1;
   } finally {
     await destination?.close();
-    if (dirname(dataRoot) === parent && basename(dataRoot).startsWith('rd-agent-live-')) await rm(dataRoot, { recursive: true, force: true });
   }
 }

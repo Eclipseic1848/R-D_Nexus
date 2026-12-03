@@ -13,7 +13,7 @@ import { validateAll, validDateTime } from './validate.mjs';
 import { seedRecords } from './seed.mjs';
 import { workflowCatalog, getActions, runAction, openFollowUp, inboxItems, linkInspectionRectification } from './workflows.mjs';
 import { openStore, passwordCredentials } from './store.mjs';
-import { assistantCapabilities, assistantReply, composeDailyReply, dailyTaskIds, usesRecordHistory, visibleThread } from './assistant.mjs';
+import { assistantCapabilities, assistantDraftType, assistantReply, composeDailyReply, dailyTaskIds, usesRecordHistory, visibleThread } from './assistant.mjs';
 import { createAnalysisWorkspace } from './analysis-workspace.mjs';
 import { analysisSourceAccess } from './analysis-source-access.mjs';
 import { attachFeedback, feedbackSources, prepareFeedbackThread } from './feedback-analysis.mjs';
@@ -832,6 +832,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       } catch (error) {
         runtime = error?.runtime;
         const reason = error?.code === 'invalid_model_result' ? '输出格式' : error?.code === 'budget_exceeded' ? '运行预算'
+          : error?.code === 'provider_transient' ? '模型服务暂时异常'
           : ({ 409: '状态冲突', 502: '模型执行', 503: '服务不可用', 504: '超时' }[error?.status] || '未分类');
         failure = '，失败分类 ' + reason;
         throw error;
@@ -1909,6 +1910,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       }
       if (route === '/api/assistant/chat' && req.method === 'POST') {
         const input = await bodyOf(req);
+        if ([input.threadId, input.contextId, input.previousMessageId].some(id => id != null && typeof id !== 'string'))
+          fail(400, '请重新选择业务记录或历史对话');
         if (input.message !== undefined && (typeof input.message !== 'string' || input.message.length > 6000))
           fail(400, '办理问题须为不超过 6000 个字符的文本');
         if (input.fields !== undefined && (!input.fields || typeof input.fields !== 'object' || Array.isArray(input.fields)))
@@ -1980,8 +1983,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         ])).digest('hex');
         const replacementSource = current => {
           const source = current?.messages.find(item => item.proposal?.id === input.replacesProposalId);
-          const draftTypes = { 'requirement.draft': 'Requirement', 'project.tasks': 'Task', 'daily.compose': 'WorkLog' };
-          const draftType = draftTypes[input.capabilityId];
+          const draftType = assistantDraftType(input.capabilityId);
           const proposal = source?.proposal;
           if (typeof draftType !== 'string' || !proposal?.operations.length || (proposal.kind && proposal.kind !== input.capabilityId)
             || proposal.operations.some(item => item.type !== draftType)) fail(404, '找不到要调整的草稿，请重新打开对话');

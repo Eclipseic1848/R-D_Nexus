@@ -1,7 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { summarizeLive } from '../scripts/agent-eval/live.mjs';
+import { checkEstimate, liveFailure, runLiveEvaluation, summarizeLive } from '../scripts/agent-eval/live.mjs';
 import { coverageMatches } from '../scripts/agent-eval/live-design.mjs';
+
+test('需求测算按工时、人民币总额和本轮变更的工作量原文评分', () => {
+  const workload = { sourceId: 'changed', quote: '改成2批，每批仍需8人时', fields: ['hours'] };
+  const rate = { sourceId: 'rate', quote: '已确认人工费率为每人时175元人民币', fields: ['cost'] };
+  const expected = { hours: 16, cost: 2800, batches: 2, workloadSource: 'changed' };
+  const check = (hours, cost, evidence = [workload, rate]) =>
+    checkEstimate({ requirements: [{ hours, cost, evidence }] }, expected);
+  for (const cost of [2800, '２，８００.００', 'CNY 2,800.00', '16 人时 × 175 元/人时 = 2,800 元', '总额为人民币 2,800', '合计0.28万元'])
+    assert.doesNotThrow(() => check('共 16 人时', cost));
+  for (const hours of [16, '16', '2 批 × 每批 8 人时＝16 人时', '总工时为 16 小时'])
+    assert.doesNotThrow(() => check(hours, '2800 人民币元'));
+  for (const cost of ['2800 美元', '2800 万元', '2800 元/人时', '费率为CNY 2800 元/人时', '每人时2800元', '-2800 元', '12,800 元', '2800.50 元'])
+    assert.throws(() => check(16, cost), /总成本/u);
+  for (const hours of ['16 人天', '-16 人时', '116 人时', '16.5 小时'])
+    assert.throws(() => check(hours, 2800), /总人时/u);
+  for (const cost of ['成本不是2800元，实际为5000元', '成本2800元，为初估；最终5000元', '2800元或5000元', '2000至2800元', '并非2800元'])
+    assert.throws(() => check(16, cost), /总成本/u);
+  for (const cost of ['成本不是5000元，实际为2800元', '5000元为初估，最终2800元', '材料1800元+人工1000元=2800元'])
+    assert.doesNotThrow(() => check(16, cost));
+  assert.throws(() => check(16, 2800, [{ ...workload, sourceId: 'workload' }, rate]), /工作量/u);
+  assert.throws(() => check(16, 2800, [{ ...workload, quote: '每批仍需8人时' }, rate]), /工作量/u);
+});
 
 test('真实模型评测保留每次采样结果，逐题判定稳定性', () => {
   const observe = (trial, id, passed, elapsedMs) => ({ trial, id, passed, elapsedMs,
@@ -16,8 +38,26 @@ test('真实模型评测保留每次采样结果，逐题判定稳定性', () =>
   assert.equal(report.p95Ms, 2000);
   assert.deepEqual(report.failures, { 业务预期不符: 1 });
   assert.equal(report.results[1].trial, 1);
+  assert.equal(report.runtimeCalls, null);
+  const counted = summarizeLive([[{ ...first[0], runtimeCalls: 2 }, { ...first[1], runtimeCalls: 0 }]]);
+  assert.equal(counted.runtimeCalls, 2);
+  assert.equal(counted.attemptsWithRuntime, 1);
   assert.throws(() => summarizeLive([first, [second[0], second[0]]]), /案例清单不一致/u);
   assert.throws(() => summarizeLive([first, [{ ...second[0], expectation: '变化' }, second[1]]]), /业务预期不一致/u);
+});
+
+test('共享真实评测入口在准备运行前拒绝无效轮数和任务组', async () => {
+  await assert.rejects(runLiveEvaluation(0), /重复轮数/u);
+  await assert.rejects(runLiveEvaluation(1, 'unknown'), /请选择/u);
+});
+
+test('直接运行与流式失败仅按已观测的 SDK 错误码记录模型服务暂时异常', () => {
+  const transient = { reason: '模型服务暂时异常 HTTP 502', failureType: '模型服务暂时异常' };
+  assert.deepEqual(liveFailure({ status: 502, code: 'provider_transient' }), transient);
+  assert.deepEqual(liveFailure({ status: 502 }, 'provider_transient'), transient);
+  assert.equal(liveFailure({ status: 502, message: 'provider_transient' }).failureType, '模型或运行失败');
+  assert.equal(liveFailure({ status: 504 }, 'provider_transient').failureType, '模型或运行失败');
+  assert.equal(liveFailure({ assessment: '没有批数', classification: '业务预期不符' }, 'provider_transient').failureType, '业务预期不符');
 });
 
 test('测试设计用例按实际步骤顺序判定状态和单次提交', () => {

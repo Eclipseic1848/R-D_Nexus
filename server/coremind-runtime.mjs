@@ -65,6 +65,8 @@ function failedRun(outcome, secret) {
   }
   if (/\b429\b|rate_limit/iu.test(detail)) return error(503, '助手服务繁忙，请稍后重试。');
   if (outcome.status === 'paused') return error(409, '本轮处理已暂停，请重新发送。');
+  if (outcome.error?.code === 'provider_transient')
+    return Object.assign(error(502, '本轮处理未完成，请重试。'), { code: 'provider_transient' });
   return error(502, '本轮处理未完成，请重试。');
 }
 
