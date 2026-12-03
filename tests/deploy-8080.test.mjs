@@ -99,14 +99,23 @@ test('切换期间暂停写入，候选失败时按库结构恢复数据和旧�
     ['backup', ['暂停业务', '停服', '备份', '重启旧服务', '恢复业务']],
     ['start', ['暂停业务', '停服', '备份', '切换新链接', '启动新服务', '停服', '核对数据库兼容性', '切回旧链接', '重启旧服务', '恢复业务']],
     ['health', ['暂停业务', '停服', '备份', '切换新链接', '启动新服务', '停服', '核对数据库兼容性', '切回旧链接', '重启旧服务', '恢复业务']],
+    ['old-health', ['暂停业务', '停服', '备份', '切换新链接', '启动新服务', '停服', '核对数据库兼容性', '切回旧链接', '重启旧服务']],
+    ['old-link', ['暂停业务', '停服', '备份', '切换新链接', '启动新服务', '停服', '核对数据库兼容性', '切回旧链接', '重启旧服务']],
     ['restore', ['暂停业务', '停服', '备份', '切换新链接', '启动新服务', '停服', '核对数据库兼容性']],
   ]) {
     const result = shell(String.raw`
       source "$1"
       failure=$2
+      old_started=0
       sleep() { :; }
-      curl() { return 22; }
-      readlink() { printf .; }
+      curl() {
+        if (( !old_started )) || [[ "$failure" == old-health ]]; then return 22; fi
+        printf 'HTTP/1.1 200 OK\r\nX-RD-Nexus-Release-Hold: 1\r\n'
+      }
+      readlink() {
+        if (( old_started )) && [[ "$failure" == old-link ]]; then printf ./other; else printf .; fi
+      }
+      systemctl() { [[ "$*" == 'is-active --quiet rd-nexus' ]]; }
       sudo() {
         case "$1 $2" in
           "mkdir /var/lib/rd-nexus/.release-hold") echo "暂停业务" ;;
@@ -116,7 +125,7 @@ test('切换期间暂停写入，候选失败时按库结构恢复数据和旧�
           "/opt/rd-nexus/node/bin/node ./new/scripts/deploy-workspace.mjs") echo "核对数据库兼容性"; [[ "$failure" != restore ]] ;;
           "ln -sfnT") if [[ "$3" == ./new ]]; then echo "切换新链接"; else echo "切回旧链接"; fi ;;
           "systemctl start") echo "启动新服务"; [[ "$failure" != start ]] ;;
-          "systemctl restart") echo "重启旧服务" ;;
+          "systemctl restart") old_started=1; echo "重启旧服务" ;;
           *) return 17 ;;
         esac
       }
@@ -124,6 +133,7 @@ test('切换期间暂停写入，候选失败时按库结构恢复数据和旧�
     `, failure);
     assert.equal(result.status, 1, result.stderr);
     assert.deepEqual(result.stdout.trim().split(/\r?\n/u), expected);
+    if (failure.startsWith('old-')) assert.match(result.stderr, /旧版未通过.*保留维护状态/u);
   }
 });
 
@@ -155,7 +165,7 @@ test('回读新服务的维护响应后才重新开放写入', { skip: !availabl
     curl() { printf 'HTTP/1.1 200 OK\r\nX-RD-Nexus-Release-Hold: 1\r\n'; }
     current=.
     readlink() { printf '%s' "$current"; }
-    systemctl() { echo "核对新服务"; [[ "$1 $2" == 'is-active rd-nexus' ]]; }
+    systemctl() { echo "核对新服务"; [[ "$*" == 'is-active --quiet rd-nexus' ]]; }
     sudo() {
       case "$1 $2" in
         "mkdir /var/lib/rd-nexus/.release-hold") echo "暂停业务" ;;

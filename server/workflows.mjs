@@ -7,7 +7,7 @@ import { resourceReservationCheck } from './resource-scheduling.ts';
 import { isApplicationFollowUp } from './application-preparation.ts';
 import { managementRoles } from '../shared/account-roles.mjs';
 import { isSignedPrice, signedPriceScope } from './signed-price.ts';
-import { amountInCents, quoteLineAmount, quoteNumber } from './money.ts';
+import { amountInCents, decimalNumber, decimalProduct, decimalSum, quoteLineAmount, quoteNumber } from './money.ts';
 import { testRequestMaterials, testRequestProgress } from '../shared/test-request.ts';
 import { directorCanReviewPersonnel, isSensitivePersonnelRecord } from './organization-access.ts';
 import { effortHours, isExpectedAttendance } from './wence-metrics.ts';
@@ -694,11 +694,13 @@ define('procurement.receive', '登记到货与验收入库', 'ProcurementLine', 
   assert(lot.data.materialOfLot === context.record.data.purchasesItem, '到货批次的物料规格与采购明细不一致');
   requireRecord(context.records, context.input.locationId);
   const quantity = number(context.input.quantity, '验收数量'); assert(quantity > 0, '验收数量必须大于0');
-  const received = typed(context.records, 'InventoryRecord').filter(item => has(item, 'aboutEntity', context.record.id) && item.data.recordBasis === 'Actual').reduce((sum, item) => sum + Number(item.data.quantity), 0);
-  assert(received + quantity <= number(context.record.data.quantity, '订单数量'), '累计验收数量不能超过采购明细数量');
+  const received = typed(context.records, 'InventoryRecord').filter(item => has(item, 'aboutEntity', context.record.id) && item.data.recordBasis === 'Actual')
+    .map(item => number(item.data.quantity, '已入库数量'));
+  const remaining = decimalSum([number(context.record.data.quantity, '订单数量'), -quantity, ...received.map(value => -value)]).coefficient;
+  assert(remaining >= 0n, '累计验收数量不能超过采购明细数量');
   const evidence = saveEvidence(context);
   add(context.records, 'InventoryRecord', `${name(lot)} · 入库`, { inventoryOf: lot.id, inventoryAt: context.input.locationId, quantity, unitCode: context.record.data.unitCode, aboutEntity: context.record.id, recordBasis: 'Actual', supportedBy: evidence.id, recordedAt: now() });
-  transition(context.records, context.record, received + quantity === context.record.data.quantity ? '已收货' : '部分到货', context.user);
+  transition(context.records, context.record, remaining === 0n ? '已收货' : '部分到货', context.user);
   const complete = typed(context.records, 'ProcurementLine').filter(item => item.data.procurementLineOf === order.id).every(item => status(item, context.records) === '已收货');
   transition(context.records, order, complete ? '已完成' : '部分到货', context.user);
 });
@@ -768,7 +770,10 @@ export function deliveryObligations(records, deliverable) {
 export function formalDeliveryAcceptance(records, batch) {
   const acceptances = typed(records, 'AcceptanceRecord').filter(item => item.frozen && item.data.acceptanceOf === batch.id
     && item.data.resultCode === 'Pass' && approvedById(records, item.data.acceptanceDecision, batch, '交付验收'));
-  return { acceptances, quantity: acceptances.reduce((sum, item) => sum + item.data.acceptedQuantity, 0) };
+  const quantities = acceptances.map(item => item.data.acceptedQuantity);
+  const quantity = quantities.every(Number.isFinite) ? decimalSum(quantities) : null;
+  const remaining = quantity && Number.isFinite(batch.data.quantity) ? decimalSum([batch.data.quantity, decimalProduct(quantity, -1)]) : null;
+  return { acceptances, quantity: quantity && decimalNumber(quantity), remaining };
 }
 define('contract.reconcile', '核对阶段交付总量', 'ContractObligation', '', '已对齐', [ref('deliverableId', '合同交付项', 'Deliverable'), approval], 'R06,R08', context => {
   const deliverable = requireRecord(context.records, context.input.deliverableId, 'Deliverable');
@@ -789,13 +794,14 @@ define('delivery.accept', '确认交付验收数量', 'DeliveryBatch', '待验�
   const quantity = number(context.input.quantity, '通过数量'); assert(quantity > 0, '新增通过数量须大于0');
   const accepted = formalDeliveryAcceptance(context.records, context.record);
   assert(!accepted.acceptances.some(item => item.data.acceptanceScopeKey === context.input.scopeKey), '该验收范围已确认，重复确认不能增加数量');
-  const total = accepted.quantity + quantity;
-  assert(total <= context.record.data.quantity, '累计通过量不能超过该批次提交量');
+  assert(accepted.remaining, '请核对批次提交数量与既有验收数量');
+  const remaining = decimalSum([accepted.remaining, -quantity]).coefficient;
+  assert(remaining >= 0n, '累计通过量不能超过该批次提交量');
   const evidence = saveEvidence(context, '交付验收依据');
   const conclusion = decision(context.records, context.record, '交付验收', context.user, context.input.reason, [evidence.id]);
   const acceptance = add(context.records, 'AcceptanceRecord', `${name(context.record)} · 验收`, { acceptanceOf: context.record.id, acceptedQuantity: quantity, acceptanceScopeKey: context.input.scopeKey, unitCode: context.record.data.unitCode, acceptanceDecision: conclusion.id, acceptedBy: get(context.records, context.user.personId)?.id, resultCode: 'Pass', supportedBy: evidence.id, recordedAt: now() });
   acceptance.frozen = true;
-  transition(context.records, context.record, total === context.record.data.quantity ? '已验收' : '部分通过', context.user, [acceptance.id]);
+  transition(context.records, context.record, remaining === 0n ? '已验收' : '部分通过', context.user, [acceptance.id]);
   const deliverable = get(context.records, context.record.data.batchOf);
   if (deliverable && typed(context.records, 'DeliveryBatch').filter(item => item.data.batchOf === deliverable.id).every(item => status(item, context.records) === '已验收')) transition(context.records, deliverable, '已验收', context.user, [acceptance.id]);
 });
@@ -847,9 +853,10 @@ define('value.calculate', '执行可复算价值测算', 'ValueCalculation', '�
   const incremental = number(context.input.incrementalCost, '增量投入');
   assert(!typed(context.records, 'ValueCalculation').some(item => item.id !== context.record.id && item.data.scopeKey === data.scopeKey && item.data.costCategory === data.costCategory && item.data.inPeriod === data.inPeriod && ['已测算', '已确认'].includes(status(item, context.records))), '同一成本项、范围与期间已有主测算，不能重复计算收益');
   const baselineUnitPrice = number(baseline.data.unitPrice, '基准单价'), actualUnitPrice = number(actual.data.unitPrice, '实际单价');
-  const base = quantity * baselineUnitPrice; const actualCost = actualQuantity * actualUnitPrice;
-  data.baselineCost = base; data.actualComparableCost = actualCost; data.incrementalCost = incremental;
-  data.calculatedSaving = Math.round((base - actualCost - incremental) * 100) / 100; data.calculationStatus = '已测算';
+  const base = decimalProduct(quantity, baselineUnitPrice), actualCost = decimalProduct(actualQuantity, actualUnitPrice);
+  const saving = decimalSum([base, decimalProduct(actualCost, -1), -incremental]);
+  data.baselineCost = decimalNumber(base); data.actualComparableCost = decimalNumber(actualCost); data.incrementalCost = incremental;
+  data.calculatedSaving = decimalNumber({ coefficient: amountInCents(saving), places: 2 }); data.calculationStatus = '已测算';
   const rule = get(context.records, data.calculationRule);
   data.inputBindings = JSON.stringify({ method: context.input.method, quantity, actualQuantity, quantityUnit: context.input.quantityUnit,
     baselinePrice: baseline.id, actualPrice: actual.id, baselineField: 'unitPrice', actualField: 'unitPrice', incrementalCost: incremental,
@@ -866,9 +873,11 @@ define('value.confirm', '复核归因并确认研发价值', 'ValueCalculation',
   assert(Number.isFinite(data.calculatedSaving) && data.inputBindings && data.inPeriod, '测算值、变量映射或计入期间缺失');
   const key = `${data.calculationFor}:${data.scopeKey}:${data.costCategory || ''}:${data.inPeriod}`;
   const existing = typed(context.records, 'ValueClaim').filter(item => item.data.attributionKey === key);
-  assert(existing.reduce((sum, item) => sum + Number(item.data.attributionShare || 0), 0) + share <= 1, '同一收益范围累计归因比例超过100%');
+  const attributed = existing.map(item => number(item.data.attributionShare ?? 0, '已确认归因比例'));
+  assert(decimalSum([1, -share, ...attributed.map(value => -value)]).coefficient >= 0n, '同一收益范围累计归因比例超过100%');
   const evidence = saveEvidence(context, '业务与核算归因确认');
-  const claim = add(context.records, 'ValueClaim', `${name(context.record)} · 正式确认`, { valueAttributedTo: data.calculationFor, valueCalculatedFrom: context.record.id, amountFor: data.calculationFor, amount: Math.round(data.calculatedSaving * share * 100) / 100, currency: data.currency, amountKind: '已确认研发价值', attributionKey: key, attributionShare: share, inPeriod: data.inPeriod, confirmedBy: get(context.records, context.user.personId)?.id, confirmedDate: today(), supportedBy: [evidence.id, usage.id], decisionReason: context.input.reason });
+  const amount = decimalNumber({ coefficient: amountInCents(data.calculatedSaving, share), places: 2 });
+  const claim = add(context.records, 'ValueClaim', `${name(context.record)} · 正式确认`, { valueAttributedTo: data.calculationFor, valueCalculatedFrom: context.record.id, amountFor: data.calculationFor, amount, currency: data.currency, amountKind: '已确认研发价值', attributionKey: key, attributionShare: share, inPeriod: data.inPeriod, confirmedBy: get(context.records, context.user.personId)?.id, confirmedDate: today(), supportedBy: [evidence.id, usage.id], decisionReason: context.input.reason });
   decision(context.records, claim, '价值确认', context.user, context.input.reason, [context.record.id, usage.id, evidence.id]);
   transition(context.records, claim, '已确认', context.user); claim.frozen = true; data.calculationUsage = [usage.id]; data.calculationStatus = '复核通过'; context.record.frozen = true;
 });

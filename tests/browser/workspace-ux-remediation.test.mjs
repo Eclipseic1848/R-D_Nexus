@@ -292,14 +292,14 @@ test('需求池刷新一次取得首屏；切回窗口合并读取，保存后�
   hits.length = 0;
   await page.reload();
   await pool.waitFor();
-  assert.deepEqual(hits.filter(path => path.startsWith('/api/')), ['/api/state?includeCatalog=1&includeAudit=0']);
+  assert.deepEqual(hits.filter(path => path.startsWith('/api/')), ['/api/state?includeCatalog=1&includeAudit=0&compactKnowledge=1']);
   assert.ok(!hits.some(path => path.includes('PlatformPages')));
   assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').find(entry =>
-    entry.name.endsWith('/api/state?includeCatalog=1&includeAudit=0'))?.initiatorType), 'link');
+    entry.name.endsWith('/api/state?includeCatalog=1&includeAudit=0&compactKnowledge=1'))?.initiatorType), 'link');
 
   const captured = Promise.withResolvers(), release = Promise.withResolvers(), delivered = Promise.withResolvers();
   let requests = 0;
-  await page.route('**/api/state?includeAudit=0', async route => {
+  await page.route('**/api/state?includeAudit=0&compactKnowledge=1', async route => {
     if (++requests > 1) return route.continue();
     const old = await route.fetch();
     captured.resolve();
@@ -444,7 +444,7 @@ test('登录后重读、退出重试、操作审计回查和本体页签可从�
   let failed = false;
   await page.goto(url + '/#audit');
   await page.getByRole('textbox', { name: '账号', exact: true }).waitFor();
-  await page.route('**/api/state?includeCatalog=1&includeAudit=0', route => {
+  await page.route('**/api/state?includeCatalog=1&includeAudit=0&compactKnowledge=1', route => {
     if (failed) return route.continue();
     failed = true;
     return route.abort();

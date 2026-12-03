@@ -49,7 +49,7 @@ test('平台入口恢复导入、账户、审计和旧记录的办理上下文',
   }), { times: 1 });
   await button(member, '下载JSON档案').click();
   await member.getByRole('alert').filter({ hasText: '档案暂时无法导出，请重试' }).waitFor();
-  await member.route('**/api/state?includeAudit=0', route => route.abort(), { times: 1 });
+  await member.route('**/api/state?includeAudit=0&compactKnowledge=1', route => route.abort(), { times: 1 });
   let exports = 0;
   member.on('request', request => { if (new URL(request.url()).pathname === '/api/export') exports++; });
   const [download] = await Promise.all([member.waitForEvent('download'), button(member, '下载JSON档案').click()]);

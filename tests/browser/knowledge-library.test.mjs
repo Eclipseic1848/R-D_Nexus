@@ -43,7 +43,18 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
     return response.json();
   };
   await login(admin, administrator.username);
-  const { record: center } = await post('records', { type: 'OrganizationalUnit', data: { nameZh: '研发中心' } });
+  await openSidebarItem(admin, '平台能力', '知识库');
+  await admin.getByText('请在组织与团队登记知识发布组织，再起草知识。').waitFor();
+  assert.equal(await admin.getByRole('button', { name: '起草知识' }).count(), 0);
+  await admin.getByRole('button', { name: '前往组织与团队' }).click();
+  await admin.locator('.management-toolbar').getByRole('button', { name: '新建部门', exact: true }).click();
+  const organization = admin.getByRole('dialog');
+  await organization.locator('#field-nameZh').fill('研发中心');
+  await organization.getByRole('button', { name: '保存部门' }).click();
+  await admin.getByRole('heading', { level: 1, name: '研发中心' }).waitFor();
+  const center = app.store.records().find(record => record.type === 'OrganizationalUnit' && record.data.nameZh === '研发中心');
+  await openSidebarItem(admin, '平台能力', '知识库');
+  await admin.getByRole('button', { name: '起草知识' }).waitFor();
   const { record: person } = await post('records', { type: 'Person', data: { nameZh: '测试员工', belongsToOrg: [center.id] } });
   await post('accounts', { username: 'library.member', name: '测试员工', role: 'member', personId: person.id, password });
   const employeeContext = await browser.newContext();
@@ -143,6 +154,59 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   await otherTab.getByRole('button', { name: '保留我的填写并继续修改' }).click();
   await otherTab.getByRole('button', { name: '保存草稿' }).click();
   await otherTab.getByText('草稿已保存', { exact: true }).waitFor();
+
+  const otherTitle = '并行办理备用草稿';
+  const otherText = '通过工作台离开后重新找到这份草稿。';
+  async function saveWhileLeaving(leave) {
+    let release;
+    let saved;
+    const pending = new Promise(resolve => { release = resolve; });
+    const accepted = new Promise(resolve => { saved = resolve; });
+    await employee.route('**/api/knowledge-library', async route => {
+      const response = await route.fetch();
+      saved(response.status());
+      await pending;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    const received = employee.waitForResponse(response => response.url().endsWith('/api/knowledge-library') && response.request().method() === 'POST');
+    let destination;
+    try {
+      await employee.getByRole('button', { name: '保存草稿' }).click();
+      assert.equal(await accepted, 200);
+      await leave();
+      destination = employee.url();
+    } finally { release(); }
+    await (await received).finished();
+    await employee.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(employee.url(), destination);
+  }
+  await employee.getByRole('button', { name: '起草知识' }).click();
+  await originalTitle.fill(otherTitle);
+  await originalBody.fill(otherText);
+  await saveWhileLeaving(async () => {
+    await employee.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '我的工作台' }).click();
+    await employee.getByRole('heading', { level: 1, name: '我的工作台' }).waitFor();
+  });
+  await enterLibrary(employee);
+  await employee.getByLabel('筛选版本').selectOption('drafts');
+  await employee.getByRole('button', { name: otherTitle, exact: true }).click();
+  await employee.getByText(otherText, { exact: true }).waitFor();
+  const otherDraftHash = new URL(employee.url()).hash;
+  await employee.getByRole('button', { name: '返回知识库列表' }).click();
+  await employee.getByRole('button', { name: title, exact: true }).click();
+  await employee.getByRole('button', { name: '修改草稿' }).click();
+  await originalBody.fill(excerpt + ' 办理人已核对。');
+  await saveWhileLeaving(async () => {
+    await employee.evaluate(hash => { location.hash = hash; }, otherDraftHash);
+    await employee.getByRole('heading', { level: 2, name: otherTitle, exact: true }).waitFor();
+  });
+  await employee.getByRole('button', { name: '返回知识库列表' }).click();
+  await employee.getByRole('button', { name: title, exact: true }).click();
+  await employee.getByText(excerpt + ' 办理人已核对。', { exact: true }).waitFor();
+  await employee.getByRole('button', { name: '修改草稿' }).click();
+  await originalBody.fill(excerpt);
+  await employee.getByRole('button', { name: '保存草稿' }).click();
+  await employee.getByText('草稿已保存', { exact: true }).waitFor();
 
   await employee.reload();
   await openSidebarItem(employee, '研发交付', '知识成果');
@@ -275,4 +339,57 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   await admin.getByLabel('搜索知识').fill('查不到的词');
   await admin.getByText('当前没有符合条件的资料', { exact: true }).waitFor();
   assert.equal(await admin.getByRole('alert').count(), 0);
+});
+
+test('精简工作区下，知识档案从业务列表编辑时读取原文，保存标题保留正文', { timeout: 35_000 }, async t => {
+  const password = randomBytes(18).toString('base64url');
+  const app = createApp({ filename: ':memory:', initialPassword: password, initialAdmin: { username: 'admin', name: '管理员' } });
+  await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
+  t.after(() => closeBrowserApp(app));
+  const origin = `http://127.0.0.1:${app.server.address().port}`;
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await returningUserPage(browser, app);
+  page.setDefaultTimeout(8_000);
+  await page.goto(origin);
+  await page.getByLabel('账号', { exact: true }).fill('admin');
+  await page.getByLabel('密码', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await page.getByRole('navigation', { name: '主导航' }).waitFor();
+
+  const original = '巡检设备编号核对流程';
+  const content = '先从工单定位设备，再对照采集记录上的编号。'.repeat(180);
+  const created = await page.request.post(origin + '/api/records', { headers: { Origin: origin },
+    data: { type: 'KnowledgeItem', data: { nameZh: original, answerText: content } } });
+  assert.equal(created.status(), 201, await created.text());
+  const { record } = await created.json();
+  const stateRead = page.waitForResponse(response => new URL(response.url()).searchParams.has('compactKnowledge'));
+  await page.reload();
+  const { records } = await (await stateRead).json();
+  const summary = records.find(item => item.id === record.id);
+  assert.equal(summary.knowledgeBodyOmitted, true);
+  assert.equal(Object.hasOwn(summary.data, 'answerText'), false);
+
+  await openSidebarItem(page, '研发交付', '知识成果');
+  await page.getByRole('tab', { name: /知识与代码/u }).click();
+  await page.getByRole('textbox', { name: '搜索当前记录' }).fill(original);
+  const row = page.locator(`tr[data-record-id="${record.id}"]`);
+  const edit = row.getByRole('button', { name: '编辑', exact: true });
+  await page.getByRole('status').filter({ hasText: '匹配 1 条，共 1 条' }).waitFor();
+  await page.route('**/api/records/' + record.id, route => route.fulfill({ status: 503, json: { error: '知识档案暂时无法读取' } }), { times: 1 });
+  await edit.click();
+  await page.getByText('知识档案暂时无法读取', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  await edit.click();
+  const dialog = page.getByRole('dialog');
+  const body = dialog.locator('#field-answerText');
+  assert.equal(await body.inputValue(), content);
+  const updated = original + '（更新）';
+  await dialog.locator('#field-nameZh').fill(updated);
+  await dialog.getByRole('button', { name: '保存知识条目', exact: true }).click();
+  await row.getByRole('button', { name: updated, exact: true }).waitFor();
+  assert.equal(app.store.records().find(item => item.id === record.id).data.answerText, content);
+  await row.getByRole('button', { name: updated, exact: true }).click();
+  await page.getByRole('tab', { name: '全部字段', exact: true }).click();
+  await page.getByText(content, { exact: true }).waitFor();
 });

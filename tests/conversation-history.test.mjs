@@ -62,6 +62,76 @@ test('工作台重登后可以续谈，只有本人能删除，迟到回复不�
   assert.equal((await request('/workbench/chat', 'POST', secondLogin, { threadId: thread.id, message: '试图恢复' })).status, 404);
 });
 
+test('工作台首问在历史跨页后重放原答复，同请求并发只生成一次', async t => {
+  const password = randomBytes(18).toString('base64url');
+  let calls = 0;
+  const started = Promise.withResolvers();
+  const complete = Promise.withResolvers();
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password, workbenchRuntimeOptions: {
+    run: async ({ input }) => {
+      const call = ++calls;
+      if (JSON.stringify(input).includes('并发首问')) {
+        started.resolve();
+        await complete.promise;
+      }
+      return { value: { message: '工作台答复 ' + call, reportIntent: 'none', itemIds: [], linkIds: [] } };
+    },
+  } });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const root = 'http://127.0.0.1:' + app.server.address().port + '/api';
+  const post = (route, body, cookie = '') => fetch(root + route, {
+    method: 'POST', headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  async function login(username) {
+    const response = await post('/login', { username, password });
+    assert.equal(response.status, 200);
+    return response.headers.get('set-cookie').split(';')[0];
+  }
+  const member = await login('member');
+  const viewer = await login('viewer');
+  const chat = (cookie, input) => post('/workbench/chat', input, cookie);
+  async function send(cookie, input) {
+    const response = await chat(cookie, input);
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const input = { message: '我有哪些项目', requestId: 'same-first-request' };
+  // 旧版只在助手轮次中保存请求号。
+  const old = { id: 'old-workbench', kind: 'workbench', title: input.message, updatedAt: '2026-10-30T00:00:00.000Z',
+    messages: [{ role: 'user', message: input.message }, { role: 'assistant', message: '旧答复', request: input.requestId }] };
+  app.store.saveThread('member', old);
+  for (let index = 0; index < 31; index++) {
+    app.store.saveThread('member', { ...old, id: 'new-workbench-' + index, updatedAt: '2026-12-01T00:00:00.000Z', messages: [] });
+  }
+  const replay = await send(member, input);
+  assert.equal(replay.thread.id, old.id);
+  assert.equal(replay.message, '旧答复');
+  assert.equal(calls, 0);
+  assert.equal((await chat(member, { ...input, message: '修改原问题' })).status, 409);
+  const inAnotherScope = await send(member, { ...input, contextId: 'REQ-017' });
+  const fromAnotherUser = await send(viewer, input);
+  assert.notEqual(inAnotherScope.thread.id, old.id);
+  assert.notEqual(fromAnotherUser.thread.id, old.id);
+  assert.notEqual(fromAnotherUser.thread.id, inAnotherScope.thread.id);
+  assert.equal(calls, 2);
+
+  const concurrent = { message: '并发首问', requestId: 'parallel-first-request' };
+  const first = send(member, concurrent);
+  await started.promise;
+  const second = send(member, concurrent);
+  try {
+    // 独立账号可办理。同一账号的重复提交仍在等待原答复。
+    await send(viewer, { message: '并行在办', requestId: concurrent.requestId });
+  } finally {
+    complete.resolve();
+  }
+  const [created, repeated] = await Promise.all([first, second]);
+  assert.equal(created.thread.id, repeated.thread.id);
+  assert.equal((await send(member, concurrent)).thread.id, created.thread.id);
+  assert.equal(calls, 4);
+});
+
 test('五个专用助手从同一正常入口找回第 31 条历史，同秒会话不重不漏', async t => {
   const password = randomBytes(18).toString('base64url');
   const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password });
