@@ -78,6 +78,64 @@ test('同一份助手历史可核对规则结果和模型依据，并随当前�
   assert.equal(app.store.db.prepare('SELECT json FROM assistant_threads WHERE id=?').get(threads[2]).json, '{"kind":"deleted-thread"}');
 });
 
+test('申报期限与版本检查重放原日的规则及逐次查询，区分来源、权限和保存结果变化', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-19T15:50:00Z') });
+  const dir = await mkdtemp(join(tmpdir(), 'rd-deadline-release-replay-'));
+  const filename = join(dir, 'isolated.sqlite');
+  const application = 'application.deadlines', version = 'version.check';
+  const contexts = { [application]: 'APP-SW-012', [version]: 'VER-012' };
+  const run = async request => {
+    const facts = request.input.本次办理依据;
+    const read = await request.tools[0].execute(facts.versionRelease ? {} : { caseId: contexts[application] });
+    if (facts.versionRelease) assert.equal(read.versionRelease.version.id, contexts[version]);
+    else assert.equal(read.申报.id, contexts[application]);
+    return { value: { answer: '已按本次业务材料逐项核对。', sourceIds: [read.references[0].id] } };
+  };
+  const { app, client } = await start(filename, { businessDiscussionRuntimeOptions: { run } });
+  t.after(async () => { await app.close(); await rm(dir, { recursive: true, force: true }); });
+  const owner = client();
+  await login(owner, 'admin');
+  const rows = [];
+  for (const [capabilityId, id] of Object.entries(contexts)) {
+    for (const discuss of [false, true]) {
+      const contextId = discuss && capabilityId === application ? undefined : id;
+      const response = await owner('/assistant/chat', { capabilityId, contextId, message: '核对办理依据', discuss });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      const thread = app.store.thread('admin', response.body.thread.id);
+      const receipt = thread.messages.at(-1).replay;
+      assert.equal(receipt?.businessDate, '2026-11-19');
+      assert.ok(receipt.sources.some(([recordId]) => recordId === id));
+      if (discuss && capabilityId === application) assert.deepEqual(receipt.reads.map(r => r.fields), [{}, { caseId: id }]);
+      rows.push({ capabilityId, discuss, thread });
+    }
+  }
+  t.mock.timers.setTime(new Date('2026-11-19T16:05:00Z').getTime());
+  const read = () => evaluateHistory(filename, { seeded: true }).recordedReplay;
+  const expectCounts = counts => {
+    const report = read();
+    for (const id of Object.keys(contexts)) assert.deepEqual(report[id], counts, id);
+  };
+  expectCounts({ reconstructed: 1, basisReconstructed: 1 });
+  for (const id of Object.values(contexts)) {
+    const row = app.store.records().find(r => r.id === id);
+    app.store.db.prepare('UPDATE records SET json=? WHERE id=?').run(JSON.stringify({ ...row, version: row.version + 1 }), id);
+  }
+  expectCounts({ sourcesChanged: 2 });
+  app.store.db.prepare("UPDATE users SET role='viewer' WHERE username='admin'").run();
+  expectCounts({ permissionChanged: 2 });
+  for (const { capabilityId, thread } of rows.filter(row => !row.discuss)) {
+    const saved = thread.messages.at(-1);
+    if (capabilityId === version) saved.versionRelease.ready = !saved.versionRelease.ready;
+    else saved.content += '另一份保留结果';
+    app.store.db.prepare('UPDATE assistant_threads SET json=? WHERE id=?').run(JSON.stringify(thread), thread.id);
+  }
+  expectCounts({ storedResultChanged: 1, permissionChanged: 1 });
+  for (const { thread } of rows) {
+    assert.equal((await owner('/assistant/history/' + thread.id, {}, 'DELETE')).status, 200);
+  }
+  expectCounts(undefined);
+});
+
 test('讨论的模型完成与业务终态分别记录，拒绝的内容不写入会话', async t => {
   const privateQuestion = '需要内部核对的办理问题';
   const rejectedAnswer = '模型返回但未通过核对的草稿';

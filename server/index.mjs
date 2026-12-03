@@ -23,7 +23,6 @@ import { chatWithKnowledge } from './knowledge-agent.mjs';
 import { continueReview } from './review-dialogue.mjs';
 import { discussBusiness, readFormEvidence } from './business-discussion.mjs';
 import { makeReplayReceipt, readDiscussionBasis, replayCapabilities, replayFields } from './assistant-replay.mjs';
-import { readApplicationDeadlines } from './application-discussion.mjs';
 import { discussionCapabilities } from '../shared/discussion-capabilities.mjs';
 import { canReadSharedKnowledge, knowledgeReadGrant } from './knowledge-access.ts';
 import { isSignedPrice, signedPriceOptions } from './signed-price.ts';
@@ -1929,7 +1928,6 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         if (input.discuss === true && [...discussionCapabilities, 'procurement.prepare', 'value.measure'].includes(input.capabilityId)) {
           const asOf = replayCapabilities.has(input.capabilityId) ? shanghaiDate() : undefined;
           const read = (actor, records, fields) => {
-            if (input.capabilityId === 'application.deadlines') return readApplicationDeadlines(actor, records, fields, canRead, canWrite, input.contextId);
             const args = { records, fields, user: actor, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, canRead, canWrite, asOf };
             if (asOf) return readDiscussionBasis(args);
             if (['procurement.prepare', 'value.measure'].includes(input.capabilityId)) return readFormEvidence(input.capabilityId, { ...args, filesForRecord }, fields);
