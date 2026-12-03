@@ -8,9 +8,16 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ChatSession, CoreMindRuntime, parseAndValidate } from 'coremind-ai';
 import { redactSensitiveText } from 'coremind-ai/internal';
+import { EnvHttpProxyAgent, setGlobalDispatcher } from 'undici';
 import { currentAssistantStream, currentAssistantUsage } from './assistant-stream.mjs';
 import { fromModelRefText, mapJsonRefs, toModelRefText } from './coremind-record-refs.mjs';
 import { changeMarkdownField, changeMarkdownReply, restoreModelText, streamedFields, subscribeModelStream } from './model-stream.mjs';
+
+const proxyFlags = (process.env.NODE_OPTIONS ?? '').split(/\s+/u).concat(process.execArgv);
+const proxyFlag = proxyFlags.findLast(flag => flag === '--use-env-proxy' || flag === '--no-use-env-proxy');
+// CoreMind 引入的 Undici 会替换 Node 启动时的调度器，在同一版本上恢复显式代理设置。
+if (proxyFlag === '--use-env-proxy' || (!proxyFlag && process.env.NODE_USE_ENV_PROXY === '1'))
+  setGlobalDispatcher(new EnvHttpProxyAgent());
 
 const { version } = JSON.parse(readFileSync(findPackageJSON('coremind-ai', import.meta.url), 'utf8'));
 export const coreMindModel = 'deepseek-flash';
