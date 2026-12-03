@@ -5,7 +5,7 @@ import { api, dateText } from './api.js';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import './personal-memory.css';
 
-type Memory = { id: string; text: string; updatedAt: string };
+type Memory = { id: string; text: string; updatedAt: string; kind: string; pending?: boolean };
 type Response = { memories: Memory[] };
 
 export function PersonalMemory({ startPreference }: { startPreference: () => void }) {
@@ -98,7 +98,7 @@ export function PersonalMemory({ startPreference }: { startPreference: () => voi
           <button type="button" className="text-button" onClick={() => finishEdit(memory.id)} disabled={busy}>取消</button>
         </div>
       </form> : <div className="memory-entry-row">
-        <div><p>{memory.text}</p><time dateTime={memory.updatedAt}>{dateText(memory.updatedAt)}</time></div>
+        <div><p>{memory.text}</p><small>{memory.kind}{memory.pending && ' · 待同步'} · </small><time dateTime={memory.updatedAt}>{dateText(memory.updatedAt)}</time></div>
         <div className="inline-links">
           <button type="button" className="text-button" disabled={busy} onClick={() => edit(memory)} ref={button => {
             if (button) edits.current.set(memory.id, button);

@@ -23,7 +23,7 @@ function readTool(name, description, properties, required, execute) {
     effect: { operations: ['read'], reversible: true }, execute });
 }
 
-export async function chatWithKnowledge(input, { store, currentUser, canRead, readAttachments, run, dataRoot, personalCommand }) {
+export async function chatWithKnowledge(input, { store, currentUser, canRead, readAttachments, run, dataRoot, personalCommand, sharedSearch }) {
   const question = text(input.message);
   if (!question || question.length > 6000) fail(400, '请输入 1 至 6000 个字符的问题');
   if ([input.threadId, input.contextId, input.previousMessageId].some(id => id != null && typeof id !== 'string'))
@@ -66,7 +66,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
   checkConversation();
   const initial = currentScope(), context = initial.byId.get(contextId);
   if (context) observed.set(contextId, context.version);
-  const personal = personalCommand?.(question, input.requestId);
+  const personal = await personalCommand?.(question, input.requestId);
   if (personal) {
     const at = new Date().toISOString();
     const knowledgeReadIds = [...observed.keys()];
@@ -113,7 +113,11 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
         ? [scope.byId.get(contextId)] : ordinaryKnowledgeSources(scope.knowledge, false, scope.records);
       const attachments = await readAttachments(choose(before).map(item => item.id));
       const scope = currentScope();
-      const { top, incomplete } = searchKnowledgePassages(text(query), choose(scope), attachments);
+      const shared = sharedSearch && !thread.sourceOnly && !scope.byId.get(contextId)?.knowledgeLibrary;
+      const records = choose(scope);
+      const ordinary = shared ? records.filter(row => !row.knowledgeLibrary) : records;
+      const { top, incomplete } = searchKnowledgePassages(text(query), ordinary, attachments);
+      if (shared) top.unshift(...await sharedSearch(text(query), () => choose(currentScope())));
       queried = true;
       return { passages: top.map(hit => passage(hit.item, hit.file, hit.location, hit.snippet)), incomplete };
     }),

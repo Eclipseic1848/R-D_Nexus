@@ -24,7 +24,7 @@ type Store = {
   saveThread: (user: string, thread: Thread) => void;
 };
 type Custody = { user: () => Context; store: Store; run: typeof runCoreMindJson; dataRoot?: string;
-  command?: (message: string, requestId: string) => {message: string; links: NonNullable<Turn['links']>} | null;
+  command?: (message: string, requestId: string) => {message: string; links: NonNullable<Turn['links']>} | null | Promise<{message: string; links: NonNullable<Turn['links']>} | null>;
   attachments?: (recordId: string) => { id: string; name: string }[];
   knowledge?: (rows: WenceRecord[], query: string) => Promise<{hits: unknown; references: Reference[]}> };
 
@@ -254,7 +254,7 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
         coverage: '当前职责可见的占用和校准记录。其他团队仅显示有权核对的占用时段。' };
     }, ['resourceId', 'from', 'through']),
   ];
-  if (knowledge) tools.push(tool('search_center_knowledge', '按关键词读取研发中心当前适用知识、发布版本及文档原文段落。', {
+  if (knowledge) tools.push(tool('search_center_knowledge', '按问题查询当前适用的部门或中心要求、发布版本和文档原文段落。', {
     query: field,
   }, async ({ query }) => {
     const result = await knowledge(centerAccess ? records : records.filter(row => row.wenceEvidence === 'record'), normalized(query));
@@ -362,7 +362,7 @@ export function createWence(context: Custody) {
       const earlierReferences = new Map(dialogue.flatMap(turn =>
         (turn.references ?? []).filter(reference => scope.visible.has(reference.id)).map(reference => [reference.id, reference] as const)));
       const reads: {name: string; args: Parameters<CoreMindToolDefinition['execute']>; result: string}[] = [];
-      const command = context.command?.(message, input.requestId);
+      const command = await context.command?.(message, input.requestId);
       const centerAccess = actor.profile.role === 'center';
       const signedScope = centerAccess && /(?:只|仅|限定|范围).{0,12}(?:已签约|已签合同)/u.test(message);
       const signedCustomers = signedScope ? scope.customerEvidence(true) : undefined;
@@ -393,6 +393,7 @@ export function createWence(context: Custody) {
         ...(['algorithm', 'project'].includes(actor.profile.role) ? ['问某项目在某天到期的任务，用 find_center_records 的 type=Task、project 和 dueOn 按项目和日期查。使用列表返回的日期、人员、所属部门，必要时用完整任务名称打开详情。',
           '日期查询的结论先写当日任务清单。关联记录里其他日期的任务只在用户要求对照时说明，不计入当日清单。也不把它的记录放入当日清单出处。只给用户可核对的业务结果。',
           '追问同一项任务的计划完成日时，沿用上轮出处定位任务，用 read_center_record 核对当前记录的计划结束日期，只保留该任务和支持其结论的出处，写出完整年月日。当前记录缺少计划日期时说明未登记。'] : []),
+        '整理周会材料或执行部门、中心约定时，用 search_center_knowledge 核对适用的发布要求。',
         '涉及中心事实时，用业务工具核对。整理上文已有结论时，可沿用对话中已经核对的依据。需要补充事实时，先找最相关的业务记录，再查关键关联。通用方案要说明假设。',
         '宽泛问题先核对与问题最相关的少量业务记录，按紧急程度给出结论和覆盖范围。拿到足够支撑结论的依据后就作答，按用户追问再查其他方向。',
         ...(centerAccess ? ['用户限定已签约时以当前签约范围为准，空名单只说明未核实已签约客户。按已读的合同办理状态解释未计入原因。立项、拟签合同、报价或同一项目的多条关联记录都不能当作另一家已签客户。',

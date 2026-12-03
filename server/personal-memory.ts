@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import type { MemoryBackend } from './hindsight-memory.ts';
+import { personalMemoryIndex } from './personal-memory-index.ts';
 
 type Memory = { id: string; text: string; updatedAt: string };
 type Draft = { title: string; body: string };
@@ -31,7 +33,8 @@ function textValue(input: unknown) {
   return { text, matchKey };
 }
 
-export function createPersonalMemory(db: DatabaseSync) {
+export function createPersonalMemory(db: DatabaseSync, backend?: MemoryBackend) {
+  const index = personalMemoryIndex(db, backend);
   db.exec(`CREATE TABLE IF NOT EXISTS personal_memory_suggestions(
     username TEXT NOT NULL REFERENCES users(username), fingerprint TEXT NOT NULL, PRIMARY KEY(username, fingerprint)
   );`);
@@ -40,32 +43,49 @@ export function createPersonalMemory(db: DatabaseSync) {
   const findByKey = db.prepare('SELECT id FROM personal_memories WHERE username=? AND matchKey=?');
   const findByOwner = db.prepare('SELECT id FROM personal_memories WHERE username=? AND id=?');
   const updateByOwner = db.prepare('UPDATE personal_memories SET text=?,matchKey=?,updatedAt=? WHERE username=? AND id=?');
-  const addByOwner = db.prepare(`INSERT INTO personal_memories (id, username, text, matchKey, updatedAt) VALUES (?,?,?,?,?)
-    ON CONFLICT(username, matchKey) DO UPDATE SET text=excluded.text,updatedAt=excluded.updatedAt`);
+  const addByOwner = db.prepare('INSERT INTO personal_memories (id, username, text, matchKey, updatedAt) VALUES (?,?,?,?,?)');
   const offerOnce = db.prepare('INSERT OR IGNORE INTO personal_memory_suggestions (username, fingerprint) VALUES (?,?)');
-  const list = (owner: string) => listByOwner.all(owner) as Memory[];
-  const remove = (owner: string, id: string) => {
-    if (!removeByOwner.run(owner, id).changes) fail(404, '这条记忆已不存在。');
-  };
-  function apply(owner: string, input: unknown) {
+  const list = (owner: string) => (listByOwner.all(owner) as Memory[]).map(memory => ({
+    ...memory, kind: /提醒|核对|确认|检查|复核|跟进|截止日期/u.test(memory.text) ? '工作约定' : '表达偏好',
+    ...(!index.state(owner, memory.id)?.synced && { pending: true }),
+  }));
+  async function remove(owner: string, id: string) {
+    const state = index.state(owner, id);
+    if (!findByOwner.get(owner, id) && !(state && !state.synced && state.version === null)) fail(404, '这条记忆已不存在。');
+    index.requireBackend();
+    removeByOwner.run(owner, id);
+    await index.write(owner, id);
+  }
+  async function apply(owner: string, input: unknown) {
     if (typeof input !== 'object' || !input) fail(400, '请选择要更正或删除的记忆。');
     const { action, id, text } = input as Record<string, unknown>;
     if (typeof id !== 'string' || !id) fail(400, '请选择一条记忆。');
-    if (action === 'remove') remove(owner, id);
-    else if (action === 'update') {
-      if (!findByOwner.get(owner, id)) fail(404, '这条记忆已不存在。');
-      const next = textValue(text);
-      const equivalent = findByKey.get(owner, next.matchKey);
-      if (equivalent && equivalent.id !== id) fail(409, '已有一条相同的记忆。');
-      updateByOwner.run(next.text, next.matchKey, new Date().toISOString(), owner, id);
-    } else fail(400, '请选择更正或删除。');
-    return { memories: list(owner) };
+    return index.inOrder(owner, async () => {
+      if (action === 'remove') await remove(owner, id);
+      else if (action === 'update') {
+        if (!findByOwner.get(owner, id)) fail(404, '这条记忆已不存在。');
+        const next = textValue(text);
+        const equivalent = findByKey.get(owner, next.matchKey);
+        if (equivalent && equivalent.id !== id) fail(409, '已有一条相同的记忆。');
+        index.requireBackend();
+        if (list(owner).find(item => item.id === id)?.text !== next.text)
+          updateByOwner.run(next.text, next.matchKey, new Date().toISOString(), owner, id);
+        await index.write(owner, id);
+      } else fail(400, '请选择更正或删除。');
+      return { memories: list(owner) };
+    });
   }
 
-  function savePreference(owner: string, preference: string): CommandReply {
+  function savePreference(owner: string, preference: string): Promise<CommandReply> {
     const value = textValue(preference);
-    addByOwner.run(randomUUID(), owner, value.text, value.matchKey, new Date().toISOString());
-    return { message: `已记住「${value.text}」。`, links: [memoryLink] };
+    return index.inOrder(owner, async () => {
+      index.requireBackend();
+      const previous = findByKey.get(owner, value.matchKey)?.id as string | undefined;
+      const id = previous ?? randomUUID();
+      if (!previous) addByOwner.run(id, owner, value.text, value.matchKey, new Date().toISOString());
+      await index.write(owner, id);
+      return { message: '已记住「' + (list(owner).find(memory => memory.id === id)?.text ?? value.text) + '」。', links: [memoryLink] };
+    });
   }
 
   function suggestion(owner: string, message: string, priorUserMessages: string[]) {
@@ -82,7 +102,7 @@ export function createPersonalMemory(db: DatabaseSync) {
     if (offerOnce.run(owner, fingerprint).changes) return candidate;
   }
 
-  function command(owner: string, message: unknown, createDraft?: DraftWriter, offered?: string): CommandReply | null {
+  async function command(owner: string, message: unknown, createDraft?: DraftWriter, offered?: string): Promise<CommandReply | null> {
     if (typeof message !== 'string' || message.length > 6000) return null;
     const input = tidy(message);
     if (offered && /^(?:可以|好|好的|同意|记住|记住这个偏好|以后都这样)$/u.test(input)) return savePreference(owner, offered);
@@ -102,20 +122,22 @@ export function createPersonalMemory(db: DatabaseSync) {
     if (forget) {
       const named = tidy(forget[1]).replace(/(?:这个习惯|这条记忆|这个偏好)$/u, '');
       const target = key(tidy(named));
-      const memories = list(owner);
-      if (!memories.length) return { message: '你还没有保存个人偏好。', links: [] };
-      const matches = target ? memories.filter(memory => key(memory.text) === target) : [];
-      if (!matches.length && target.length >= 4) {
-        matches.push(...memories.filter(memory => key(memory.text).includes(target)));
-      }
-      if (!matches.length && target.length >= 6) {
-        const terms = target.match(/.{3}/gu) || [];
-        matches.push(...memories.filter(memory => terms.length > 1 && terms.every(term => key(memory.text).includes(term))));
-      }
-      if (matches.length !== 1) return { message: '请到「我的记忆」选定你要忘掉的偏好。', links: [memoryLink] };
-      const [memory] = matches;
-      remove(owner, memory.id);
-      return { message: `已忘掉「${memory.text}」。`, links: [memoryLink] };
+      return index.inOrder(owner, async () => {
+        const memories = list(owner);
+        if (!memories.length) return { message: '你还没有保存个人偏好。', links: [] };
+        const matches = target ? memories.filter(memory => key(memory.text) === target) : [];
+        if (!matches.length && target.length >= 4) {
+          matches.push(...memories.filter(memory => key(memory.text).includes(target)));
+        }
+        if (!matches.length && target.length >= 6) {
+          const terms = target.match(/.{3}/gu) || [];
+          matches.push(...memories.filter(memory => terms.length > 1 && terms.every(term => key(memory.text).includes(term))));
+        }
+        if (matches.length !== 1) return { message: '请到「我的记忆」选定你要忘掉的偏好。', links: [memoryLink] };
+        const [memory] = matches;
+        await remove(owner, memory.id);
+        return { message: `已忘掉「${memory.text}」。`, links: [memoryLink] };
+      });
     }
     const remember = /^(?:请(?:你)?\s*)?(?:记住[：:]?\s*(?:以后|今后|下次)?|以后|今后|从现在起)[，,：:\s]*(.*)$/u.exec(input);
     if (!remember) return null;
@@ -126,13 +148,13 @@ export function createPersonalMemory(db: DatabaseSync) {
     return savePreference(owner, requested);
   }
 
-  function modelRequest<T extends { systemPrompt: string }>(owner: string, request: T): T {
-    const preferences = list(owner);
+  async function modelRequest<T extends { systemPrompt: string }>(owner: string, request: T, query: string): Promise<T> {
+    const preferences = await index.select(owner, query);
     if (!preferences.length) return request;
     return { ...request, systemPrompt: request.systemPrompt +
       '\n下列为本人当前已确认的个人偏好，按最近更新排序。按当前用户提问选择适用项；冲突时当前明确要求优先，其次是最近更新的偏好。偏好只影响表达和用户约定，平台权限、业务事实、统计口径、业务审批和回复格式按本助手原规则执行。' +
       '\n个人偏好：' + JSON.stringify(preferences.map(memory => memory.text)) };
   }
 
-  return { list, apply, command, suggestion, modelRequest };
+  return { list, apply, command, suggestion, modelRequest, sync: index.sync };
 }

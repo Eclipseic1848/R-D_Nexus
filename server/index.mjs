@@ -50,6 +50,8 @@ import { wenceProfile } from './wence-scope.ts';
 import { canRestoreKnowledgeDraft, checkKnowledgeDraftRestore, knowledgeLibraryAccess, knowledgeLibraryWritable, ordinaryKnowledgeSources, readKnowledgeLibrary, writeKnowledgeLibrary } from './knowledge-library.ts';
 import { searchKnowledgePassages } from './knowledge-search.mjs';
 import { createPersonalMemory } from './personal-memory.ts';
+import { createHindsightMemory } from './hindsight-memory.ts';
+import { createSharedMemory } from './shared-memory.ts';
 import { handleConversationHistory, saveAssistantRun } from './conversation-history.mjs';
 import { conversationCursor, conversationPage, conversationPageSize } from './conversation-page.mjs';
 import { quotePreparation, parseQuoteDraft } from './quote-preparation.ts';
@@ -600,14 +602,15 @@ export function pruneExpiredAttempts(attempts, now = Date.now()) {
   }
 }
 
-export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, analysisLearningRuntimeOptions, knowledgeRuntimeOptions, businessDiscussionRuntimeOptions, dailyRuntimeOptions, workReportRuntimeOptions, projectPlanningRuntimeOptions, productVersionPlanningRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions, workbenchRuntimeOptions, wenceRuntimeOptions } = {}) {
+export function createApp({ seed, memoryBackend = createHindsightMemory(), filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, analysisLearningRuntimeOptions, knowledgeRuntimeOptions, businessDiscussionRuntimeOptions, dailyRuntimeOptions, workReportRuntimeOptions, projectPlanningRuntimeOptions, productVersionPlanningRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions, workbenchRuntimeOptions, wenceRuntimeOptions } = {}) {
   const entry = publicOrigin ? URL.parse(publicOrigin) : null;
   if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
     throw new Error('RD_NEXUS_ORIGIN 须填写完整的 HTTP 访问地址，可含端口');
   }
   const workDatabase = !seed;
   const store = openStore(filename, seed, initialPassword, initialAdmin);
-  const personalMemory = createPersonalMemory(store.db);
+  const personalMemory = createPersonalMemory(store.db, memoryBackend);
+  const sharedMemory = memoryBackend && createSharedMemory(store, memoryBackend);
   const administrator = initialAdmin?.username || 'Eclipseic1848';
   const libraryContext = user => ({ user, store, canRead, administrator });
   const memoryCommand = (user, message, requestId, offered) => personalMemory.command(user.id, message, draft =>
@@ -805,7 +808,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       reads.push({ name: tool.name, args, fingerprint: digest(result) });
       return result;
     } }));
-    const memoryReply = memoryCommand(actor, input?.message, input?.requestId, offered);
+    const memoryReply = await memoryCommand(actor, input?.message, input?.requestId, offered);
     const reply = memoryReply ? { ...memoryReply, items: [], itemIds: [], personalCommand: true } : await answerWorkbench(input,
       { ...scope, tools, today: initial.desk.today, visibleIds: modelVisibleIds }, {
       ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...workbenchRuntimeOptions,
@@ -824,7 +827,20 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       let runtime;
       try {
         const usePreferences = allowPreferences && ['workbench', 'wence', 'knowledge.search', 'indicator-inquiry', 'ops.brief', 'cost.period'].includes(context);
-        const reply = usePreferences ? await run(personalMemory.modelRequest(user.id, args[0]), ...args.slice(1)) : await run(...args);
+        const [request, ...options] = args;
+        const input = request.input;
+        const query = input?.问题 ?? input?.当前问题 ?? input?.question;
+        const history = input?.对话 ?? input?.已有对话 ?? input?.history;
+        const prior = Array.isArray(history) && typeof query === 'string' && /(?:刚才|上一|继续|换成|改成|按这个)/u.test(query)
+          ? history.findLast(turn => turn.role === 'user' || turn.question) : null;
+        const previous = prior?.message ?? prior?.content ?? prior?.question;
+        // 办理模板和汇总方式才应用表达偏好。直接查具体数值时按业务口径取数。
+        const factualQuery = typeof query === 'string'
+          && /(?:多少|几人|几小时|什么状态|哪一天)/u.test(query)
+          && !/(?:怎么展示|怎么汇总|怎么整理|表格|按.+(?:列|汇总)|先列)/u.test(query);
+        const recallQuery = typeof query === 'string' && !factualQuery
+          ? [query, previous].filter(Boolean).join('\n').slice(0, 6500) : '';
+        const reply = await run(usePreferences ? await personalMemory.modelRequest(user.id, request, recallQuery) : request, ...options);
         runtime = reply?.runtime;
         result = '成功';
         return reply;
@@ -985,13 +1001,18 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         }
         const input = await bodyOf(req), actor = store.session(token);
         if (!actor) fail(401, '请重新登录');
-        return send(200, writeKnowledgeLibrary({ ...libraryContext(actor), input }));
+        const result = writeKnowledgeLibrary({ ...libraryContext(actor), input });
+        if (sharedMemory && ['publish', 'withdraw'].includes(input.action)) {
+          const { pending } = await sharedMemory.sync();
+          if (pending) return send(200, { ...result, memorySyncPending: true });
+        }
+        return send(200, result);
       }
       if (route === '/api/personal-memory' && ['GET', 'POST'].includes(req.method)) {
         if (req.method === 'GET') return send(200, { memories: personalMemory.list(user.id) });
         const input = await bodyOf(req);
         const actor = store.session(token) || fail(401, '请重新登录');
-        return send(200, personalMemory.apply(actor.id, input));
+        return send(200, await personalMemory.apply(actor.id, input));
       }
       if (route === '/api/wence' || route === '/api/wence/chat') {
         const current = () => {
@@ -1004,14 +1025,24 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         };
         const initial = current();
         const centerAccess = initial.profile.role === 'center';
+        const sharedRecall = new Map();
         const wence = createWence({
           user: current, store, run: withModelAudit(user, 'wence', wenceRuntimeOptions?.run, centerAccess),
           dataRoot: wenceRuntimeOptions?.dataRoot ?? (workDatabase ? resolve(dirname(filename), 'coremind') : undefined),
           command: (message, requestId) => centerAccess ? memoryCommand(user, message, requestId) : personalMemory.command(user.id, message),
           attachments: filesForRecord,
           knowledge: async (rows, query) => {
-            const sources = ordinaryKnowledgeSources(rows, false, store.records());
-            const { top } = searchKnowledgePassages(query, sources, await readKnowledgeAttachments(sources.map(row => row.id)));
+            const scopeIds = new Set(rows.map(row => row.id));
+            const currentSources = () => {
+              const latest = current();
+              return ordinaryKnowledgeSources(latest.records.filter(row => scopeIds.has(row.id) && latest.canRead(row)), false, latest.records);
+            };
+            const sources = currentSources();
+            const ordinary = sharedMemory ? sources.filter(row => !row.knowledgeLibrary) : sources;
+            const attachments = await readKnowledgeAttachments(sources.map(row => row.id));
+            const { top } = searchKnowledgePassages(query, ordinary, attachments);
+            const recalled = sharedMemory ? await sharedMemory.search(query, currentSources, sharedRecall) : [];
+            top.unshift(...recalled);
             const hits = top.map(hit => ({ id: hit.item.id, title: hit.item.data.nameZh, location: hit.location, excerpt: hit.snippet,
               revision: hit.item.knowledgeLibrary?.revision, ...(hit.file && { downloadUrl: '/api/files/' + encodeURIComponent(hit.file.id) }) }));
             return { hits, references: hits.map(({ id, title, location, downloadUrl, revision }) => ({ id, title: title + ' · ' + location, downloadUrl,
@@ -1969,6 +2000,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         }
         if (input.capabilityId === 'knowledge.search') return send(200, await chatWithKnowledge(input, {
           personalCommand: (question, requestId) => memoryCommand(user, question, requestId),
+          sharedSearch: sharedMemory?.search,
           store, currentUser: () => store.session(token) || fail(401, '请重新登录'), canRead, readAttachments: readKnowledgeAttachments,
           run: withModelAudit(user, 'knowledge.search', knowledgeRuntimeOptions?.run),
           dataRoot: knowledgeRuntimeOptions?.dataRoot ?? (workDatabase ? resolve(dirname(filename), 'coremind') : undefined),
@@ -2653,7 +2685,12 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
   const attemptExpiry = setInterval(() => pruneExpiredAttempts(attempts), attemptWindowMs);
   attemptExpiry.unref();
   server.once('close', () => clearInterval(attemptExpiry));
-  return { server, store, close: () => new Promise(resolveClose => server.close(() => { store.close(); resolveClose(); })) };
+  return { server, store, syncMemory: async options => {
+    const personal = await personalMemory.sync(options);
+    const shared = await sharedMemory.sync(options);
+    if (shared.pending) fail(503, '还有组织共享记忆尚未同步，请稍后重试。');
+    return { personal, shared: shared.changed };
+  }, close: () => new Promise(resolveClose => server.close(() => { store.close(); resolveClose(); })) };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

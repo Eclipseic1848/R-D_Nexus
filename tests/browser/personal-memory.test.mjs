@@ -1,3 +1,4 @@
+import { memoryTestBackend } from '../fixtures/memory-backend.mjs';
 import assert from 'node:assert/strict';
 import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
@@ -10,7 +11,7 @@ import { seedRecords } from '../../server/seed.mjs';
 
 test('业务成员从工作台记住偏好，再从个人入口更正和忘掉', { timeout: 45_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
-  const app = createApp({ filename: ':memory:', initialPassword: password, seed: seedRecords,
+  const app = createApp({ memoryBackend: memoryTestBackend(), filename: ':memory:', initialPassword: password, seed: seedRecords,
     workbenchRuntimeOptions: { run: async () => ({ value: { message: '项目概览' } }) } });
   t.after(() => closeBrowserApp(app));
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
