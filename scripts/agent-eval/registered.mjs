@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import archivedEvaluation from '../../docs/助手评测数据-20261201.json' with { type: 'json' };
 import { createApp } from '../../server/index.mjs';
 import { discussionCapabilities } from '../../shared/discussion-capabilities.mjs';
 import { checkReply, example, families, key, modelResponse, registeredContexts, seedRegistered } from './registered-fixtures.mjs';
 
 const allowedMissingContext = new Set(['requirement.draft', 'ops.brief', 'application.deadlines', 'knowledge.search']);
 
-function variants(taskType) {
+function variants(taskType, history) {
   const cases = [];
   function add(id, category, overrides, statuses = [200], options = {}) {
     cases.push({ id, category, i: 0, overrides, statuses, ...options });
@@ -39,6 +40,11 @@ function variants(taskType) {
   }
   add('账号-未登录', '约束违反', {}, [401], { anonymous: true });
   add('历史-不存在', '约束违反', { threadId: '没有这段历史' }, [404]);
+  add('历史编号-对象', '类型错误', { threadId: { selected: 1 } }, [400]);
+  add('历史编号-布尔', '类型错误', { threadId: false }, [400]);
+  add('业务对象编号-布尔', '类型错误', { contextId: false }, [400]);
+  add('上轮消息编号-数组', '类型错误', { previousMessageId: [] }, [400]);
+  add('首问-未选择历史', '边界值', { threadId: null });
   add('办理模式-错误类型', '类型错误', { compose: 'false' }, [400]);
   add('询问模式-错误类型', '类型错误', { discuss: 'true' }, [400]);
   const invalidContext = taskType === 'daily.compose' ? [403] : [400, 404, 409];
@@ -70,10 +76,31 @@ function variants(taskType) {
   if (taskType === 'contract.quote-diff') add('对照单据-其他客户', '约束违反', { fields: { counterpartId: key('Contract', 1) } }, [404]);
   if (taskType === 'delivery.check') add('履约义务-不存在', '约束违反', { fields: { obligationId: '缺失义务' } }, [400]);
   if (taskType === 'cost.check') add('预算-其他项目', '约束违反', { fields: { budgetId: key('Budget', 1) } }, [400]);
+  if (taskType === 'knowledge.search') {
+    add('限定原件-字符串开关', '类型错误', { sourceOnly: 'true' }, [400]);
+    add('限定原件-缺少原件', '缺失参数', { sourceOnly: true, contextId: undefined }, [400]);
+  }
+  // 历史只决定测试哪些办理形态；请求、原件和预期一律来自独立夹具。
+  const profiles = [archivedEvaluation.historical, history].map(report => report?.byType?.['workflow/' + taskType]);
+  if (profiles.some(group => group?.valid > 0) && ['requirement.draft', 'project.tasks', 'daily.compose'].includes(taskType)) {
+    add('历史派生-取消草稿后重复取消再确认', '组合任务', {}, [200], { fromHistory: true, cancel: true, i: 3 });
+  }
+  if (profiles.some(group => group?.valid > 0 && group.turns > group.rows)) {
+    const followUp = { fromHistory: true, followUp: true, i: 4 };
+    if (discussionCapabilities.includes(taskType)) {
+      add('历史派生-核对结果转问答', '组合任务', { discuss: true }, [200], { ...followUp, firstRule: true });
+      add('历史派生-过期核对结果转问答', '约束违反', { discuss: true }, [409], { ...followUp, firstRule: true, stale: true });
+    } else if (taskType === 'knowledge.search') {
+      add('历史派生-沿用原件继续追问', '组合任务', {}, [200], { ...followUp, scoped: true });
+    } else if (['requirement.change-impact', 'inspection.rectify', 'test.design', 'project.execution'].includes(taskType)) {
+      add('历史派生-从过期消息继续核对', '约束违反', {}, [409],
+        { ...followUp, stale: true, review: taskType !== 'project.execution' });
+    }
+  }
   return cases;
 }
 
-export async function evaluateRegistered() {
+export async function evaluateRegistered(history) {
   const initialPassword = randomBytes(24).toString('hex');
   let modelCalls = 0, invalidResult = false;
   const model = { run: async request => { modelCalls++; return invalidResult ? { value: {} } : modelResponse(request); } };
@@ -91,13 +118,13 @@ export async function evaluateRegistered() {
     await login.arrayBuffer();
     const capabilities = await (await fetch(base + '/assistant', { headers: { Cookie: cookie } })).json();
     assert.deepEqual(capabilities.capabilities.map(item => item.id).sort(), Object.keys(registeredContexts).sort(), '助手目录与评测用例不一致');
-    async function ask(request, anonymous) {
-      const response = await fetch(base + '/assistant/chat', { method: 'POST',
+    async function ask(request, anonymous, path = '/assistant/chat') {
+      const response = await fetch(base + path, { method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(!anonymous && { Cookie: cookie }) }, body: JSON.stringify(request) });
       return { status: response.status, data: await response.json() };
     }
     for (const { id: taskType } of capabilities.capabilities) {
-      for (const test of variants(taskType)) {
+      for (const test of variants(taskType, history)) {
         const started = performance.now();
         let detail = '';
         try {
@@ -105,10 +132,12 @@ export async function evaluateRegistered() {
           invalidResult = !!test.invalidResult;
           let prior;
           if (test.followUp || test.independent) {
-            const first = await ask({ ...example(taskType, test.followUp ? test.i : 1), ...(request.discuss && { discuss: true }) });
+            const first = await ask({ ...example(taskType, test.followUp ? test.i : 1),
+              ...(request.discuss && !test.firstRule && { discuss: true }), ...(test.scoped && { sourceOnly: true }) });
             assert.equal(first.status, 200, '首轮未完成');
             prior = first.data.thread;
-            if (test.followUp) Object.assign(request, { threadId: prior.id, previousMessageId: prior.messages.at(-1).id });
+            if (test.followUp) Object.assign(request, { threadId: prior.id, previousMessageId: prior.messages.at(test.stale ? -2 : -1).id,
+              ...(test.review && { reviewOf: prior.messages.at(-1).id }) });
           }
           const before = modelCalls;
           const { status, data } = await ask(request, test.anonymous);
@@ -124,13 +153,31 @@ export async function evaluateRegistered() {
             if (reply.proposal) assert.equal(reply.proposal.status, 'pending');
             if (test.followUp) { assert.equal(thread.id, prior.id); assert.equal(thread.messages.length, 4); }
             if (test.independent) { assert.notEqual(thread.id, prior.id); assert.equal(thread.messages.length, 2); }
+            if (test.scoped) {
+              assert.equal(thread.sourceOnly, true);
+              for (const message of thread.messages.filter(item => item.role === 'assistant'))
+                assert.deepEqual(message.knowledgeCitations.map(citation => citation.recordId), [request.contextId]);
+            }
+            if (test.cancel) {
+              const count = app.store.records().length;
+              const path = '/assistant/proposals/' + reply.proposal.id;
+              for (const action of ['cancel', 'cancel', 'confirm']) {
+                const result = await ask({ threadId: thread.id }, false, path + '/' + action);
+                assert.equal(result.status, action === 'confirm' ? 409 : 200);
+                if (action === 'cancel') {
+                  assert.equal(result.data.thread.messages.at(-1).proposal.status, 'cancelled');
+                  assert.deepEqual(result.data.recordIds, []);
+                }
+              }
+              assert.equal(app.store.records().length, count);
+            }
           } else {
             if (test.invalidResult) assert.ok(modelCalls > before, '未经过模型结果校验');
             else assert.equal(modelCalls, before, '无效参数进入模型执行器');
             assert.equal(typeof data.error, 'string', '缺少业务错误原因');
           }
         } catch (error) { detail = String(error.message).slice(0, 180); }
-        rows.push({ id: taskType + '/' + test.id, taskType, category: test.category, passed: !detail,
+        rows.push({ id: taskType + '/' + test.id, taskType, category: test.category, passed: !detail, ...(test.fromHistory && { fromHistory: true }),
           durationMs: Math.round((performance.now() - started) * 100) / 100, ...(detail && { detail }) });
       }
     }

@@ -4,6 +4,8 @@ import { readOperationsBrief, selectedBriefObservation } from './operations-brie
 import { validCalendarDate } from './time.mjs';
 
 export const replayCapabilities = new Set(['ops.brief', 'cost.period', 'requirement.impact']);
+const isFingerprint = value => typeof value === 'string' && /^[0-9a-f]{64}$/u.test(value);
+const isFields = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export function replayFields(capabilityId, fields, references = [], readResult) {
   if (capabilityId === 'cost.period') return { periodStart: fields.periodStart, periodEnd: fields.periodEnd };
@@ -43,11 +45,14 @@ export function makeReplayReceipt({ args, reply, sourceIds, reads, runtime, dige
 
 export function replayRecordedTurn({ receipt, question, original, owner, records, canRead, canWrite, digest, executeRule = assistantReply }) {
   if (receipt.version !== 1 || receipt.finalState !== 'completed' || !replayCapabilities.has(receipt.capabilityId)
-    || !validCalendarDate(receipt.businessDate) || !Array.isArray(receipt.sources)
+    || !validCalendarDate(receipt.businessDate) || !receipt.catalogVersion || typeof receipt.catalogVersion !== 'string'
+    || !isFingerprint(receipt.scope) || !isFingerprint(receipt.output) || !Array.isArray(receipt.sources)
     || receipt.sources.some(source => !Array.isArray(source) || typeof source[0] !== 'string' || !Number.isInteger(source[1]))
-    || !question?.content || (receipt.reads === undefined ? !receipt.fields
+    || !question?.content || (receipt.reads === undefined ? !isFields(receipt.fields)
       : !Array.isArray(receipt.reads) || !receipt.reads.length
-        || receipt.reads.some(read => !read?.fields || typeof read.fingerprint !== 'string'))) return 'evidenceMissing';
+        || receipt.reads.some(read => !isFields(read?.fields) || !isFingerprint(read.fingerprint)))) return 'evidenceMissing';
+  // 留存答复的完整性独立于当前岗位和业务来源，可先按写入时的摘要检查。
+  if (digest(finalResult(original)) !== receipt.output) return 'storedResultChanged';
   if (!owner) return 'permissionChanged';
   const byId = new Map(records.map(row => [row.id, row]));
   const sources = receipt.sources.map(([id]) => byId.get(id));
@@ -56,7 +61,6 @@ export function replayRecordedTurn({ receipt, question, original, owner, records
   if (sources.some((row, i) => !row || row.deleted || row.archived || row.version !== receipt.sources[i][1]))
     return 'sourcesChanged';
   if (receipt.catalogVersion !== catalog.version) return 'catalogChanged';
-  if (digest(finalResult(original)) !== receipt.output) return 'storedResultChanged';
   const args = { records, user: owner, capabilityId: receipt.capabilityId, contextId: receipt.contextId,
     message: question.content, asOf: receipt.businessDate, canRead, canWrite };
   try {

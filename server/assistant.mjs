@@ -17,9 +17,9 @@ import { monthlyIndicatorObservations } from './indicator-inquiry.ts';
 import { currentAssistantStream } from './assistant-stream.mjs';
 
 const registrations = [
-  { id: 'requirement.draft', label: '整理需求草稿', description: '整理客户需求与验收条件。', contextTypes: ['Project'], optionalContext: true, fields: [{ key: 'nameZh', label: '需求名称（留空使用描述首行）', type: 'text', required: false }, { key: 'acceptanceCriteria', label: '验收条件', type: 'textarea', required: true }], execute: draftRequirement },
-  { id: 'project.tasks', label: '编排项目任务', description: '为项目批量建立任务草稿。', contextTypes: ['Project'], fields: [{ key: 'taskTitles', label: '任务名称，每行一项', type: 'textarea', required: true }], execute: draftProjectTasks },
-  { id: 'daily.compose', label: '日报与工时助手', description: '记录任务进展、阻塞和实际工时，整理成日报。', contextTypes: ['Task'], fields: [{ key: 'effortValue', label: '实际投入工时', type: 'number', required: true }, { key: 'reportedDate', label: '工作日期', type: 'date', required: true }], execute: draftDailyLog },
+  { id: 'requirement.draft', label: '整理需求草稿', description: '整理客户需求与验收条件。', contextTypes: ['Project'], optionalContext: true, fields: [{ key: 'nameZh', label: '需求名称（留空使用描述首行）', type: 'text', required: false }, { key: 'acceptanceCriteria', label: '验收条件', type: 'textarea', required: true }], draftType: 'Requirement', execute: draftRequirement },
+  { id: 'project.tasks', label: '编排项目任务', description: '为项目批量建立任务草稿。', contextTypes: ['Project'], fields: [{ key: 'taskTitles', label: '任务名称，每行一项', type: 'textarea', required: true }], draftType: 'Task', execute: draftProjectTasks },
+  { id: 'daily.compose', label: '日报与工时助手', description: '记录任务进展、阻塞和实际工时，整理成日报。', contextTypes: ['Task'], fields: [{ key: 'effortValue', label: '实际投入工时', type: 'number', required: true }, { key: 'reportedDate', label: '工作日期', type: 'date', required: true }], draftType: 'WorkLog', execute: draftDailyLog },
   { id: 'version.check', label: '版本发布检查助手', description: '核对基线、测试证据、缺陷及发布审批。', contextTypes: ['ProductVersion'], fields: [], readOnly: true },
   { id: 'requirement.impact', label: '查看需求关联', description: '查看需求及修订的两层关联。', contextTypes: ['Requirement', 'RequirementRevision'], fields: [], readOnly: true },
   { id: 'ops.brief', label: '经营简报助手', description: '汇总本月指标观测、目标和项目概况。', contextTypes: [], optionalContext: true, fields: [], readOnly: true },
@@ -32,6 +32,7 @@ const registrations = [
 const definitions = registrations.map(registration => {
   const metadata = { ...registration };
   delete metadata.execute;
+  delete metadata.draftType;
   return metadata;
 });
 const list = value => value == null ? [] : Array.isArray(value) ? value : [value];
@@ -43,13 +44,14 @@ const text = (value, label, required = true, maximum = 6000) => {
   return value.trim();
 };
 const reference = record => ({ id: record.id, name: name(record), type: record.type });
+export const assistantDraftType = id => registrations.find(item => item.id === id)?.draftType;
 
 function draftRequirement({ fields, messageText, context, draft }) {
   const title = text(fields.nameZh, '需求名称', false, 120) || messageText.split(/\r?\n/)[0].slice(0, 120);
   const acceptanceCriteria = text(fields.acceptanceCriteria, '验收条件');
   return {
     summary: '需求草稿', content: `已整理「${title}」的需求内容和验收条件。`,
-    operations: [draft('Requirement', { nameZh: title, description: messageText, acceptanceCriteria, ...(context ? { aboutEntity: [context.id] } : {}) })],
+    operations: [draft({ nameZh: title, description: messageText, acceptanceCriteria, ...(context ? { aboutEntity: [context.id] } : {}) })],
   };
 }
 
@@ -60,7 +62,7 @@ function draftProjectTasks({ fields, messageText, context, draft }) {
   if (new Set(lines).size !== lines.length) error(400, '任务名称有重复，请先核对逐行任务清单');
   return {
     summary: `${lines.length} 项任务草稿`, content: `已为「${name(context)}」整理 ${lines.length} 项任务草稿。`,
-    operations: lines.map(title => draft('Task', { nameZh: title, taskInProject: context.id, description: `项目任务：${title}` })),
+    operations: lines.map(title => draft({ nameZh: title, taskInProject: context.id, description: `项目任务：${title}` })),
   };
 }
 
@@ -72,7 +74,7 @@ function draftDailyLog({ fields, messageText, context, user, draft }) {
   if (!validCalendarDate(reportedDate)) error(400, '工作日期无效');
   return {
     summary: '日报草稿', content: `已整理「${name(context)}」${reportedDate} 的工作日报，实际投入 ${effort} 小时。`,
-    operations: [draft('WorkLog', { nameZh: `${reportedDate} · ${name(context)}`, description: messageText,
+    operations: [draft({ nameZh: `${reportedDate} · ${name(context)}`, description: messageText,
       workAssignee: user.personId, workFor: context.id, effortValue: effort, effortUnit: 'person-hour', reportedDate })],
   };
 }
@@ -138,7 +140,8 @@ export function assistantReply({ records, user, capabilityId, contextId, message
   const steps = [{ label: '核对角色与业务范围', status: 'completed' }, { label: '读取当前业务记录', status: 'completed' }];
   let content, summary, versionRelease, operationsBrief, costLedger, operations = [];
   if (capability.execute) {
-    const draft = (type, data) => ({ kind: 'create', type, data: { entityId: `${type}-${randomUUID()}`, ownedBy: user.personId, ...data } });
+    const type = capability.draftType;
+    const draft = data => ({ kind: 'create', type, data: { entityId: `${type}-${randomUUID()}`, ownedBy: user.personId, ...data } });
     ({ content, summary, operations } = capability.execute({ fields, messageText, context, user, draft }));
   } else if (capabilityId === 'version.check') {
     const has = (record, field, value) => list(record.data[field]).includes(value);
