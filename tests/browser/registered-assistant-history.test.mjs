@@ -66,6 +66,10 @@ test('采购申请与价值测算表单从原业务档案跨浏览器续问和�
     const question = title + '用到了哪一份资料？';
     const source = await open(page);
     await source.getByLabel(title, { exact: true }).fill(question);
+    await page.getByRole('button', { name: '工作填报', exact: true }).click();
+    await open(page);
+    await source.getByLabel(title, { exact: true }).waitFor();
+    assert.equal(await source.getByLabel(title, { exact: true }).inputValue(), question);
     await source.getByRole('button', { name: '发送问题' }).click();
     if (capability === 'value.measure') {
       await source.locator('.assistant-stream-text').getByText('已核对本次办理记录', { exact: true }).waitFor();
@@ -73,6 +77,9 @@ test('采购申请与价值测算表单从原业务档案跨浏览器续问和�
       releasePreview.resolve();
     }
     await source.getByText('已核对这次业务的依据。', { exact: true }).waitFor();
+    assert.equal(await source.getByLabel('继续追问', { exact: true }).inputValue(), '');
+    await source.getByRole('button', { name: '新对话', exact: true }).click();
+    assert.equal(await source.getByLabel(title, { exact: true }).inputValue(), '');
     const reader = await open(second);
     await reader.getByTitle(question, { exact: true }).click();
     await reader.getByText('已核对这次业务的依据。', { exact: true }).waitFor();

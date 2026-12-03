@@ -77,7 +77,13 @@ export async function handleConversationHistory({
       limit: 31, before: beforeAt ? { id: beforeId, updatedAt: beforeAt } : undefined,
     });
     const last = page[29];
-    return { status: 200, body: { threads: page.slice(0, 30).map(thread => publicWorkbenchThread(thread, canReadReference)),
+    const visible = page.slice(0, 30);
+    const includeId = params.get('includeId');
+    if (includeId && !beforeAt && !visible.some(thread => thread.id === includeId)) {
+      const thread = store.thread(user.id, includeId);
+      if (thread?.kind === workbenchKind && (thread.contextId ?? '') === (contextId ?? '')) visible.push(thread);
+    }
+    return { status: 200, body: { threads: visible.map(thread => publicWorkbenchThread(thread, canReadReference)),
       nextCursor: page.length > 30 ? { id: last.id, updatedAt: last.updatedAt } : null } };
   }
   if (method !== 'POST' || route !== '/api/workbench/chat') return null;

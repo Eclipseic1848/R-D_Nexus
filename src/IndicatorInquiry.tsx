@@ -89,32 +89,34 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
   const [filters, setFilters] = useState<Partial<Selection>>({});
   const [question, setQuestion] = useState('');
   const [reply, setReply] = useState<Reply | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [rangeRead, setRangeRead] = useState({ loading: true, error: '' });
+  const [readAttempt, setReadAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const stream = useAssistantStream(JSON.stringify([contextId, filters, reply?.id]));
   const [error, setError] = useState('');
+  const { loading, error: rangeError } = rangeRead;
   const latest = useRef<HTMLHeadingElement>(null);
   const turns = reply?.turns || (reply ? [reply] : []);
-  useEffect(() => { if (reply) latest.current?.focus(); }, [reply]);
+  useEffect(() => { if (reply && !loading && !rangeError) latest.current?.focus(); }, [reply, loading, rangeError]);
 
   useEffect(() => {
     let active = true;
     const query = new URLSearchParams(contextId ? { contextId } : undefined);
     for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
     api(`${endpoint}?${query}`).then((result: View) => {
-      if (active) setView(result);
-    }).catch((failure: Error) => {
-      if (active) setError(failure.message);
-    }).finally(() => {
-      if (active) setLoading(false);
+      if (!active) return;
+      setView(result);
+      setRangeRead({ loading: false, error: '' });
+    }, (failure: Error) => {
+      if (active) setRangeRead({ loading: false, error: failure.message });
     });
     return () => { active = false; };
-  }, [contextId, filters]);
+  }, [contextId, filters, readAttempt]);
 
-  const selected = view?.selected;
+  const selected = loading || rangeError ? { ...view?.selected, ...filters } : view?.selected;
   function choose(key: keyof Selection, value: string) {
     stream.cancel();
-    setLoading(true);
+    setRangeRead({ loading: true, error: '' });
     setError('');
     setReply(null);
     setFilters({ ...selected, [key]: value,
@@ -126,11 +128,11 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
 
   async function ask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected || !view?.facts || loading || busy || !question.trim()) return;
+    if (!view?.facts || loading || rangeError || busy || !question.trim()) return;
     setError('');
     setBusy(true);
     try {
-      const response: Reply = await stream.request(endpoint, { contextId, ...selected, question: question.trim(), threadId: reply?.id, turnCount: turns.length });
+      const response: Reply = await stream.request(endpoint, { contextId, ...view.selected, question: question.trim(), threadId: reply?.id, turnCount: turns.length });
       setReply(response);
       setQuestion('');
       setView(current => current && { ...current, history: [{ id: response.id, askedAt: response.askedAt, question: response.turns?.[0].question || response.question },
@@ -142,12 +144,13 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
   async function readAnswer(id: string) {
     stream.cancel();
     setError('');
-    setReply(null);
     setBusy(true);
     try {
       const response: Reply = await api(`${endpoint}/${encodeURIComponent(id)}`);
-      const facts = response.facts;
-      setFilters({ metricId: facts.metric.id, scopeId: facts.scope.id, periodId: facts.period.id, keyResultId: facts.target?.keyResult.id || '' });
+      const { facts, selection } = response;
+      setRangeRead({ loading: true, error: '' });
+      setFilters({ metricId: selection?.metricId ?? facts.metric.id, scopeId: selection?.scopeId ?? facts.scope.id,
+        periodId: selection?.periodId ?? facts.period.id, keyResultId: selection?.keyResultId ?? (facts.target?.keyResult.id || '') });
       setReply(response);
       setQuestion('');
     }
@@ -157,7 +160,8 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
 
   const facts = reply?.facts || view?.facts;
   const unavailable = loading || busy;
-  return <div className="indicator-inquiry" data-tour-ready={view && !loading ? 'indicator' : undefined}>
+  const activeReply = loading || rangeError ? null : reply;
+  return <div className="indicator-inquiry" data-tour-ready={view && !loading && !rangeError ? 'indicator' : undefined}>
     {embedded ? <header className="iq-dialogue-heading"><h3>经营问数</h3><button type="button" className="text-button" onClick={back}>{backLabel}</button></header>
     : <header className="page-heading"><div>
       <button className="back-link" type="button" onClick={back}><ArrowLeft size={15} aria-hidden="true" />{backLabel}</button>
@@ -165,6 +169,12 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
       {view?.context && <p>{view.context.title}</p>}
     </div></header>}
     {loading && <p role="status">正在读取指标…</p>}
+    {rangeError && <div className="error" role="alert"><p>{rangeError}</p>
+      <button type="button" disabled={busy} onClick={() => {
+        setRangeRead({ loading: true, error: '' });
+        setReadAttempt(attempt => attempt + 1);
+      }}>重新读取指标</button>
+    </div>}
     {view && <>
       {view.metrics.length > 0 ? <form className="panel content-panel" onSubmit={ask}>
         <div className="form-grid iq-filters">
@@ -193,7 +203,7 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
             </select>
           </label>}
         </div>
-        {reply && <section className="iq-dialogue" aria-label="问数对话">
+        {activeReply && <section className="iq-dialogue" aria-label="问数对话">
           <div className="iq-dialogue-heading"><h2>问数对话</h2><button type="button" className="text-button" disabled={unavailable} onClick={() => { setReply(null); setQuestion(''); }}>新对话</button></div>
           {turns.map((turn, index) => <article key={turn.askedAt + index}>
             <h3 tabIndex={-1} ref={index === turns.length - 1 ? latest : undefined}>{turn.question}</h3>
@@ -205,17 +215,17 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
           </article>)}
         </section>}
         <AssistantStreamFeedback stream={stream} />
-        <div className="field wide-field"><label htmlFor="indicator-question">{reply ? '继续追问' : '经营问题'}</label>
-          <FollowUpInput id="indicator-question" followUp={error ? undefined : turns.at(-1)?.replyMeta} onAccept={setQuestion}
+        <div className="field wide-field"><label htmlFor="indicator-question">{activeReply ? '继续追问' : '经营问题'}</label>
+          <FollowUpInput id="indicator-question" followUp={activeReply && !error ? turns.at(-1)?.replyMeta : undefined} onAccept={setQuestion}
             rows={3} maxLength={400} required value={question} disabled={unavailable} onChange={event => { setQuestion(event.target.value); setError(''); }}
-            placeholder={reply ? '例如，哪几条原始记录能说明原因？' : '例如，本期进度离目标还有多少差距？'} />
+            placeholder={activeReply ? '例如，哪几条原始记录能说明原因？' : '例如，本期进度离目标还有多少差距？'} />
         </div>
-        <button className="primary" type="submit" {...assistantPurposeProps('indicator-inquiry')} disabled={unavailable || !view.facts || !question.trim()}>
-          <Sparkles size={16} aria-hidden="true" />{busy ? '正在核对指标…' : reply ? '发送追问' : '查看回答'}
+        <button className="primary" type="submit" {...assistantPurposeProps('indicator-inquiry')} disabled={unavailable || !!rangeError || !view.facts || !question.trim()}>
+          <Sparkles size={16} aria-hidden="true" />{busy ? '正在核对指标…' : activeReply ? '发送追问' : '查看回答'}
         </button>
       </form> : <section className="panel content-panel">暂无关联指标</section>}
       {error && <p className="error" role="alert">{error}</p>}
-      {!loading && facts && <InquiryFacts facts={facts} />}
+      {!loading && !rangeError && facts && <InquiryFacts facts={facts} />}
       {(view.history.length > 0 || view.nextCursor) && <section className="panel content-panel iq-facts" aria-label="最近问数">
         <h2>最近问数</h2>
         <ul className="iq-history">{view.history.map(item => {

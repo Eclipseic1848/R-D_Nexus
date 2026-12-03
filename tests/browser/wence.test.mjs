@@ -11,6 +11,59 @@ import { passwordCredentials } from '../../server/store.mjs';
 import { currentAssistantStream } from '../../server/assistant-stream.mjs';
 import { staffingWeek } from '../fixtures/wence-staffing.mjs';
 
+test('问策逐轮复制正文和办理入口，链接能重新打开个人记忆和知识草稿', { timeout: 45_000 }, async t => {
+  const password = randomBytes(18).toString('base64url');
+  const app = createApp({ filename: ':memory:', initialAdmin: { username: 'admin' }, initialPassword: password,
+    seed: () => seedRecords().map(item => item.id === 'ORG-RD' ? { ...item, data: { ...item.data, nameZh: '研发中心' } } : item),
+    wenceRuntimeOptions: { run: async () => ({ value: { message: '这是只有正文的答复。', referenceIds: [] } }) } });
+  t.after(() => closeBrowserApp(app));
+  await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await returningUserPage(browser, app);
+  const origin = 'http://127.0.0.1:' + app.server.address().port;
+  await page.goto(origin);
+  await page.getByLabel('账号', { exact: true }).fill('admin');
+  await page.getByLabel('密码', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await openSidebarItem(page, '平台能力', '问策Agent');
+  const question = page.getByLabel('向问策Agent 提问', { exact: true });
+  const dialogue = page.getByRole('log', { name: '对话消息' });
+  const memoryText = '看项目时先列出交付风险';
+  const knowledgeTitle = '周报第一段须写明交付验收依据';
+  for (const [input, result] of [
+    ['请记住' + memoryText, '已记住「' + memoryText + '」。'],
+    [knowledgeTitle + '，这是研发中心统一要求', '已起草《' + knowledgeTitle + '》，打开草稿即可提交确认。'],
+    ['这个页面有什么用途？', '这是只有正文的答复。'],
+  ]) {
+    await question.fill(input);
+    await question.press('Enter');
+    await dialogue.getByText(result, { exact: true }).waitFor();
+  }
+  await page.reload();
+  const copy = dialogue.getByRole('button', { name: '复制回复', exact: true });
+  const copied = [];
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    document.addEventListener('copy', event => {
+      document.body.dataset.copied = document.activeElement.value;
+      event.preventDefault();
+    });
+  });
+  for (const i of [0, 1, 2]) {
+    await copy.nth(i).click();
+    copied.push(await page.locator('body').getAttribute('data-copied'));
+  }
+  assert.equal(copied[0], '已记住「' + memoryText + '」。\n\n办理入口\n我的记忆 · ' + origin + '/#personal-memory');
+  assert.match(copied[1], /打开待提交的知识草稿 · http:\/\/127\.0\.0\.1:\d+\/#knowledge-library%3Fentry%3DKnowledgeItem-/u);
+  assert.doesNotMatch(copied[1], /我的记忆/u);
+  assert.equal(copied[2], '这是只有正文的答复。');
+  for (const [answer, heading] of [[copied[0], '我的记忆'], [copied[1], knowledgeTitle]]) {
+    await page.goto(answer.split(' · ').at(-1));
+    await page.getByRole('heading', { name: heading, exact: true }).waitFor();
+  }
+});
+
 test('问策打开登录后新登记的原件', { timeout: 25_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
   const realId = 'WENCE-NEW-ALGORITHM-EVIDENCE';

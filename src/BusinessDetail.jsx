@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { ArrowRight, ArrowUpRight, FileText, LockKeyhole, Pencil, Plus, Sparkles } from 'lucide-react';
-import { dateText, formatIndicatorValue, formatMappingStatus, isA, previousCalendarDate, showsWorkflowStatus, titleOf, workflowStatus } from './api';
+import { dateText, formatIndicatorValue, formatMappingStatus, formatTestOutcome, isA, previousCalendarDate, showsWorkflowStatus, titleOf, workflowStatus } from './api';
 import { testRequestProgress } from '../shared/test-request.ts';
 import { formatQuoteDuration, formatTrackingInterval } from './quote-duration.ts';
 import { Badge } from './Badge';
@@ -17,7 +17,7 @@ const effortNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 12 
 const effortText = ({ effortValue, effortUnit }) => effortValue == null ? ''
   : [effortNumber.format(effortValue), effortUnits.get(effortUnit) || effortUnit].filter(Boolean).join(' ');
 const worklogColumns = { reportedDate: '工作日期', workAssignee: '填报人', effortValue: '实际投入', status: '状态' };
-const testOutcomes = { Pass: '通过', Fail: '未通过', Blocked: '受阻', pending: '待执行' };
+const testOutcomes = { Pass: formatTestOutcome('Pass'), Fail: formatTestOutcome('Fail'), Blocked: formatTestOutcome('Blocked'), pending: '待执行' };
 const acceptanceAnchor = id => `acceptance-${id}`;
 const caseDesign = description => {
   const parts = /^验收条件原文\n([\s\S]+?)\n\n操作步骤\n([\s\S]+?)\n\n预期结果\n([\s\S]+)$/u.exec(description || '');
@@ -266,7 +266,7 @@ const columnLabels = { status: '状态', versionLabel: '版本', acceptanceCrite
 const allocationLabels = { workAssignee: '安排人员', workFor: '任务', effectiveFrom: '开始日期', effectiveTo: '结束日期', effortValue: '计划投入', supportedBy: '安排依据' };
 const schedulingLabels = {
   ResourceAllocation: { allocatedResource: '预约资源', allocatedTo: '使用人员或工作', effectiveFrom: '开始日期', effectiveTo: '结束日期', quantity: '预约数量', supportedBy: '预约依据' },
-  CalibrationRecord: { effectiveFrom: '有效期开始', effectiveTo: '有效期结束', supportedBy: '校准依据' },
+  CalibrationRecord: { effectiveFrom: '有效期开始', effectiveTo: '有效截止日', supportedBy: '校准依据' },
 };
 const procurementLabels = {
   ProcurementOrder: { aboutEntity: '关联业务', suppliedBy: '供应商', supportedBy: '申请依据' },
@@ -303,6 +303,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
   const applicationFollowUp = record.type === 'Issue' && record.data.recordBasis === 'ApplicationMaterialFollowUp';
   const fieldName = (key, type = record.type) => (type === 'WorkAllocation' ? allocationLabels[key] : schedulingLabels[type]?.[key] || procurementLabels[type]?.[key] || quoteLabels[type]?.[key] || indicatorLabels[type]?.[key]
     || (key === 'requestCaseOutcome' && '本轮结论')
+    || (key === 'resultCode' && ['TestResult', 'TestExecution'].includes(type) && '执行结论')
     || (type === 'PriceRecord' && key === 'effectiveTo' && '有效截止日')
     || (type === 'ExternalWorkOrder' && { plannedEnd: '计划关单日', actualEnd: '实际关单日' }[key])
     || (type === 'EntityReference' && mappingLabels[key])
@@ -319,6 +320,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
     if (key === 'status' || key === 'currentStatus') return showsWorkflowStatus(item.type) ? <Badge>{stateOf(item)}</Badge> : null;
     const raw = item.data[key];
     if (raw == null || raw === '' || Array.isArray(raw) && !raw.length) return <span className="bd-unset">未填写</span>;
+    if (key === 'resultCode' && ['TestResult', 'TestExecution'].includes(item.type)) return <span>{formatTestOutcome(raw)}</span>;
     if (key === 'effectiveTo' && (['WorkAllocation', 'Quote', 'PriceRecord'].includes(item.type) || schedulingLabels[item.type])) return <span>{previousCalendarDate(raw)}</span>;
     if (key === 'periodEnd' && item.type === 'TimePeriod') return <span>{previousCalendarDate(raw)}</span>;
     if (key === 'numericValue' && item.type === 'MetricObservation') return <span>{formatIndicatorValue(raw, item.data.unitCode)}</span>;

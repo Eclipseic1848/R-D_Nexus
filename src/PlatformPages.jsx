@@ -133,19 +133,33 @@ const accountRoleMatrix = [
   ['viewer', '查阅常规业务记录', '只读'],
 ];
 
+function accountStatus(account, now) {
+  if (!account.active) return '已停用';
+  return account.expiresAt && Date.parse(account.expiresAt) <= now ? '授权已到期' : '已启用';
+}
+
 function AccountsPanel({ state, records, catalog, create, refresh, notify, resetPassword }) {
   const initial = () => ({ username: '', name: '', role: 'member', personId: '', managementOrgId: '', password: '', active: true, expiresAt: '' });
   const [accounts, setAccounts] = useState([]);
   const [query, setQuery] = useState('');
   const [form, setForm] = useState(initial);
   const newAccountDraft = useRef(null);
+  const editBaseline = useRef(null);
   const [editingName, setEditingName] = useState('');
   const editing = Boolean(editingName);
+  const [pendingEdit, setPendingEdit] = useState(null);
+  const editDialog = useRef(null);
   const [pendingDisable, setPendingDisable] = useState(null);
   const [disableError, setDisableError] = useState('');
   const disableDialog = useRef(null);
   const disableSource = useRef(null);
   const accountSearch = useRef(null);
+  useEffect(() => {
+    if (!pendingEdit) return;
+    const dialog = editDialog.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [pendingEdit]);
   useEffect(() => {
     if (!pendingDisable) return;
     const dialog = disableDialog.current;
@@ -175,9 +189,10 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
   }));
   const personRecords = records.filter(record => isA(catalog, record.type, 'Person') && !record.deleted && !record.archived);
   const people = personRecords.filter(record => editing || !state.workDatabase || !accounts.some(account => account.personId === record.id));
+  const now = Date.now();
   const filteredAccounts = accounts.filter(account => {
     const text = (`${account.name} ${account.username || account.id} ${accountRoleNames[account.role] || ''} `
-      + `${account.active ? '已启用' : '已停用'} ${account.expiresAt ? dateText(account.expiresAt) : '长期有效'}`).toLowerCase();
+      + `${accountStatus(account, now)} ${account.expiresAt ? dateText(account.expiresAt) : '长期有效'}`).toLowerCase();
     return !query.trim() || query.trim().toLowerCase().split(/\s+/).every(term => text.includes(term));
   });
   const organizations = records.filter(record => !record.deleted && !record.archived
@@ -194,17 +209,33 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
   const createPerson = () => create('Person', { nameZh: form.name }, person => {
     setForm(current => ({ ...current, personId: person.id, name: titleOf(person), managementOrgId: '' }));
   });
-  const edit = (account, source) => {
-    if (!editing) newAccountDraft.current = { ...form, password: '' };
-    const local = account.expiresAt ? shanghaiDateTime(account.expiresAt) : '';
-    setForm({ username: account.username || account.id, name: account.name, role: account.role, personId: account.personId,
-      managementOrgId: account.managementOrgId || '', password: '', active: account.active, expiresAt: local });
-    editSource.current = source;
-    setEditingName(account.name); setError(''); setPendingDisable(null);
+  const focusForm = () => {
     requestAnimationFrame(() => {
       formTitle.current?.focus({ preventScroll: true });
       formTitle.current?.scrollIntoView({ block: 'start' });
     });
+  };
+  const edit = (account, source) => {
+    if (!editing) newAccountDraft.current = { ...form, password: '' };
+    const local = account.expiresAt ? shanghaiDateTime(account.expiresAt) : '';
+    const fields = { username: account.username || account.id, name: account.name, role: account.role, personId: account.personId,
+      managementOrgId: account.managementOrgId || '', password: '', active: account.active, expiresAt: local };
+    editBaseline.current = fields;
+    setForm(fields);
+    editSource.current = source;
+    setEditingName(account.name); setError(''); setPendingDisable(null);
+    focusForm();
+  };
+  const chooseAccount = (account, source) => {
+    if (editing && (account.username || account.id) === form.username) {
+      focusForm();
+    } else if (editing && Object.keys(form).some(field => form[field] !== editBaseline.current[field])) {
+      setPendingEdit({ account, source });
+    } else edit(account, source);
+  };
+  const continueEditing = () => {
+    setPendingEdit(null);
+    focusForm();
   };
   const readAccounts = async () => {
     try {
@@ -256,17 +287,16 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
       </table></div>
     </details>
     <label className="field account-search"><span>查找账户</span><input ref={accountSearch} type="search" value={query} onChange={event => setQuery(event.target.value)}
-      placeholder="姓名、账号或角色" /></label>
+      placeholder="姓名、账号、角色或状态" /></label>
     <div className="account-list">
       {!loaded && !listError && <p className="muted" role="status">正在加载账户…</p>}
       {!writeResult && readFailure}
       {loaded && !accounts.length && <p className="muted">尚未开通账户。</p>}
       {loaded && accounts.length > 0 && <p className="muted">共 {filteredAccounts.length} 个账户</p>}
       {filteredAccounts.map(account => {
-      const expired = account.expiresAt && Date.parse(account.expiresAt) <= Date.now();
-      return <article key={account.username || account.id}><div><b>{account.name}</b><small>{account.username || account.id} · {accountRoleNames[account.role]}</small><small>{!account.active ? '已停用' : expired ? '授权已到期' : '已启用'} · {account.expiresAt ? `至 ${dateText(account.expiresAt)}` : '长期有效'}</small>
+      return <article key={account.username || account.id}><div><b>{account.name}</b><small>{account.username || account.id} · {accountRoleNames[account.role]}</small><small>{accountStatus(account, now)} · {account.expiresAt ? `至 ${dateText(account.expiresAt)}` : '长期有效'}</small>
         {state.workDatabase && isManagementRole(account.role) && <small>管理范围 · {managementScope(account)}</small>}
-      </div><div className="button-row"><button type="button" className="text-button" data-tour="account-edit" disabled={busy} onClick={event => edit(account, event.currentTarget)}>编辑</button>{(account.username || account.id) !== state.user.id && <button type="button" className="text-button" disabled={busy} onClick={() => resetPassword(account)}>重置密码</button>}<button type="button" className="text-button" disabled={busy || (account.username || account.id) === state.user.id} onClick={event => {
+      </div><div className="button-row"><button type="button" className="text-button" data-tour="account-edit" disabled={busy} onClick={event => chooseAccount(account, event.currentTarget)}>编辑</button>{(account.username || account.id) !== state.user.id && <button type="button" className="text-button" disabled={busy} onClick={() => resetPassword(account)}>重置密码</button>}<button type="button" className="text-button" disabled={busy || (account.username || account.id) === state.user.id} onClick={event => {
         if (!account.active) return toggle(account);
         disableSource.current = event.currentTarget;
         setDisableError('');
@@ -275,6 +305,16 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
     })}
       {loaded && accounts.length > 0 && !filteredAccounts.length && <p className="muted">没有匹配的账户。</p>}
     </div>
+    {pendingEdit && <dialog ref={editDialog} className="dialog" aria-labelledby="switch-account-title" onCancel={event => { event.preventDefault(); continueEditing(); }}>
+      <header><h2 id="switch-account-title">切换编辑账户？</h2></header>
+      <div className="dialog-content">
+        <p>{editingName} 的账户授权还有未保存的修改。</p>
+        <div className="form-footer"><button type="button" autoFocus onClick={continueEditing}>继续编辑</button><button type="button" onClick={() => {
+          edit(pendingEdit.account, pendingEdit.source);
+          setPendingEdit(null);
+        }}>放弃修改并切换</button></div>
+      </div>
+    </dialog>}
     {pendingDisable && <dialog ref={disableDialog} className="dialog" data-tour-page="accounts/disable" aria-labelledby="disable-account-title" onCancel={event => { event.preventDefault(); if (!busy) setPendingDisable(null); }}>
       <header><h2 id="disable-account-title">确认停用 {pendingDisable.name}？</h2><span data-tour-replay-slot="" /></header>
       <div className="dialog-content">
@@ -313,6 +353,7 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
   const [previewRows, setPreviewRows] = useState([]);
   const [reviewRow, setReviewRow] = useState('');
   const [candidate, setCandidate] = useState(null);
+  const reviewEntry = useRef(null);
   const [selected, setSelected] = useState(new Set());
   const [importErrors, setImportErrors] = useState(null);
   const [submitted, setSubmitted] = useState(null);
@@ -455,7 +496,7 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
       {preview && <div className="import-result"><h3>导入预检 · {preview.sourceName}</h3><div className="model-summary"><div><span>候选新增</span><strong>{preview.added}</strong></div><div><span>完全重复</span><strong>{preview.duplicates}</strong></div><div><span>校验问题</span><strong>{preview.rejected}</strong></div></div>
         {previewRows.length > 0 && <div className="button-row"><label className="field"><span>待核对记录</span><select value={reviewRow} disabled={busy} onChange={event => setReviewRow(event.target.value)}>
           <option value="">选择导入记录</option>{previewRows.map(record => <option key={record.row} value={record.row}>第 {record.row} 行 · {titleOf(record)}</option>)}
-        </select></label><button type="button" {...assistantPurposeProps('governance.import')} disabled={!reviewRow || busy} onClick={() => setCandidate(previewRows.find(record => String(record.row) === reviewRow))}>
+        </select></label><button ref={reviewEntry} type="button" {...assistantPurposeProps('governance.import')} disabled={!reviewRow || busy} onClick={() => setCandidate(previewRows.find(record => String(record.row) === reviewRow))}>
           <Sparkles size={15} aria-hidden="true" />核对治理影响
         </button></div>}
         <p className="muted">勾选需要导入的记录。</p>
@@ -469,7 +510,11 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
         setBusy(true); await refreshAfterExport(); setBusy(false);
       }}>重新读取工作区</button></div>}</section><section className="panel content-panel"><div className="panel-title"><div><h2>导入模板</h2></div><FileJson size={23} /></div>{allowed ? <p>模板类型 · {catalog.classes[templateType].name}</p> : importType}<div className="button-row">{allowed && <button type="button" disabled={busy} onClick={excelTemplate}><Download size={16} />下载 Excel 模板</button>}<button type="button" data-tour="template" onClick={jsonTemplate}><Download size={16} />下载 JSON 模板</button></div></section>{allowed && <section className="panel content-panel"><h2>账户与授权</h2><button type="button" onClick={() => navigate('accounts')}>管理账户<ArrowUpRight size={15} /></button></section>}</aside>
     {candidate && <div className="governance-import-review"><Suspense fallback={<p role="status">正在打开治理核对…</p>}>
-      <GovernanceReview key={candidate.row} candidate={candidate} backLabel="返回导入预检" back={() => setCandidate(null)}
+      <GovernanceReview key={candidate.row} candidate={candidate} backLabel="返回导入预检" back={() => {
+        setCandidate(null);
+        reviewEntry.current?.focus({ preventScroll: true });
+        reviewEntry.current?.scrollIntoView({ block: 'center' });
+      }}
         onSaved={async (id, message) => { await refresh(); open(id); notify(message); }} />
     </Suspense></div>}
   </div>;

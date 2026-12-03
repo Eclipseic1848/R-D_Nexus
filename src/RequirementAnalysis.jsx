@@ -1,6 +1,6 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { FollowUpInput } from './FollowUpInput.tsx';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronRight, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, SendHorizontal, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api';
@@ -141,17 +141,24 @@ function ReviewDialog({ item, thread, changes, saved, saving, error, onChange, o
   </dialog>;
 }
 
-export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incoming, onThreadDeleted }) {
+const newComposerKey = entryId => 'new/' + entryId;
+const threadComposerKey = id => 'thread/' + id;
+
+export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, openRecord, onSaved, incoming, onThreadDeleted }) {
   const [threads, setThreads] = useState([]);
   const [nextCursor, setNextCursor] = useState(null);
-  const [activeId, setActiveId] = useState(threadId || '');
-  const [composers, setComposers] = useState({});
+  const [activeId, setActiveId] = useState(() => threadId ?? analysisDrafts.threads.get(entryId) ?? '');
+  const { composers } = analysisDrafts;
+  const composerKey = activeId ? threadComposerKey(activeId) : newComposerKey(entryId);
+  const [, refreshComposer] = useReducer(revision => revision + 1, 0);
+  const loadGeneration = useRef(null);
   useEffect(() => {
     if (threadId || !incoming?.current) return;
     const message = incoming.current;
     incoming.current = '';
-    setComposers(current => ({ ...current, '': { message } }));
-  }, [incoming, threadId]);
+    composers.set(newComposerKey(entryId), { message });
+    refreshComposer();
+  }, [composers, entryId, incoming, threadId]);
   const [loadError, setLoadError] = useState('');
   const [missingThread, setMissingThread] = useState(false);
   const [inputError, setInputError] = useState('');
@@ -168,39 +175,44 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
   const fileInput = useRef(null);
   const form = useRef(null);
   const thread = threads.find(item => item.id === activeId);
-  const { message = '', materials = [] } = composers[activeId] || {};
+  const { message = '', materials = [] } = composers.get(composerKey) || {};
   const editing = thread?.analysis?.requirements?.find(item => item.id === editingId);
   const messages = thread?.messages || [];
   const materialNames = new Map(thread?.materials?.map(item => [item.id, item.name]));
   const canSend = !loading && !submitting && !saving && !loadError && (message.trim() || materials.length);
 
   const load = useCallback(async (requestedId) => {
+    const generation = Symbol();
+    loadGeneration.current = generation;
     setLoading(true);
     setLoadError('');
     try {
       const { threads: recent, nextCursor: next } = await api('/requirement-analysis');
-      setNextCursor(next);
       const requested = requestedId && (recent.find(item => item.id === requestedId)
         || (await api(`/requirement-analysis/${encodeURIComponent(requestedId)}`).catch(error => {
           if (error.status !== 404) throw error;
           return {};
         })).thread);
+      if (generation !== loadGeneration.current) return;
+      setNextCursor(next);
       setThreads(requested && !recent.some(item => item.id === requested.id) ? [requested, ...recent] : recent);
       if (requested?.feedbackIds?.length && !requested.analysis) {
-        setComposers(current => Object.hasOwn(current, requested.id) ? current : {
-          ...current, [requested.id]: { message: '请根据以上客户反馈和原始附件整理需求。' },
-        });
+        const key = threadComposerKey(requested.id);
+        if (!composers.has(key)) composers.set(key, { message: '请根据以上客户反馈和原始附件整理需求。' });
       }
       setActiveId(requested?.id || '');
       setMissingThread(Boolean(requestedId && !requested));
     } catch (error) {
-      setLoadError(error.message);
+      if (generation === loadGeneration.current) setLoadError(error.message);
     } finally {
-      setLoading(false);
+      if (generation === loadGeneration.current) setLoading(false);
     }
-  }, []);
+  }, [composers]);
 
-  useEffect(() => { load(threadId); }, [load, threadId, user?.id]);
+  useEffect(() => {
+    load(threadId ?? analysisDrafts.threads.get(entryId));
+    return () => { loadGeneration.current = null; };
+  }, [analysisDrafts, entryId, load, threadId, user?.id]);
   useEffect(() => {
     const list = messageList.current;
     if (list) list.scrollTop = list.scrollHeight;
@@ -208,13 +220,16 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
 
   function chooseThread(id) {
     stream.cancel();
+    if (!threadId) analysisDrafts.threads.set(entryId, id);
     setActiveId(id);
     setInputError('');
     input.current?.focus();
   }
 
   function updateComposer(changes) {
-    setComposers(current => ({ ...current, [activeId]: { ...current[activeId], ...changes } }));
+    const next = { ...composers.get(composerKey), ...changes };
+    composers.set(composerKey, next);
+    refreshComposer();
   }
 
   function closeReview() {
@@ -279,19 +294,20 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
     event.preventDefault();
     if (!canSend) return;
     const content = message.trim();
+    const sentDraft = composers.get(composerKey);
+    const generation = loadGeneration.current;
     setSubmitting(true);
     setInputError('');
     setPending({ content, names: materials.map(file => file.name) });
     try {
       const attached = await Promise.all(materials.map(encodeMaterial));
+      if (generation !== loadGeneration.current) return;
       const { thread: updated } = await stream.request('/requirement-analysis/chat', { ...(activeId && { threadId: activeId }), message: content, materials: attached });
       setThreads(current => [updated, ...current.filter(item => item.id !== updated.id)]);
+      if (!threadId) analysisDrafts.threads.set(entryId, updated.id);
       setActiveId(updated.id);
-      setComposers(current => {
-        const next = { ...current };
-        delete next[activeId];
-        return next;
-      });
+      if (composers.get(composerKey) === sentDraft) composers.delete(composerKey);
+      refreshComposer();
     } catch (error) {
       if (!isAssistantStreamAbort(error)) setInputError(error.message);
     } finally {
@@ -314,7 +330,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
       </header>
       <div className="rna-messages" role="log" aria-label="对话消息" ref={messageList}>
         {loading && <p className="rna-progress" role="status"><LoaderCircle size={16} />正在读取对话</p>}
-        {loadError && <div className="rna-load-error"><p role="alert">{loadError}</p><button type="button" onClick={() => load(threadId || activeId)}>重试读取对话</button></div>}
+        {loadError && <div className="rna-load-error"><p role="alert">{loadError}</p><button type="button" onClick={() => load(activeId || threadId)}>重试读取对话</button></div>}
         {!loading && !loadError && !messages.length && !pending && <div className="rna-welcome">
           <h3>客户想做什么？</h3>
           <p>粘贴客户原话，或上传需求文档。助手会帮你拆分需求、找出要确认的问题，再评估能否承接和需要多少投入。</p>
@@ -371,7 +387,7 @@ export function RequirementAnalysis({ user, threadId, openRecord, onSaved, incom
         <ConversationHistory threads={threads} activeId={activeId}
           disabled={loading || submitting || saving || !!loadError} onChoose={chooseThread} onDeleted={id => {
             setThreads(current => current.filter(item => item.id !== id));
-            setComposers(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
+            composers.delete(threadComposerKey(id));
             if (id === activeId) {
               closeReview();
               chooseThread('');

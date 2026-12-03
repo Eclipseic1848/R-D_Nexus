@@ -8,7 +8,8 @@
 .iq-results dd{font-size:19px;font-weight:650;font-variant-numeric:tabular-nums}
 .iq-basis{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
 .iq-basis dd{white-space:pre-wrap}
-.iq-filters label,.iq-filters select,.iq-filters textarea{min-width:0;width:100%}
+.iq-filters label,.iq-filters select{min-width:0;width:100%}
+.indicator-inquiry .follow-up-input textarea{display:block;width:100%}
 .iq-answer{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;margin:14px 0 0}
 .iq-question{line-height:1.7;margin:0 0 14px;overflow-wrap:anywhere}
 .iq-link{white-space:normal;text-align:left;padding:0;line-height:1.7;max-width:100%;overflow-wrap:anywhere}

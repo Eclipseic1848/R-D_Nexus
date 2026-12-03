@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FollowUpInput } from './FollowUpInput.tsx';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
@@ -52,6 +52,14 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
   const [instruction, setInstruction] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<'suggest' | 'save' | ''>('');
+  const heading = useRef<HTMLHeadingElement>(null);
+  const ready = Boolean(view || error);
+
+  useEffect(() => {
+    if (!candidate || !ready) return;
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView({ block: 'center' });
+  }, [candidate, ready]);
 
   useEffect(() => {
     let active = true;
@@ -104,7 +112,7 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
   return <div className="governance-review">
     <header className="page-heading"><div>
       <button className="back-link" type="button" onClick={back}><ArrowLeft size={15} aria-hidden="true" />{backLabel}</button>
-      <h1>核对治理影响</h1>
+      <h1 ref={heading} tabIndex={candidate ? -1 : undefined}>核对治理影响</h1>
       {typeof title === 'string' && <p>{title}</p>}
     </div></header>
     {!view && !error && <p role="status">正在核对治理范围…</p>}

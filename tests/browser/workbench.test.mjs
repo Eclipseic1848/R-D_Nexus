@@ -137,12 +137,14 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   await history.getByText('正在读取历史对话…', { exact: true }).waitFor({ state: 'detached' });
   assert.equal(await historyRow.getAttribute('aria-current'), 'true');
   assert.equal(await conversation.getByText(reportAnswer, { exact: true }).count(), 1);
+  await question.fill('回到工作台后继续这条草稿');
   await conversation.getByRole('button', { name: /日报/u }).click();
   await page.getByRole('heading', { name: '帮我填日报', exact: true }).waitFor();
   await page.getByLabel('工作原文', { exact: true }).waitFor();
   await page.getByRole('button', { name: '返回我的工作台', exact: true }).click();
-  await resumeReport();
   await conversation.getByText(reportAnswer, { exact: true }).waitFor();
+  assert.equal(await historyRow.getAttribute('aria-current'), 'true');
+  assert.equal(await question.inputValue(), '回到工作台后继续这条草稿');
   await question.fill(pastQuestion);
   await question.press('Enter');
   const transfer = conversation.getByRole('button', { name: '带入 ' + pastDate + ' 日报草稿', exact: true }).last();
@@ -190,9 +192,9 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   await page.keyboard.press('Escape');
   await action.waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: '返回我的工作台', exact: true }).click();
-  await resumeReport();
   await taskButton(followUpAnswer).waitFor();
 
+  await workbench.click();
   await page.reload();
   await page.getByRole('heading', { name: '我的工作台', exact: true }).waitFor();
   assert.equal(await taskButton(followUpAnswer).count(), 0);

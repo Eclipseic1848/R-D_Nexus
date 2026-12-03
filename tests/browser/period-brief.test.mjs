@@ -8,6 +8,98 @@ import { returningUserPage } from './returning-user.mjs';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 import { shanghaiDate } from '../../server/time.mjs';
+import { currentAssistantStream } from '../../server/assistant-stream.mjs';
+
+test('经营问数的所选期间、依据和提问在失败重试及打开历史时保持一致', { timeout: 45_000 }, async t => {
+  const password = randomBytes(18).toString('base64url');
+  const october = 'REC-TIME-PERIOD-001', november = 'AUDIT-INQUIRY-NOVEMBER';
+  const prediction = '请列出能核对这一期间的依据。';
+  const seed = () => {
+    const rows = seedRecords();
+    const period = rows.find(item => item.id === october);
+    const observation = rows.find(item => item.id === 'REC-METRIC-OBSERVATION-001');
+    Object.assign(period.data, { nameZh: '十月', periodStart: '2026-10-01', periodEnd: '2026-11-01' });
+    Object.assign(observation.data, { inPeriod: october, numericValue: 83, unitCode: '%', currentStatus: 'STATUS-RELEASED' });
+    rows.push({ ...period, id: november, data: { ...period.data, entityId: november, nameZh: '十一月',
+      periodStart: '2026-11-01', periodEnd: '2026-12-01' } });
+    return rows;
+  };
+  const app = createApp({ filename: ':memory:', seed, initialPassword: password,
+    indicatorInquiryRuntimeOptions: { run: async ({ input }) => {
+      currentAssistantStream().prediction = prediction;
+      return { value: { answer: input.当前指标.period.title + '的问数答复。', citations: [] } };
+    } } });
+  t.after(() => closeBrowserApp(app));
+  await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await returningUserPage(browser, app);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.goto('http://127.0.0.1:' + app.server.address().port);
+  await page.getByLabel('账号', { exact: true }).fill('admin');
+  await page.getByLabel('密码', { exact: true }).fill(password);
+  await button('登录').click();
+  await openSidebarItem(page, '平台能力', '管理统计');
+  await button('经营问数').click();
+  const period = page.getByRole('combobox', { name: '统计期间' });
+  await period.waitFor();
+  await period.selectOption(october);
+  await page.getByLabel('指标依据').getByRole('link', { name: /^十月（/u }).waitFor();
+
+  const novemberRead = url => url.pathname === '/api/indicator-inquiry' && url.searchParams.get('periodId') === november;
+  await page.route(novemberRead, route => route.fulfill({ status: 503, json: { error: '指标依据暂不可用' } }), { times: 1 });
+  await period.selectOption(november);
+  const error = page.getByRole('alert').filter({ hasText: '指标依据暂不可用' });
+  await error.waitFor();
+  const question = page.getByLabel('经营问题', { exact: true });
+  await question.fill('核对十一月指标');
+  assert.equal(await error.isVisible(), true);
+  assert.equal(await period.inputValue(), november);
+  assert.equal(await button('查看回答').isDisabled(), true);
+  assert.equal(await page.getByLabel('指标依据').count(), 0);
+  await button('重新读取指标').click();
+  await page.getByLabel('指标依据').getByRole('link', { name: /^十一月（/u }).waitFor();
+  assert.equal(await question.inputValue(), '核对十一月指标');
+  const submission = page.waitForRequest(request => request.url().endsWith('/api/indicator-inquiry') && request.method() === 'POST');
+  await button('查看回答').click();
+  assert.equal((await submission).postDataJSON().periodId, november);
+  await page.getByText('十一月的问数答复。', { exact: true }).waitFor();
+  const followUp = page.getByLabel('继续追问', { exact: true });
+  const accept = button('采用追问建议');
+  await accept.waitFor();
+  for (const width of [1366, 390]) {
+    await page.setViewportSize({ width, height: 850 });
+    const box = await followUp.boundingBox(), buttonBox = await accept.boundingBox();
+    assert.ok(box.width >= (width === 390 ? 280 : 700));
+    assert.ok(box.x <= buttonBox.x && buttonBox.x + buttonBox.width <= box.x + box.width);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+  await followUp.press('Tab');
+  assert.equal(await followUp.inputValue(), prediction);
+  await followUp.fill('先核对原因，再列出依据。\n可以列成两点。');
+  assert.match(await followUp.inputValue(), /\n/u);
+  await page.setViewportSize({ width: 1366, height: 850 });
+
+  await period.selectOption(october);
+  await page.getByLabel('指标依据').getByRole('link', { name: /^十月（/u }).waitFor();
+  const arrived = Promise.withResolvers(), resume = Promise.withResolvers();
+  t.after(() => resume.resolve());
+  await page.route(novemberRead, async route => {
+    arrived.resolve();
+    await resume.promise;
+    await route.continue();
+  }, { times: 1 });
+  await page.getByLabel('最近问数').getByRole('button', { name: '核对十一月指标', exact: true }).click();
+  await arrived.promise;
+  assert.equal(await period.inputValue(), november);
+  assert.equal(await question.isDisabled(), true);
+  assert.equal(await page.getByLabel('指标依据').count(), 0);
+  assert.equal(await page.getByText('十一月的问数答复。', { exact: true }).count(), 0);
+  resume.resolve();
+  await page.getByText('十一月的问数答复。', { exact: true }).waitFor();
+  await page.getByLabel('指标依据').getByRole('link', { name: /^十一月（/u }).waitFor();
+  assert.equal(await followUp.isEnabled(), true);
+});
 
 test('员工从预算查看项目期间成本，并从指标观测回查本月经营简报', { timeout: 60_000 }, async t => {
   const month = shanghaiDate().slice(0, 7);

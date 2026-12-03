@@ -82,6 +82,18 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
     assert.equal(size.page, size.viewport, '治理问答应在视口内完整显示');
   }
   await question.fill('为什么显示映射冲突？');
+  await page.goBack();
+  const governanceSearch = page.getByPlaceholder(/搜索.*名称、编号/u);
+  await governanceSearch.fill('治理核对映射乙');
+  await page.locator('[data-record-id="GOV-TWO"]').getByRole('button', { name: '核对治理影响' }).click();
+  await question.waitFor();
+  assert.equal(await question.inputValue(), '');
+  await question.fill('单独核对映射乙的来源');
+  await page.goBack();
+  await governanceSearch.fill('治理核对映射甲');
+  await page.locator('[data-record-id="GOV-ONE"]').getByRole('button', { name: '核对治理影响' }).click();
+  await question.waitFor();
+  assert.equal(await question.inputValue(), '为什么显示映射冲突？');
   await button('发送问题').click();
   await page.getByText('正在对照来源编号。', { exact: true }).waitFor();
   const person = app.store.records().find(record => record.type === 'Person');

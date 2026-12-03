@@ -1,6 +1,6 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { FollowUpInput } from './FollowUpInput.tsx';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowUpRight, SendHorizontal } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
@@ -11,6 +11,7 @@ import ConversationHistory from './ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
 import type { ConversationCursor } from './OlderConversations.tsx';
 import type { GovernanceCandidate, GovernanceFinding } from '../server/governance-review.ts';
+import { ConversationDraftContext, useConversationDraft } from './conversation-drafts.ts';
 
 type Saved = { id: string; title: string };
 type Thread = Saved & { messages: { id: string; role: string; content: string; replyMeta?: ReplyMeta; references: { id: string; name: string }[] }[] };
@@ -26,7 +27,8 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
   const stream = useAssistantStream(JSON.stringify([scope, thread?.id]));
   const [selected, setSelected] = useState('');
   const [answerFinding, setAnswerFinding] = useState('');
-  const [question, setQuestion] = useState('');
+  const drafts = useContext(ConversationDraftContext)!;
+  const [question, setQuestion] = useConversationDraft(drafts, JSON.stringify(['governance.review', scope, thread?.id, selected]));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -45,11 +47,11 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
   async function choose(threadId: string) {
     stream.cancel();
     setError('');
-    if (!threadId) { setThread(null); setSelected(''); setQuestion(''); return; }
+    if (!threadId) { setThread(null); setSelected(''); return; }
     setBusy(true);
     try {
       const result = await api('/governance-review/history', { ...scope, threadId });
-      setThread(result.thread); setSelected(''); setAnswerFinding(''); setQuestion('');
+      setThread(result.thread); setSelected(''); setAnswerFinding('');
     } catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
   }

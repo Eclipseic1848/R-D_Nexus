@@ -1,5 +1,5 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
-import { useEffect, useId, useState } from 'react';
+import { useContext, useEffect, useId, useState } from 'react';
 import { FollowUpInput } from './FollowUpInput.tsx';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from './api.js';
@@ -8,6 +8,7 @@ import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.t
 import ConversationHistory from './ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
 import type { ConversationCursor } from './OlderConversations.tsx';
+import { ConversationDraftContext, useConversationDraft } from './conversation-drafts.ts';
 
 type Thread = { id: string; formOrderId?: string; title?: string; updatedAt?: string; messages: { id: string; role: string; content: string; replyMeta?: ReplyMeta; references: { id: string; name: string }[] }[] };
 type Props = { title: string; capabilityId: 'procurement.prepare' | 'value.measure'; contextId: string; fields?: { orderId?: string; previewInput?: Record<string, string | number> } };
@@ -18,18 +19,19 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
   const [thread, setThread] = useState<Thread>();
   const [history, setHistory] = useState<Thread[]>([]);
   const [nextCursor, setNextCursor] = useState<ConversationCursor | null>(null);
-  const [question, setQuestion] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const orderId = fields?.orderId;
-  const stream = useAssistantStream(JSON.stringify([capabilityId, contextId, orderId, thread?.id]));
+  const key = JSON.stringify([capabilityId, contextId, orderId, thread?.id]);
+  const drafts = useContext(ConversationDraftContext)!;
+  const [question, setQuestion] = useConversationDraft(drafts, key);
+  const stream = useAssistantStream(key);
   useEffect(() => {
     let active = true;
     const query = new URLSearchParams({ capabilityId, contextId });
     setThread(undefined);
     setHistory([]);
     setNextCursor(null);
-    setQuestion('');
     setError('');
     setBusy(true);
     api('/assistant?' + query).then(({ threads, nextCursor: next }: { threads: Thread[]; nextCursor: ConversationCursor | null }) => {
@@ -53,7 +55,7 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
       const next = result.thread as Thread;
       setThread(next);
       setHistory(prior => [next, ...prior.filter(item => item.id !== next.id)]);
-      setQuestion('');
+      if (drafts.read(key) === question) setQuestion('');
     } catch (failure) { if (!isAssistantStreamAbort(failure)) setError((failure as Error).message); }
     finally { setBusy(false); }
   }
@@ -62,11 +64,10 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
     <ConversationHistory threads={history} activeId={thread?.id} disabled={busy} onChoose={id => {
       stream.cancel();
       setThread(history.find(item => item.id === id));
-      setQuestion('');
       setError('');
     }} onDeleted={id => {
       setHistory(prior => prior.filter(item => item.id !== id));
-      if (thread?.id === id) { setThread(undefined); setQuestion(''); }
+      if (thread?.id === id) { setQuestion(''); setThread(undefined); }
     }}>
       <OlderConversations cursor={nextCursor} disabled={busy} load={async cursor => {
         const query = new URLSearchParams({ capabilityId, contextId, ...conversationQuery(cursor) });

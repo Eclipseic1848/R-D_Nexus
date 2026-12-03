@@ -47,6 +47,12 @@ export function previousCalendarDate(value) {
   return date.toISOString().slice(0, 10);
 }
 
+const testOutcomes = new Map([['pass', '通过'], ['fail', '未通过'], ['blocked', '受阻'], ['notrun', '未执行']]);
+
+export function formatTestOutcome(value) {
+  return testOutcomes.get(String(value).toLowerCase()) ?? value;
+}
+
 export function download(name, content, type = 'application/json;charset=utf-8') {
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([content], { type })); link.download = name; link.click();

@@ -175,6 +175,8 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
               const url = new URL(reference.downloadUrl || '#' + encodeURIComponent(route), window.location.href).href;
               return `${reference.title} · ${url}`;
             })].join('\n'),
+            message.links?.length && ['办理入口', ...message.links.map(link =>
+              `${link.label} · ${new URL('#' + encodeURIComponent(link.route), window.location.href).href}`)].join('\n'),
           ].filter(Boolean).join('\n\n')} />}
         </article>)}
         {stream.status && <article className="wence-turn user"><h2>你</h2><p>{outgoing.current?.text}</p></article>}

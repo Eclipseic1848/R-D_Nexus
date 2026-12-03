@@ -570,6 +570,9 @@ test('项目周报读取失败可在原项目重试', { timeout: 45_000 }, async
   assert.equal(await description.inputValue(), '本周已核对交付资料，下一步补充验收记录。');
   await description.fill('人工确认的正文保留。\n风险待说明。');
   const instruction = page.getByLabel('周报调整要求');
+  const desktop = page.viewportSize();
+  await instruction.waitFor();
+  assert.ok((await instruction.boundingBox()).width >= (await description.boundingBox()).width - 2);
   await instruction.fill('仅改风险段');
   await button(page, '发送调整要求').click();
   await page.locator('.assistant-stream-text').getByText('先说明风险对应的联调事项。', { exact: true }).waitFor();
@@ -588,6 +591,14 @@ test('项目周报读取失败可在原项目重试', { timeout: 45_000 }, async
   assert.equal(await page.locator('body').getAttribute('data-copied'),
     '已补充风险跟进措施。\n人工确认的正文保留。\n风险待经办人核对联调时间。');
   assert.equal(await instruction.getAttribute('placeholder'), prediction);
+  const accept = button(page, '采用追问建议');
+  for (const width of [desktop.width, 390]) {
+    await page.setViewportSize({ width, height: desktop.height });
+    const box = await instruction.boundingBox(), control = await accept.boundingBox();
+    assert.ok(box.width >= (await description.boundingBox()).width - 2);
+    assert.ok(box.x <= control.x && control.x + control.width <= box.x + box.width);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
   await instruction.press('Tab');
   assert.equal(await instruction.inputValue(), prediction);
   assert.equal(await page.getByText('已补充风险跟进措施。', { exact: true }).count(), 1);
