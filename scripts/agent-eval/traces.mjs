@@ -6,6 +6,8 @@ import { fromModelRefText, mapJsonRefs } from '../../server/coremind-record-refs
 import { changeMarkdownField, restoreModelText, streamedFields } from '../../server/model-stream.mjs';
 import { analyzeRequirement } from '../../server/requirement-analysis.mjs';
 import { verifiedCaseEvidence } from '../../shared/test-design-coverage.ts';
+import { comparePlanDraft, compareTestDraft, planSources } from './draft-outcomes.mjs';
+import { draftReader } from './draft-scope.mjs';
 
 const types = new Map(Object.entries({
   'requirement-analysis': 'requirement-analysis', 'project-planning': 'project-planning',
@@ -84,11 +86,7 @@ function checkPlanEvidence(turn, value, counts) {
   if (!Array.isArray(turn.input.turns) || !Array.isArray(value.plan?.tasks) || !Array.isArray(value.plan?.milestones)) {
     increment(counts, 'planningUnsupported'); return;
   }
-  const sources = new Map(turn.input.turns.filter(row => row?.role === 'user' && hasText(row.id)).map(row => [row.id, row.content]));
-  for (const { name, body } of turn.outputs) {
-    if (!['read_requirement_source', 'read_project_source'].includes(name) || !Array.isArray(body?.documents)) continue;
-    for (const row of body.documents) if (hasText(row?.id) && hasText(row.text)) sources.set(row.id, row.text);
-  }
+  const sources = planSources(turn);
   const normalize = text => text.replace(/\s+/gu, ' ').trim();
   let assessed = false;
   for (const row of [...value.plan.tasks, ...value.plan.milestones]) {
@@ -105,9 +103,10 @@ function checkPlanEvidence(turn, value, counts) {
   increment(counts, assessed ? 'planningTurnsWithComparableQuotes' : 'planningTurnsWithoutComparableQuotes');
 }
 
-export async function replayTrace(entries, type) {
+export async function replayTrace(entries, type, storedDraft) {
   const counts = {};
   let turn;
+  const candidates = [];
   async function finish() {
     if (!turn) return;
     increment(counts, 'requests');
@@ -127,8 +126,10 @@ export async function replayTrace(entries, type) {
         && value.sourceIds.every(id => typeof id === 'string') ? 'reviewShapePassed' : 'reviewShapeFailed');
       return;
     }
-    if (type === 'test-design') return checkTestDesign(turn.input, value, counts);
-    if (type === 'project-planning') return checkPlanEvidence(turn, value, counts);
+    if (type === 'test-design' || type === 'project-planning') {
+      if (storedDraft) candidates.push({ turn, value });
+      return type === 'test-design' ? checkTestDesign(turn.input, value, counts) : checkPlanEvidence(turn, value, counts);
+    }
     if (type !== 'requirement-analysis') { increment(counts, 'noBusinessOracle'); return; }
     const input = decoded(turn.input);
     if (!Array.isArray(input.sources) || !Array.isArray(input.turns)) {
@@ -189,20 +190,34 @@ export async function replayTrace(entries, type) {
     }
   }
   await finish();
+  if (type === 'test-design' && candidates.length) {
+    if (candidates.length !== 1) increment(counts, 'testDraftWithoutSameTurn', candidates.length);
+    else compareTestDraft(decoded(candidates[0].turn.input), decoded(candidates[0].value), storedDraft, counts);
+  } else if (type === 'project-planning' && candidates.length) {
+    const matching = candidates.filter(candidate => candidate.turn.input.turns?.findLast?.(row => row?.role === 'user')?.id === storedDraft.userTurnId);
+    if (matching.length > 1) increment(counts, 'planDraftWithoutSameTurn', candidates.length);
+    else for (const candidate of candidates) comparePlanDraft(decoded(candidate.turn), decoded(candidate.value), storedDraft, counts);
+  }
   return counts;
 }
 
 export async function evaluateTraces(database, sdkRoot) {
   const started = performance.now();
   const db = new DatabaseSync(database, { readOnly: true });
-  const sessions = new Map();
+  const sessions = new Map(), drafts = new Map(), draftScope = {};
   try {
     db.exec('PRAGMA query_only=ON; BEGIN');
-    for (const row of db.prepare('SELECT json FROM assistant_threads').iterate()) {
+    const readDrafts = draftReader(db);
+    const hasOwner = db.prepare("SELECT name FROM pragma_table_info('assistant_threads') WHERE name='username'").get();
+    for (const row of db.prepare(hasOwner ? 'SELECT username,json FROM assistant_threads' : 'SELECT json FROM assistant_threads').iterate()) {
       const thread = JSON.parse(row.json);
       if (thread.kind === 'deleted-thread') continue;
       const type = types.get(thread.capabilityId) || types.get(thread.kind) || 'other';
       collectReceipts(thread, id => sessions.set(id, type));
+      for (const [id, draft] of readDrafts(thread, row.username, draftScope)) {
+        // 一份 SDK 记录只能对应一个可定位的业务快照。
+        drafts.set(id, drafts.has(id) ? null : draft);
+      }
     }
   } finally { db.close(); }
   const counts = {}, byType = {};
@@ -214,7 +229,7 @@ export async function evaluateTraces(database, sdkRoot) {
       const lines = readFileSync(join(sdkRoot, id, 'sessions', id + '.jsonl'), 'utf8').trimEnd().split(/\r?\n/u);
       const entries = lines.map(line => JSON.parse(line));
       if (entries[0]?.kind !== 'header' || entries[0].id !== id) { increment(group, 'invalidLog'); continue; }
-      const result = await replayTrace(entries, type);
+      const result = await replayTrace(entries, type, drafts.get(id));
       increment(group, 'read');
       if (!result.requests) increment(group, 'noRequests');
       for (const [key, n] of Object.entries(result)) group[key] = (group[key] || 0) + n;
@@ -223,5 +238,5 @@ export async function evaluateTraces(database, sdkRoot) {
   for (const group of Object.values(byType)) {
     for (const [key, n] of Object.entries(group)) counts[key] = (counts[key] || 0) + n;
   }
-  return { counts, byType, elapsedMs: Math.round(performance.now() - started) };
+  return { counts, byType, draftScope, elapsedMs: Math.round(performance.now() - started) };
 }

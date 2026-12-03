@@ -3,10 +3,10 @@ import { applicationPreparation } from './application-preparation.ts';
 import { applicationReminders } from './application-reminders.ts';
 import { getActions } from './workflows.mjs';
 
-export function readApplicationDeadlines(user, records, fields, canRead, canWrite, contextId) {
+export function readApplicationDeadlines(user, records, fields, canRead, canWrite, contextId, asOf) {
   const caseId = contextId || fields.caseId;
   if (contextId && fields.caseId && fields.caseId !== contextId) return { 说明: '当前对话关联另一项申报，请在相应申报中查看。', references: [] };
-  const reply = assistantReply({ user, records, capabilityId: 'application.deadlines', contextId: caseId, message: '查看申报期限', canRead, canWrite });
+  const reply = assistantReply({ user, records, capabilityId: 'application.deadlines', contextId: caseId, message: '查看申报期限', canRead, canWrite, asOf });
   const visible = records.filter(item => !item.deleted && !item.archived && canRead(user, item, records));
   if (!caseId) {
     const cases = applicationReminders(visible).map(({ application, stage }) => ({ id: application.id, type: application.type,

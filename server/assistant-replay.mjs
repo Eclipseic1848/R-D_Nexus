@@ -1,14 +1,17 @@
 import { assistantReply } from './assistant.mjs';
+import { readApplicationDeadlines } from './application-discussion.mjs';
 import { catalog } from './catalog.mjs';
 import { readOperationsBrief, selectedBriefObservation } from './operations-brief-discussion.mjs';
 import { validCalendarDate } from './time.mjs';
 
-export const replayCapabilities = new Set(['ops.brief', 'cost.period', 'requirement.impact']);
+export const replayCapabilities = new Set(['ops.brief', 'cost.period', 'requirement.impact', 'application.deadlines', 'version.check']);
 const isFingerprint = value => typeof value === 'string' && /^[0-9a-f]{64}$/u.test(value);
 const isFields = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export function replayFields(capabilityId, fields, references = [], readResult) {
   if (capabilityId === 'cost.period') return { periodStart: fields.periodStart, periodEnd: fields.periodEnd };
+  if (capabilityId === 'application.deadlines' && readResult && fields.caseId)
+    return { caseId: references.some(ref => ref.id === fields.caseId) ? fields.caseId : true };
   if (capabilityId === 'ops.brief' && fields.observationId)
     return { observationId: readResult?.[selectedBriefObservation] ??
       (references.some(ref => ref.id === fields.observationId) ? fields.observationId : true) };
@@ -17,7 +20,10 @@ export function replayFields(capabilityId, fields, references = [], readResult) 
 
 export function readDiscussionBasis(args) {
   if (args.capabilityId === 'ops.brief') return readOperationsBrief(args.user, args.records, args.fields, args.canRead, args.asOf);
-  const { content, references, costLedger } = assistantReply({ ...args, includeCostLedger: true });
+  if (args.capabilityId === 'application.deadlines')
+    return readApplicationDeadlines(args.user, args.records, args.fields, args.canRead, args.canWrite, args.contextId, args.asOf);
+  const { content, references, costLedger, versionRelease } = assistantReply({ ...args, includeCostLedger: true });
+  if (versionRelease) return { content, references, versionRelease };
   return { content, references, ledger: costLedger };
 }
 
@@ -26,8 +32,11 @@ function scope(user) {
 }
 
 function finalResult(reply) {
-  return [reply.content, reply.references, reply.operationsBrief ?? null,
+  const result = [reply.content, reply.references, reply.operationsBrief ?? null,
     reply.costPeriod ? replayFields('cost.period', reply.costPeriod) : null];
+  // 版本检查同时展示结构化发布清单，旧类型继续使用原摘要格式。
+  if (reply.versionRelease) result.push(reply.versionRelease);
+  return result;
 }
 
 export function makeReplayReceipt({ args, reply, sourceIds, reads, runtime, digest }) {

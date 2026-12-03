@@ -23,7 +23,6 @@ import { chatWithKnowledge } from './knowledge-agent.mjs';
 import { continueReview } from './review-dialogue.mjs';
 import { discussBusiness, readFormEvidence } from './business-discussion.mjs';
 import { makeReplayReceipt, readDiscussionBasis, replayCapabilities, replayFields } from './assistant-replay.mjs';
-import { readApplicationDeadlines } from './application-discussion.mjs';
 import { discussionCapabilities } from '../shared/discussion-capabilities.mjs';
 import { canReadSharedKnowledge, knowledgeReadGrant } from './knowledge-access.ts';
 import { isSignedPrice, signedPriceOptions } from './signed-price.ts';
@@ -601,7 +600,7 @@ export function pruneExpiredAttempts(attempts, now = Date.now()) {
   }
 }
 
-export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, analysisLearningRuntimeOptions, knowledgeRuntimeOptions, businessDiscussionRuntimeOptions, dailyRuntimeOptions, workReportRuntimeOptions, projectPlanningRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions, workbenchRuntimeOptions, wenceRuntimeOptions } = {}) {
+export function createApp({ seed, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, analysisLearningRuntimeOptions, knowledgeRuntimeOptions, businessDiscussionRuntimeOptions, dailyRuntimeOptions, workReportRuntimeOptions, projectPlanningRuntimeOptions, productVersionPlanningRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions, workbenchRuntimeOptions, wenceRuntimeOptions } = {}) {
   const entry = publicOrigin ? URL.parse(publicOrigin) : null;
   if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
     throw new Error('RD_NEXUS_ORIGIN 须填写完整的 HTTP 访问地址，可含端口');
@@ -1095,7 +1094,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         if (!action && req.method === 'GET') return send(200, versionPlanning.get(user, requirementId, conversationCursor(Object.fromEntries(requestUrl.searchParams))));
         if (action === 'chat' && req.method === 'POST') {
           const thread = await versionPlanning.chat(user, requirementId, await bodyOf(req),
-            withModelAudit(user, 'product-version-planning'), readCurrentUser);
+            withModelAudit(user, 'product-version-planning', productVersionPlanningRuntimeOptions?.run), readCurrentUser);
           return send(200, { thread });
         }
         if (action === 'confirm' && req.method === 'POST') return send(200, versionPlanning.confirm(user, requirementId, await bodyOf(req)));
@@ -1929,7 +1928,6 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         if (input.discuss === true && [...discussionCapabilities, 'procurement.prepare', 'value.measure'].includes(input.capabilityId)) {
           const asOf = replayCapabilities.has(input.capabilityId) ? shanghaiDate() : undefined;
           const read = (actor, records, fields) => {
-            if (input.capabilityId === 'application.deadlines') return readApplicationDeadlines(actor, records, fields, canRead, canWrite, input.contextId);
             const args = { records, fields, user: actor, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, canRead, canWrite, asOf };
             if (asOf) return readDiscussionBasis(args);
             if (['procurement.prepare', 'value.measure'].includes(input.capabilityId)) return readFormEvidence(input.capabilityId, { ...args, filesForRecord }, fields);

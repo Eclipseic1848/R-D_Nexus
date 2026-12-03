@@ -195,10 +195,15 @@ export async function assessLive(dataRoot, family, trial = 1) {
       requireFact(row.evidence.some(ref => ref.sourceId === changed.id && amount(ref.quote, 13)), '修改缺少本轮工时原文');
     }, { expectation: '保留原任务标识，工时改为 13 人时并引用本轮' });
   }
-  if (!family || family === 'evidence') await assessEvidence({ assess, requireFact, run });
+  if (!family || family === 'evidence' || family === 'wence-date')
+    await assessEvidence({ assess, requireFact, run, dateOnly: family === 'wence-date' });
   if (!family || family === 'design') {
     const { assessDesign } = await import('./live-design.mjs');
     await assessDesign({ assess, requireFact, run });
+  }
+  if (family === 'workflow' || family === 'workflow-change') {
+    const { assessWorkflow } = await import('./live-workflow.mjs');
+    await assessWorkflow({ assess, requireFact, run, changeOnly: family === 'workflow-change' });
   }
   return results;
 }
@@ -243,8 +248,8 @@ export function summarizeLive(trials) {
 }
 
 function validateLiveOptions(repeats, family) {
-  if (family && !['requirement', 'workbench', 'planning', 'evidence', 'design'].includes(family))
-    throw new Error('请选择 requirement、workbench、planning、evidence 或 design');
+  if (family && !['requirement', 'workbench', 'planning', 'evidence', 'design', 'workflow', 'workflow-change', 'wence-date'].includes(family))
+    throw new Error('请选择 requirement、workbench、planning、evidence、design、workflow、workflow-change 或 wence-date');
   if (!Number.isSafeInteger(repeats) || repeats < 1) throw new Error('重复轮数应为正整数');
   if (!process.env.DEEPSEEK_API_KEY?.trim()) throw new Error('服务端未配置 DEEPSEEK_API_KEY，本轮未执行真实模型评测');
 }

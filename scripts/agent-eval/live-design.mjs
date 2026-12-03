@@ -55,10 +55,21 @@ const oracle = [
 ];
 function expectsOneSubmission(expected, steps) {
   const action = /提交|上报|上传|发送|发起|接收|收到|请求/u;
-  const oneTime = /(?:仅|只|总计|共计|合计|一共|共(?=\s*[一1]))[^。；，,]{0,16}[一1]\s*次|(?:次数|数量)\s*(?:(?:为|是|等于|=|仅|只)\s*)+[一1](?![\d.])\s*次?/u;
+  const oneTime = /(?:仅|只|总计|共计|合计|一共|共(?=\s*[一1])).{0,16}?[一1]\s*次/u;
+  const counter = /(?:提交|上报|上传|发送|请求)的?(?:总)?(?:次数|计数|数量|数)\s*(?:(?:为|是|等于|=|仅|只)\s*)+[一1](?![\d.])/u;
   const deniesOne = /(?:不会|不能|不止|多于)[^。；，,]{0,14}[一1]\s*次/u;
   const sentences = expected.normalize('NFKC').split(/[。；，,;\n]+/u);
-  if (sentences.some(sentence => action.test(sentence) && oneTime.test(sentence) && !deniesOne.test(sentence))) return true;
+  // 前端确实发出或后端确实收到多次时，下游只入库一次也不满足验收条件。
+  const multiple = /(?:发起|发送|收到|接收)了?\s*(?:[两二三四五六七八九十百]+|[2-9]\d*|1\d+)\s*次(?:提交|上报|上传|请求)/u;
+  if (sentences.some(sentence => multiple.test(sentence) && !/(?:没有|并未|不会|未)(?:发起|发送|收到|接收)/u.test(sentence))) return false;
+  if (sentences.some(sentence => {
+    if (deniesOne.test(sentence)) return false;
+    if (counter.test(sentence)) return true;
+    const one = oneTime.exec(sentence);
+    if (!one || !action.test(sentence)) return false;
+    return action.test(one[0]) || /^(?:提交|上报|上传|发送|请求)/u.test(sentence.slice(one.index + one[0].length))
+      || /^(?:仅|只|总计|共计|合计|一共|共)(?:发生|执行|有|了)?\s*[一1]\s*次$/u.test(one[0]);
+  })) return true;
   const repeats = /(?:再次|重复|第二次|二次|再一次|重新).{0,9}(?:触发|执行|点击|请求|同步|提交)/u;
   const successful = /成功.{0,8}(?:提交|上报|发送)|(?:提交|上报|发送).{0,6}成功|(?:服务端|后端).{0,6}(?:成功接收|成功收到)/u;
   const noSecond = /(?:不再|不会|未再|没有).{0,8}(?:提交|上报|发送|发起.{0,5}请求)/u;

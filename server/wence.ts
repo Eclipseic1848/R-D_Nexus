@@ -40,6 +40,7 @@ const field = { type: 'string' };
 const dateField = { ...field, description: '上海日期 YYYY-MM-DD' };
 const hiddenSearch = new Set(['ControlledConcept', 'TimePeriod', 'Employment', 'LeaveRequest', 'WorkLog']);
 const normalized = (v: unknown) => typeof v === 'string' ? v.trim().normalize('NFKC').toLowerCase() : '';
+const taskType = (value: unknown) => ['Task', catalog.classes.Task.name].some(type => normalized(type) === normalized(value));
 const offset = (v: unknown) => Number.isSafeInteger(v) && Number(v) >= 0 ? Number(v) : 0;
 const date = (v: unknown, fallback: string) => v === undefined ? fallback : validCalendarDate(v) ? v as string : fail(400, '请选择有效的业务日期');
 const isId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{8,100}$/u.test(v);
@@ -390,7 +391,8 @@ export function createWence(context: Custody) {
         ...(actor.profile.role === 'product' ? ['问共管依据或负责人时，先读取产品详情中的任命关系，再以生效任命的责任人和角色为准。'] : []),
         ...(actor.profile.role === 'project' ? ['用户问本人负责的项目时，用 find_center_records 的 projectDuty=本人负责 取数。明确区分本人负责与本部协作，只列工具核实的项目和交付，按用户所问范围引用。'] : []),
         ...(['algorithm', 'project'].includes(actor.profile.role) ? ['问某项目在某天到期的任务，用 find_center_records 的 type=Task、project 和 dueOn 按项目和日期查。使用列表返回的日期、人员、所属部门，必要时用完整任务名称打开详情。',
-          '追问同一项任务的计划完成日时，沿用上轮出处定位任务，用 read_center_record 核对当前记录的计划结束日期，并在正文中写出完整年月日。当前记录缺少计划日期时说明未登记。'] : []),
+          '日期查询的结论先写当日任务清单。关联记录里其他日期的任务只在用户要求对照时说明，不计入当日清单。也不把它的记录放入当日清单出处。只给用户可核对的业务结果。',
+          '追问同一项任务的计划完成日时，沿用上轮出处定位任务，用 read_center_record 核对当前记录的计划结束日期，只保留该任务和支持其结论的出处，写出完整年月日。当前记录缺少计划日期时说明未登记。'] : []),
         '涉及中心事实时，用业务工具核对。整理上文已有结论时，可沿用对话中已经核对的依据。需要补充事实时，先找最相关的业务记录，再查关键关联。通用方案要说明假设。',
         '宽泛问题先核对与问题最相关的少量业务记录，按紧急程度给出结论和覆盖范围。拿到足够支撑结论的依据后就作答，按用户追问再查其他方向。',
         ...(centerAccess ? ['用户限定已签约时以当前签约范围为准，空名单只说明未核实已签约客户。按已读的合同办理状态解释未计入原因。立项、拟签合同、报价或同一项目的多条关联记录都不能当作另一家已签客户。',
@@ -447,11 +449,19 @@ export function createWence(context: Custody) {
       const current = context.store.thread(actor.user.id, id);
       if (current?.requestId === input.requestId) return show(thread(id));
       if (previous?.messages.at(-1)?.id !== current?.messages.at(-1)?.id) fail(409, '对话已更新，请重新打开后继续');
+      const dueDates = new Set(reads.flatMap(({ name, args: [input] }) =>
+        name === 'find_center_records' && taskType(input.type) && typeof input.dueOn === 'string' && validCalendarDate(input.dueOn)
+          ? [input.dueOn] : []));
+      const dueDate = dueDates.size === 1 ? [...dueDates][0] : undefined;
+      const inDateScope = (id: string) => {
+        const record = live.visible.get(id);
+        return !dueDate || !record || !isA(record.type, 'Task') || record.data.plannedEnd === dueDate;
+      };
       const selected = strings(value.referenceIds).flatMap(id => {
         const current = scope.citations.get(id);
         const earlier = earlierReferences.get(id);
         const reference = earlier ? preferReference(current, earlier) : current;
-        return reference && live.visible.has(id) ? [reference] : [];
+        return reference && live.visible.has(id) && inDateScope(id) ? [reference] : [];
       });
       const answer = value.message.trim();
       const namedTasks = ['algorithm', 'project'].includes(actor.profile.role) ? [...scope.citations.keys()].filter(id => {
@@ -459,9 +469,10 @@ export function createWence(context: Custody) {
         const title = normalized(row?.data.nameZh);
         return row && isA(row.type, 'Task') && title && normalized(answer).includes(title);
       }) : [];
-      const taskReferences = [...new Set([...namedTasks, ...scope.taskSources])].slice(0, 5)
+      const taskReferences = [...new Set([...namedTasks, ...scope.taskSources])].filter(inDateScope).slice(0, 5)
         .flatMap(id => live.visible.has(id) && scope.citations.has(id) ? [scope.citations.get(id)!] : []);
-      const references = selected.length || taskReferences.length ? [...taskReferences, ...selected] : [...scope.citations.values()].slice(0, 8);
+      const references = selected.length || taskReferences.length ? [...taskReferences, ...selected]
+        : [...scope.citations.values()].filter(reference => inDateScope(reference.id)).slice(0, 8);
       const unique = [...new Map(references.map(item => [item.id, item])).values()];
       const compensation = reads.some(read => read.name === 'read_individual_compensation');
       const dependencies = [...new Set([...scope.dependencies, ...history.filter(turn => !turn.compensation).flatMap(turn => turn.dependencies ?? [])])];
