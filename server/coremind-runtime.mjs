@@ -89,6 +89,13 @@ export function parseModelContent(content, markdownField) {
   return null;
 }
 
+/**
+ * @param {{assistantId: string, sessionId?: string, systemPrompt: string, input: unknown,
+ *   skills?: {id: string, name: string, description: string, body: string, version: string}[],
+ *   tools?: import('coremind-ai').CoreMindToolDefinition[],
+ *   previewText?: (value: Record<string, any>) => string | undefined}} request
+ * @param {{apiKey?: string, baseUrl?: string, dataRoot?: string}} [options]
+ */
 export async function runCoreMindJson(request, options = {}) {
   const deadline = performance.now() + runBudgetMs;
   try {
