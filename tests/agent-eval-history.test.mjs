@@ -91,6 +91,7 @@ test('历史评测从只读快照执行规则，分开缺原输入、模型存�
   audit.run('失败', '模型调用耗时 322 毫秒');
   audit.run('失败', '模型调用耗时 238 毫秒，失败分类 输出格式，CoreMind 2.4.0');
   audit.run('失败', '模型调用耗时 91 毫秒，失败分类 ' + privateValue);
+  audit.run('失败', '模型调用耗时 100 毫秒，失败分类 模型服务暂时异常，CoreMind 2.4.0');
   db.close();
   const digest = () => createHash('sha256').update(readFileSync(path)).digest('hex');
   const original = digest();
@@ -104,8 +105,8 @@ test('历史评测从只读快照执行规则，分开缺原输入、模型存�
   assert.deepEqual(report.analysisEvidence, { exactQuote: 1, sourceUnavailable: 1, quoteNotInStoredSource: 1 });
   assert.deepEqual(report.ruleReplay, { matched: 1, differentOnCurrentSnapshot: 1, unavailableModelOrUnpaired: 1 });
   assert.equal(report.unavailableTurns.originalFormOrModeNotRetained, 1);
-  assert.deepEqual(report.modelCallAudit, { succeeded: 1, failed: 3, unknown: 0, measured: 4, p50Ms: 121, p95Ms: 322,
-    failureClasses: { 历史未分类: 2, 输出格式: 1 } });
+  assert.deepEqual(report.modelCallAudit, { succeeded: 1, failed: 4, unknown: 0, measured: 5, p50Ms: 121, p95Ms: 322,
+    failureClasses: { 历史未分类: 2, 输出格式: 1, 模型服务暂时异常: 1 } });
   assert.ok(!JSON.stringify(report).includes(privateValue));
 });
 

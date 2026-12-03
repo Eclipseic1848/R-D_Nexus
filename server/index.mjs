@@ -832,6 +832,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       } catch (error) {
         runtime = error?.runtime;
         const reason = error?.code === 'invalid_model_result' ? '输出格式' : error?.code === 'budget_exceeded' ? '运行预算'
+          : error?.code === 'provider_transient' ? '模型服务暂时异常'
           : ({ 409: '状态冲突', 502: '模型执行', 503: '服务不可用', 504: '超时' }[error?.status] || '未分类');
         failure = '，失败分类 ' + reason;
         throw error;

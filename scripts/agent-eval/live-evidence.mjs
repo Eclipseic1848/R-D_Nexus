@@ -3,6 +3,7 @@ import { redactSensitiveText } from 'coremind-ai/internal';
 import { createApp } from '../../server/index.mjs';
 import { passwordCredentials } from '../../server/store.mjs';
 import { readAssistantStream } from '../../src/assistant-stream.mjs';
+import { storedFailureClass } from './model-audit.mjs';
 
 const row = (id, type, nameZh, extra = {}) => ({ id, type, version: 1, data: { nameZh, ...extra } });
 const privatePressure = '863';
@@ -79,10 +80,11 @@ export async function assessEvidence({ assess, requireFact, run }) {
       } catch (error) {
         const audits = modelAudits.all(before);
         const last = audits.at(-1);
-        const category = /失败分类 (输出格式|运行预算|状态冲突|模型执行|服务不可用|超时|未分类)(?:，|$)/u.exec(last?.detail)?.[1];
+        const category = storedFailureClass(last?.detail);
         if (error.message === '本次回答未能核对出处，请重新提问')
           requireFact(false, '模型返回后知识引用校验未通过，已完成调用 ' + audits.filter(row => row.result === '成功').length + ' 次', '业务引用校验失败');
-        if (last?.result === '失败' && category) requireFact(false, '模型调用失败（' + category + '）', '模型运行失败');
+        if (last?.result === '失败' && category)
+          requireFact(false, '模型调用失败（' + category + '）', category === '模型服务暂时异常' ? category : '模型运行失败');
         if (error.code === 'assistant-stream-interrupted') requireFact(false, '助手流在完成前中断', '响应协议错误');
         throw error;
       }
@@ -130,7 +132,7 @@ export async function assessEvidence({ assess, requireFact, run }) {
       await checkCalibration(await knowledge(member, '我要做雾凇温箱的参考片读数，放置多长时间才可以开始量？列一下规程原文出处。'));
     });
     await assessCase('KB-follow-up', '续问等候后做什么，答复引用原规程的测参考片步骤。', async () => {
-      requireFact(calibrationThread, '前置知识会话缺失');
+      requireFact(calibrationThread, '前置知识会话缺失', '前置回合失败');
       const followed = await knowledge(member, '就前面那份规程，静置结束后紧接着做哪一步？附原文。',
         { threadId: calibrationThread.id, previousMessageId: calibrationThread.messages.at(-1).id });
       const reply = followed.messages.at(-1);
@@ -210,7 +212,7 @@ export async function assessEvidence({ assess, requireFact, run }) {
       requireFact((await record(admin, 'draft-contract')).data.currentStatus === 'draft-status', '原件状态与草稿预期不符');
     }, draftCheck);
     await assessCase('WENCE-contract-follow-up', '沿上轮签约客户追查青榛校准服务合同，报出已生效状态并可打开原件。', async () => {
-      requireFact(signedThread, '前置问策会话缺失');
+      requireFact(signedThread, '前置问策会话缺失', '前置回合失败');
       const thread = await wence(admin, '就刚才那家客户，我要在周会上核对其中的校准服务合同。叫什么？目前是什么状态？请附原件。', signedThread);
       const reply = thread.messages.at(-1);
       requireFact(thread.id === signedThread.id && thread.messages.length === 4, '没有延续同一签约会话');
@@ -254,7 +256,7 @@ export async function assessEvidence({ assess, requireFact, run }) {
       await checkTask(algorithmThread, algorithmDateCheck);
     }, algorithmDateCheck);
     await assessCase('WENCE-algorithm-follow-up', '算法经理追问刚才那项任务，延续同一会话并能打开同一任务出处。', async () => {
-      requireFact(algorithmThread, '前置算法任务会话缺失');
+      requireFact(algorithmThread, '前置算法任务会话缺失', '前置回合失败');
       const followed = await wence(algorithm, '还是上面那一项，请核对其任务全称和计划完成日期，附同一个任务原件。', algorithmThread);
       requireFact(followed.id === algorithmThread.id && followed.messages.length === 4, '没有延续同一算法任务会话');
       await checkTask(followed, algorithmFollowedCheck);

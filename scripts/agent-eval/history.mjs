@@ -11,6 +11,7 @@ import { applicationPreparation } from '../../server/application-preparation.ts'
 import { canRead, canWrite, digest } from '../../server/index.mjs';
 import { shanghaiDate } from '../../server/time.mjs';
 import { projectWeeklyView } from '../../server/weekly-review.ts';
+import { storedFailureClass } from './model-audit.mjs';
 
 const capabilities = new Set([...assistantCapabilities({ role: 'manager' }).map(row => row.id),
   'governance.note', 'governance.review', 'quote.note', 'application.note', 'project-weekly-review',
@@ -40,13 +41,12 @@ function historicalCalls(db) {
   const calls = { succeeded: 0, failed: 0, unknown: 0, failureClasses: {} };
   const times = [];
   const rows = db.prepare(`SELECT result, substr(detail,1,instr(detail,' 毫秒')+2) AS timing,
-    CASE WHEN result='失败' AND instr(detail,'，失败分类 ')>0 THEN substr(detail,instr(detail,'，失败分类 '),12) END AS classification
+    CASE WHEN result='失败' AND instr(detail,'，失败分类 ')>0 THEN substr(detail,instr(detail,'，失败分类 '),16) END AS classification
     FROM audit WHERE action='assistant.model.run'`);
   for (const row of rows.iterate()) {
     bump(calls, row.result === '成功' ? 'succeeded' : row.result === '失败' ? 'failed' : 'unknown');
     if (row.result === '失败') {
-      const category = /^，失败分类 (输出格式|运行预算|状态冲突|模型执行|服务不可用|超时|未分类)(?:，|$)/u.exec(row.classification);
-      bump(calls.failureClasses, category?.[1] || '历史未分类');
+      bump(calls.failureClasses, storedFailureClass(row.classification) || '历史未分类');
     }
     const match = /^模型调用耗时 (\d+) 毫秒/u.exec(row.timing);
     if (match) times.push(Number(match[1]));

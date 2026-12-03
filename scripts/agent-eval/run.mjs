@@ -2,16 +2,20 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { evaluateHistory } from './history.mjs';
+import { evaluateHistory, historyErrors } from './history.mjs';
 import { evaluateTraces } from './traces.mjs';
 import { evaluateRegistered } from './registered.mjs';
 import { evaluateSpecialized } from './specialized.mjs';
+import { summarizeVariantCoverage } from './coverage.mjs';
 
 const { values } = parseArgs({ options: {
   database: { type: 'string' }, 'sdk-root': { type: 'string' }, 'out-dir': { type: 'string' },
-  all: { type: 'boolean' }, 'variants-only': { type: 'boolean' },
+  all: { type: 'boolean' }, 'variants-only': { type: 'boolean' }, 'live-repeats': { type: 'string' },
 } });
 if (values['variants-only'] && (values.database || values['sdk-root'])) throw new Error('仅跑变体时应省略历史库参数');
+const liveRepeats = Number(values['live-repeats']);
+if (values['live-repeats'] !== undefined && (values['variants-only'] || !Number.isSafeInteger(liveRepeats) || liveRepeats < 1))
+  throw new Error('真实模型重复轮数须为正整数，并使用包含业务评测的模式');
 const started = performance.now();
 const report = { timestamp: new Date().toISOString(),
   revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
@@ -24,10 +28,7 @@ mkdirSync(out, { recursive: true });
 const db = values.database || 'data/workspace.sqlite';
 if (!values['variants-only'] && (values.database || values['sdk-root'] || existsSync(db))) {
   report.history = evaluateHistory(db);
-  const h = report.history;
-  if (h.malformed || h.unknown || h.storedContract.invalid || h.analysisEvidence.invalid || h.analysisEvidence.quoteNotInStoredSource
-    || h.ruleReplay.invalidResult || h.ruleReplay.executionError || h.runFingerprint.mismatch ||
-    h.runFingerprint.invalidReceipt || h.runBasisReplay.executionError) report.errors.push('历史数据或业务契约校验失败');
+  report.errors.push(...historyErrors(report.history));
   if (values['sdk-root']) {
     report.traces = await evaluateTraces(db, values['sdk-root']);
     const c = report.traces.counts;
@@ -36,19 +37,29 @@ if (!values['variants-only'] && (values.database || values['sdk-root'] || exists
       c.reviewShapeFailed || c.testDesignContractFailed) report.errors.push('运行记录回放有缺失或失败');
   }
 }
-const seen = new Set(), groups = new Map();
-for (const [method, evaluate] of [['隔离 HTTP', evaluateRegistered], ['专用业务执行器及隔离 HTTP', evaluateSpecialized]]) {
-  for (const row of await evaluate()) {
-    if (seen.has(row.id)) throw new Error('用例编号重复 ' + row.id);
-    seen.add(row.id);
-    const task = groups.get(row.taskType) || { taskType: row.taskType, method, total: 0, passed: 0 };
-    task.total++; task.passed += Number(row.passed);
-    groups.set(row.taskType, task);
-    report.cases.push(row);
+report.cases = [
+  ...(await evaluateRegistered(report.history)).map(row => ({ ...row, method: '隔离 HTTP' })),
+  ...await evaluateSpecialized(),
+];
+const coverage = summarizeVariantCoverage(report.cases);
+report.tasks = coverage.tasks;
+report.errors.push(...coverage.errors);
+if (liveRepeats) {
+  if (!process.env.DEEPSEEK_API_KEY?.trim()) report.errors.push('缺少服务端模型凭据，未执行真实模型评测');
+  else {
+    const { runLiveEvaluation } = await import('./live.mjs');
+    try {
+      const live = await runLiveEvaluation(liveRepeats);
+      writeFileSync(join(out, 'live.json'), JSON.stringify(live, null, 2) + '\n', 'utf8');
+      report.live = { total: live.total, passed: live.passed, cases: live.cases, stableCases: live.stableCases,
+        repeats: live.repeats, runtimeCalls: live.runtimeCalls, attemptsWithRuntime: live.attemptsWithRuntime };
+      if (live.passed !== live.total) report.errors.push('真实模型业务题有未通过项，见 live.json');
+    } catch (error) {
+      report.errors.push('真实模型评测未完成');
+      console.error('真实模型评测未完成', error.name);
+    }
   }
 }
-report.tasks = [...groups.values()];
-if (report.tasks.some(task => task.total < 30 || task.passed !== task.total)) report.errors.push('泛化用例失败或类型样本不足');
 if (values.all) {
   const suites = [
     ['业务回归', ['--test', '--test-reporter=tap', 'tests/*.test.mjs']],
@@ -80,7 +91,8 @@ const markdown = ['# 研枢助手评测', '', '工作区基于提交 `' + report
   report.traces ? `关联运行记录 ${report.traces.counts.sessions || 0} 份，终稿解析 ${report.traces.counts.parsed || 0}/${report.traces.counts.requests || 0} 轮。` : '本次没有读取 SDK 轨迹。',
   '', `受控变体 ${report.cases.length - failures.length}/${report.cases.length}。模型执行器使用可控输出，业务服务、权限与校验运行真实代码。`,
   '', '| 任务 | 执行层 | 通过 | 总数 |', '| --- | --- | ---: | ---: |',
-  ...report.tasks.map(t => `| ${t.taskType} | ${t.method} | ${t.passed} | ${t.total} |`),
+  ...report.tasks.map(t => `| ${t.taskType} | ${Object.entries(t.methods).map(([name, n]) => name + ' ' + n).join('、')} | ${t.passed} | ${t.total} |`),
+  ...(report.live ? [`\n真实模型业务题通过 ${report.live.passed}/${report.live.total} 次，${report.live.stableCases}/${report.live.cases} 题在全部 ${report.live.repeats} 轮通过。[逐题成绩](live.json)`] : []),
   ...report.regression.map(s => `\n${s.name}：${s.passed ? '通过' : '失败'}${s.tests ? `，${s.pass}/${s.tests}，跳过 ${s.skipped}` : ''}。`),
   ...failures.map(row => `\n- ${row.id} · ${row.category} · ${row.detail}`), ...report.errors.map(message => '\n- ' + message), ''];
 writeFileSync(join(out, 'report.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
