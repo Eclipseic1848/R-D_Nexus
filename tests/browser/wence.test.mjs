@@ -1,3 +1,4 @@
+import { memoryTestBackend } from '../fixtures/memory-backend.mjs';
 import assert from 'node:assert/strict';
 import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
@@ -13,9 +14,12 @@ import { staffingWeek } from '../fixtures/wence-staffing.mjs';
 
 test('问策逐轮复制正文和办理入口，链接能重新打开个人记忆和知识草稿', { timeout: 45_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
-  const app = createApp({ filename: ':memory:', initialAdmin: { username: 'admin' }, initialPassword: password,
+  const app = createApp({ memoryBackend: memoryTestBackend(), filename: ':memory:', initialAdmin: { username: 'admin' }, initialPassword: password,
     seed: () => seedRecords().map(item => item.id === 'ORG-RD' ? { ...item, data: { ...item.data, nameZh: '研发中心' } } : item),
-    wenceRuntimeOptions: { run: async () => ({ value: { message: '这是只有正文的答复。', referenceIds: [] } }) } });
+    wenceRuntimeOptions: { run: async ({ input, systemPrompt }) => ({ value: {
+      message: input.问题 === '帮我准备下次例会提纲。' && systemPrompt.includes('先列需要我拍板的事项')
+        ? '一、需要我拍板的事项' : '这是只有正文的答复。', referenceIds: [],
+    } }) } });
   t.after(() => closeBrowserApp(app));
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
@@ -26,6 +30,11 @@ test('问策逐轮复制正文和办理入口，链接能重新打开个人记�
   await page.getByLabel('账号', { exact: true }).fill('admin');
   await page.getByLabel('密码', { exact: true }).fill(password);
   await page.getByRole('button', { name: '登录', exact: true }).click();
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '我的工作台', exact: true }).click();
+  const workbench = page.getByRole('textbox', { name: '向工作助手提问' });
+  await workbench.fill('以后准备周会材料时，先列需要我拍板的事项。');
+  await workbench.press('Enter');
+  await page.getByRole('log').getByText(/已记住.*先列需要我拍板的事项/u).waitFor();
   await openSidebarItem(page, '平台能力', '问策Agent');
   const question = page.getByLabel('向问策Agent 提问', { exact: true });
   const dialogue = page.getByRole('log', { name: '对话消息' });
@@ -40,6 +49,9 @@ test('问策逐轮复制正文和办理入口，链接能重新打开个人记�
     await question.press('Enter');
     await dialogue.getByText(result, { exact: true }).waitFor();
   }
+  await question.fill('帮我准备下次例会提纲。');
+  await question.press('Enter');
+  await dialogue.getByText('一、需要我拍板的事项', { exact: true }).waitFor();
   await page.reload();
   const copy = dialogue.getByRole('button', { name: '复制回复', exact: true });
   const copied = [];

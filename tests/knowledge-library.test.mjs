@@ -1,3 +1,4 @@
+import { memoryTestBackend } from './fixtures/memory-backend.mjs';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
@@ -6,7 +7,8 @@ import { answerFromRetrievedPassage } from './browser/knowledge-model.mjs';
 
 test('知识库按部门审批，生效修订与旧版出处可分别查阅', async t => {
   const password = randomBytes(18).toString('base64url');
-  const app = createApp({ filename: ':memory:', initialPassword: password,
+  const memoryBackend = memoryTestBackend();
+  const app = createApp({ memoryBackend, filename: ':memory:', initialPassword: password,
     initialAdmin: { username: 'library.admin', name: '管理员' }, knowledgeRuntimeOptions: { run: answerFromRetrievedPassage } });
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   t.after(() => app.close());
@@ -82,7 +84,11 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   assert.equal((await author(draftPath + '/files')).files[0].id, attachment.id);
   const { item: submitted } = await author(path, { action: 'submit', id: draft.id, version: restored.version });
   await other(path, { action: 'publish', id: draft.id, version: submitted.version }, 404);
+  const departmentBank = memoryBackend.bank('shared', 'department:' + testDept.id);
+  assert.deepEqual(await memoryBackend.recall(departmentBank, '提测前检查什么？', [draft.id]), []);
   const { item: published } = await reviewer(path, { action: 'publish', id: draft.id, version: submitted.version });
+  assert.ok((await memoryBackend.recall(departmentBank, '提测前检查什么？', [draft.id]))
+    .some(hit => hit.id === published.id && hit.version === String(published.version)));
   assert.equal(published.revision, 1);
   await other('records/' + published.id, undefined, 404);
 
@@ -161,4 +167,11 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   assert.equal((await author('state')).recycledKnowledgeDrafts.length, 0);
   assert.equal((await author(path)).items.find(item => item.id === versionTwo.id).canRevise, false);
   await author(path, { action: 'revise', id: versionTwo.id, version: versionTwo.version }, 403);
+  await other(path, { action: 'withdraw', id: versionTwo.id, version: versionTwo.version }, 404);
+  const { item: withdrawn } = await reviewer(path, { action: 'withdraw', id: versionTwo.id, version: versionTwo.version });
+  assert.equal(withdrawn.status, 'withdrawn');
+  assert.equal((await reviewer(path + '?filter=current')).items.some(item => item.id === published.id), false);
+  assert.deepEqual(await memoryBackend.recall(departmentBank, '提测检查清单', [published.id, versionTwo.id]), []);
+  const { thread: afterWithdrawal } = await reviewer('assistant/chat', { capabilityId: 'knowledge.search', message: '提测检查清单' });
+  assert.ok(!afterWithdrawal.messages.at(-1).knowledgeCitations?.some(item => [published.id, versionTwo.id].includes(item.recordId)));
 });

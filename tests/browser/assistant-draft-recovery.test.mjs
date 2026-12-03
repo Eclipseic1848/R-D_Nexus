@@ -1,3 +1,4 @@
+import { memoryTestBackend } from '../fixtures/memory-backend.mjs';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -437,7 +438,7 @@ test('日报整理成功立即出现在展开的本人历史，日期切换后�
 });
 
 test('我的记忆引导建立首条偏好，键盘可更正并恢复各条编辑', { timeout: 30_000 }, async t => {
-  const { login } = await start(t);
+  const { login } = await start(t, { memoryBackend: memoryTestBackend() });
   const page = await login('member');
   await openSidebarItem(page, '我的账户', '我的记忆');
   await button(page, '去工作台设置偏好').click();

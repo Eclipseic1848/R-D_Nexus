@@ -96,8 +96,18 @@ switch_release() (
   sudo systemctl stop rd-nexus
   cd "$old"
   sudo env RD_NEXUS_DATA_DIR="$work_data" "$node_home/node" scripts/backup.mjs --work "$snapshot"
+  if [[ -f "$release/scripts/sync-hindsight-memory.mjs" ]]; then
+    sudo -u rd-nexus /opt/rd-nexus/hindsight/pg/bin/pg_dump --format=custom \
+      -h /run/rd-nexus-hindsight-pg -p 18771 -d hindsight |
+      sudo bash -c 'umask 077; cat > "$1"' _ "$snapshot/hindsight.dump"
+  fi
   sudo ln -sfnT "$release" "$deployment/current"
   switched=1
+  if [[ -f "$release/scripts/sync-hindsight-memory.mjs" ]]; then
+    sudo systemd-run --quiet --wait --pipe --collect --property=User=rd-nexus \
+      --property=EnvironmentFile=/etc/rd-nexus/hindsight-work.env \
+      "$node_home/node" "$release/scripts/sync-hindsight-memory.mjs" --work "$work_data"
+  fi
   sudo systemctl start rd-nexus
   if ! wait_for_held_release "$release"; then
     echo '新版本未通过维护状态下的健康检查，恢复旧版本。' >&2

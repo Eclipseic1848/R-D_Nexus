@@ -10,10 +10,10 @@ import './knowledge-library.css';
 
 type Scope = 'department' | 'center';
 type Entry = {
-  id: string; title: string; body: string; managed: boolean; status: 'draft' | 'submitted' | 'published' | 'existing';
+  id: string; title: string; body: string; managed: boolean; status: 'draft' | 'submitted' | 'published' | 'withdrawn' | 'existing';
   version: number; revision?: number; seriesId?: string; active: boolean; updatedAt?: string; sourceStatus?: string;
   scope?: Scope; organizationName?: string; ownerName?: string; confirmedAt?: string; confirmedBy?: string;
-  canEdit: boolean; canRevise: boolean; canPublish: boolean;
+  canEdit: boolean; canRevise: boolean; canPublish: boolean; canWithdraw?: boolean;
 };
 type EntrySummary = Omit<Entry, 'body'> & { hit?: ReturnType<typeof knowledgeMatch> };
 type Library = {
@@ -26,6 +26,7 @@ type KnowledgeDraft = { title: string; body: string; scope: Scope; organizationI
 function entryStatus(entry: EntrySummary) {
   if (entry.status === 'existing') return ['业务参考资料', entry.sourceStatus && '原记录：' + entry.sourceStatus].filter(Boolean).join(' · ');
   if (entry.status === 'published') return entry.active ? '已发布 · 当前生效' : '已发布 · 历史版本';
+  if (entry.status === 'withdrawn') return '已撤回';
   return entry.status === 'draft' ? '草稿' : '待发布';
 }
 
@@ -135,7 +136,7 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
     try { await search(id); } catch (cause) { setError((cause as Error).message); }
     finally { setBusy(false); }
   }
-  async function act(action: 'save' | 'submit' | 'publish' | 'return' | 'revise') {
+  async function act(action: 'save' | 'submit' | 'publish' | 'return' | 'revise' | 'withdraw') {
     if (busy || (action === 'save' && latestDraft)) return;
     const origin = window.location.hash;
     const draftKey = 'knowledge-editor:' + entryId;
@@ -147,11 +148,13 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
         ...(action === 'save' && draft && { title: draft.title, body: draft.body, ...(item ? { version: draft.version } :
           { scope: draft.scope, organizationId: draft.organizationId, requestId: draft.requestId }) }),
       };
-      const result: { item: Entry } = await api('/knowledge-library', payload);
+      const result: { item: Entry; memorySyncPending?: boolean } = await api('/knowledge-library', payload);
       if (action === 'save' && drafts.read(draftKey) === serialized) drafts.write(draftKey, '');
       if (!stillHere()) return;
-      go(result.item.id, undefined, result.item.status === 'published' ? 'current' : 'drafts');
-      setNotice({ save: '草稿已保存', submit: '已提交发布确认', publish: '新版本已生效', return: '已退回起草人', revise: '已创建修订草稿' }[action]);
+      go(result.item.id, undefined, result.item.status === 'published' ? 'current' : result.item.status === 'withdrawn' ? 'previous' : 'drafts');
+      const notice = { save: '草稿已保存', submit: '已提交发布确认', publish: '新版本已生效', return: '已退回起草人',
+        revise: '已创建修订草稿', withdraw: '发布已撤回' }[action];
+      setNotice(result.memorySyncPending ? notice + '，共享记忆待同步。' : notice);
       setLoadAttempt(value => value + 1);
     } catch (cause) {
       if (!stillHere()) return;
@@ -230,7 +233,7 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
         <p>{[item.revision && '第 ' + item.revision + ' 版', item.organizationName, entryStatus(item), item.managed && item.ownerName && '起草人 ' + item.ownerName]
           .filter(Boolean).join(' · ')}</p></div><button type="button" onClick={() => pick('')}>返回知识库列表</button></div>
       <div className="knowledge-content">
-      {item.status === 'published' && <p>{item.confirmedBy ? '发布人 ' + item.confirmedBy + ' · ' : ''}
+      {(item.status === 'published' || item.status === 'withdrawn') && <p>{item.confirmedBy ? '发布人 ' + item.confirmedBy + ' · ' : ''}
         {dateText(item.confirmedAt)}</p>}
       {knowledgeBodyParts(item.body).map(part => {
         const match = part.location === sourceLocation && item.id === entryId;
@@ -243,6 +246,7 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
         {item.canPublish && <button className="primary" type="button" data-tour="knowledge-publish" onClick={() => void act('publish')} disabled={busy}>确认发布</button>}
         {item.canPublish && <button type="button" onClick={() => void act('return')} disabled={busy}>退回草稿</button>}
         {item.canRevise && <button type="button" data-tour="knowledge-revise" onClick={() => void act('revise')} disabled={busy}>起草修订</button>}
+        {item.canWithdraw && <button type="button" onClick={() => void act('withdraw')} disabled={busy}>撤回发布</button>}
         {(!item.managed || item.status === 'published') && <button type="button" {...assistantPurposeProps('knowledge.search')} disabled={busy} onClick={() => void askSource(item.id)}><Sparkles size={16} aria-hidden="true" />查这份资料</button>}
         {!item.managed && <button type="button" onClick={() => open(item.id)}>打开原业务记录</button>}
       </div>

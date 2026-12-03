@@ -1,3 +1,4 @@
+import { memoryTestBackend } from './fixtures/memory-backend.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomBytes } from 'node:crypto';
@@ -8,7 +9,7 @@ test('个人记忆服从明确指令，跨登录沿用，账号隔离，可纠�
   const password = randomBytes(18).toString('base64url');
   const prompts = [];
   const modelInputs = [];
-  const app = createApp({ seed: seedRecords, filename: ':memory:', initialPassword: password,
+  const app = createApp({ memoryBackend: memoryTestBackend(), seed: seedRecords, filename: ':memory:', initialPassword: password,
     initialAdmin: { username: 'admin' },
     workbenchRuntimeOptions: { run: async modelRequest => {
       prompts.push(modelRequest.systemPrompt);
@@ -76,6 +77,8 @@ test('个人记忆服从明确指令，跨登录沿用，账号隔离，可纠�
   await request('/assistant/chat', me, costQuery);
   assert.match(prompts.at(-1), /先展示交付风险/u);
   await request('/assistant/chat', other, costQuery);
+  assert.doesNotMatch(prompts.at(-1), /先展示交付风险/u);
+  await ask(me, '这个项目本周实际用了多少工时？');
   assert.doesNotMatch(prompts.at(-1), /先展示交付风险/u);
   await ask(other, '总结一下我的项目');
   assert.doesNotMatch(prompts.at(-1), /先展示交付风险/u);
