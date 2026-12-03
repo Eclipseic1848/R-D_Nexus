@@ -24,6 +24,9 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   }
   const admin = browser();
   await admin('login', { username: 'library.admin', password });
+  const beforeSetup = await admin('knowledge-library');
+  assert.equal(beforeSetup.canDraft, false);
+  assert.equal(beforeSetup.draftSetup, 'configure');
   const { record: center } = await admin('records', { type: 'OrganizationalUnit', data: { nameZh: '研发中心' } }, 201);
   const { record: testDept } = await admin('records', { type: 'OrganizationalUnit', data: { nameZh: '测试部', orgUnitOf: center.id } }, 201);
   const { record: researchDept } = await admin('records', { type: 'OrganizationalUnit', data: { nameZh: '研发部', orgUnitOf: center.id } }, 201);
@@ -40,7 +43,14 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   const author = await createAccount('library.writer', 'member', testDept);
   const reviewer = await createAccount('library.manager', 'manager', testDept);
   const other = await createAccount('library.other', 'manager', researchDept);
+  const viewer = await createAccount('library.viewer', 'viewer', testDept);
   const path = 'knowledge-library';
+  assert.equal((await author(path)).canDraft, true);
+  const viewerLibrary = await viewer(path);
+  assert.equal(viewerLibrary.canDraft, false);
+  assert.equal(viewerLibrary.draftSetup, undefined);
+  await viewer(path, { action: 'save', scope: 'department', organizationId: testDept.id,
+    title: '不允许起草', body: '只读账号不能创建草稿。' }, 403);
   const { item: draft } = await author(path, { action: 'save', scope: 'department', organizationId: testDept.id,
     title: '提测检查清单', body: '提测前校验绿灯。' });
   assert.equal((await reviewer(path)).items.some(item => item.id === draft.id), false);

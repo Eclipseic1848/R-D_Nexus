@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { seedRecords } from '../server/seed.mjs';
 import { validateAll } from '../server/validate.mjs';
 import { isA } from '../server/catalog.mjs';
-import { workflowCatalog, getActions, runAction, versionReleaseCheck } from '../server/workflows.mjs';
+import { reviewDelivery } from '../server/delivery-check.ts';
+import { formalDeliveryAcceptance, workflowCatalog, getActions, runAction, versionReleaseCheck } from '../server/workflows.mjs';
 
 const manager = { id: 'manager', name: '周经理', role: 'manager', personId: 'PERSON-ZHOU' };
 const member = { id: 'member', name: '陈工', role: 'member', personId: 'PERSON-CHEN' };
@@ -395,6 +396,54 @@ test('合同签约、交付提交、验收和范围对账保持独立结论', ()
   records = act(records, batch.id, 'delivery.accept', { quantity: 8, scopeKey: 'PRJ-A-TEST-全部8项', reason: '8项功能逐项核对通过。' }).records;
   records = act(records, obligation.id, 'contract.reconcile', { deliverableId: deliverable.id, reason: '实际交付范围与合同8项功能一致。' }).records;
   assert.equal(state(records, contract.id), '已生效'); assert.equal(state(records, obligation.id), '已对齐');
+});
+
+test('分批收货和交付验收按十进制累计小数，只有真正超量才拒绝', () => {
+  let records = seedRecords();
+  const order = records.find(item => item.type === 'ProcurementOrder');
+  const line = records.find(item => item.type === 'ProcurementLine');
+  const lot = records.find(item => item.type === 'MaterialLot');
+  const place = records.find(item => item.type === 'Place');
+  const contract = records.find(item => item.type === 'Contract');
+  const obligation = records.find(item => item.type === 'ContractObligation');
+  const deliverable = records.find(item => item.type === 'Deliverable');
+  const batch = records.find(item => item.type === 'DeliveryBatch');
+  const sample = records.find(item => item.type === 'AcceptanceRecord');
+  for (const item of [line, obligation, deliverable, batch]) Object.assign(item.data, { quantity: 0.3, unitCode: 'kg' });
+  Object.assign(sample.data, { acceptedQuantity: 0.15, unitCode: 'kg' });
+  batch.data.batchOf = deliverable.id;
+  records = act(records, order.id, 'procurement.submit', { evidence: '核对 0.3 kg 的采购需求。' }).records;
+  records = act(records, order.id, 'procurement.approve', { reason: '按明细分批到货。' }).records;
+  const receiving = quantity => ({ quantity, lotId: lot.id, locationId: place.id, evidence: '核对本次到货质量。' });
+  const inventory = rows => rows.filter(item => item.type === 'InventoryRecord' && [item.data.aboutEntity].flat().includes(line.id));
+  records = act(records, line.id, 'procurement.receive', receiving(0.1)).records;
+  assert.equal(state(records, line.id), '部分到货');
+  assert.equal(state(records, order.id), '部分到货');
+  assert.throws(() => runAction(records, line.id, 'procurement.receive', receiving(0.20000000000000004), manager), /不能超过/);
+  assert.deepEqual(inventory(records).map(item => item.data.quantity), [0.1]);
+  records = act(records, line.id, 'procurement.receive', receiving(0.2)).records;
+  assert.equal(state(records, line.id), '已收货');
+  assert.equal(state(records, order.id), '已完成');
+  assert.deepEqual(inventory(records).map(item => item.data.quantity), [0.1, 0.2]);
+
+  records = act(records, contract.id, 'contract.activate', { evidence: '合同签约证据已核对。' }).records;
+  records = act(records, batch.id, 'delivery.submit', { evidence: '已提交 0.3 kg 及验证依据。' }).records;
+  const acceptance = (quantity, scopeKey) => ({ quantity, scopeKey, reason: '核对本次独立验收范围。' });
+  records = act(records, batch.id, 'delivery.accept', acceptance(0.1, '首批')).records;
+  assert.equal(state(records, batch.id), '部分通过');
+  assert.throws(() => runAction(records, batch.id, 'delivery.accept', acceptance(0.20000000000000004, '尾批'), manager), /不能超过/);
+  const accepted = rows => formalDeliveryAcceptance(rows, record(rows, batch.id));
+  const remaining = rows => reviewDelivery({ contextId: batch.id, records: rows, user: manager,
+    canRead: () => true, canWrite: () => true, filesForRecord: () => [] }).deliveryCheck.remainingQuantity;
+  assert.equal(accepted(records).quantity, 0.1);
+  assert.equal(accepted(records).acceptances.length, 1);
+  assert.equal(remaining(records), 0.2);
+  records = act(records, batch.id, 'delivery.accept', acceptance(0.2, '尾批')).records;
+  assert.equal(state(records, batch.id), '已验收');
+  assert.equal(state(records, deliverable.id), '已验收');
+  assert.equal(accepted(records).quantity, 0.3);
+  assert.equal(accepted(records).acceptances.length, 2);
+  assert.equal(remaining(records), 0);
 });
 
 test('指标从项目事实计算，复核后发布可追溯快照', () => {

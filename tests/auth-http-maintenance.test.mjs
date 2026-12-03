@@ -107,12 +107,18 @@ test('健康接口无需会话，提供 HTTP 耗时，故障日志省去请求�
   assert.equal(errors.length, 1);
   const { durationMs, ...event } = JSON.parse(errors[0]);
   assert.ok(Number.isFinite(durationMs) && durationMs >= 0);
-  assert.deepEqual(event, { event: 'http.request.error', status: 500, scope: 'api', category: 'internal' });
+  const requestId = failure.headers.get('x-request-id');
+  assert.match(requestId, /^[0-9a-f-]{36}$/u);
+  assert.deepEqual(event, { event: 'http.request.error', status: 500, requestId, operation: 'session', method: 'GET', scope: 'api', category: 'internal' });
   assert.ok(!errors[0].includes(marker));
 
   app.store.db.exec('DROP TABLE users');
   const unavailable = await request('/api/health');
   assert.equal(unavailable.status, 500);
   assert.deepEqual(await unavailable.json(), { error: '操作未完成，请稍后重试' });
-  assert.equal(JSON.parse(errors[1]).category, 'database');
+  const healthError = JSON.parse(errors[1]);
+  assert.equal(healthError.category, 'database');
+  assert.equal(healthError.operation, 'health');
+  assert.equal(healthError.requestId, unavailable.headers.get('x-request-id'));
+  assert.notEqual(healthError.requestId, requestId);
 });

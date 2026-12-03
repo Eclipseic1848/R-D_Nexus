@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { deliveryObligations, formalDeliveryAcceptance, getActions } from './workflows.mjs';
+import { decimalNumber } from './money.ts';
 
 type DeliveryRecord = {
   id: string;
@@ -133,8 +134,9 @@ export function reviewDelivery(args: DeliveryReviewArgs) {
   if (!receipt) next('receipt', '选择客户签收原件', [batch.id]);
   const artifacts = readRecords(artifactIds).map(record => ({ id: record.id, title: titleOf(record), type: record.type }));
 
-  const accepted: { acceptances: (DeliveryRecord & { data: { acceptedQuantity: number } })[]; quantity: number } = formalDeliveryAcceptance(live, batch);
-  const acceptances = accepted.acceptances.filter(readable).map(record => {
+  const accepted = formalDeliveryAcceptance(live, batch);
+  const acceptedRows: (DeliveryRecord & { data: { acceptedQuantity: number } })[] = accepted.acceptances;
+  const acceptances = acceptedRows.filter(readable).map(record => {
     const [decision] = readRecords([record.data.acceptanceDecision]);
     readRecords([record.id]);
     return { id: record.id, title: titleOf(record), quantity: record.data.acceptedQuantity, unitCode: unitOf(record),
@@ -147,7 +149,7 @@ export function reviewDelivery(args: DeliveryReviewArgs) {
   const references = [...sources.values()].map(record => ({ id: record.id, name: titleOf(record), type: record.type }));
   return { id: randomUUID(), role: 'assistant', content: `已核对「${batchView.title}」的交付和验收依据。`, steps: [], references,
     deliveryCheck: { batch: batchView, deliverable: deliverableView, obligation, artifacts, receipt, acceptedQuantity: accepted.quantity,
-      remainingQuantity: batchView.quantity == null ? null : batchView.quantity - accepted.quantity, acceptances, issues, actions },
+      remainingQuantity: accepted.remaining ? decimalNumber(accepted.remaining) : null, acceptances, issues, actions },
   };
 }
 

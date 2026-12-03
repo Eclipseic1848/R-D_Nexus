@@ -15,7 +15,7 @@ type Props = {
   opportunityId?: string;
   quoteId?: string;
   open: (id: string) => void;
-  refresh: () => Promise<void>;
+  refresh: (recordId: string) => Promise<boolean>;
   back: () => void;
   drafts: Map<string, { selected: string; view: Preparation; fields: DraftFields }>;
 };
@@ -314,14 +314,14 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
     const draft = { ...basis, ...fields, lines };
     const body = JSON.stringify(draft);
     if (request.current?.body !== body) request.current = { body, id: newRequestId() };
+    const origin = window.location.hash;
     setBusy('save');
     setError('');
     try {
       const { record } = await api(`${endpoint}/save`, { ...draft, requestId: request.current.id });
       drafts.delete(draftKey);
       setSavedId(record.id);
-      await refresh();
-      open(record.id);
+      if (await refresh(record.id) && window.location.hash === origin) open(record.id);
     } catch (failure) { handleFailure(failure); }
     finally { setBusy(''); }
   }
@@ -353,7 +353,7 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
       <button type="button" onClick={() => { setLoadError(''); setLoading(true); setLoadAttempt(value => value + 1); }}>重新读取报价资料</button>
     </div>}
     {error && !editable && <p className="error" role="alert">{error}</p>}
-    {savedId && <section className="panel content-panel"><h2>报价草稿已保存</h2><button type="button" onClick={async () => { await refresh(); open(savedId); }}>查看报价草稿</button></section>}
+    {savedId && <section className="panel content-panel"><h2>报价草稿已保存</h2><button type="button" onClick={() => open(savedId)}>查看报价草稿</button></section>}
     {editable && view && <div className="qp-layout">
       <Sources view={view} />
       <form className="panel content-panel qp-editor" onSubmit={save}>

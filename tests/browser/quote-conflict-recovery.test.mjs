@@ -121,4 +121,30 @@ test('报价冲突保留不同字段的填写，并逐项核对相同字段和�
   assert.equal(await field(mine, '报价单价').inputValue(), '1500');
   await submit(mine, 200);
   assert.match(app.store.records().find(record => record.id === quoteId).data.description, /维保期十二个月/u);
+
+  await openDraft(mine);
+  const originalQuotes = app.store.records().filter(record => record.type === 'Quote' && !record.deleted).length;
+  const pageErrors = [];
+  mine.on('pageerror', error => pageErrors.push(error.message));
+  let snapshotReads = 0;
+  let snapshotAvailable = false;
+  await mine.route('**/api/state?**', route => {
+    snapshotReads++;
+    return snapshotAvailable ? route.continue() : route.fulfill({ status: 503, json: { error: '工作区暂时无法读取' } });
+  });
+  await title(mine).fill('弱网下保存的巡检报价');
+  await button(mine, '确认并保存报价草稿').click();
+  await mine.getByRole('heading', { name: '报价草稿已保存' }).waitFor();
+  const staleList = mine.getByRole('status').filter({ hasText: '工作区列表暂未更新。' });
+  await staleList.waitFor();
+  const readsBeforeOpen = snapshotReads;
+  await button(mine, '查看报价草稿').click();
+  await mine.getByRole('heading', { level: 1, name: '弱网下保存的巡检报价' }).waitFor();
+  assert.equal(snapshotReads, readsBeforeOpen);
+  snapshotAvailable = true;
+  await staleList.getByRole('button', { name: '重新读取' }).click();
+  await staleList.waitFor({ state: 'detached' });
+  assert.ok(snapshotReads > readsBeforeOpen);
+  assert.deepEqual(pageErrors, []);
+  assert.equal(app.store.records().filter(record => record.type === 'Quote' && !record.deleted).length, originalQuotes);
 });

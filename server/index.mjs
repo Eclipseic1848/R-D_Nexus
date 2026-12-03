@@ -371,17 +371,52 @@ function costReportOperation({ costCheck, references }) {
     ].join('\n'),
   } };
 }
+function withinRecordScope(record, canReadId) {
+  return !systemRecords.has(record.type)
+    || [...values(record.data.auditFor), ...values(record.data.aboutEntity), ...values(record.data.stateOf)].every(canReadId);
+}
+function projectVisibleRecord(user, record, records, isVisible) {
+  const data = { ...record.data };
+  for (const key of Object.keys(data)) if (catalog.relations[key]) {
+    data[key] = Array.isArray(data[key]) ? data[key].filter(isVisible) : isVisible(data[key]) ? data[key] : null;
+  }
+  const maintain = !record.frozen && !systemRecords.has(record.type) && canWrite(user, record, records) && lineDraftOpen(record, records);
+  return { ...record, data, canEdit: maintain && !record.archived && !record.deleted, canDelete: maintain && !record.deleted, canRestore: maintain && !!record.deleted };
+}
 function visibleRecords(user, records) {
   const readable = records.filter(r => canRead(user, r, records));
   const readableIds = new Set(readable.map(r => r.id));
-  const visible = readable.filter(r => !systemRecords.has(r.type) || [...values(r.data.auditFor), ...values(r.data.aboutEntity), ...values(r.data.stateOf)].every(id => readableIds.has(id)));
+  const visible = readable.filter(r => withinRecordScope(r, id => readableIds.has(id)));
   const allowed = new Set(visible.map(r => r.id));
-  return visible.map(record => {
-    const data = { ...record.data };
-    for (const key of Object.keys(data)) if (catalog.relations[key]) data[key] = Array.isArray(data[key]) ? data[key].filter(id => allowed.has(id)) : allowed.has(data[key]) ? data[key] : null;
-    const maintain = !record.frozen && !systemRecords.has(record.type) && canWrite(user, record, records) && lineDraftOpen(record, records);
-    return { ...record, data, canEdit: maintain && !record.archived && !record.deleted, canDelete: maintain && !record.deleted, canRestore: maintain && !!record.deleted };
-  });
+  return visible.map(record => projectVisibleRecord(user, record, records, id => allowed.has(id)));
+}
+function visibleRecord(user, target, records) {
+  indexWorkspaceRecords(records);
+  const readable = new Map([[target.id, true]]);
+  const canReadId = id => {
+    if (!readable.has(id)) readable.set(id, canRead(user, recordById(records, id), records));
+    return readable.get(id);
+  };
+  if (!withinRecordScope(target, canReadId)) return undefined;
+  return projectVisibleRecord(user, target, records, id => canReadId(id) && withinRecordScope(recordById(records, id), canReadId));
+}
+const httpOperations = /^\/api\/(health|session|login|logout|catalog|state|records|files|accounts|account|audit|export|import|roster|assistant|workbench|wence|knowledge-library|personal-memory|indicator-inquiry|feedback-analysis|requirement-analysis|weekly-review|work-reports|product-version-planning|project-planning|governance-review|quote-preparation|procurement-preparation|resource-scheduling|staffing-match)(?:\/|$)/u;
+const recordOperations = /^\/api\/records\/[^/]+\/(actions|files|archive|restore|analysis-origin|application-preparation|value-measurement)(?:\/|$)/u;
+function httpOperation(route) {
+  if (!route?.startsWith('/api/')) return 'page';
+  const operation = httpOperations.exec(route)?.[1];
+  if (operation === 'records') {
+    const detail = recordOperations.exec(route)?.[1];
+    if (detail) return 'records.' + detail;
+    if (route !== '/api/records') return 'records.detail';
+  }
+  return operation || 'api';
+}
+function omitKnowledgeBody(record) {
+  if (!isA(record.type, 'KnowledgeItem') || !Object.hasOwn(record.data, 'answerText')) return record;
+  const data = { ...record.data };
+  delete data.answerText;
+  return { ...record, data, knowledgeBodyOmitted: true };
 }
 function recycledKnowledge(user, records, visibleIds) {
   return records.filter(record => canRestoreKnowledgeDraft(user, record))
@@ -835,6 +870,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
     const started = performance.now();
     const elapsed = () => Number((performance.now() - started).toFixed(1));
     setResponseSecurityHeaders(res);
+    const correlationId = randomUUID();
+    res.setHeader('X-Request-Id', correlationId);
     const send = (status, data) => {
       if (user && status < 400 && /assistant|workbench|wence|inquiry|planning|requirement-analysis|weekly-review|work-reports|preparation|governance-review/u.test(route))
         feedback.ratings(user.id, data);
@@ -891,7 +928,12 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const id = decodeURIComponent(route.slice('/api/assistant/feedback-admin/'.length));
         if (!id && req.method === 'GET') return send(200, feedback.list(requestUrl.searchParams));
         if (id && req.method === 'GET') return send(200, feedback.detail(user, id));
-        if (id && req.method === 'PUT') return send(200, feedback.resolve(user, id, await bodyOf(req)));
+        if (id && req.method === 'PUT') {
+          const input = await bodyOf(req);
+          const actor = readCurrentUser();
+          if (!feedbackAdmin(actor, administrator)) fail(403, '仅系统管理员可管理助手反馈');
+          return send(200, feedback.resolve(actor, id, input));
+        }
         fail(405, '请选择有效的反馈操作');
       }
       if (route === '/api/logout' && req.method === 'POST') {
@@ -989,7 +1031,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         route, method: req.method, user, store, params: requestUrl.searchParams,
         readBody: () => bodyOf(req), chatWorkbench: (input, offered, previousSources) => chatInWorkbench(token, input, offered, previousSources),
         offerMemory: (message, priorMessages) => personalMemory.suggestion(user.id, message, priorMessages),
-        readWorkbenchContext: id => recordOf(store.records(), id, user),
+        readCurrentUser,
+        readWorkbenchContext: (id, actor) => recordOf(store.records(), id, actor),
         referenceReader: () => {
           const actor = store.session(token);
           const records = store.records();
@@ -2184,7 +2227,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const planningRequirementIds = planning.eligibleRequirementIds(records);
         const inspectionHistory = isManagementRole(user.role) ? new Set(store.workflowContextIds(user.id, inspectionRectificationCapability.id)) : new Set();
         const recycledKnowledgeDrafts = recycledKnowledge(user, all, ids);
-        const state = { records, recycledKnowledgeDrafts, user, workDatabase, catalogVersion: catalog.version, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
+        const state = { records: requestUrl.searchParams.get('compactKnowledge') === '1' ? records.map(omitKnowledgeBody) : records,
+          recycledKnowledgeDrafts, user, workDatabase, catalogVersion: catalog.version, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
           canUseWence: !!wenceProfile(user, administrator, all, store.accounts()),
           canManageAssistantFeedback: feedbackAdmin(user, administrator),
           dailyTaskIds: dailyTaskIds(user, all, canWrite),
@@ -2425,7 +2469,7 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
           }) });
         }
         if (section === 'files' && req.method === 'GET') return send(200, { files: filesForRecord(id) });
-        if (!section && req.method === 'GET') return send(200, { record: visibleRecords(user, before).find(r => r.id === id) });
+        if (!section && req.method === 'GET') return send(200, { record: visibleRecord(user, target, before) });
         if ((!section && req.method === 'DELETE') || (section === 'restore' && req.method === 'POST')) {
           if (!deletedDraft && !canWrite(user, target, before)) fail(403, '无权删除或恢复此对象');
           checkVersion(target, input.version);
@@ -2592,12 +2636,13 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
       const status = error.status || (missingFile ? 404 : error.name === 'ValidationError' ? 422 : 500);
       const message = missingFile ? '暂时无法打开该页面，请稍后重试' : status === 500 ? '操作未完成，请稍后重试' : error.message;
       if (status >= 500) console.error(JSON.stringify({ event: 'http.request.error', status, durationMs: elapsed(),
-        scope: route?.startsWith('/api/') ? 'api' : 'page', category: error.code === 'ERR_SQLITE_ERROR' ? 'database' : 'internal' }));
+        requestId: correlationId, operation: httpOperation(route), method: req.method, scope: route?.startsWith('/api/') ? 'api' : 'page',
+        category: error.code === 'ERR_SQLITE_ERROR' ? 'database' : 'internal' }));
       if (user && !['GET', 'HEAD'].includes(req.method)) {
         try {
           store.audit(user.id, route, '', '失败', message);
         } catch {
-          console.error(JSON.stringify({ event: 'http.request.audit.error', status, durationMs: elapsed() }));
+          console.error(JSON.stringify({ event: 'http.request.audit.error', status, durationMs: elapsed(), requestId: correlationId, operation: httpOperation(route) }));
         }
       }
       send(status, { error: message, ...(status !== 500 && error.details && { details: error.details }),

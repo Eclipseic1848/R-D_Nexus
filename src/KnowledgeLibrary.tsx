@@ -20,6 +20,7 @@ type Library = {
   items?: EntrySummary[]; item?: Entry | null; versions?: { id: string; revision: number }[];
   page?: number; pageCount?: number; pageSize?: number; total?: number;
   organizations: { id: string; name: string }[]; centerId?: string; canDraft: boolean;
+  draftSetup?: 'configure' | 'contact';
 };
 type KnowledgeDraft = { title: string; body: string; scope: Scope; organizationId: string; requestId: string; version?: number };
 function entryStatus(entry: EntrySummary) {
@@ -47,9 +48,15 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
   const [busy, setBusy] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const passage = useRef<HTMLParagraphElement>(null);
+  const mounted = useRef(false);
   const library = receipt?.path === readPath ? receipt.data : undefined;
   const options = receipt?.data;
   const loadError = readError?.path === readPath && readError.attempt === loadAttempt ? readError.message : '';
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -130,6 +137,9 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
   }
   async function act(action: 'save' | 'submit' | 'publish' | 'return' | 'revise') {
     if (busy || (action === 'save' && latestDraft)) return;
+    const origin = window.location.hash;
+    const draftKey = 'knowledge-editor:' + entryId;
+    const stillHere = () => mounted.current && window.location.hash === origin;
     setBusy(true); setError(''); setNotice('');
     try {
       const payload = {
@@ -138,17 +148,19 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
           { scope: draft.scope, organizationId: draft.organizationId, requestId: draft.requestId }) }),
       };
       const result: { item: Entry } = await api('/knowledge-library', payload);
-      if (action === 'save') writeDraft('');
+      if (action === 'save' && drafts.read(draftKey) === serialized) drafts.write(draftKey, '');
+      if (!stillHere()) return;
       go(result.item.id, undefined, result.item.status === 'published' ? 'current' : 'drafts');
       setNotice({ save: '草稿已保存', submit: '已提交发布确认', publish: '新版本已生效', return: '已退回起草人', revise: '已创建修订草稿' }[action]);
       setLoadAttempt(value => value + 1);
     } catch (cause) {
+      if (!stillHere()) return;
       const failure = cause as Error & { status?: number };
       if (action === 'save' && item && failure.status === 409) {
         setError('草稿已有更新，请核对最新版后继续。');
         setLoadAttempt(value => value + 1);
       } else setError(failure.message);
-    } finally { setBusy(false); }
+    } finally { if (mounted.current) setBusy(false); }
   }
   async function removeAttachment(fileId: string) {
     if (!item || busy) throw new Error('当前知识正在更新，请稍后再移除');
@@ -172,6 +184,12 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
       </button>}
     </div>
     {loadError && retry}
+    {!entryId && options?.draftSetup && <div className="knowledge-notice">
+      <p>{options.draftSetup === 'configure'
+        ? '请在组织与团队登记知识发布组织，再起草知识。'
+        : '当前没有可用的知识发布范围，请联系管理员核对所属组织。'}</p>
+      {options.draftSetup === 'configure' && <button type="button" onClick={() => navigate('D01/organizations')}>前往组织与团队</button>}
+    </div>}
     {error && !latestDraft && <p className="error" role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {editing && draft ? <form className="panel knowledge-editor" onSubmit={event => { event.preventDefault(); void act('save'); }}>

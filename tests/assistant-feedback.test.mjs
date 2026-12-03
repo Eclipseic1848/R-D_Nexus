@@ -82,7 +82,19 @@ test('回复评价绑定本人原话；仅指定管理员能查看单条反馈�
   assert.equal(page.items[0].assistant, '工作助手');
   assert.equal(page.items[0].answer, undefined);
   assert.deepEqual(await admin(detail), { question: '下一步要做什么？', answer: reply.message, reason: '需要给出关联任务' });
+  const readSession = app.store.session.bind(app.store);
+  let checks = 0;
+  const revoked = t.mock.method(app.store, 'session', (...args) => ++checks === 1 ? readSession(...args) : null);
+  try {
+    await admin(detail, { status: 'resolved' }, 403);
+    assert.equal(checks, 2);
+  } finally {
+    revoked.mock.restore();
+  }
+  assert.equal((await admin(list + '?status=pending')).total, 1);
+  assert.equal(app.store.audits().filter(row => row.action === 'assistant.feedback.resolve' && row.result === '成功').length, 0);
   await admin(detail, { status: 'resolved' });
+  assert.equal(app.store.audits().filter(row => row.action === 'assistant.feedback.resolve' && row.result === '成功').length, 1);
   await member(rate, { id, rating: 'down', reason: '需要给出关联任务' });
   assert.equal((await admin(list + '?status=resolved')).total, 1);
   await member(rate, { id, rating: 'up' });

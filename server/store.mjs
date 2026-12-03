@@ -200,6 +200,15 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
       const row = db.prepare("SELECT json FROM assistant_threads WHERE username=? AND id=? AND json_extract(json, '$.kind') IS NOT 'deleted-thread'").get(username, id);
       return row ? replyMetadata(JSON.parse(row.json)) : null;
     },
+    workbenchThreadByRequest(username, contextId, requestId) {
+      const row = db.prepare(`SELECT thread.json FROM assistant_threads AS thread
+        WHERE thread.username=? AND COALESCE(json_extract(thread.json, '$.kind'), 'workflow')='workbench'
+          AND COALESCE(json_extract(thread.json, '$.contextId'), '')=?
+          AND EXISTS (SELECT 1 FROM json_each(thread.json, '$.messages') AS turn
+            WHERE json_extract(turn.value, '$.request')=?)
+        ORDER BY thread.updatedAt DESC, thread.id DESC LIMIT 1`).get(username, contextId, requestId);
+      return row ? replyMetadata(JSON.parse(row.json)) : null;
+    },
     saveThread(username, thread) {
       replyMetadata(thread, true);
       const result = db.prepare(`INSERT INTO assistant_threads(id,username,json,updatedAt) VALUES(?,?,?,?)

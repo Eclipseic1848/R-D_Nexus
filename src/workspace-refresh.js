@@ -7,10 +7,10 @@ const readCatalog = () => api('/catalog').then(response => response.catalog || r
 export async function readWorkspace(catalog) {
   try {
     if (!catalog) {
-      const { catalog: firstCatalog, ...state } = await api('/state?includeCatalog=1&includeAudit=0');
+      const { catalog: firstCatalog, ...state } = await api('/state?includeCatalog=1&includeAudit=0&compactKnowledge=1');
       return { state, catalog: firstCatalog };
     }
-    const state = await api('/state?includeAudit=0');
+    const state = await api('/state?includeAudit=0&compactKnowledge=1');
     if (state.catalogVersion && state.catalogVersion !== catalog.version) catalog = await readCatalog();
     return { state, catalog };
   } catch (error) {

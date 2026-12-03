@@ -193,6 +193,7 @@ export function App() {
   const [syncError, setSyncError] = useState('');
   const [existingRecordId, setExistingRecordId] = useState('');
   const [unavailableRecord, setUnavailableRecord] = useState(null);
+  const [knowledgeDetail, setKnowledgeDetail] = useState(null);
   const [recordRetry, setRecordRetry] = useState(0);
   const [state, setState] = useState(null), [catalog, setCatalog] = useState(null), [loading, setLoading] = useState(true), [fatal, setFatal] = useState('');
   const [connected, setConnected] = useState(null);
@@ -464,9 +465,14 @@ export function App() {
   const recordPage = routeRoot === 'record';
   const edges = useMemo(() => recordPage && catalog ? edgesOf(records, catalog) : [], [recordPage, records, catalog]);
   const [, recordId, recordFocus] = route.split('/');
-  const record = route.startsWith('record/') ? byId[recordId] : null;
-  const recordLookup = username && route.startsWith('record/') && recordId && !record
-    ? JSON.stringify([sessionGeneration, recordId]) : null;
+  const summary = recordPage ? byId[recordId] : null;
+  const knowledgeKey = summary?.knowledgeBodyOmitted ? JSON.stringify([sessionGeneration, recordId, summary.version]) : null;
+  const knowledgeLoaded = knowledgeKey && knowledgeDetail?.key === knowledgeKey;
+  const record = knowledgeKey
+    ? knowledgeLoaded && { ...summary, knowledgeBodyOmitted: false, data: { ...summary.data, answerText: knowledgeDetail.answerText } }
+    : summary;
+  const recordLookup = username && recordPage && recordId && !record
+    ? knowledgeKey || JSON.stringify([sessionGeneration, recordId]) : null;
   useEffect(() => {
     if (!recordLookup) return;
     let active = true;
@@ -476,11 +482,19 @@ export function App() {
     api('/records/' + encodeURIComponent(recordId)).then(({ record: receipt }) => {
       if (!active || !sameSession()) return;
       if (!receipt || receipt.deleted) { unavailable(false); return; }
+      if (knowledgeKey) {
+        if (receipt.version !== summary.version) {
+          setState(current => current && { ...current, records: current.records.map(item => item === summary ? receipt : item) });
+        } else {
+          setKnowledgeDetail({ key: knowledgeKey, answerText: receipt.data.answerText });
+        }
+        return;
+      }
       setState(current => !current || current.records.some(item => item.id === recordId && !item.deleted) ? current
         : { ...current, records: [...current.records.filter(item => item.id !== recordId), receipt] });
     }, failure => unavailable(failure.status == null || failure.status >= 500));
     return () => { active = false; };
-  }, [recordId, recordLookup, recordRetry, sameSession]);
+  }, [recordId, recordLookup, recordRetry, sameSession, knowledgeKey, summary]);
   const actions = record && loadedActions?.id === record.id && loadedActions.version === record.version ? loadedActions.items : [];
   useEffect(() => {
     if (!record) return;
@@ -496,14 +510,16 @@ export function App() {
   const refreshAfterWrite = async changedRecordId => {
     try {
       await refresh();
+      return true;
     } catch {
-      if (!sameSession()) return;
+      if (!sameSession()) return false;
       setSyncError('工作区列表暂未更新。');
-      if (!changedRecordId) return;
+      if (!changedRecordId) return false;
       const receipt = await api('/records/' + encodeURIComponent(changedRecordId)).catch(() => null);
       if (receipt?.record && sameSession()) setState(current => current && {
         ...current, records: [...current.records.filter(item => item.id !== changedRecordId), receipt.record],
       });
+      return false;
     }
   };
   const perform = async (task, onSaved) => {
@@ -595,7 +611,7 @@ export function App() {
     if (detailView) detailParams.view = detailView;
     navigate(workspaceRoute(focus ? 'record/' + id + '/' + focus : 'record/' + id, detailParams));
   };
-  const visible = records.filter(r => !r.archived);
+  const visible = useMemo(() => records.filter(r => !r.archived), [records]);
   const insightRoute = record && homeRouteFor(record.type, catalog);
   const showStatistics = hasRecordInsights(insightRoute, record, visible, catalog);
   const tab = requestedTab === '统计分析' && !showStatistics ? detailViews.summary : requestedTab;
@@ -606,7 +622,9 @@ export function App() {
   const pending = visible.filter(item => pendingById.has(item.id));
   const inInbox = route === 'inbox';
   const inboxTypes = [...new Set(pending.map(item => item.type))];
-  const matched = searchable.filter(r => (!activeGroup || activeGroup.members.includes(r.type)) && (route !== 'work' || isA(catalog, r.type, 'WorkLog') || isA(catalog, r.type, 'Task')) && (!inInbox || pendingById.has(r.id)) && (!typeFilter || r.type === typeFilter) && (!statusFilter || status(r) === statusFilter) && (!ownerFilter || r.data.ownedBy === ownerFilter) && matchesRecordSearch(r, query, byId, catalog?.classes[r.type]?.name));
+  const matched = inInbox || route === 'search'
+    ? (inInbox ? pending : searchable).filter(r => (!typeFilter || r.type === typeFilter) && (!statusFilter || status(r) === statusFilter) && (!ownerFilter || r.data.ownedBy === ownerFilter) && matchesRecordSearch(r, query, byId, catalog?.classes[r.type]?.name))
+    : [];
   if (route === 'search') matched.sort((a, b) => globalSearchRank(a, query) - globalSearchRank(b, query)
     || String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
   const counts = route === 'inbox' ? pending : searchable;
@@ -617,7 +635,21 @@ export function App() {
     const defaults = initialType === 'WorkLog' ? { workAssignee: state.user.personId ?? undefined, reportedDate: shanghaiDate() } : null;
     openModal({ kind: 'edit', initialType, initialData: defaults ? { ...defaults, ...initialData } : initialData, onCreated });
   };
-  const edit = target => openModal({ kind: 'edit', record: target });
+  const edit = async target => {
+    if (!target.knowledgeBodyOmitted) {
+      openModal({ kind: 'edit', record: target });
+      return;
+    }
+    const editLocation = location.hash;
+    try {
+      const { record: latest } = await api('/records/' + encodeURIComponent(target.id));
+      if (!sameSession() || location.hash !== editLocation) return;
+      if (latest?.canEdit) openModal({ kind: 'edit', record: latest });
+      else setToast('这条记录当前无法编辑。');
+    } catch (failure) {
+      if (sameSession() && location.hash === editLocation) setToast(failure.message);
+    }
+  };
   const remove = target => openModal({ kind: 'delete', record: target });
   const restore = target => openModal({ kind: 'restore', record: target });
   const executeAction = async (target, action, input, requestId = newRequestId()) => {
@@ -844,7 +876,7 @@ export function App() {
   </Suspense>}
 
   {isQuotePreparation && <Suspense fallback={<p role="status">正在打开报价资料…</p>}>
-    <QuotePreparation key={route} open={open} refresh={refresh} drafts={quoteDrafts.current}
+    <QuotePreparation key={route} open={open} refresh={refreshAfterWrite} drafts={quoteDrafts.current}
       opportunityId={quotePreparationKind === 'opportunity' ? quotePreparationId : undefined}
       quoteId={quotePreparationKind === 'quote' ? quotePreparationId : undefined}
       back={() => quotePreparationId ? open(quotePreparationId) : navigate('D08/quotes')} />

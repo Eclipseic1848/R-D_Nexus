@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { ArrowDownToLine, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, FilePlus2, Pencil, Plus, RotateCcw, Search, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react';
 import { effectiveManagementOrganizationId, isManagementRole } from '../shared/account-roles.mjs';
 import { api, csv, dateText, download, formatIndicatorValue, formatMappingStatus, previousCalendarDate, showsWorkflowStatus, titleOf, workflowStatus } from './api';
@@ -32,6 +32,7 @@ const mobileFields = {
 const listNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 12 });
 const effortUnits = { hour: '小时', 'person-hour': '人时', 'person-day': '人日' };
 const testOutcomes = { pass: '通过', fail: '未通过', blocked: '受阻', notrun: '未执行' };
+const workModule = { label: '工作填报', tabs: [{ id: 'logs', label: '工作日报', types: ['WorkLog'], createType: 'WorkLog', columns: ['workFor', 'reportedDate', 'effortValue', 'effortUnit'] }, { id: 'allocations', label: '工作安排', types: ['WorkAllocation'], createType: 'WorkAllocation', columns: ['workAssignee', 'workFor', 'effortValue', 'effortUnit', 'effectiveFrom', 'effectiveTo'] }] };
 
 export function ManagementWorkspace({ route, params, updateParams, catalog, records, state, status, navigate, open, create, edit, remove, restore, notify }) {
   const { query, owner, stage, type, page, sort } = listState(params);
@@ -43,15 +44,32 @@ export function ManagementWorkspace({ route, params, updateParams, catalog, reco
   const [domain, tabId] = route.split('/');
   const recycled = domain === 'recycle';
   const showArchived = params?.get('archived') === 'yes';
-  const module = domain === 'work' ? { label: '工作填报', tabs: [{ id: 'logs', label: '工作日报', types: ['WorkLog'], createType: 'WorkLog', columns: ['workFor', 'reportedDate', 'effortValue', 'effortUnit'] }, { id: 'allocations', label: '工作安排', types: ['WorkAllocation'], createType: 'WorkAllocation', columns: ['workAssignee', 'workFor', 'effortValue', 'effortUnit', 'effectiveFrom', 'effectiveTo'] }] } : businessModules[domain];
+  const module = domain === 'work' ? workModule : businessModules[domain];
   const assistantTab = assistantRecordTabs[domain];
   const tabs = assistantTab ? [module.tabs[0], assistantTab, ...module.tabs.slice(1)] : module?.tabs;
   const activeTab = tabs?.find(t => t.id === tabId) || tabs?.[0];
   const byId = Object.fromEntries(records.map(r => [r.id, r]));
   const entriesFor = (r, t) => recordAssistantEntries(r, state, catalog).filter(entry => !t?.assistantPath || entry.route.startsWith(t.assistantPath));
-  const belongsToTab = (r, t) => !r.deleted && (!r.archived || (showArchived && !t.assistantPath)) && t.types.includes(r.type) && (!t.assistantPath || entriesFor(r, t).length > 0);
-  const source = recycled ? [...records.filter(r => r.deleted), ...(state.recycledKnowledgeDrafts || [])]
-    : records.filter(r => belongsToTab(r, activeTab));
+  const recordsByTab = useMemo(() => {
+    if (recycled) return {};
+    const moduleTabs = assistantTab ? [...module.tabs, assistantTab] : module.tabs;
+    const tabsByType = new Map();
+    for (const tab of moduleTabs) for (const recordType of tab.types) {
+      if (!tabsByType.has(recordType)) tabsByType.set(recordType, []);
+      tabsByType.get(recordType).push(tab);
+    }
+    const grouped = Object.fromEntries(moduleTabs.map(tab => [tab.id, []]));
+    for (const record of records) {
+      if (record.deleted || (record.archived && !showArchived)) continue;
+      for (const tab of tabsByType.get(record.type) || []) {
+        if (!tab.assistantPath || (!record.archived && recordAssistantEntries(record, state, catalog).some(entry => entry.route.startsWith(tab.assistantPath)))) {
+          grouped[tab.id].push(record);
+        }
+      }
+    }
+    return grouped;
+  }, [records, recycled, showArchived, assistantTab, module, state, catalog]);
+  const source = recycled ? [...records.filter(r => r.deleted), ...(state.recycledKnowledgeDrafts || [])] : recordsByTab[activeTab.id];
   const types = activeTab?.types || [...new Set(source.map(r => r.type))];
   const showStatus = recycled || types.some(showsWorkflowStatus);
   const available = activeTab?.assistantPath ? [] : types.filter(t => (state.createTypes || []).includes(t));
@@ -150,7 +168,7 @@ export function ManagementWorkspace({ route, params, updateParams, catalog, reco
   </>;
   return <section className="panel management-panel" data-module={domain}>
     {recycled ? content : <WorkspaceTabs className="management-tabs" label={module.label + '分类'} active={activeTab.id}
-      tabs={tabs.map(tab => ({ ...tab, count: records.filter(record => belongsToTab(record, tab)).length }))}
+      tabs={tabs.map(tab => ({ ...tab, count: recordsByTab[tab.id].length }))}
       select={id => navigate(domain + '/' + id)}>{content}</WorkspaceTabs>}
   </section>;
 }

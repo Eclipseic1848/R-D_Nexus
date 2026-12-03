@@ -145,7 +145,10 @@ export function readKnowledgeLibrary(context: Context, params?: URLSearchParams)
   const visible = (item: Row) => live(item) && knowledgeTypes.has(item.type)
     && (item.knowledgeLibrary ? knowledgeLibraryAccess(user, item, records, context.administrator) : canRead(user, item, records));
   const organizationOptions = organizationsOf(user, records).map(record => ({ id: record.id, name: text(record.data.nameZh) }));
-  const options = { organizations: organizationOptions, centerId: centerOrganization(context, records), canDraft: user.role !== 'viewer' };
+  const centerId = centerOrganization(context, records);
+  const canDraft = user.role !== 'viewer' && Boolean(centerId || organizationOptions.length);
+  const draftSetup = !canDraft && user.role !== 'viewer' ? user.role === 'admin' ? 'configure' : 'contact' : undefined;
+  const options = { organizations: organizationOptions, centerId, canDraft, draftSetup };
   if (params?.has('entry')) {
     const entry = records.find(item => item.id === params.get('entry') && visible(item));
     if (!entry) return { ...options, item: null, versions: [] };

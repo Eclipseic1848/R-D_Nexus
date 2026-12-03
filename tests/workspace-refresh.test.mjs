@@ -7,21 +7,21 @@ test('工作区首次加载业务字典，后续聚焦只读取状态，字典�
   let catalog = { version: '1' };
   let state = { user, catalogVersion: '1', createTypes: [] };
   const responses = {
-    '/api/state?includeCatalog=1&includeAudit=0': () => ({ ...state, catalog }),
+    '/api/state?includeCatalog=1&includeAudit=0&compactKnowledge=1': () => ({ ...state, catalog }),
     '/api/catalog': () => catalog,
-    '/api/state?includeAudit=0': () => state,
+    '/api/state?includeAudit=0&compactKnowledge=1': () => state,
   };
   const mock = t.mock.method(globalThis, 'fetch', async path => Response.json(responses[path]()));
   const requests = () => mock.mock.calls.map(call => call.arguments[0]);
 
   const first = await readWorkspace(null);
   assert.deepEqual(first, { state, catalog });
-  assert.deepEqual(requests(), ['/api/state?includeCatalog=1&includeAudit=0']);
+  assert.deepEqual(requests(), ['/api/state?includeCatalog=1&includeAudit=0&compactKnowledge=1']);
 
   mock.mock.resetCalls();
   state = { ...state, notifications: [{ id: 'TASK-1' }] };
   const refreshed = await readWorkspace(first.catalog);
-  assert.deepEqual(requests(), ['/api/state?includeAudit=0']);
+  assert.deepEqual(requests(), ['/api/state?includeAudit=0&compactKnowledge=1']);
   assert.strictEqual(refreshed.catalog, first.catalog);
   assert.deepEqual(refreshed.state, state);
 
@@ -29,19 +29,19 @@ test('工作区首次加载业务字典，后续聚焦只读取状态，字典�
   state = { ...state, catalogVersion: '2' };
   catalog = { version: '2' };
   assert.deepEqual(await readWorkspace(first.catalog), { state, catalog });
-  assert.deepEqual(requests(), ['/api/state?includeAudit=0', '/api/catalog']);
+  assert.deepEqual(requests(), ['/api/state?includeAudit=0&compactKnowledge=1', '/api/catalog']);
 });
 
 test('未登录时显示登录，状态读取的 401 让已登录页面返回登录，其他请求失败仍报错', async t => {
   const catalog = { version: '1' };
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ error: '请先登录' }, { status: 401 }));
   assert.deepEqual(await readWorkspace(null), { state: null, catalog: null });
-  assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), ['/api/state?includeCatalog=1&includeAudit=0']);
+  assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), ['/api/state?includeCatalog=1&includeAudit=0&compactKnowledge=1']);
 
   fetch.mock.resetCalls();
   fetch.mock.mockImplementation(async () => Response.json({ error: '请先登录' }, { status: 401 }));
   assert.deepEqual(await readWorkspace(catalog), { state: null, catalog });
-  assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), ['/api/state?includeAudit=0']);
+  assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), ['/api/state?includeAudit=0&compactKnowledge=1']);
 
   fetch.mock.mockImplementation(async () => Response.json({ error: '服务暂不可用' }, { status: 503 }));
   await assert.rejects(readWorkspace(catalog), { status: 503, message: '服务暂不可用' });

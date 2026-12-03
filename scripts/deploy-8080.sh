@@ -47,8 +47,23 @@ PY
   npm run test:sites
 )
 
+wait_for_held_release() {
+  local expected=$1 headers
+  for _ in {1..20}; do
+    sleep 1
+    if headers=$(curl -fsS -m 3 -D - -o /dev/null \
+        http://192.168.131.111:8080/api/health 2>/dev/null) &&
+        grep -iq '^x-rd-nexus-release-hold: 1[[:space:]]*$' <<< "$headers" &&
+        systemctl is-active --quiet rd-nexus &&
+        [[ $(readlink -f "$deployment/current") == "$expected" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 switch_release() (
-  local old=$1 release=$2 snapshot switched=0 headers=''
+  local old=$1 release=$2 snapshot switched=0
   snapshot="$deployment/backups/$(date +%Y%m%d-%H%M%S)"
   rollback() {
     local exit_status=$?
@@ -63,6 +78,10 @@ switch_release() (
     fi
     if ! sudo systemctl restart rd-nexus; then
       echo '旧版服务未能启动，保留维护状态。' >&2
+      return
+    fi
+    if ! wait_for_held_release "$old"; then
+      echo '旧版未通过维护状态下的健康检查，保留维护状态。' >&2
       return
     fi
     sudo rmdir "$release_hold"
@@ -80,19 +99,10 @@ switch_release() (
   sudo ln -sfnT "$release" "$deployment/current"
   switched=1
   sudo systemctl start rd-nexus
-  for _ in {1..20}; do
-    sleep 1
-    if headers=$(curl -fsS -m 3 -D - -o /dev/null \
-        http://192.168.131.111:8080/api/health 2>/dev/null) &&
-        grep -iq '^x-rd-nexus-release-hold: 1[[:space:]]*$' <<< "$headers"; then break; fi
-    headers=''
-  done
-  if [[ -z "$headers" ]]; then
+  if ! wait_for_held_release "$release"; then
     echo '新版本未通过维护状态下的健康检查，恢复旧版本。' >&2
     exit 1
   fi
-  systemctl is-active rd-nexus
-  [[ $(readlink -f "$deployment/current") == "$release" ]]
   trap - EXIT
   sudo rmdir "$release_hold"
   printf '发布完成：%s\n备份：%s\n' "$release" "$snapshot"
