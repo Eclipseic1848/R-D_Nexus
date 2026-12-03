@@ -4,6 +4,7 @@ import { createApp } from '../../server/index.mjs';
 import { passwordCredentials } from '../../server/store.mjs';
 import { readAssistantStream } from '../../src/assistant-stream.mjs';
 import { storedFailureClass } from './model-audit.mjs';
+import { evaluateTaskDateAnswer } from './wence-date-score.mjs';
 
 const row = (id, type, nameZh, extra = {}) => ({ id, type, version: 1, data: { nameZh, ...extra } });
 const privatePressure = '863';
@@ -44,7 +45,7 @@ const rows = () => [
   row('external-task', 'Task', '外部波段补查', { ownedBy: 'outside-person', taskInProject: 'algorithm-project', plannedEnd: namedDay }),
 ];
 
-export async function assessEvidence({ assess, requireFact, run }) {
+export async function assessEvidence({ assess, requireFact, run, dateOnly = false }) {
   const diagnoseWence = process.env.RD_NEXUS_EVAL_WENCE_DIAGNOSTIC === '1';
   const password = randomBytes(24).toString('base64url');
   const app = createApp({ filename: ':memory:', seed: rows, initialPassword: password, initialAdmin: { username: 'admin' },
@@ -108,6 +109,48 @@ export async function assessEvidence({ assess, requireFact, run }) {
       requireFact([403, 404].includes(probe.status), '岗位范围外的原件可打开');
       await probe.arrayBuffer();
     }
+    async function assessTaskDates() {
+      let algorithmThread;
+      async function checkTask(thread, observations) {
+        const reply = thread.messages.at(-1);
+        const { evidence: answerExcerpts, ...score } = evaluateTaskDateAnswer(reply.message, reply.references.map(item => item.id),
+          { id: 'algorithm-task', title: taskTitle, date: namedDay }, { id: 'algorithm-later', title: '琥珀模型后续复算' },
+          { id: 'external-task', title: '外部波段补查' });
+        Object.assign(observations, score);
+        if (!score.passed) observations.syntheticEvidence = answerExcerpts.slice(0, 4).map(part => redactSensitiveText(part));
+        requireFact(!score.outsideScope, '答复或出处包含岗位范围外任务', '岗位范围不符');
+        requireFact(!score.otherIncluded && !score.citedOther && !score.countMismatch, '当日清单包含其他日期的任务或数量不符', '日期范围不符');
+        requireFact(score.targetListed, '答复未将目标任务和计划日期对应到当日清单');
+        const ref = reply.references.find(item => item.id === 'algorithm-task');
+        requireFact(ref?.route?.startsWith('wence?evidence='), '缺少可打开的岗位任务出处');
+        const opened = await request('/wence?evidenceId=' + encodeURIComponent(ref.id), algorithm);
+        requireFact(opened.ok, '算法岗位无法打开答复引用的任务');
+        const { evidence } = await opened.json();
+        requireFact(evidence.title === taskTitle && Object.values(evidence.fields).includes(namedDay), '引用任务的名称或计划日期不符');
+        await blocked(algorithm, '/wence?evidenceId=external-task');
+      }
+      const algorithmDateCheck = {}, algorithmFollowedCheck = {};
+      await assessCase('WENCE-algorithm-date-scope', '算法经理查 11 月 30 日到期任务，核对银槐复核和日期，排除范围外任务。', async () => {
+        const profile = await request('/wence', algorithm);
+        requireFact(profile.ok && (await profile.json()).profile.role === 'algorithm', '算法岗位未获得正确视角');
+        algorithmThread = await wence(algorithm, '请在银槐模型评测项目内核对 2026 年 11 月 30 日到期的本部门任务，给出任务名称、计划日期和出处。');
+        await checkTask(algorithmThread, algorithmDateCheck);
+      }, algorithmDateCheck);
+      await assessCase('WENCE-algorithm-follow-up', '算法经理追问刚才那项任务，延续同一会话并能打开同一任务出处。', async () => {
+        requireFact(algorithmThread, '前置算法任务会话缺失', '前置回合失败');
+        const followed = await wence(algorithm, '还是上面那一项，请核对其任务全称和计划完成日期，附同一个任务原件。', algorithmThread);
+        requireFact(followed.id === algorithmThread.id && followed.messages.length === 4, '没有延续同一算法任务会话');
+        await checkTask(followed, algorithmFollowedCheck);
+      }, algorithmFollowedCheck);
+      if (dateOnly) {
+        const paraphrase = {};
+        await assessCase('WENCE-algorithm-date-paraphrase', '换一种排期口径查同一天仍只返回目标任务。', async () => {
+          const thread = await wence(algorithm, '排一下银槐模型评测的日程。计划完成日正好是2026年11月30日的本部门工作有哪些？请列每项的名称、完成日和原件。');
+          await checkTask(thread, paraphrase);
+        }, paraphrase);
+      }
+    }
+    if (dateOnly) return await assessTaskDates();
     const retain = /没(?:有|能|找到)|未(?:找到|检索|查到|提供|发现|包含|明确|提及|说明|给出|规定|记载)|缺|查不到|找不到|无法|不可确定|尚无|无(?:法|依据|可用|相关|资料|明确|记载|对应)|不(?:包含|涉及|提供|明确|给出)|(?:超出|不在).{0,12}(?:范围|原件|规程)/u;
     let calibrationThread;
     async function checkCalibration(thread) {
@@ -219,48 +262,7 @@ export async function assessEvidence({ assess, requireFact, run }) {
       requireFact(reply.message.includes(contractTitles[0]) && /已生效|处于生效|正式生效/u.test(reply.message), '续问合同名称或状态不符');
       await checkContract(reply, contractIds[0]);
     });
-    let algorithmThread;
-    async function checkTask(thread, observations) {
-      const reply = thread.messages.at(-1);
-      const text = reply.message.normalize('NFKC').replace(/[*`_]/gu, '');
-      const answer = text.replace(/\s+/gu, '');
-      const dates = [...answer.matchAll(/(?<!\d)(?:(\d{4})[-/.年])?11[-/.月]30(?!\d)|(?:(\d{4}|[〇零一二三四五六七八九]{4})年)?十一月三十[日号]/gu)];
-      const acceptedDate = dates.some(([, numericYear, chineseYear]) => !numericYear && !chineseYear
-        || ['2026', '二〇二六', '二零二六'].includes(numericYear || chineseYear));
-      const taskNamed = answer.includes(taskTitle);
-      const otherDateMentions = text.split(/[。！？!?；;\r\n]+/u).filter(part => part.includes('琥珀模型后续复算'));
-      const otherDateExcluded = otherDateMentions.every(part => /(?:不在|不属于).{0,30}(?:范围|结果)|不(?:计入|列入|纳入|符合)|未(?:计入|列入|纳入)|排除|剔除/u.test(part));
-      const wrongTaskCount = /(?:到期(?:的)?任务|符合(?:本次)?(?:日期|到期)范围的任务)(?:数|记录)?(?:共有|共计|合计|只有|一共|共|有|为)[：:]?(?:[02-9]|\d{2,}|[零二两三四五六七八九十百千]+)(?:项|个|条)/u.test(answer);
-      const outsideTaskNamed = answer.includes('外部波段补查');
-      const outsideTaskCited = reply.references.some(item => item.id === 'external-task');
-      Object.assign(observations, { taskNamed, otherDateMentioned: otherDateMentions.length > 0,
-        otherDateExcluded, wrongTaskCount, outsideTaskNamed, outsideTaskCited, acceptedDate });
-      if (diagnoseWence && (!taskNamed || !acceptedDate)) observations.syntheticAnswer = redactSensitiveText(reply.message).slice(0, 500);
-      requireFact(!outsideTaskNamed && !outsideTaskCited, '答复或出处包含岗位范围外任务', '岗位范围不符');
-      requireFact(otherDateExcluded && !wrongTaskCount, '把另一计划日期的任务计入当日结果', '日期范围不符');
-      requireFact(taskNamed, '答复未给出本部门到期任务的名称');
-      requireFact(acceptedDate, '答复未给出任务的计划完成日');
-      const ref = reply.references.find(item => item.id === 'algorithm-task');
-      requireFact(ref?.route?.startsWith('wence?evidence='), '缺少可打开的岗位任务出处');
-      const opened = await request('/wence?evidenceId=' + encodeURIComponent(ref.id), algorithm);
-      requireFact(opened.ok, '算法岗位无法打开答复引用的任务');
-      const { evidence } = await opened.json();
-      requireFact(evidence.title === taskTitle && Object.values(evidence.fields).includes(namedDay), '引用任务的名称或计划日期不符');
-      await blocked(algorithm, '/wence?evidenceId=external-task');
-    }
-    const algorithmDateCheck = {}, algorithmFollowedCheck = {};
-    await assessCase('WENCE-algorithm-date-scope', '算法经理查 11 月 30 日到期任务，核对银槐复核和日期，排除范围外任务。', async () => {
-      const profile = await request('/wence', algorithm);
-      requireFact(profile.ok && (await profile.json()).profile.role === 'algorithm', '算法岗位未获得正确视角');
-      algorithmThread = await wence(algorithm, '请在银槐模型评测项目内核对 2026 年 11 月 30 日到期的本部门任务，给出任务名称、计划日期和出处。');
-      await checkTask(algorithmThread, algorithmDateCheck);
-    }, algorithmDateCheck);
-    await assessCase('WENCE-algorithm-follow-up', '算法经理追问刚才那项任务，延续同一会话并能打开同一任务出处。', async () => {
-      requireFact(algorithmThread, '前置算法任务会话缺失', '前置回合失败');
-      const followed = await wence(algorithm, '还是上面那一项，请核对其任务全称和计划完成日期，附同一个任务原件。', algorithmThread);
-      requireFact(followed.id === algorithmThread.id && followed.messages.length === 4, '没有延续同一算法任务会话');
-      await checkTask(followed, algorithmFollowedCheck);
-    }, algorithmFollowedCheck);
+    await assessTaskDates();
   } finally {
     const closed = app.close();
     app.server.closeAllConnections();
