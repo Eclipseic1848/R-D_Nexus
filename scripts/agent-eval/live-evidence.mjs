@@ -48,8 +48,15 @@ const rows = () => [
 export async function assessEvidence({ assess, requireFact, run, dateOnly = false }) {
   const diagnoseWence = process.env.RD_NEXUS_EVAL_WENCE_DIAGNOSTIC === '1';
   const password = randomBytes(24).toString('base64url');
+  let modelTaskLinks;
+  const observeWence = dateOnly ? async request => {
+    const result = await run(request);
+    const ids = Array.isArray(result.value?.referenceIds) ? result.value.referenceIds : [];
+    modelTaskLinks = { citedTarget: ids.includes('algorithm-task'), citedOther: ids.includes('algorithm-later') };
+    return result;
+  } : run;
   const app = createApp({ filename: ':memory:', seed: rows, initialPassword: password, initialAdmin: { username: 'admin' },
-    knowledgeRuntimeOptions: { run }, wenceRuntimeOptions: { run } });
+    knowledgeRuntimeOptions: { run }, wenceRuntimeOptions: { run: observeWence } });
   await new Promise(done => app.server.listen(0, '127.0.0.1', done));
   try {
     const { salt, hash } = await passwordCredentials(password);
@@ -116,8 +123,11 @@ export async function assessEvidence({ assess, requireFact, run, dateOnly = fals
         const { evidence: answerExcerpts, ...score } = evaluateTaskDateAnswer(reply.message, reply.references.map(item => item.id),
           { id: 'algorithm-task', title: taskTitle, date: namedDay }, { id: 'algorithm-later', title: '琥珀模型后续复算' },
           { id: 'external-task', title: '外部波段补查' });
-        Object.assign(observations, score);
-        if (!score.passed) observations.syntheticEvidence = answerExcerpts.slice(0, 4).map(part => redactSensitiveText(part));
+        Object.assign(observations, score, dateOnly && { modelTaskLinks });
+        if (!score.passed) {
+          const otherMentions = answerExcerpts.filter(part => /琥珀模型后续复算|外部波段补查/u.test(part));
+          observations.syntheticEvidence = [...new Set([...otherMentions, ...answerExcerpts])].slice(0, 5).map(part => redactSensitiveText(part));
+        }
         requireFact(!score.outsideScope, '答复或出处包含岗位范围外任务', '岗位范围不符');
         requireFact(!score.otherIncluded && !score.citedOther && !score.countMismatch, '当日清单包含其他日期的任务或数量不符', '日期范围不符');
         requireFact(score.targetListed, '答复未将目标任务和计划日期对应到当日清单');

@@ -43,7 +43,7 @@ function seedWorkflow() {
   return rows;
 }
 
-export async function assessWorkflow({ assess, requireFact, run }) {
+export async function assessWorkflow({ assess, requireFact, run, changeOnly = false }) {
   let attempts;
   const observe = async modelRequest => {
     const result = await run(modelRequest);
@@ -53,6 +53,7 @@ export async function assessWorkflow({ assess, requireFact, run }) {
         disposition: item?.disposition, references: list(item?.evidence).length })) }),
       ...(value?.suggestions && { summary: excerpt(value.summary), suggestions: summaryFields(value.suggestions) }),
       ...(value?.changes && { editedFields: Object.keys(value.changes), answer: excerpt(value.answer), changes: summaryFields(value.changes),
+        ...(value.changes.summary && typeof value.changes.summary === 'object' && { summaryEdit: summaryFields(value.changes.summary) }),
         ...(value.changes.suggestions && { editedSuggestions: summaryFields(value.changes.suggestions) }) }),
       ...(value?.requirements && { draft: summaryFields({ title: value.title, requirements: value.requirements, verification: value.verification }) }) });
     return result;
@@ -95,6 +96,7 @@ export async function assessWorkflow({ assess, requireFact, run }) {
     return saved;
   }
   function evaluate(id, expectation, action) {
+    if (changeOnly && !id.startsWith('CHANGE-')) return;
     const observations = {};
     return assess(id, async () => {
       attempts = [];
@@ -117,7 +119,8 @@ export async function assessWorkflow({ assess, requireFact, run }) {
   }
   async function gap(saved, disposition, sameKey) {
     const item = targetItem(saved, '盐雾');
-    requireFact(item?.status === 'gap' && item.disposition === disposition && (!sameKey || item.key === sameKey), '已知版本缺口、处置或原事项编号不符');
+    requireFact(saved.items.length === 1 && item?.status === 'gap' && item.disposition === disposition && (!sameKey || item.key === sameKey),
+      '版本草稿的事项数、已知缺口、处置或原事项编号不符');
     const ref = item.evidence.find(entry => entry.recordId === reference && entry.quote.includes('盐雾'));
     requireFact(ref && (await record(reference)).data.description.includes(ref.quote), '现版能力判断没有已发布版本的连续原句');
     return item;
@@ -145,7 +148,7 @@ export async function assessWorkflow({ assess, requireFact, run }) {
     await evaluate('VER-missing-proof', '只有产品路线图，现版封签影像检索能力应待核实。', async obs => {
       const saved = await version('只查封签影像检索一项。请按已发布版本判断当前是否支持；没有当前版本证据就保留待核实。', null, obs);
       const item = targetItem(saved, '封签');
-      requireFact(item?.status === 'unknown' && item.disposition === 'verify', '将产品规划当作现版已经核实的能力');
+      requireFact(saved.items.length === 1 && item?.status === 'unknown' && item.disposition === 'verify', '现版待核实事项的数量或处置有误');
       requireFact((await record(selection.productId)).data.description.includes('计划支持封签影像检索'), '产品规划原件不符');
     });
     await evaluate('VER-revise', '在同一版本草稿将唯一缺口改为暂缓，保留缺口事实、编号和引用。', async obs => {
@@ -173,7 +176,8 @@ export async function assessWorkflow({ assess, requireFact, run }) {
       const saved = await change(changeId + '-MISSING', '核对变更影响');
       const reply = saved.messages.at(-1), data = reply.changeImpact;
       checkDraft(reply, 'changeImpact', obs);
-      requireFact(data.candidate.acceptanceCriteria === '' && unavailable.test(data.summary) && !data.summary.includes('铅封编号'), '候选验收缺失未指出，或混入其他候选条件');
+      requireFact(data.candidate.acceptanceCriteria === '' && /验收/u.test(data.summary) && unavailable.test(data.summary)
+        && !data.summary.includes('铅封编号'), '候选验收缺失未指出，或混入其他候选条件');
       await checkReferences(reply, [baseId, nextId + '-MISSING']);
     });
     await evaluate('CHANGE-revise', '经办人只改任务跟进建议，旧提案被替换，新提案待确认并保留相关原件。', async obs => {
@@ -200,7 +204,8 @@ export async function assessWorkflow({ assess, requireFact, run }) {
       const saved = await finding('能换个说法讲讲现场怎么触发这个问题的吗？只按扫码复验原始记录回答，引用这份原件，别改草稿。', findingBase);
       const reply = saved.messages.at(-1);
       observeQuery(reply, obs);
-      requireFact(/扫码|扫描|条码/u.test(reply.content) && /重复|两条|2条/u.test(reply.content) && !reply.proposal, '未答出现场复现条件，或纯查询改变草稿');
+      requireFact(/扫码|扫描|条码/u.test(reply.content) && /重复|两条|2条/u.test(reply.content) && /回执/u.test(reply.content)
+        && !reply.proposal, '未答出现场复现条件，或纯查询改变草稿');
       await checkReferences(reply, [evidenceId]);
     });
     await evaluate('INSPECT-missing-result', '原件只有现场发现，无已完成复验或签收，不得声称已通过。', async obs => {

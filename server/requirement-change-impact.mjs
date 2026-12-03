@@ -142,6 +142,7 @@ export async function reviewRequirementChange(args, { run, currentArgs } = {}) {
 export function changeImpactRevision(args, source, fields = {}) {
   const { change, baseline, candidate, impacts, projects, byId } = changeSource(args);
   const previous = source.changeImpact;
+  const [exampleType] = Object.keys(previous.suggestions);
   let assignment = previous.assignment;
   if (fields.assignment) {
     const { projectId, sourceId, ownerId, plannedEnd, description } = fields.assignment;
@@ -158,17 +159,29 @@ export function changeImpactRevision(args, source, fields = {}) {
       reason: text(change.data.description), impacts: impacts.map(item => ({ ...item,
         plannedEnd: byId.get(item.id).data.plannedEnd, description: text(byId.get(item.id).data.description).slice(0, 1500) })),
       summary: previous.summary, suggestions: previous.suggestions },
-    format: '结合实际任务、用例、交付项、合同义务及其关联说明回答追问；追问先跟哪项时给出依据，按需引用具体对象。changes 是对象，仅在要求修改建议时返回 summary 或 suggestions（仅改动的类别）；单纯查询返回空对象。',
+    format: '结合实际任务、用例、交付项、合同义务及其关联说明回答追问；追问先跟哪项时给出依据，按需引用具体对象。'
+      + '问经办人在业务记录中要填什么时，对照两版范围与验收原文，回答实际要求的业务字段；问修订表本身改了哪里时，回答发生变化的栏目。'
+      + '纯查询返回空 changes。答复中说明做了什么，changes 只放指定栏目的新内容。保留的栏目直接省略。'
+      + '只改影响摘要时，给出唯一定位的原文和替换文字：{"changes":{"summary":{"before":"原摘要中的连续原文","after":"替换后的业务表述"}}}。'
+      + (exampleType ? '只改跟进建议时，按 facts.suggestions 的实际类别填写，例如：'
+        + JSON.stringify({ changes: { suggestions: { [exampleType]: '新的跟进建议' } } }) + '。' : ''),
     apply(changes) {
       if (!changes || Array.isArray(changes) || typeof changes !== 'object'
         || Object.keys(changes).some(key => !['summary', 'suggestions'].includes(key))) fail(502, '变更建议修改内容不完整，请重试');
       const edits = changes.suggestions ?? {};
       if (typeof edits !== 'object' || Array.isArray(edits) || Object.entries(edits).some(([key, value]) =>
-        !Object.hasOwn(previous.suggestions, key) || !text(value) || value.length > 1200)
-        || (Object.hasOwn(changes, 'summary') && (!text(changes.summary) || changes.summary.length > 1200)))
+        !Object.hasOwn(previous.suggestions, key) || !text(value) || value.length > 1200))
         fail(502, '未能核对所修改的变更建议，请重试');
-      if (!changes.summary && !Object.keys(edits).length) return null;
-      return { changeImpact: { ...previous, assignment, summary: changes.summary || previous.summary,
+      let summary = previous.summary;
+      if (Object.hasOwn(changes, 'summary')) {
+        const { before, after } = changes.summary ?? {};
+        if (!text(before) || typeof after !== 'string' || !summary.includes(before) || summary.indexOf(before) !== summary.lastIndexOf(before))
+          fail(502, '未能在原影响摘要中定位本次修改，请重试');
+        summary = summary.replace(before, () => after);
+        if (!text(summary) || summary.length > 1200) fail(502, '修改后的影响摘要为空或过长，请重试');
+      }
+      if (summary === previous.summary && !Object.keys(edits).length) return null;
+      return { changeImpact: { ...previous, assignment, summary,
         suggestions: { ...previous.suggestions, ...edits } } };
     },
   };

@@ -71,7 +71,8 @@ test('问策入口按十个指定账号与当前任职授权，中心知识发�
         assert.equal(result.id, records[0].id);
         assert.equal((await read.execute({ title: '外组交付安排' }, { callId: 'outside-task-by-title' })).found, false);
         await read.execute({ id: 'fixture-algorithm-project' }, { callId: 'algorithm-project' });
-        return { value: { message: '11月30日到期的是评测复核。', referenceIds: ['fixture-algorithm-project'] } };
+        await read.execute({ id: 'fixture-algorithm-later' }, { callId: 'algorithm-later' });
+        return { value: { message: '11月30日到期的是评测复核。下次评测复核属另一天，不计入。', referenceIds: ['fixture-algorithm-project', 'fixture-algorithm-later'] } };
       }
       if (input.问题 === algorithmKeywordQuestion) {
         const find = tools.find(item => item.name === 'find_center_records');

@@ -687,6 +687,13 @@ test('核对需求新旧修订及明确影响关系，批准后沿用提案分�
       const read = tools.find(tool => tool.name === 'read_review_record');
       assert.equal((await read.execute({ id: task.id })).title, task.title);
       assert.deepEqual(await read.execute({ id: 'OBL-UNRELATED' }), { found: false });
+      const edits = {
+        '只改任务建议，保留摘要': { summary: '已修改跟进建议，影响摘要保持不变。', suggestions: { Task: '复核导出任务。' } },
+        '更新导出任务建议': { Task: '复核导出任务。' },
+        '改写摘要中的相应原句': { summary: { before: '原摘要里不存在的句子', after: '改成导出修订版本。' } },
+        '摘要里的修订编号改为受控修订编号': { summary: { before: '修订编号', after: '受控修订编号' } },
+      };
+      if (Object.hasOwn(edits, input.question)) return { value: { answer: '已核对本轮修改。', sourceIds: [task.id], changes: edits[input.question] } };
       if (input.question === '优先跟哪项？') assert.ok(input.history.some(item => item.content === '哪些任务和用例受影响？'));
       return { value: { answer: task.title, sourceIds: [task.id, 'CASE-017-1'],
         changes: input.question === '调整任务跟进建议' ? { suggestions: { Task: '先逐条确认影响任务的适用修订。' } } : {} } };
@@ -735,6 +742,15 @@ test('核对需求新旧修订及明确影响关系，批准后沿用提案分�
     assert.ok(promiseChain.some(edge => edge.fromId === 'DEL-CHANGE' && edge.toId === 'OBL-CHANGE' && edge.relation === 'deliverableOf'));
     assert.ok(promiseChain.some(edge => edge.fromId === 'DEL-CHANGE' && edge.toId === 'REV-017-2'));
     assert.ok(changeImpact.projects.find(project => project.id === 'PRJ-A').owners.some(owner => owner.id === 'PERSON-CHEN'));
+    const editing = (await manager('/assistant/chat', query)).body.thread;
+    const editRequest = { ...query, threadId: editing.id, previousMessageId: editing.messages.at(-1).id, reviewOf: editing.messages.at(-1).id };
+    for (const message of ['只改任务建议，保留摘要', '更新导出任务建议', '改写摘要中的相应原句'])
+      assert.equal((await manager('/assistant/chat', { ...editRequest, message })).status, 502, message);
+    const edit = await manager('/assistant/chat', { ...editRequest, message: '摘要里的修订编号改为受控修订编号' });
+    assert.equal(edit.status, 200, JSON.stringify(edit.body));
+    const corrected = edit.body.thread.messages.at(-1).changeImpact;
+    assert.equal(corrected.summary, changeImpact.summary.replace('修订编号', '受控修订编号'));
+    assert.deepEqual(corrected.suggestions, changeImpact.suggestions);
     let lastMessageId = messages.at(-1).id;
     for (const question of ['哪些任务和用例受影响？', '优先跟哪项？']) {
       const response = await manager('/assistant/chat', { ...query, threadId, reviewOf: messages.at(-1).id, previousMessageId: lastMessageId, message: question });

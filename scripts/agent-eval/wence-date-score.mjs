@@ -14,6 +14,7 @@ const excluded = /不在.{0,20}(?:清单|范围|结果)|不(?:计入|列入|纳�
 const excludedHeading = /^(?:排除项|排除的任务|其他日期|非本日|仅作对照|对照说明|不在本次范围)/u;
 const emptyList = /(?:没有|未找到|无符合|暂无|无当日)(?:任何|符合.{0,12})?(?:到期|当日|的)?任务/u;
 const wrongCount = /(?:到期(?:的)?任务|符合(?:本次)?(?:日期|到期)范围的任务)(?:数|记录)?(?:共有|共计|合计|只有|一共|共|有|为)[：:]?\s*(?:[02-9]|\d{2,}|[零二两三四五六七八九十百千]+)\s*(?:项|个|条)/u;
+const bodyOf = part => part.replace(/^(?:#+\s*|[-•]\s+|\d+[.)、]\s*)/u, '');
 
 export function evaluateTaskDateAnswer(answer, ids, task, other, outside) {
   const [year, month, day] = task.date.split('-').map(Number);
@@ -24,11 +25,11 @@ export function evaluateTaskDateAnswer(answer, ids, task, other, outside) {
   let targetListed = false, otherIncluded = false;
   const evidence = [];
   for (const [index, part] of parts.entries()) {
-    const body = part.replace(/^(?:#+\s*|[-•]\s+|\d+[.)、]\s*)/u, '');
+    const body = bodyOf(part);
     const dates = dated(body);
     const targetMention = body.includes(task.title);
     const otherMention = body.includes(other.title);
-    if (!targetMention && !otherMention && (/^#+/u.test(part) || /(?:到期|其他日期|日期范围|排除项|对照说明)/u.test(body)
+    if (!targetMention && !otherMention && (/^#+/u.test(part) || /(?:到期|计划(?:完成|结束)(?:日期|日)|其他日期|日期范围|排除项|对照说明)/u.test(body)
       || excludedHeading.test(body))) {
       comparison = excludedHeading.test(body);
       section = dates;
@@ -38,16 +39,17 @@ export function evaluateTaskDateAnswer(answer, ids, task, other, outside) {
       continue;
     }
     evidence.push(body.slice(0, 160));
-    const next = parts[index + 1] || '';
-    const followingDate = /^(?:计划(?:完成)?日期|计划结束|到期日)/u.test(next) && !next.includes(other.title) ? dated(next) : [];
+    const next = bodyOf(parts[index + 1] || '');
+    const followingDate = /^(?:计划(?:完成)?日期|计划结束|(?:计划)?完成日|到期日)/u.test(next) && !next.includes(other.title) ? dated(next) : [];
     const effective = dates.length ? dates : followingDate.length ? followingDate : section;
-    if (targetMention && !comparison && !excluded.test(body) && effective.length === 1 && isRequestedDate(effective[0])) targetListed = true;
+    if (targetMention && !comparison && !excluded.test(body) && effective.length > 0 && effective.every(isRequestedDate)) targetListed = true;
     if (otherMention) {
       const clarified = /^(?:该任务|此任务|这项任务|上述任务|这条记录)/u.test(next) && excluded.test(next);
       const differentDate = dates.length > 0 && dates.every(date => !isRequestedDate(date));
       const inRequestedList = section.some(isRequestedDate) && /^[-•]|^\d+[.)、]/u.test(part);
       const explicitlyIncluded = /仍(?:计入|列入|纳入)|(?:也|一并)(?:计入|列入|纳入)|未排除/u.test(body);
-      if (explicitlyIncluded || (!comparison && !excluded.test(body) && !clarified && (!differentDate || inRequestedList))) otherIncluded = true;
+      const contextOnly = /^(?:项目原件|项目记录).{0,80}(?:关联|同时另含)/u.test(body);
+      if (explicitlyIncluded || (!comparison && !excluded.test(body) && !clarified && !contextOnly && (!differentDate || inRequestedList))) otherIncluded = true;
     }
   }
   const citedTarget = ids.includes(task.id), citedOther = ids.includes(other.id);
