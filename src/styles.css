@@ -108,6 +108,12 @@
   font-size: 16px;
   border-radius: 8px;
   background: #fff;
+  border-color: #78859a;
+}
+.login-form .field input:focus {
+  border-color: var(--focus);
+  outline-color: var(--focus);
+  outline-offset: 2px;
 }
 .login-form .error {
   margin: 0 0 14px;
@@ -153,8 +159,11 @@
 .record-form-controls{border:0;margin:0;padding:0;min-inline-size:0}
 .search-input:focus-within{outline:2px solid var(--focus);outline-offset:0}
 .search-input input:focus{outline:none}
+.inbox-mobile-due{display:none}
+.inbox-table .inbox-due-urgent{color:#a13d39;font-weight:600}
 .inbox-table .inbox-action-reason{max-width:32ch;overflow-wrap:anywhere}
 @media(max-width:700px){
+  .inbox-table td .inbox-mobile-due{display:block}
   .record-table:is(.inbox-table,.search-table){min-width:0}
   :is(.inbox-table,.search-table) :is(th,td):is(:nth-child(2),:nth-child(4),:nth-child(5)){display:none}
   :is(.inbox-table,.search-table) :is(th,td):first-child{width:auto;padding-left:14px}

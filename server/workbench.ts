@@ -2,7 +2,7 @@ import { catalog, isA } from './catalog.mjs';
 import { runCoreMindJson } from './coremind-runtime.mjs';
 import type { CoreMindToolDefinition } from 'coremind-ai';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
-import { workbenchHistoryLimit, workbenchMessageLimit } from '../shared/workbench.ts';
+import { workbenchDueDate, workbenchHistoryLimit, workbenchMessageLimit } from '../shared/workbench.ts';
 import type { WorkBenchData, WorkBenchItem, WorkBenchLink, WorkBenchReply, WorkBenchTurn } from '../shared/workbench.ts';
 
 type Notice = Omit<WorkBenchItem, 'type' | 'typeLabel' | 'updatedAt' | 'dueAt'> & { dueAt?: string | null };
@@ -15,8 +15,7 @@ export function workbenchData(records: Row[], notices: Notice[], today = shangha
   const items = notices.flatMap(notice => {
     const record = recordsById.get(notice.id);
     if (!record) return [];
-    const dueAt = notice.dueAt === null ? undefined : [notice.dueAt, record.data.internalDueOn, record.data.plannedEnd]
-      .find((day): day is string => typeof day === 'string' && validCalendarDate(day));
+    const dueAt = workbenchDueDate(record.data, notice.dueAt);
     return [{ ...notice, type: record.type, typeLabel: catalog.classes[record.type]?.name || record.type,
       updatedAt: record.updatedAt || '', dueAt }];
   });

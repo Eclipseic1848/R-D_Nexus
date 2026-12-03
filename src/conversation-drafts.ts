@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { createContext, useSyncExternalStore } from 'react';
 
 export function createConversationDrafts() {
   const values = new Map<string, string>();
@@ -19,6 +19,7 @@ export function createConversationDrafts() {
 }
 
 export type ConversationDrafts = ReturnType<typeof createConversationDrafts>;
+export const ConversationDraftContext = createContext<ConversationDrafts | null>(null);
 
 export function useConversationDraft(drafts: ConversationDrafts, key: string) {
   const value = useSyncExternalStore(drafts.subscribe, () => drafts.read(key));

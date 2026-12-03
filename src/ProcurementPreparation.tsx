@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, Plus, X } from 'lucide-react';
 import type {
@@ -12,8 +12,8 @@ type Props = {
   orderId?: string;
   back: () => void;
   open: (id: string) => void;
-  refresh: () => Promise<void>;
-  drafts: Map<string, { basis: Options; form: FormDraft }>;
+  refresh: (id: string) => Promise<boolean>;
+  drafts: Map<string, { basis: Options; form: FormDraft; request?: SaveRequest | null }>;
 };
 type Reference = { id: string; title: string };
 type Line = {
@@ -25,6 +25,7 @@ type Evidence = ProcurementEvidence & { basisToken: string };
 type Source = { evidence?: Evidence; error?: string };
 type Price = ProcurementEvidence['prices'][number];
 type FormDraft = { title: string; purpose: string; projectId: string; lines: Line[] };
+type SaveRequest = { body: string; id: string };
 type Choice = 'mine' | 'latest';
 
 function formDraft(draft: Options['draft']): FormDraft {
@@ -154,7 +155,9 @@ export default function ProcurementPreparation({ orderId, back, open, refresh, d
   const [latest, setLatest] = useState<Options | null>(null);
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   const [dirty, setDirty] = useState(false);
-  const request = useRef<{ body: string; id: string } | null>(null);
+  const mounted = useRef(false);
+  const request = useRef<SaveRequest | null>(null);
+  const sourceRequests = useRef(new Map<string, symbol>());
   const conflictHeading = useRef<HTMLHeadingElement>(null);
   const endpoint = orderId ? `/procurement-preparation?orderId=${encodeURIComponent(orderId)}` : '/procurement-preparation';
   const itemIds = JSON.stringify([...new Set(lines.map(line => line.itemId).filter(Boolean))].sort());
@@ -169,12 +172,18 @@ export default function ProcurementPreparation({ orderId, back, open, refresh, d
     setLines(draft.lines.length ? draft.lines : [blankLine()]);
   }
 
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; sourceRequests.current.clear(); };
+  }, []);
+
   useEffect(() => {
     let active = true;
     api(endpoint).then((available: Options) => {
       if (!active) return;
       const saved = drafts.get(endpoint);
       const changed = saved?.basis.draft && available.draft && saved.basis.draftToken !== available.draftToken;
+      request.current = saved?.request ?? null;
       setOptions(changed ? saved.basis : available);
       fillForm(saved?.form ?? formDraft(available.draft));
       setDirty(!!saved);
@@ -184,24 +193,28 @@ export default function ProcurementPreparation({ orderId, back, open, refresh, d
   }, [drafts, endpoint, loadAttempt]);
 
   useEffect(() => {
-    if (dirty && options && !savedId) drafts.set(endpoint, { basis: options, form: { title, purpose, projectId, lines } });
+    if (dirty && options && !savedId) drafts.set(endpoint, { basis: options, form: { title, purpose, projectId, lines }, request: request.current });
   }, [dirty, options, drafts, endpoint, savedId, title, purpose, projectId, lines]);
 
   useEffect(() => { if (latest) conflictHeading.current?.focus(); }, [latest]);
 
   const [sourceRevision, setSourceRevision] = useState(0);
   useEffect(() => {
-    let active = true;
     for (const itemId of JSON.parse(itemIds) as string[]) {
+      if (sourceRequests.current.has(itemId)) continue;
+      const token = Symbol();
+      sourceRequests.current.set(itemId, token);
       const params = new URLSearchParams({ itemId });
       if (orderId) params.set('orderId', orderId);
+      const storeSource = (source: Source) => {
+        if (sourceRequests.current.get(itemId) === token) setSources(current => ({ ...current, [itemId]: source }));
+      };
       api(`/procurement-preparation/item?${params}`).then((evidence: Evidence) => {
-        if (active) setSources(current => ({ ...current, [itemId]: { evidence } }));
+        storeSource({ evidence });
       }).catch((failure: Error) => {
-        if (active) setSources(current => ({ ...current, [itemId]: { error: failure.message } }));
+        storeSource({ error: failure.message });
       });
     }
-    return () => { active = false; };
   }, [orderId, itemIds, sourceRevision]);
 
   function updateLine(key: string, changes: Partial<Line>) {
@@ -210,8 +223,18 @@ export default function ProcurementPreparation({ orderId, back, open, refresh, d
     setError('');
   }
 
-  function reloadSources() {
-    setSources({});
+  function reloadSources(itemId?: string) {
+    if (itemId) {
+      sourceRequests.current.delete(itemId);
+      setSources(current => {
+        const next = { ...current };
+        delete next[itemId];
+        return next;
+      });
+    } else {
+      sourceRequests.current.clear();
+      setSources({});
+    }
     setSourceRevision(current => current + 1);
   }
 
@@ -253,14 +276,17 @@ export default function ProcurementPreparation({ orderId, back, open, refresh, d
     const body = JSON.stringify(draft);
     if (request.current?.body !== body) request.current = { body, id: newRequestId() };
     const input: ProcurementDraftInput = { ...draft, requestId: request.current.id };
+    const origin = window.location.hash;
+    const pendingDraft = drafts.get(endpoint);
+    if (pendingDraft) pendingDraft.request = request.current;
     setError('');
     setBusy(true);
     try {
       const { record } = await api('/procurement-preparation/save', input);
-      drafts.delete(endpoint);
+      if (drafts.get(endpoint) === pendingDraft) drafts.delete(endpoint);
       setSavedId(record.id);
-      await refresh();
-      open(record.id);
+      const refreshed = await refresh(record.id);
+      if (refreshed && mounted.current && window.location.hash === origin) open(record.id);
     } catch (failure) {
       const issue = failure as Error & { status?: number };
       setError(issue.message);
@@ -338,7 +364,7 @@ export default function ProcurementPreparation({ orderId, back, open, refresh, d
             <option value="">选择采购标的</option>{options.items.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
           </select></label>
           {line.itemId && !source && <p role="status">正在读取规格、库存及询价…</p>}
-          {source?.error && <div><p role="alert">{source.error}</p><button type="button" onClick={reloadSources}>重新读取采购资料</button></div>}
+          {source?.error && <div><p role="alert">{source.error}</p><button type="button" onClick={() => reloadSources(line.itemId)}>重新读取采购资料</button></div>}
           {source?.evidence && <Sources evidence={source.evidence} priceId={line.priceId} choose={price => updateLine(line.key, {
             priceId: price.id, unitCode: price.unitCode, currency: price.currency, unitPrice: String(price.unitPrice),
           })} />}

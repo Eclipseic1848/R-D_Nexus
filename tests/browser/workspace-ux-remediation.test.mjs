@@ -558,3 +558,105 @@ test('人员编号可逐行填报，同一标签切换账号后清空编辑窗�
   await page.getByRole('button', { name: '编辑人员', exact: true }).waitFor();
   assert.equal(await dialog.count(), 0);
 }));
+
+test('归档在途时不能取消，晚到回执保留经办人当前页面', { timeout: 40_000 }, () => workspace(async ({ app, page, url, login }) => {
+  const original = app.store.records().find(item => item.id === 'REQ-017');
+  const id = 'REQ-UX-ARCHIVE';
+  const title = '归档验收专用需求';
+  app.store.save([{ ...original, id, data: { ...original.data, entityId: id, nameZh: title } }]);
+  await page.goto(url);
+  await login();
+  const list = page.getByRole('heading', { name: '需求池', exact: true });
+  await list.waitFor();
+  await page.getByRole('button', { name: title, exact: true }).click();
+  await page.getByRole('tab', { name: '办理操作' }).click();
+  const openArchive = page.getByRole('button', { name: '归档对象' });
+  const dialog = page.getByRole('dialog', { name: '确认归档' });
+  const cancel = dialog.getByRole('button', { name: '取消', exact: true });
+  const confirm = dialog.getByRole('button', { name: '确认归档', exact: true });
+  const endpoint = '**/api/records/' + id + '/archive';
+  await openArchive.click();
+  await cancel.click();
+  assert.equal(app.store.records().find(item => item.id === id).archived, false);
+
+  await page.route(endpoint, route => route.fulfill({ status: 503, json: { error: '归档暂不可用' } }), { times: 1 });
+  await openArchive.click();
+  await confirm.click();
+  await dialog.getByRole('alert').getByText('归档暂不可用').waitFor();
+  assert.equal(await cancel.isEnabled(), true);
+
+  const received = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await page.route(endpoint, async route => {
+    const response = await route.fetch();
+    received.resolve(response.status());
+    await release.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  try {
+    await confirm.click();
+    assert.equal(await received.promise, 200);
+    const pending = dialog.getByRole('button', { name: '正在归档…' });
+    assert.equal(await pending.isDisabled(), true);
+    assert.equal(await cancel.isDisabled(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await dialog.isVisible(), true);
+    await page.goBack();
+    await list.waitFor();
+  } finally { release.resolve(); }
+  await page.getByRole('status').filter({ hasText: /保存|归档/u }).first().waitFor();
+  assert.equal(app.store.records().find(item => item.id === id).archived, true);
+  assert.equal(await list.isVisible(), true);
+}));
+
+test('手机全部待办保留工作台截止日，导出失败可原地再试', { timeout: 40_000 }, () => workspace(async ({ page, url, login }) => {
+  await page.goto(url);
+  await login('member');
+  await page.getByRole('heading', { name: '需求池', exact: true }).waitFor();
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '我的工作台', exact: true }).click();
+  const item = page.getByRole('region', { name: '待办事项', exact: true }).getByRole('listitem').filter({ hasText: '修复跨版本证据筛选' });
+  await item.waitFor();
+  const due = await item.locator('time').innerText();
+  await page.getByRole('button', { name: '查看全部待办', exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const row = page.locator('tr[data-record-id="TASK-032"]');
+  await row.getByText(due, { exact: true }).filter({ visible: true }).waitFor();
+  assert.equal(await row.getByRole('button', { name: /验收/u }).isVisible(), true);
+  const exportButton = page.getByRole('button', { name: '导出', exact: true });
+  await page.route('**/api/export', route => route.abort(), { times: 1 });
+  await exportButton.click();
+  await page.getByRole('alert').getByText(/暂时无法读取/u).waitFor();
+  assert.equal(await page.locator('.toast').count(), 0);
+  const ready = page.waitForEvent('download');
+  await exportButton.click();
+  assert.match((await ready).suggestedFilename(), /\.csv$/u);
+  await page.getByRole('status').getByText('已开始下载业务记录').waitFor();
+  assert.equal(await page.getByRole('alert').count(), 0);
+}));
+
+test('不完整的计划助手及知识库地址提供所属模块的恢复入口', { timeout: 35_000 }, () => workspace(async ({ page, url, login }) => {
+  await page.goto(url);
+  await login();
+  await page.getByRole('heading', { name: '需求池', exact: true }).waitFor();
+  for (const [hash, link] of [['project-planning', '返回项目管理'], ['product-version-planning', '返回产品管理'], ['knowledge-library/old', '返回知识库']]) {
+    await page.evaluate(hash => { location.hash = hash; }, hash);
+    await page.getByRole('heading', { name: '找不到这个页面' }).waitFor();
+    await page.getByRole('button', { name: link, exact: true }).click();
+    await page.getByRole('heading', { name: '找不到这个页面' }).waitFor({ state: 'hidden' });
+  }
+}));
+
+test('版本规划返回已知需求时不等待工作区刷新', { timeout: 35_000 }, () => workspace(async ({ page, url, login }) => {
+  await page.goto(url + '/#record/REQ-017');
+  await login();
+  const heading = page.getByRole('heading', { level: 1 }).first();
+  const entry = page.getByRole('button', { name: '规划产品版本', exact: true }).first();
+  await entry.waitFor();
+  const requirement = await heading.innerText();
+  await entry.click();
+  const back = page.getByRole('button', { name: '返回需求详情', exact: true });
+  await back.waitFor();
+  await page.route('**/api/state?*', route => route.abort());
+  await back.click();
+  await page.getByRole('heading', { name: requirement, exact: true, level: 1 }).waitFor();
+}));

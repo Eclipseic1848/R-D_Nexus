@@ -31,6 +31,7 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
   const [instruction, setInstruction] = useState('');
   const [dueOn, setDueOn] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [readError, setReadError] = useState<(Error & { status?: number }) | null>(null);
   const [busy, setBusy] = useState<'suggest' | 'save' | ''>('');
   const [refreshing, setRefreshing] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -47,7 +48,7 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
         next.requirements.some(item => item.id === id) && next.materials.some(item => item.id === material))));
       setRuleId(previous => next.requirements.some(item => item.id === previous) ? previous : '');
       setRoundId(previous => next.rounds.some(item => item.id === previous) ? previous : '');
-    }).catch((failure: Error) => { if (active) setError(failure.message); })
+    }).catch((failure: Error & { status?: number }) => { if (active) setReadError(failure); })
       .finally(() => { if (active) setRefreshing(false); });
     return () => { active = false; };
   }, [path, revision]);
@@ -65,10 +66,13 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
   function handleFailure(failure: unknown) {
     const issue = failure as Error & { status?: number };
     setError(issue.message);
-    if (issue.status === 409) {
-      setRefreshing(true);
-      setRevision(previous => previous + 1);
-    }
+    if (issue.status === 409) reload();
+  }
+
+  function reload() {
+    setReadError(null);
+    setRefreshing(true);
+    setRevision(previous => previous + 1);
   }
 
   async function suggest() {
@@ -113,7 +117,11 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
       {view && <p>{view.application.title} · {view.application.status}</p>}
     </div>{view && <a className="text-button ap-source" {...assistantPurposeProps('application.progress')} href={`#${encodeURIComponent(`assistant/application-deadlines/${caseId}`)}`}
       target="_blank" rel="noreferrer" aria-label="问申报进度与材料（在新标签打开）"><Sparkles size={15} aria-hidden="true" />问申报进度与材料<ArrowUpRight size={13} aria-hidden="true" /></a>}</header>
-    {!view && !error && <p role="status">正在读取申报材料…</p>}
+    {!view && !readError && <p role="status">正在读取申报材料…</p>}
+    {readError && <div>
+      <p className="error" role="alert">{readError.message}</p>
+      {(readError.status == null || readError.status >= 500) && <button type="button" onClick={reload}>重新读取申报材料</button>}
+    </div>}
     {error && (!view?.canSave || receipt) && <p className="error" role="alert">{error}</p>}
     {view && <>
       <section className="panel content-panel" aria-label="申报事项">

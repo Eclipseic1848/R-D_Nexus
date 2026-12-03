@@ -1,6 +1,6 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { FollowUpInput } from './FollowUpInput.tsx';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowUpRight, SendHorizontal } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
@@ -11,6 +11,7 @@ import ConversationHistory from './ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from './OlderConversations.tsx';
 import type { ConversationCursor } from './OlderConversations.tsx';
 import type { GovernanceCandidate, GovernanceFinding } from '../server/governance-review.ts';
+import { ConversationDraftContext, useConversationDraft } from './conversation-drafts.ts';
 
 type Saved = { id: string; title: string };
 type Thread = Saved & { messages: { id: string; role: string; content: string; replyMeta?: ReplyMeta; references: { id: string; name: string }[] }[] };
@@ -24,9 +25,13 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
   const [nextCursor, setNextCursor] = useState(initialCursor);
   const [thread, setThread] = useState<Thread | null>(null);
   const stream = useAssistantStream(JSON.stringify([scope, thread?.id]));
-  const [selected, setSelected] = useState('');
   const [answerFinding, setAnswerFinding] = useState('');
-  const [question, setQuestion] = useState('');
+  const drafts = useContext(ConversationDraftContext)!;
+  const findingKey = (id?: string) => JSON.stringify(['governance.review.finding', scope, id]);
+  const [savedFinding, setSelected] = useConversationDraft(drafts, findingKey(thread?.id));
+  const selected = findings.some(item => item.id === savedFinding) ? savedFinding : '';
+  const questionKey = JSON.stringify(['governance.review', scope, thread?.id, selected]);
+  const [question, setQuestion] = useConversationDraft(drafts, questionKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -37,7 +42,9 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
     try {
       const { thread: next }: { thread: Thread } = await stream.request('/governance-review/chat', { ...scope, message: question.trim(),
         findingId: selected || undefined, threadId: thread?.id, previousMessageId: thread?.messages.at(-1)?.id });
-      setThread(next); setQuestion(''); setAnswerFinding(selected);
+      if (drafts.read(questionKey) === question) setQuestion('');
+      if (!thread && selected) drafts.write(findingKey(next.id), selected);
+      setThread(next); setAnswerFinding(selected);
       setHistory(prior => [{ id: next.id, title: next.title }, ...prior.filter(item => item.id !== next.id)]);
     } catch (failure) { if (!isAssistantStreamAbort(failure)) setError((failure as Error).message); }
     finally { setBusy(false); }
@@ -45,11 +52,11 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
   async function choose(threadId: string) {
     stream.cancel();
     setError('');
-    if (!threadId) { setThread(null); setSelected(''); setQuestion(''); return; }
+    if (!threadId) { setThread(null); return; }
     setBusy(true);
     try {
       const result = await api('/governance-review/history', { ...scope, threadId });
-      setThread(result.thread); setSelected(''); setAnswerFinding(''); setQuestion('');
+      setThread(result.thread); setAnswerFinding('');
     } catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
   }

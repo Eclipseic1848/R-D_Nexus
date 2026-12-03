@@ -1,3 +1,16 @@
+import { validCalendarDate } from '../server/time.mjs';
+
+export function workbenchDueDate(record: Record<string, unknown>, noticeDue?: string | null) {
+  if (noticeDue === null) return undefined;
+  return [noticeDue, record.internalDueOn, record.plannedEnd]
+    .find((day): day is string => typeof day === 'string' && validCalendarDate(day));
+}
+
+export function workbenchDueText(due: string, today: string) {
+  if (due < today) return '逾期 · ' + due;
+  return due === today ? '今天到期' : due + ' 到期';
+}
+
 export const workbenchMessageLimit = 6000;
 export const workbenchHistoryLimit = 8;
 

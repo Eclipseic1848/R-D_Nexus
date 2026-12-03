@@ -56,6 +56,8 @@ export default function ValueMeasurement({ recordId, open, refresh }: Props) {
   const [review, setReview] = useState<Review | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [readError, setReadError] = useState<(Error & { status?: number }) | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
@@ -68,9 +70,9 @@ export default function ValueMeasurement({ recordId, open, refresh }: Props) {
         setCalculation({ method: previous.method, quantity: previous.quantity?.toString() ?? '',
           actualQuantity: previous.actualQuantity?.toString() ?? '', incrementalCost: String(previous.incrementalCost), evidence: '' });
       }
-    }).catch((failure: Error) => { if (active) setError(failure.message); });
+    }).catch((failure: Error & { status?: number }) => { if (active) setReadError(failure); });
     return () => { active = false; };
-  }, [endpoint]);
+  }, [endpoint, loadAttempt]);
 
   async function preview(event: FormEvent<HTMLFormElement>, actionId: MeasureAction, input: Inputs) {
     event.preventDefault();
@@ -114,7 +116,13 @@ export default function ValueMeasurement({ recordId, open, refresh }: Props) {
 
   if (!source) return <section className="panel content-panel" aria-label="研发价值测算">
     <button className="back-link" type="button" onClick={() => open(recordId)}><ArrowLeft size={15} />返回测算档案</button>
-    {error ? <p role="alert">{error}</p> : <p role="status">正在读取测算依据…</p>}
+    {readError ? <>
+      <p className="error" role="alert">{readError.message}</p>
+      {(readError.status == null || readError.status >= 500) && <button type="button" onClick={() => {
+        setReadError(null);
+        setLoadAttempt(attempt => attempt + 1);
+      }}>重新读取测算依据</button>}
+    </> : <p role="status">正在读取测算依据…</p>}
   </section>;
 
   const { record, scope, rule, period, baselinePrice, actualPrice, usages, claims } = source;

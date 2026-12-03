@@ -81,6 +81,25 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
     assert.ok(size.input >= size.available * 0.94 && size.input <= size.available + 1, JSON.stringify(size));
     assert.equal(size.page, size.viewport, '治理问答应在视口内完整显示');
   }
+  const scope = page.getByRole('combobox', { name: '提问范围' });
+  await scope.selectOption({ index: 1 });
+  const activeFinding = await scope.inputValue();
+  await question.fill('为什么这项映射有冲突？');
+  await page.goBack();
+  const governanceSearch = page.getByPlaceholder(/搜索.*名称、编号/u);
+  await governanceSearch.fill('治理核对映射乙');
+  await page.locator('[data-record-id="GOV-TWO"]').getByRole('button', { name: '核对治理影响' }).click();
+  await question.waitFor();
+  assert.equal(await question.inputValue(), '');
+  await question.fill('单独核对映射乙的来源');
+  await page.goBack();
+  await governanceSearch.fill('治理核对映射甲');
+  await page.locator('[data-record-id="GOV-ONE"]').getByRole('button', { name: '核对治理影响' }).click();
+  await question.waitFor();
+  assert.equal(await question.inputValue(), '为什么这项映射有冲突？');
+  assert.equal(await scope.inputValue(), activeFinding);
+  await question.fill('');
+  await scope.selectOption('');
   await question.fill('为什么显示映射冲突？');
   await button('发送问题').click();
   await page.getByText('正在对照来源编号。', { exact: true }).waitFor();
@@ -94,7 +113,6 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
   const composer = page.getByRole('textbox', { name: '继续追问', exact: true });
   assert.equal(await composer.getAttribute('placeholder'), followUp);
   assert.equal(await composer.inputValue(), '');
-  const scope = page.getByRole('combobox', { name: '提问范围' });
   await scope.selectOption({ index: 1 });
   assert.equal(await composer.getAttribute('placeholder'), '例如，哪两个来源字段发生冲突？');
   await scope.selectOption('');
