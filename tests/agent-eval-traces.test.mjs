@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { evaluateTraces, replayTrace } from '../scripts/agent-eval/traces.mjs';
+import { coverageMatches } from '../scripts/agent-eval/live-design.mjs';
+import { generateTestDesign } from '../server/test-design.mjs';
 
 const event = message => ({ type: 'message', message });
 const input = value => event({ role: 'user', content: typeof value === 'string' ? value : JSON.stringify(value) });
@@ -94,4 +96,101 @@ test('只打开现存业务回执所指向的原会话，已删除回执不进�
   const { counts } = await evaluateTraces(file, dir);
   assert.equal(counts.sessions, 1);
   assert.equal(counts.missing, 1);
+});
+
+test('同轮计划核对每项最终引文，早期或已经人工确认的草稿不会冒充模型终态', async () => {
+  const tool = 'read_project_source', source = { id: 'p', text: '完成薄膜标定并复核 3 个样片。' };
+  const evidence = quote => ({ sourceId: 'p', quote });
+  const draft = { key: 'calibrate', title: '薄膜标定', evidence: [evidence('完成薄膜标定'), evidence('复核 9 个样片')] };
+  const plan = { tasks: [{ ...draft, evidence: [evidence('完成薄膜标定'), evidence('复核 3 个样片')] }], milestones: [] };
+  const entries = ['old', 'latest'].flatMap(id => [input({ turns: [{ id, role: 'user', content: '请核对标定' }] }),
+    calls([id, tool]), result(id, tool, { documents: [source] }), final({ plan: { tasks: [draft], milestones: [] } })]);
+  for (const humanEdited of [false, true]) {
+    const counts = await replayTrace(entries, 'project-planning', { userTurnId: 'latest', plan, humanEdited });
+    assert.equal(counts.planDraftWithoutSameTurn, 1);
+    assert.equal(counts.planDraftCompared, 1);
+    assert.equal(counts.planFinalQuotesVerified, 2);
+    assert.equal(counts.planRawQuotesRetained, 1);
+    assert.equal(counts.planRawQuotesAbsent, 1);
+    assert.equal(counts.planFinalQuotesAddedOrCarried, 1);
+    assert.equal(counts.planRawNotInOriginalAbsent, 1);
+    assert.equal(counts.planRawVerifiedRetained, 1);
+    assert.equal(counts.planDraftHumanProcessed || 0, Number(humanEdited));
+  }
+});
+
+test('按原修订对照测试草稿的保留、纠正和过滤，同时单列无法定位的候选', async () => {
+  const revision = { id: 'film-revision', acceptanceCriteria: '过热时暂停；降温后仅重启一次；人工复位。' };
+  const scenarios = ['过热时暂停', '降温后仅重启一次', '人工复位'].map((quote, i) => ({ id: i + 1, quote }));
+  const first = { scenarioId: 1, step: '升温到阈值', expected: '暂停' };
+  const corrected = { scenarioId: 2, step: '降温并重复发出启动信号', expected: '启动计数为 1' };
+  const raw = { title: '薄膜烧结炉', quote: '过热时暂停', steps: [first.step, corrected.step].join('\n'),
+    expected: '系统暂停；计数器记录启动计数为 1。', coverage: [first, { ...corrected, step: '降温及启动' }, { scenarioId: 3, step: '无此步骤', expected: '手动'}] };
+  const design = { revision, scenarios, cases: [{ ...raw, coverage: [first, corrected] }] };
+  const events = [input({ revision, scenarios }), final({ cases: [raw] })];
+  const counts = await replayTrace(events, 'test-design', { design });
+  assert.equal(counts.testDraftCompared, 1);
+  assert.equal(counts.testRawClaimsRetained, 1);
+  assert.equal(counts.testRawClaimsCorrected, 1);
+  assert.equal(counts.testRawClaimsAbsent, 1);
+  assert.equal(counts.testFinalScenarios, 3);
+  assert.equal(counts.testFinalScenariosWithEvidence, 2);
+  assert.equal(counts.testFinalCasesWithOriginalQuoteAndSteps, 1);
+  assert.equal(counts.testDraftMissingScenarioEvidence, 1);
+  const different = await replayTrace(events, 'test-design', { design: { ...design, revision: { ...revision, id: 'different' } } });
+  assert.equal(different.testDraftWithoutSameTurn, 1);
+  assert.ok(!different.testDraftCompared);
+  const multiple = await replayTrace([...events, ...events], 'test-design', { design });
+  assert.ok(!multiple.testDraftCompared);
+});
+
+test('实际轨迹入口按现任经办人、显式业务回执、原件可见性筛选；结果仅含计数', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'rd-eval-draft-scope-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'workspace.sqlite'), db = new DatabaseSync(file);
+  db.exec(`CREATE TABLE assistant_threads(username TEXT,json TEXT);
+    CREATE TABLE records(id TEXT PRIMARY KEY,json TEXT);
+    CREATE TABLE users(username TEXT,name TEXT,role TEXT,personId TEXT,managementOrgId TEXT,active INTEGER,expiresAt INTEGER);
+    INSERT INTO users VALUES('operator','经办人','admin','p',NULL,1,NULL),('retired','原经办人','admin','old',NULL,0,NULL);`);
+  const revision = { id: 'r', acceptanceCriteria: '接收两次仅登记一条。' }, scenarios = [{ id: 1, quote: revision.acceptanceCriteria }];
+  const accepted = { title: '重复接收', steps: '连续接收两次', expected: '登记一条', quote: revision.acceptanceCriteria,
+    coverage: [{ scenarioId: 1, step: '连续接收两次', expected: '登记一条' }] };
+  db.prepare('INSERT INTO records VALUES(?,?)').run('r', JSON.stringify({ id: 'r', type: 'RequirementRevision', data: { nameZh: '当前修订' } }));
+  for (const [owner, refId, number] of [['operator', 'r', 1], ['operator', 'removed', 2], ['retired', 'r', 3]]) {
+    const id = String(number).repeat(32), runtime = { framework: 'CoreMind', sessionId: id };
+    const thread = { capabilityId: 'test.design', contextId: 'r', messages: [{ role: 'assistant', references: [{ id: refId }],
+      runtime, testDesign: { revision, scenarios, cases: [accepted] } }] };
+    db.prepare('INSERT INTO assistant_threads VALUES(?,?)').run(owner, JSON.stringify(thread));
+    const folder = join(dir, id, 'sessions');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, id + '.jsonl'), [{ kind: 'header', id }, input({ revision, scenarios }), final({ cases: [accepted] })]
+      .map(item => JSON.stringify(item)).join('\n'), 'utf8');
+  }
+  db.close();
+  const report = await evaluateTraces(file, dir);
+  assert.equal(report.counts.testDraftCompared, 1);
+  assert.equal(report.counts.testDraftAllScenariosAnchored, 1);
+  assert.equal(report.draftScope.ownerUnavailable, 1);
+  assert.equal(report.draftScope.testDraftNotVisible, 1);
+  assert.doesNotMatch(JSON.stringify(report), /重复接收|连续接收|经办人|retired|operator/u);
+});
+
+test('换用校准记录独立验收：后台去重只留一条仍可能实际提交两次', async () => {
+  const criteria = '断网登记校准记录时显示待同步；恢复联网后该记录只提交一次';
+  const records = [{ id: 'req', type: 'Requirement', version: 1, data: { nameZh: '校准记录归档' } },
+    { id: 'rev', type: 'RequirementRevision', frozen: true, version: 2, data: { nameZh: '归档规则', revisionOfRequirement: 'req', acceptanceCriteria: criteria } }];
+  const args = { records, user: { role: 'member', personId: 'operator' }, contextId: 'rev', canRead: () => true, canWrite: () => true };
+  for (const [observed, expected, meetsTask] of [
+    ['检查归档列表中的校准记录。', '相同校准记录只有一条。', false],
+    ['核对本轮接收日志中的提交次数。', '服务端只接收一次该校准记录的提交。', true],
+    ['统计服务端收到的全部提交。', '服务端收到两次提交，归档列表只有一条。', false],
+  ]) {
+    const scenario = { scenarioId: 2, step: observed, expected };
+    const row = { title: '离线校准记录恢复后归档', quote: criteria.split('；')[1], steps: '恢复网络连接。\n执行同步操作。\n' + observed,
+      expected, coverage: [scenario] };
+    const reply = await generateTestDesign(args, { run: async () => ({ value: { cases: [row] } }) });
+    const saved = reply.testDesign.cases[0];
+    assert.deepEqual(saved.coverage, [scenario]);
+    assert.equal(coverageMatches(saved.coverage[0], saved), meetsTask);
+  }
 });
