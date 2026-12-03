@@ -140,6 +140,7 @@ export async function generateTestDesign(args, { run, currentArgs } = {}) {
   const { value, runtime } = await execute({
     assistantId: 'test-design', sessionId: id,
     systemPrompt: '你是研发测试设计助手。按需求修订和列出的验收情形拟订 1 至 8 条可执行用例。并列条件分别设计操作和输入，steps 中每行只写一种具体操作和输入。'
+      + '在这 8 条内尽量覆盖每个验收情形。同一用例可以合并情形，每个情形都要有自己的操作和可观察的预期，仅将用例实际验证的情形列入 coverage。'
       + '状态类用例写清如何建立初始状态、执行操作并观察结果，分别换行。次数、时限和上下限按验收原文的对象实测：步骤说明在哪里计数或计时，预期给出同一对象的数值。'
       + '如果验收限制的是动作次数，请观察该动作的实际发生次数；去重后的记录条数或最终状态无法单独证明次数。'
       + '每条用例先逐字引用 acceptanceCriteria 的连续原文，最长 160 字，再写标题、步骤和预期。coverage 的每条对应 scenarios 中一个情形。'

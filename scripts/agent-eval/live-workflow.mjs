@@ -45,10 +45,10 @@ function seedWorkflow() {
 
 export async function assessWorkflow({ assess, requireFact, run }) {
   let attempts;
-  const observe = async request => {
-    const result = await run(request);
+  const observe = async modelRequest => {
+    const result = await run(modelRequest);
     const value = result.value;
-    attempts.push({ assistant: request.assistantId,
+    attempts.push({ assistant: modelRequest.assistantId,
       ...(Array.isArray(value?.items) && { items: value.items.slice(0, 24).map(item => ({ key: item?.key, status: item?.status,
         disposition: item?.disposition, references: list(item?.evidence).length })) }),
       ...(value?.suggestions && { summary: excerpt(value.summary), suggestions: summaryFields(value.suggestions) }),
