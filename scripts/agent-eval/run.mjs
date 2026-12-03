@@ -52,7 +52,7 @@ if (liveRepeats) {
       const live = await runLiveEvaluation(liveRepeats);
       writeFileSync(join(out, 'live.json'), JSON.stringify(live, null, 2) + '\n', 'utf8');
       report.live = { total: live.total, passed: live.passed, cases: live.cases, stableCases: live.stableCases,
-        repeats: live.repeats, runtimeCalls: live.runtimeCalls, attemptsWithRuntime: live.attemptsWithRuntime };
+        repeats: live.repeats, runtimeCalls: live.runtimeCalls, attemptsWithRuntime: live.attemptsWithRuntime, transportRetries: live.transportRetries };
       if (live.passed !== live.total) report.errors.push('真实模型业务题有未通过项，见 live.json');
     } catch (error) {
       report.errors.push('真实模型评测未完成');
