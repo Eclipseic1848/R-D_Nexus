@@ -48,7 +48,9 @@ export function evaluateTaskDateAnswer(answer, ids, task, other, outside) {
       const differentDate = dates.length > 0 && dates.every(date => !isRequestedDate(date));
       const inRequestedList = section.some(isRequestedDate) && /^[-•]|^\d+[.)、]/u.test(part);
       const explicitlyIncluded = /仍(?:计入|列入|纳入)|(?:也|一并)(?:计入|列入|纳入)|未排除/u.test(body);
-      const contextOnly = /^(?:项目原件|项目记录).{0,80}(?:关联|同时另含)/u.test(body);
+      const hasOtherDate = dates.some(date => !isRequestedDate(date));
+      const contextOnly = /^(?:项目原件|项目记录).{0,80}(?:关联|同时另含)/u.test(body)
+        || (hasOtherDate && /^查询链路[:：].{0,80}关联/u.test(body) && !/当日清单|当天到期/u.test(body));
       if (explicitlyIncluded || (!comparison && !excluded.test(body) && !clarified && !contextOnly && (!differentDate || inRequestedList))) otherIncluded = true;
     }
   }
