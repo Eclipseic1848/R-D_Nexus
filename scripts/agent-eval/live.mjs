@@ -200,6 +200,10 @@ export async function assessLive(dataRoot, family, trial = 1) {
     const { assessDesign } = await import('./live-design.mjs');
     await assessDesign({ assess, requireFact, run });
   }
+  if (family === 'workflow') {
+    const { assessWorkflow } = await import('./live-workflow.mjs');
+    await assessWorkflow({ assess, requireFact, run });
+  }
   return results;
 }
 
@@ -243,8 +247,8 @@ export function summarizeLive(trials) {
 }
 
 function validateLiveOptions(repeats, family) {
-  if (family && !['requirement', 'workbench', 'planning', 'evidence', 'design'].includes(family))
-    throw new Error('请选择 requirement、workbench、planning、evidence 或 design');
+  if (family && !['requirement', 'workbench', 'planning', 'evidence', 'design', 'workflow'].includes(family))
+    throw new Error('请选择 requirement、workbench、planning、evidence、design 或 workflow');
   if (!Number.isSafeInteger(repeats) || repeats < 1) throw new Error('重复轮数应为正整数');
   if (!process.env.DEEPSEEK_API_KEY?.trim()) throw new Error('服务端未配置 DEEPSEEK_API_KEY，本轮未执行真实模型评测');
 }
