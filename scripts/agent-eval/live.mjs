@@ -73,16 +73,24 @@ export function liveFailure(error, lastRuntimeCode) {
 export async function assessLive(dataRoot, family, trial = 1) {
   if (!process.env.DEEPSEEK_API_KEY?.trim()) throw new Error('服务端未配置 DEEPSEEK_API_KEY');
   const results = [];
-  let runtimeCalls = 0, lastRuntimeCode;
+  let runtimeCalls = 0, transportRetries = 0, lastRuntimeCode;
   const run = async request => {
     runtimeCalls++;
     lastRuntimeCode = undefined;
-    try { return await runCoreMindJson(request, { dataRoot }); }
-    catch (error) { lastRuntimeCode = error.code; throw error; }
+    try {
+      const result = await runCoreMindJson(request, { dataRoot });
+      transportRetries += result.runtime.transportRetries || 0;
+      return result;
+    } catch (error) {
+      transportRetries += error.runtime?.transportRetries || 0;
+      lastRuntimeCode = error.code;
+      throw error;
+    }
   };
   async function assess(id, check, { expectation, observations } = {}) {
     const start = performance.now();
     const callsBefore = runtimeCalls;
+    const retriesBefore = transportRetries;
     lastRuntimeCode = undefined;
     let reason = '符合预期';
     let failureType;
@@ -91,6 +99,7 @@ export async function assessLive(dataRoot, family, trial = 1) {
       ({ reason, failureType } = liveFailure(error, lastRuntimeCode));
     }
     const result = { id, trial, expectation, passed: !failureType, failureType, reason, observations, runtimeCalls: runtimeCalls - callsBefore,
+      transportRetries: transportRetries - retriesBefore,
       elapsedMs: Math.round(performance.now() - start) };
     results.push(result);
     process.stderr.write(JSON.stringify(result) + '\n');
@@ -229,6 +238,7 @@ export function summarizeLive(trials) {
     stableCases: byCase.filter(row => row.passed === trials.length).length,
     runtimeCalls: counted ? results.reduce((sum, row) => sum + row.runtimeCalls, 0) : null,
     attemptsWithRuntime: counted ? results.filter(row => row.runtimeCalls > 0).length : null,
+    transportRetries: results.reduce((sum, row) => sum + (row.transportRetries || 0), 0),
     p50Ms: percentile(0.5), p95Ms: percentile(0.95), failures, byFamily, byCase, results };
 }
 

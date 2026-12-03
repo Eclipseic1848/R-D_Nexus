@@ -5,6 +5,7 @@ import { findPackageJSON } from 'node:module';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import { ChatSession, CoreMindRuntime, parseAndValidate } from 'coremind-ai';
 import { redactSensitiveText } from 'coremind-ai/internal';
 import { currentAssistantStream, currentAssistantUsage } from './assistant-stream.mjs';
@@ -13,6 +14,7 @@ import { changeMarkdownField, changeMarkdownReply, restoreModelText, streamedFie
 
 const { version } = JSON.parse(readFileSync(findPackageJSON('coremind-ai', import.meta.url), 'utf8'));
 export const coreMindModel = 'deepseek-flash';
+const runBudgetMs = 90_000;
 // 此 Windows 环境的 AppData 不允许 CoreMind 会话所需的同卷硬链接。
 const previewStateRoot = process.platform === 'win32' ? resolve(homedir(), '.rd-center-preview', 'coremind')
   : resolve(process.env.XDG_STATE_HOME || resolve(homedir(), '.local', 'state'), 'rd-center-preview', 'coremind');
@@ -87,10 +89,40 @@ export function parseModelContent(content, markdownField) {
   return null;
 }
 
-export async function runCoreMindJson({
+/**
+ * @param {{assistantId: string, sessionId?: string, systemPrompt: string, input: unknown,
+ *   skills?: {id: string, name: string, description: string, body: string, version: string}[],
+ *   tools?: import('coremind-ai').CoreMindToolDefinition[],
+ *   previewText?: (value: Record<string, any>) => string | undefined}} request
+ * @param {{apiKey?: string, baseUrl?: string, dataRoot?: string}} [options]
+ */
+export async function runCoreMindJson(request, options = {}) {
+  const deadline = performance.now() + runBudgetMs;
+  try {
+    return await runCoreMindAttempt(request, options, runBudgetMs);
+  } catch (error) {
+    if (!error.retryableConnectionReset || performance.now() >= deadline - 250) throw error;
+    const signal = currentAssistantStream()?.signal;
+    await delay(250, undefined, { signal });
+    signal?.throwIfAborted();
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining < 1) throw error;
+    const markRetry = runtime => ({ ...runtime, transportRetries: 1, retryRunId: error.runtime.runId });
+    try {
+      // 首次调用未输出正文、未调用工具。新会话只使用本次原始输入，避免恢复失败轮次。
+      const reply = await runCoreMindAttempt({ ...request, sessionId: undefined }, options, remaining);
+      return { ...reply, runtime: markRetry(reply.runtime) };
+    } catch (retryError) {
+      if (retryError.runtime) retryError.runtime = markRetry(retryError.runtime);
+      throw retryError;
+    }
+  }
+}
+
+async function runCoreMindAttempt({
   assistantId, sessionId, systemPrompt, input, skills = [], tools = /** @type {import('coremind-ai').CoreMindToolDefinition[]} */ ([]),
   previewText = /** @type {((value: Record<string, any>) => string | undefined) | undefined} */ (undefined),
-}, { apiKey = process.env.DEEPSEEK_API_KEY, baseUrl, dataRoot = stateRoot() } = {}) {
+}, { apiKey = process.env.DEEPSEEK_API_KEY, baseUrl, dataRoot = stateRoot() }, runTimeoutMs) {
   const stream = currentAssistantStream();
   const meter = currentAssistantUsage();
   if (meter) meter.prediction = '';
@@ -135,7 +167,7 @@ export async function runCoreMindJson({
     };
     if (Object.hasOwn(sourceOrder, assistantId)) instructions += '\n' + sourceOrder[assistantId];
   }
-  let turn, resumed, value, subscription;
+  let turn, resumed, value, subscription, rounds = 0;
   const events = [];
   try {
     const config = parseAndValidate({
@@ -152,7 +184,7 @@ export async function runCoreMindJson({
       permissions: { mode: 'ask', workspaceOnly: true, network: 'deny' },
       runtime: { ...(assistantId === 'wence'
         ? { maxTurns: 16, maxSteps: 32, maxToolCalls: 24 }
-        : { maxTurns: 6, maxSteps: 10, maxToolCalls: 8 }), maxRetries: 0, runTimeoutMs: 90_000 },
+        : { maxTurns: 6, maxSteps: 10, maxToolCalls: 8 }), maxRetries: 0, runTimeoutMs },
       session: { enabled: true },
     }).config;
     const runtime = await CoreMindRuntime.create({
@@ -171,6 +203,7 @@ export async function runCoreMindJson({
         : '请重新返回刚才那项业务结果。按原请求保留字段、结论和引用，只输出一个完整的 JSON 对象，核对每个数组和对象都已闭合。',
     ]) {
       subscription?.start();
+      rounds++;
       turn = await session.chat(message);
       stream?.signal.throwIfAborted();
       if (turn.run.outcome.status !== 'succeeded') break;
@@ -196,7 +229,13 @@ export async function runCoreMindJson({
     framework: 'CoreMind', version, model: turn.events.findLast(event => event.type === 'provider_request')?.modelId,
     sessionId: id, runId: turn.run.runId, resumed,
   };
-  if (turn.run.outcome.status !== 'succeeded') throw Object.assign(failedRun(turn.run.outcome, apiKey?.trim()), { runtime: receipt });
+  if (turn.run.outcome.status !== 'succeeded') {
+    const error = failedRun(turn.run.outcome, apiKey?.trim());
+    const beforeOutput = !turn.events.some(event => event.type === 'text_delta' || event.type === 'tool_call');
+    const disconnected = /\b(?:ECONNRESET|UND_ERR_SOCKET)\b|socket hang up|other side closed/iu.test(turn.run.outcome.error?.message || '');
+    throw Object.assign(error, { runtime: receipt,
+      retryableConnectionReset: error.code === 'provider_transient' && disconnected && !resumed && rounds === 1 && beforeOutput });
+  }
   if (!value) throw Object.assign(runError(502, '本轮结果不完整，请重试。'), { code: 'invalid_model_result', runtime: receipt });
   const prediction = typeof value.composerPrediction === 'string' ? value.composerPrediction.trim() : '';
   if (meter && prediction && prediction.length <= 100

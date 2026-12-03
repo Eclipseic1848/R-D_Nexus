@@ -840,7 +840,8 @@ export function createApp({ seed, filename = resolve(root, seed ? 'data/workspac
         const elapsed = Math.round(performance.now() - started);
         const receipt = runtime?.framework === 'CoreMind' && runtime.version && runtime.model && runtime.runId
           ? `，CoreMind ${runtime.version}，模型 ${runtime.model}，运行编号 ${runtime.runId}` : '';
-        store.audit(user.id, 'assistant.model.run', context, result, '模型调用耗时 ' + elapsed + ' 毫秒' + failure + receipt);
+        const recovery = runtime?.transportRetries === 1 ? '，连接中断后重试 1 次' : '';
+        store.audit(user.id, 'assistant.model.run', context, result, '模型调用耗时 ' + elapsed + ' 毫秒' + failure + recovery + receipt);
       }
     };
   }

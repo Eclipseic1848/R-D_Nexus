@@ -19,11 +19,17 @@ test('需求分析和项目计划的追问仅携带已保存的业务历史', as
   const store = openStore(':memory:', seedRecords);
   t.after(() => store.close());
   let wire, rejectResult = false, malformed = false, disconnect = false, providerError;
+  let resetNext = false, resetAfterText = false;
+  const wireRequests = [];
   const provider = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     wire = JSON.parse(Buffer.concat(chunks).toString('utf8')).messages;
-    if (disconnect) return req.socket.destroy();
+    wireRequests.push(JSON.stringify(wire));
+    if (disconnect || resetNext) {
+      resetNext = false;
+      return req.socket.destroy();
+    }
     if (providerError) {
       res.writeHead(providerError.status, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: { message: providerError.message } }));
@@ -36,6 +42,11 @@ test('需求分析和项目计划的追问仅携带已保存的业务历史', as
       id: 'fixture', model: 'deepseek-flash', choices: [{ index: 0, delta, finish_reason }],
     }) + '\n\n';
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    if (resetAfterText) {
+      res.write(frame({ role: 'assistant', content: '{"reply":["正在核对交付事项。"],' }, null));
+      await new Promise(resolve => setTimeout(resolve, 120));
+      return req.socket.destroy();
+    }
     res.end(frame({ role: 'assistant', content: malformed ? '缺少业务 JSON' : JSON.stringify(result) }, null) + frame({}, 'stop') + 'data: [DONE]\n\n');
   });
   await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve));
@@ -127,5 +138,39 @@ test('需求分析和项目计划的追问仅携带已保存的业务历史', as
       const receipt = app.store.audits().find(item => item.action === 'assistant.model.run' && item.detail.includes(failedRuntime.runId));
       assert.ok(!receipt.detail.includes('模型服务暂时异常') && !receipt.detail.includes(detail));
     }
+
+    let first;
+    for (const text of ['准备项目交付清单', '请继续核对原先的交期']) {
+      resetNext = true;
+      const start = wireRequests.length;
+      const continued = first && { threadId: first.id };
+      const stream = await fetch('http://127.0.0.1:' + app.server.address().port + '/api/project-planning/PRJ-A/chat', {
+        method: 'POST', headers: { Cookie: 'rd_session=' + token, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body: JSON.stringify({ ...continued, message: text }),
+      });
+      const { thread } = await readAssistantStream(stream.body, {});
+      const attempts = wireRequests.slice(start);
+      assert.equal(attempts.length, 2);
+      assert.equal(attempts[0], attempts[1]);
+      assert.ok(attempts.every(payload => payload.split(text).length - 1 === 1));
+      assert.equal(thread.messages.length, first ? 4 : 2);
+      assert.equal(thread.runtime.resumed, false);
+      assert.equal(thread.runtime.transportRetries, 1);
+      first = thread;
+    }
+
+    const before = wireRequests.length;
+    const threadCount = app.store.db.prepare('SELECT count(*) AS total FROM assistant_threads');
+    const saved = threadCount.get().total;
+    resetAfterText = true;
+    try {
+      const stream = await chat(true);
+      await assert.rejects(readAssistantStream(stream.body, {}), { status: 502 });
+      assert.equal(wireRequests.length - before, 1);
+      assert.equal(threadCount.get().total, saved);
+    } finally { resetAfterText = false; }
+    const recovered = app.store.audits().filter(item => item.action === 'assistant.model.run'
+      && item.detail.includes('连接中断后重试 1 次') && item.result === '成功');
+    assert.equal(recovered.length, 2);
   });
 });
