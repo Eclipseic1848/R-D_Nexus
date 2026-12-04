@@ -139,7 +139,10 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
       queried = true;
       const end = start + (located >= 0 ? 4 : 8);
       if (!file) for (const attachment of files) observeFile(attachment.id, record.id);
-      return { found: true, passages: parts.slice(start, end).map(part => passage(record, file, part.location, part.text)),
+      return { found: true, passages: parts.slice(start, end).map(part => {
+        const page = file && /\.pdf$/iu.test(file.name) ? /^第 (\d+) 页$/u.exec(part.location)?.[1] : undefined;
+        return passage(record, file, part.location, part.text, page ? Number(page) : undefined);
+      }),
         nextOffset: end < parts.length ? end : null, incomplete: Boolean(file?.truncated || file?.unreadable),
         files: file ? undefined : files.map(item => ({ fileId: item.id, fileName: item.name })) };
     }),
