@@ -68,7 +68,7 @@ if (liveRepeats) {
 if (values.all) {
   const suites = [
     ['构建', [process.env.npm_execpath, 'run', 'build']],
-    ['业务回归', ['--test', '--test-reporter=tap', 'tests/*.test.mjs']],
+    ['业务回归', ['--test', '--test-concurrency=3', '--test-reporter=tap', 'tests/*.test.mjs']],
     ['Sites', ['--test', '--test-reporter=tap', 'tests/sites-worker.test.mjs', 'tests/sites/*.test.mjs']],
     ['浏览器回归', ['--test', '--test-concurrency=3', '--test-reporter=tap', 'tests/browser/*.test.mjs']],
   ];

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkEstimate, liveFailure, runLiveEvaluation, scheduleLiveCases, summarizeLive } from '../scripts/agent-eval/live.mjs';
-import { coverageMatches } from '../scripts/agent-eval/live-design.mjs';
+import { coverageMatches, coveredDesignScenarios } from '../scripts/agent-eval/live-design.mjs';
 
 test('需求测算按工时、人民币总额和本轮变更的工作量原文评分', () => {
   const workload = { sourceId: 'changed', quote: '改成2批，每批仍需8人时', fields: ['hours'] };
@@ -147,4 +147,24 @@ test('测试设计用例按实际步骤顺序判定状态和单次提交', () =>
   assert.equal(coverageMatches(online, { steps: [reconnect, submit, finish].join('\n'), expected: online.expected }), false);
   assert.equal(coverageMatches({ ...online, step: finish, expected: singleRecord },
     { steps: onlineSteps, expected: '登记产生了两次提交请求，' + singleRecord }), false);
+});
+
+test('离线验收允许查看办理结果和统计动作次数，缺少状态或漏计请求时仍不通过', () => {
+  const cut = '断开采集端的联网。', register = '提交称重登记。', status = '查看称量单的状态。';
+  const offline = { scenarioId: 1, step: status, expected: '称量单显示待同步。' };
+  assert.ok(coverageMatches(offline, { steps: [cut, register, status].join('\n') }));
+  assert.equal(coverageMatches(offline, { steps: [register, status].join('\n') }), false);
+  assert.equal(coverageMatches(offline, { steps: [cut, status, register].join('\n') }), false);
+  const recover = '恢复采集端联网。', measure = '统计服务器收到的称量上报请求。';
+  const expected = '服务器收到称量上报动作的次数为 1 次。';
+  const claim = { scenarioId: 2, step: measure, expected };
+  assert.ok(coverageMatches(claim, { steps: [recover, measure].join('\n'), expected }));
+  assert.equal(coverageMatches(claim, { steps: [measure, recover].join('\n'), expected }), false);
+  assert.equal(coverageMatches(claim, { steps: measure, expected }), false);
+  assert.equal(coverageMatches(claim, { steps: [recover, measure].join('\n'), expected: expected + '未计入重试请求。' }), false);
+  assert.equal(coverageMatches(claim, { steps: [recover, measure].join('\n'), expected: '服务器去重后保留一条记录。' }), false);
+  const combined = '断网登记称量单，再恢复联网并提交。';
+  const item = { quote: '显示待同步，恢复后只提交一次', steps: combined, expected: offline.expected + expected,
+    coverage: [{ ...offline, step: combined }, { ...claim, step: combined }] };
+  assert.deepEqual(coveredDesignScenarios([item]), []);
 });
