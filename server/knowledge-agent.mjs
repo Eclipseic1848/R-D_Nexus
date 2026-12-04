@@ -3,7 +3,7 @@ import { defineTool } from 'coremind-ai';
 import { modelReplyExample } from './coremind-runtime.mjs';
 import { currentAssistantStream } from './assistant-stream.mjs';
 import { visibleThread } from './assistant.mjs';
-import { recordPassages, searchKnowledgePassages } from './knowledge-search.mjs';
+import { distinctKnowledgeHits, recordPassages, searchKnowledgePassages } from './knowledge-search.mjs';
 import { ordinaryKnowledgeSources } from './knowledge-library.ts';
 
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
@@ -23,7 +23,7 @@ function readTool(name, description, properties, required, execute) {
     effect: { operations: ['read'], reversible: true }, execute });
 }
 
-export async function chatWithKnowledge(input, { store, currentUser, canRead, readAttachments, run, dataRoot, personalCommand, sharedSearch }) {
+export async function chatWithKnowledge(input, { store, currentUser, canRead, readAttachments, run, dataRoot, personalCommand, sharedSearch, indexedSearch }) {
   const question = text(input.message);
   if (!question || question.length > 6000) fail(400, '请输入 1 至 6000 个字符的问题');
   if ([input.threadId, input.contextId, input.previousMessageId].some(id => id != null && typeof id !== 'string'))
@@ -51,7 +51,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
   }
   function currentScope() {
     const actor = currentUser(), records = store.records();
-    const knowledge = ordinaryKnowledgeSources(records, true).filter(record => canRead(actor, record, records));
+    const knowledge = ordinaryKnowledgeSources(records).filter(record => canRead(actor, record, records));
     const byId = new Map(knowledge.map(record => [record.id, record]));
     if (contextId && !byId.has(contextId)) fail(404, '这条知识记录已移除或当前无权查看');
     for (const [id, version] of observed) if (byId.get(id)?.version !== version) fail(409, '知识资料或查看权限已变更，请重新提问');
@@ -92,12 +92,12 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
   const citations = new Map();
   const keys = new Map();
   let queried = false;
-  function passage(record, file, location, excerpt) {
+  function passage(record, file, location, excerpt, page) {
     observed.set(record.id, record.version);
     if (file) observeFile(file.id, record.id);
     const source = { recordId: record.id, recordName: title(record), location, excerpt: excerpt.slice(0, 1800),
       ...(record.knowledgeLibrary && { revision: record.knowledgeLibrary.revision }),
-      ...(file && { fileId: file.id, fileName: file.name }) };
+      ...(file && { fileId: file.id, fileName: file.name, ...(page && { page }) }) };
     const key = JSON.stringify(source);
     if (!keys.has(key)) {
       const id = 'S' + (keys.size + 1);
@@ -111,15 +111,16 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
       const before = currentScope();
       const choose = scope => thread.sourceOnly || scope.byId.get(contextId)?.knowledgeLibrary
         ? [scope.byId.get(contextId)] : ordinaryKnowledgeSources(scope.knowledge, false, scope.records);
-      const attachments = await readAttachments(choose(before).map(item => item.id));
+      const attachments = await readAttachments(choose(before).filter(item => !indexedSearch || !item.knowledgeLibrary).map(item => item.id));
       const scope = currentScope();
       const shared = sharedSearch && !thread.sourceOnly && !scope.byId.get(contextId)?.knowledgeLibrary;
       const records = choose(scope);
       const ordinary = shared ? records.filter(row => !row.knowledgeLibrary) : records;
       const { top, incomplete } = searchKnowledgePassages(text(query), ordinary, attachments);
       if (shared) top.unshift(...await sharedSearch(text(query), () => choose(currentScope())));
+      if (indexedSearch) top.unshift(...await indexedSearch(text(query), () => choose(currentScope())));
       queried = true;
-      return { passages: top.map(hit => passage(hit.item, hit.file, hit.location, hit.snippet)), incomplete };
+      return { passages: distinctKnowledgeHits(top).map(hit => passage(hit.item, hit.file, hit.location, hit.snippet, hit.page)), incomplete };
     }),
     readTool('read_knowledge_source', '读取某条知识的字段，或按 fileId 读取其附件原文。可传原文位置 location 从该段开始，或传 offset 翻页。', {
       recordId: string, fileId: string, location: string, offset: { type: 'integer', minimum: 0 },
@@ -138,7 +139,10 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
       queried = true;
       const end = start + (located >= 0 ? 4 : 8);
       if (!file) for (const attachment of files) observeFile(attachment.id, record.id);
-      return { found: true, passages: parts.slice(start, end).map(part => passage(record, file, part.location, part.text)),
+      return { found: true, passages: parts.slice(start, end).map(part => {
+        const page = file && /\.pdf$/iu.test(file.name) ? /^第 (\d+) 页$/u.exec(part.location)?.[1] : undefined;
+        return passage(record, file, part.location, part.text, page ? Number(page) : undefined);
+      }),
         nextOffset: end < parts.length ? end : null, incomplete: Boolean(file?.truncated || file?.unreadable),
         files: file ? undefined : files.map(item => ({ fileId: item.id, fileName: item.name })) };
     }),

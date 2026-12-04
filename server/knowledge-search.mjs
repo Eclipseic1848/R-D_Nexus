@@ -29,6 +29,16 @@ export function recordPassages(record) {
     ? [{ location, text: record.data[field].trim() }] : []);
 }
 
+export function distinctKnowledgeHits(hits) {
+  const seen = new Set();
+  return hits.filter(hit => {
+    const key = JSON.stringify([hit.item.id, hit.file?.id, hit.location, hit.location === '原文摘录' ? hit.snippet : undefined]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function searchKnowledgePassages(question, records, attachments) {
   const location = locationQuestion.exec(normalize(question));
   const words = location ? [...segmenter.segment(normalize(question))].filter(({ isWordLike, segment }) =>

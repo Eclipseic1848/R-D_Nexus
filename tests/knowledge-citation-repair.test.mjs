@@ -13,15 +13,25 @@ const file = { id: 'linux', recordId: record.id, name: 'Linux 备份说明.md', 
 const question = '正式站更新前想先留个可恢复的副本，应该去哪里找备份？';
 const invalid = { status: 'answered', answer: '备份在 /srv/rd-nexus/backups。', sourceIds: ['S1', 'S6', 'S9', 'S11', 'S13', 'S15'] };
 
-function setup(run, canRead = () => true) {
+function setup(run, canRead = () => true, source = file) {
   const saved = [], reads = [];
-  const attachments = new Map([[file.id, { recordId: record.id, sha256: 'md-fixture-sha256' }]]);
+  const attachments = new Map([[source.id, { recordId: record.id, sha256: 'fixture-sha256' }]]);
   return { saved, reads, attachments, ask: (message = question, extra) => chatWithKnowledge({ message, ...extra }, { currentUser: () => ({ id: 'operator' }),
     store: { records: () => [record], thread: (_, id) => saved.findLast(item => item.id === id), transaction: fn => fn(),
       db: { prepare: () => ({ get: id => attachments.get(id) }) },
       saveThread: (_, thread) => saved.push(structuredClone(thread)), audit() {} }, canRead,
-    readAttachments: async ids => { reads.push(ids); return ids.includes(record.id) ? [file] : []; }, run }) };
+    readAttachments: async ids => { reads.push(ids); return ids.includes(record.id) ? [source] : []; }, run }) };
 }
+
+test('资料助手重新读取 PDF 原件时保留可点击页码', async () => {
+  const source = { ...file, name: '提测清单.pdf', excerpts: [{ location: '第 2 页', text: '提交测试用例清单。' }] };
+  const { ask } = setup(async ({ tools }) => {
+    const { passages } = await tools.find(tool => tool.name === 'read_knowledge_source').execute({ recordId: record.id, fileId: source.id });
+    return { value: { status: 'answered', answer: passages[0].excerpt, sourceIds: [passages[0].id] } };
+  }, () => true, source);
+  const { thread } = await ask('送测前要提交什么？');
+  assert.equal(thread.messages.at(-1).knowledgeCitations[0].page, 2);
+});
 
 test('知识原件在办理中被换下时，请经办人重新查询', async () => {
   const { ask, saved, attachments } = setup(async ({ tools }) => {

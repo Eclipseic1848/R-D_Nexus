@@ -526,6 +526,8 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
           {source.revision ? <a className="aw-execution-link" aria-label={'打开知识记录 · ' + source.recordName}
             href={'#knowledge-library?' + new URLSearchParams({ entry: source.recordId, location: source.location })}>打开知识记录</a>
             : <button className="aw-execution-link" type="button" aria-label={'打开知识记录 · ' + source.recordName} onClick={() => open(source.recordId)}>打开知识记录</button>}
+          {source.fileId && source.page && <a className="aw-execution-link"
+            href={'/api/files/' + encodeURIComponent(source.fileId) + '?inline=1#page=' + source.page}>打开原文</a>}
           {source.fileId && <a className="aw-execution-link" href={'/api/files/' + encodeURIComponent(source.fileId)} aria-label={'下载 ' + source.fileName} download>下载原件</a>}
         </div>
       </section>)}

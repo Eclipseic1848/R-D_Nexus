@@ -7,6 +7,7 @@ import { applicationReminders } from './application-reminders.ts';
 import { testRequestProgress } from '../shared/test-request.ts';
 import { modelReplyExample, runCoreMindJson } from './coremind-runtime.mjs';
 import { isSensitivePersonnelRecord } from './organization-access.ts';
+import { ordinaryKnowledgeSources } from './knowledge-library.ts';
 import { resourceWindow } from './resource-scheduling.ts';
 import { shanghaiDate, validCalendarDate } from './time.mjs';
 import { financeView, personnelView } from './wence-metrics.ts';
@@ -81,6 +82,7 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
   const { profile } = context, centerAccess = profile.role === 'center';
   const visible = new Map(records.map(row => [row.id, row]));
   const citations = new Map<string, Reference>();
+  const knowledgeCitations = new Map<string, Reference[]>();
   const taskSources = new Set<string>();
   const dependencies = new Set<string>();
   function keepCitation(reference: Reference) {
@@ -89,9 +91,11 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
     citations.set(reference.id, preferReference(citations.get(reference.id), reference));
   }
   const today = shanghaiDate();
+  const managedKnowledge = context.records.filter(row => 'knowledgeLibrary' in row) as Parameters<typeof ordinaryKnowledgeSources>[0];
+  const currentKnowledge = new Set(ordinaryKnowledgeSources(managedKnowledge).map(row => row.id));
+  const oldKnowledge = new Set(managedKnowledge.filter(row => !currentKnowledge.has(row.id)).map(row => row.id));
   const searchRows = records.filter(row => (centerAccess || !projectFinancialTypes.has(row.type))
-    && !isSensitivePersonnelRecord(row.type) && !hiddenSearch.has(row.type)
-    && (row.type !== 'KnowledgeItem' || !('knowledgeLibrary' in row) || (row.knowledgeLibrary as {status?: string}).status === 'published'));
+    && !isSensitivePersonnelRecord(row.type) && !hiddenSearch.has(row.type) && !oldKnowledge.has(row.id));
   function cite(ids: string[]) {
     for (const id of ids) {
       const record = visible.get(id);
@@ -258,7 +262,15 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
     query: field,
   }, async ({ query }) => {
     const result = await knowledge(centerAccess ? records : records.filter(row => row.wenceEvidence === 'record'), normalized(query));
-    for (const reference of result.references) keepCitation(reference);
+    for (const reference of result.references) {
+      if (!visible.has(reference.id)) continue;
+      keepCitation(reference);
+      const passages = knowledgeCitations.get(reference.id) ?? [];
+      if (!passages.some(item => item.title === reference.title && item.downloadUrl === reference.downloadUrl && item.route === reference.route)) {
+        passages.push(reference);
+        knowledgeCitations.set(reference.id, passages);
+      }
+    }
     return result.hits;
   }, ['query']));
   if (profile.role === 'ip') tools.push(tool('read_application_followup', '核对在办申报、已登记回执、办理提醒和待答复轮次。可指定申报记录。', {
@@ -305,7 +317,7 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
   const restrictedTools = new Set(['read_customer_evidence', 'read_center_finance', 'read_individual_compensation',
     ...(['knowledge', 'ip'].includes(profile.role) ? ['read_center_staffing', 'read_equipment_window'] : []),
     ...(profile.role === 'product' || !['manager', 'director'].includes(context.user.role) ? ['read_equipment_window'] : [])]);
-  return { center, visible, citations, taskSources, keepCitation, dependencies, today, projectFinance, searchRows, customerEvidence,
+  return { center, visible, citations, knowledgeCitations, oldKnowledge, taskSources, keepCitation, dependencies, today, projectFinance, searchRows, customerEvidence,
     tools: centerAccess ? tools : tools.filter(item => !restrictedTools.has(item.name)) };
 }
 
@@ -358,7 +370,8 @@ export function createWence(context: Custody) {
       const scope = toolsFor(actor, context, message);
       if (!scope.center) fail(409, '尚未找到唯一的研发中心档案，请核对组织设置');
       const history = previous ? currentHistory(previous, actor.profile, scope.visible) : [];
-      const dialogue = history.filter(turn => !turn.personalCommand && !turn.compensation).slice(-12);
+      const dialogue = history.filter(turn => !turn.personalCommand && !turn.compensation
+        && !(turn.dependencies ?? []).some(id => scope.oldKnowledge.has(id))).slice(-12);
       const earlierReferences = new Map(dialogue.flatMap(turn =>
         (turn.references ?? []).filter(reference => scope.visible.has(reference.id)).map(reference => [reference.id, reference] as const)));
       const reads: {name: string; args: Parameters<CoreMindToolDefinition['execute']>; result: string}[] = [];
@@ -417,7 +430,8 @@ export function createWence(context: Custody) {
               customer.contracts.filter(contract => !contract.signed).map(contract => ({ ...contract, customer: customer.title }))));
           if (different) fail(409, '签约记录已有更新，请重新提问');
         }
-        if (history.length !== (previous ? currentHistory(previous, latest.profile, live.visible).length : 0))
+        if (history.length !== (previous ? currentHistory(previous, latest.profile, live.visible).length : 0)
+          || dialogue.some(turn => (turn.dependencies ?? []).some(id => live.oldKnowledge.has(id))))
           fail(409, '对话依据的访问范围已有变化，请重新发送');
         for (const read of reads) {
           const next = await live.tools.find(item => item.name === read.name)?.execute(...read.args);
@@ -474,9 +488,12 @@ export function createWence(context: Custody) {
         .flatMap(id => live.visible.has(id) && scope.citations.has(id) ? [scope.citations.get(id)!] : []);
       const references = selected.length || taskReferences.length ? [...taskReferences, ...selected]
         : [...scope.citations.values()].filter(reference => inDateScope(reference.id)).slice(0, 8);
-      const unique = [...new Map(references.map(item => [item.id, item])).values()];
+      const unique = [...new Map(references.map(item => [item.id, item])).values()].flatMap(item => {
+        const passages = live.knowledgeCitations.get(item.id) ?? scope.knowledgeCitations.get(item.id) ?? [];
+        return [item, ...passages.filter(ref => ref.title !== item.title || ref.downloadUrl !== item.downloadUrl || ref.route !== item.route)];
+      }).slice(0, 12);
       const compensation = reads.some(read => read.name === 'read_individual_compensation');
-      const dependencies = [...new Set([...scope.dependencies, ...history.filter(turn => !turn.compensation).flatMap(turn => turn.dependencies ?? [])])];
+      const dependencies = [...new Set([...scope.dependencies, ...dialogue.flatMap(turn => turn.dependencies ?? [])])];
       const access = accessStamp(actor.profile, dependencies, scope.visible);
       if (access !== accessStamp(latest.profile, dependencies, live.visible) || dependencies.some(id => !live.visible.has(id)))
         fail(409, '对话依据的访问范围已有变化，请重新发送');
