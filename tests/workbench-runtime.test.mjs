@@ -41,6 +41,17 @@ test('工作台周报将每次规划的栏目标题与整篇主标题分别呈�
   }
 });
 
+test('本轮指定主标题后，起草模型带回旧默认值时仍呈现当前标题', async () => {
+  const value = { title: '旧主标题', sections: [{ heading: '当前进展', body: '接口联调完成。' }] };
+  const result = await composeWorkbenchDocument({ 问题: '这份叫现场交接。' }, { documentTitle: '现场交接',
+    run: async request => {
+      assert.equal(request.input.本轮指定的主标题, '现场交接');
+      assert.ok(request.previewText(value).startsWith('现场交接'));
+      return { value };
+    } });
+  assert.equal(result.message, '现场交接\n\n## 当前进展\n\n接口联调完成。');
+});
+
 test('工作台成稿的开篇标题和正文在预览与最终回复中保持分段', async () => {
   const input = { 问题: '请以按期交接为参考写份简报。', 对话: [] };
   const value = { title: '交接进度', answer: '设备今天按期交接。' };

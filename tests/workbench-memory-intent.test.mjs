@@ -91,3 +91,11 @@ test('本轮润色请求即便没有长期授权也可正常办理', async () =>
       : { scope: 'temporary', needsBusinessReply: true, documentMode: 'compose' } }) });
   assert.deepEqual(result, { action: 'none', needsBusinessReply: true, documentMode: 'compose' });
 });
+
+test('成稿标题须能在当前用户的原话中核对', async () => {
+  const question = '本次给简报起名为进度回看。';
+  const read = documentTitle => classifyWorkbenchMemory({ question, run: async () =>
+    ({ value: { scope: 'ordinary', needsBusinessReply: true, documentMode: 'compose', documentTitle } }) });
+  assert.equal((await read('进度回看')).documentTitle, '进度回看');
+  assert.equal((await read('昨日观察')).documentTitle, undefined);
+});

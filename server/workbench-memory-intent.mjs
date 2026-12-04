@@ -6,8 +6,9 @@ const instructions = [
   'scope 只能选 ordinary、temporary、preference、standing、saved、decline、withdraw、unresolved 中的一个。unresolved 表示本人想保存约定但无法找到具体做法。saved 表示本人明确重申已经保存且仍然有效的同一条。ordinary 是工作请求、假设性讨论、转述或编辑别人的话、赞许答复等；即便引文中有肯定的长期要求，也应按当前说话人的真实意图。temporary 是仅针对某份材料或本轮的安排，包括把长期决定留待以后、暂缓设默认。以上两类不发出记忆邀请。preference 是主动表达本人通常的喜好却未授权跨会话保存；系统需要据此发起可确认的候选。standing 是本人已经决定今后持续使用，或明确同意保存某项；邀请之后同意、再次确认刚存的约定也属此类。decline 只用于拒绝正在征询的候选。withdraw 是要求去掉已存在的本人记忆，与拒绝尚未入库的候选不同。',
   '分清每个分句的说话人、时间和所指事项。当前用户对同一事项的最新决定生效。以往的暂缓可以被现在的长期决定取代，当轮文稿的临时做法也可以与以后沿用的另一项约定并存。历史里每一条都带唯一编号，跨过插话仍可引用。按序号或描述选方案时，分清授权句与被选中的具体内容，找出对应的原话。目标若不能脱离当前对话独立指导下一次回答，就还没有解析完。',
   '若有本轮已核对决定，按它确定 scope 和 authorization，只从历史找出被选做法；过往暂缓、当轮决定和所选文字分别核对。',
-  '输出 {scope, origin, source, quote, authorization, needsBusinessReply, documentMode}。origin 可取 current（本句给足了实际内容）、priorUser（从历史用户发言选中）、priorAssistant（本人明确采纳助手提出的具体约定）、offered（同意正在等待确认的候选）、saved（再次确认或撤回刚保存的条目）、named（按本人所述识别已有条目）、unresolved（确实没有可用的指代对象）。先定位意图和对象，再抄原文。当前只有选项序号、指示词、某个主题或保存命令时，不得选 current，也不能把它们原样作为记忆。新对话不能从其他对话补出指代。',
+  '输出 {scope, origin, source, quote, authorization, needsBusinessReply, documentMode, documentTitle}。origin 可取 current（本句给足了实际内容）、priorUser（从历史用户发言选中）、priorAssistant（本人明确采纳助手提出的具体约定）、offered（同意正在等待确认的候选）、saved（再次确认或撤回刚保存的条目）、named（按本人所述识别已有条目）、unresolved（确实没有可用的指代对象）。先定位意图和对象，再抄原文。当前只有选项序号、指示词、某个主题或保存命令时，不得选 current，也不能把它们原样作为记忆。新对话不能从其他对话补出指代。',
   '需要新建候选或保存时，source 填 now 或对应的历史编号，quote 从这条原文逐字复制一段足以独立执行的具体做法。只取用户选定的那个内容，保留指定的名称、标题、顺序及适用对象；省掉旁边的临时限定、其他选项、无关事实和要求你保存的指令。除非本人明确采纳了助手的做法，使用本人发言作为来源。offered / saved 目标由系统关联，由它给出完整内容。standing、withdraw、temporary 和 decline 的 authorization 须逐字摘取当前用户体现该时间范围或撤回意向的完整分句；看清否定、推迟和指令对象。其余无值字段可省略。',
+  'documentTitle 仅逐字摘取本轮用户明确指定给当前成稿的整篇主标题。纯讨论的候选、引用他人的标题、栏目或小标题、只约定将来用法都不填；未指定主标题用 null。',
   'needsBusinessReply 是布尔值：当轮还要答问、起草、修改、比较、按特定格式处理材料时为 true；单独表达惯常偏好、单独确认保存或撤回时为 false。documentMode 只能是 compose 或 business。根据用户已给的材料或当前会话的已知进展写一份可直接使用的普通文稿、简报、说明或润色，且没有要求核验平台记录或办理平台日报填报时选 compose；用户陈述已知事实并指定材料的排版、标题或写法，所指文种由用户决定，无需办理其他业务，选 compose。只根据用户刚给的备选标题、措辞或版式比较优劣，也选 compose。要查询平台业务、核验记录、办理日报填报或没有此类文稿请求时选 business。',
 ].join('\n');
 
@@ -19,7 +20,7 @@ const clarifyRemoval = '你想忘掉哪条个人记忆？请告诉我它的具�
  * @param {{question:string, history?:{role:string,message:string}[], offered?:string, saved?:string,
  * savedId?:string, preferences?:{id:string,text:string}[], run?:typeof runCoreMindJson, dataRoot?:string}} options
  * @returns {Promise<{action:'none'|'offer'|'save'|'forget'|'clarify'|'decline', preference?:string, id?:string,
- * message?:string, needsBusinessReply:boolean, documentMode:'compose'|'business'}>}
+ * message?:string, documentTitle?:string, needsBusinessReply:boolean, documentMode:'compose'|'business'}>}
  */
 export async function classifyWorkbenchMemory({ question, history = [], offered, saved, savedId, preferences = [], run = runCoreMindJson, dataRoot }) {
   const turns = history.map(({ role, message }, index) => ({ id: 'h' + (index + 1), role, text: message }));
@@ -51,7 +52,9 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
       }
     }
     if (!value || !['compose', 'business'].includes(value.documentMode) || typeof value.needsBusinessReply !== 'boolean') return;
-    const base = { documentMode: value.documentMode, needsBusinessReply: value.needsBusinessReply };
+    const title = typeof value.documentTitle === 'string' && value.documentTitle.trim();
+    const base = { documentMode: value.documentMode, needsBusinessReply: value.needsBusinessReply,
+      ...(value.documentMode === 'compose' && title && question.includes(title) && { documentTitle: title }) };
     const closed = (message) => ({ ...base, action: 'clarify', message });
     if (value.scope === 'unresolved') return closed(value.origin === 'named' ? clarifyRemoval : clarify);
     if (value.scope === 'ordinary') return { ...base, action: 'none', needsBusinessReply: true };
