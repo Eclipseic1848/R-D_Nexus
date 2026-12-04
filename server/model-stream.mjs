@@ -217,7 +217,8 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
         const partial = parsePartial(json);
         if (!partial || Object.getPrototypeOf(partial) !== Object.prototype) return;
         value = original || draftPreviews.has(assistantId) ? parsePartial(json, Allow.OBJ | Allow.ARR) : partial;
-        if (previewText) {
+        // 自撰文稿的栏目只有标题和正文，随已生成的段落展示；需查证的其他回复继续等待引用数组闭合。
+        if (previewText && assistantId !== 'workbench-compose') {
           value = parsePartial(json, Allow.OBJ | Allow.STR);
           if (Object.hasOwn(partial, 'answer')) value.answer = partial.answer;
         }
