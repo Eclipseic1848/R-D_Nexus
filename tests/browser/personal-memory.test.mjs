@@ -12,7 +12,14 @@ import { seedRecords } from '../../server/seed.mjs';
 test('业务成员从工作台记住偏好，再从个人入口更正和忘掉', { timeout: 45_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
   const app = createApp({ memoryBackend: memoryTestBackend(), filename: ':memory:', initialPassword: password, seed: seedRecords,
-    workbenchRuntimeOptions: { run: async () => ({ value: { message: '项目概览' } }) } });
+    workbenchRuntimeOptions: { run: async ({ input }) => {
+      const source = '这种按部门看成本的方式很合我的习惯';
+      if (input.问题 === source) return { value: { reportIntent: 'memory', memoryAction: 'offer', memoryText: '按部门看成本', memoryTurn: 0 } };
+      if (input.问题 === '不用记住') return { value: { reportIntent: 'memory', memoryAction: 'decline' } };
+      if (input.问题 === '将其变成我的记忆') return { value: { reportIntent: 'memory', memoryAction: 'save',
+        memoryText: '有条目的有章节有段落的表达', memoryTurn: 1, memoryConsent: input.问题 } };
+      return { value: { reportIntent: 'none', message: '项目概览' } };
+    } } });
   t.after(() => closeBrowserApp(app));
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
@@ -30,15 +37,18 @@ test('业务成员从工作台记住偏好，再从个人入口更正和忘掉',
   await question.fill('这次按部门看成本');
   await send.click();
   await dialogue.getByText('项目概览', { exact: true }).waitFor();
-  await question.fill('本次，按部门看成本。');
+  await question.fill('这种按部门看成本的方式很合我的习惯');
   await send.click();
-  await dialogue.getByText(/你多次选择「按部门看成本」。以后也这样吗？/u).waitFor();
+  await dialogue.getByText(/以后也按「按部门看成本」处理吗？/u).waitFor();
   await question.fill('不用记住');
   await send.click();
   await dialogue.getByText('这条要求只用于本次对话。', { exact: true }).waitFor();
-  const preferred = '看项目先汇报交付风险';
+  const preferred = '有条目的有章节有段落的表达';
   const updated = '看项目先汇报本月里程碑';
-  await question.fill('以后' + preferred);
+  await question.fill('我希望你在回复中，有条目的有章节有段落的表达');
+  await send.click();
+  await dialogue.getByText('项目概览', { exact: true }).nth(1).waitFor();
+  await question.fill('将其变成我的记忆');
   await send.click();
   await dialogue.getByText('已记住「' + preferred + '」。', { exact: true }).waitFor();
   await openSidebarItem(page, '我的账户', '我的记忆');

@@ -7,7 +7,7 @@ type Memory = { id: string; text: string; updatedAt: string };
 type Draft = { title: string; body: string };
 type DraftWriter = (draft: Draft) => { id: string; title: string };
 type Link = { id: string; label: string; route: string };
-type CommandReply = { message: string; links: Link[] };
+type CommandReply = { message: string; links: Link[]; savedPreferenceId?: string };
 
 const limit = 300;
 const memoryLink = { id: 'personal-memory', label: '我的记忆', route: 'personal-memory' };
@@ -84,30 +84,20 @@ export function createPersonalMemory(db: DatabaseSync, backend?: MemoryBackend) 
       const id = previous ?? randomUUID();
       if (!previous) addByOwner.run(id, owner, value.text, value.matchKey, new Date().toISOString());
       await index.write(owner, id);
-      return { message: '已记住「' + (list(owner).find(memory => memory.id === id)?.text ?? value.text) + '」。', links: [memoryLink] };
+      return { savedPreferenceId: id, message: '已记住「' + (list(owner).find(memory => memory.id === id)?.text ?? value.text) + '」。', links: [memoryLink] };
     });
   }
 
-  function suggestion(owner: string, message: string, priorUserMessages: string[]) {
-    const temporaryPreference = (value: string) => {
-      const matched = /^(?:这次|这回|本次|这一轮)[，,：:\s]*(.*)$/u.exec(tidy(value));
-      return matched ? tidy(matched[1]) : '';
-    };
-    const candidate = temporaryPreference(message);
-    const matchKey = key(candidate);
-    if (!matchKey || candidate.length > limit || question.test(candidate) || fact.test(candidate)
-      || !/^(?:先|按|只|用|着重|重点|简短)/u.test(candidate)) return;
-    if (findByKey.get(owner, matchKey) || !priorUserMessages.some(value => key(temporaryPreference(value)) === matchKey)) return;
+  function suggestion(owner: string, preference: string) {
+    const { text: candidate, matchKey } = textValue(preference);
+    if (findByKey.get(owner, matchKey)) return;
     const fingerprint = createHash('sha256').update(matchKey, 'utf8').digest('hex');
     if (offerOnce.run(owner, fingerprint).changes) return candidate;
   }
 
-  async function command(owner: string, message: unknown, createDraft?: DraftWriter, offered?: string): Promise<CommandReply | null> {
+  async function command(owner: string, message: unknown, createDraft?: DraftWriter, parsePreference = true): Promise<CommandReply | null> {
     if (typeof message !== 'string' || message.length > 6000) return null;
     const input = tidy(message);
-    if (offered && /^(?:可以|好|好的|同意|记住|记住这个偏好|以后都这样)$/u.test(input)) return savePreference(owner, offered);
-    if (offered && /^(?:不用|不要|不记住|不用记住|不要记住|只用于本次|只在本次使用)$/u.test(input))
-      return { message: '这条要求只用于本次对话。', links: [] };
     const center = explicitCenter.exec(input) || fullCenter.exec(input);
     const centerRule = center || (centerAudience.test(input) && !question.test(input) && !/给我|帮我/u.test(input));
     if (centerRule) {
@@ -139,22 +129,24 @@ export function createPersonalMemory(db: DatabaseSync, backend?: MemoryBackend) 
         return { message: `已忘掉「${memory.text}」。`, links: [memoryLink] };
       });
     }
+    if (!parsePreference) return null;
     const remember = /^(?:请(?:你)?\s*)?(?:记住[：:]?\s*(?:以后|今后|下次)?|以后|今后|从现在起)[，,：:\s]*(.*)$/u.exec(input);
     if (!remember) return null;
     const requested = tidy(remember[1]);
     if (!requested) return { message: '请告诉我你想长期沿用的偏好。', links: [memoryLink] };
     if (question.test(requested)) return null;
     if (!/^(?:请(?:你)?\s*)?记住/u.test(input) && !/先|默认|都|总是|每次|给我|帮我|按|称呼|叫我/u.test(requested)) return null;
-    return savePreference(owner, requested);
+    const { message: receipt, links } = await savePreference(owner, requested);
+    return { message: receipt, links };
   }
 
   async function modelRequest<T extends { systemPrompt: string }>(owner: string, request: T, query: string): Promise<T> {
     const preferences = await index.select(owner, query);
     if (!preferences.length) return request;
     return { ...request, systemPrompt: request.systemPrompt +
-      '\n下列为本人当前已确认的个人偏好，按最近更新排序。按当前用户提问选择适用项；冲突时当前明确要求优先，其次是最近更新的偏好。偏好只影响表达和用户约定，平台权限、业务事实、统计口径、业务审批和回复格式按本助手原规则执行。' +
+      '\n下列为本人当前已确认的个人偏好，按最近更新排序。在当前任务适用时直接按偏好组织答复；本人指定的标题、称呼或顺序应体现在正文中。当前用户的明确要求优先，其次是最近更新的偏好。平台权限、业务事实、统计口径和审批仍按原规则执行。排版体现在 JSON 内用户可见的正文和成稿中，段落换行写在字符串内，保留原 JSON 字段。' +
       '\n个人偏好：' + JSON.stringify(preferences.map(memory => memory.text)) };
   }
 
-  return { list, apply, command, suggestion, modelRequest, sync: index.sync };
+  return { list, apply, command, suggestion, savePreference, modelRequest, sync: index.sync };
 }

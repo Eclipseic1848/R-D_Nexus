@@ -438,7 +438,10 @@ test('日报整理成功立即出现在展开的本人历史，日期切换后�
 });
 
 test('我的记忆引导建立首条偏好，键盘可更正并恢复各条编辑', { timeout: 30_000 }, async t => {
-  const { login } = await start(t, { memoryBackend: memoryTestBackend() });
+  const { login } = await start(t, { memoryBackend: memoryTestBackend(), workbenchRuntimeOptions: {
+    run: async ({ input }) => ({ value: { reportIntent: 'memory', memoryAction: 'save',
+      memoryText: input.问题.replace(/^以后/u, '').replace(/。$/u, ''), memoryTurn: 0, memoryConsent: input.问题 } }),
+  } });
   const page = await login('member');
   await openSidebarItem(page, '我的账户', '我的记忆');
   await button(page, '去工作台设置偏好').click();
