@@ -24,6 +24,37 @@ function answerWorkbench(input, context, options) {
 }
 import { composeWorkbenchDocument } from '../server/workbench-document.mjs';
 
+test('文稿规划只使用召回且适用的偏好，补齐生成器遗漏的栏目与条目', async () => {
+  const preferences = ['演练稿第一节标题用「推演纪要」，每段分条列出。', '报价单使用「结算范围」作为标题。'];
+  const input = { 问题: '主标题用「本次演练」，请按演练完成、复核待办两项事实成稿。', 对话: [] };
+  const result = await composeWorkbenchDocument(input, { preferences, documentTitle: '本次演练', run: async request => {
+    if (request.assistantId === 'workbench-document-layout') {
+      assert.deepEqual(request.input.本人偏好, preferences);
+      return { value: { uses: [true, false], title: null, headings: ['推演纪要'], list: 'bullets', listQuote: '每段分条' } };
+    }
+    assert.ok(!JSON.stringify(request.input).includes('结算范围'));
+    const value = { title: '默认文稿', answer: '演练已完成。2.5 小时完成复核。' };
+    assert.equal(request.previewText(value), '本次演练\n\n## 推演纪要\n\n- 演练已完成。\n- 2.5 小时完成复核。');
+    return { value };
+  } });
+  assert.equal(result.message, '本次演练\n\n## 推演纪要\n\n- 演练已完成。\n- 2.5 小时完成复核。');
+});
+
+test('不相关的文稿偏好不会进入正文，规划不能自拟约定的栏目名', async () => {
+  let plans = 0;
+  const input = { 问题: '用已完成回归的事实写一句简报。', 对话: [] };
+  const result = await composeWorkbenchDocument(input, { preferences: ['报销报告按凭证号排序。'], run: async request => {
+    if (request.assistantId === 'workbench-document-layout') {
+      plans++;
+      return { value: { uses: [false], title: null, headings: plans === 1 ? ['无出处的名字'] : [], list: 'none' } };
+    }
+    assert.equal(JSON.stringify(request.input).includes('凭证号'), false);
+    return { value: { answer: '已完成回归。' } };
+  } });
+  assert.equal(plans, 2);
+  assert.equal(result.message, '已完成回归。');
+});
+
 test('工作台周报将每次规划的栏目标题与整篇主标题分别呈现', async () => {
   for (const heading of ['交付观察', '本期复核']) {
     const value = { title: '项目周报', answer: '本周围绕联调开展。', sections: [

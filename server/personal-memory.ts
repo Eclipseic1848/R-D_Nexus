@@ -150,13 +150,17 @@ export function createPersonalMemory(db: DatabaseSync, backend?: MemoryBackend) 
     return { message: receipt, links };
   }
 
+  async function recalledPreferences(owner: string, query: string): Promise<string[]> {
+    return (await index.select(owner, query)).map(memory => memory.text);
+  }
+
   async function modelRequest<T extends { systemPrompt: string }>(owner: string, request: T, query: string): Promise<T> {
-    const preferences = await index.select(owner, query);
+    const preferences = await recalledPreferences(owner, query);
     if (!preferences.length) return request;
     return { ...request, systemPrompt: request.systemPrompt +
       '\n下列为本人当前已确认的个人偏好，按最近更新排序。在当前任务适用时直接按偏好组织答复；本人指定的标题、称呼或顺序应体现在正文中。当前用户的明确要求优先，其次是最近更新的偏好。平台权限、业务事实、统计口径和审批仍按原规则执行。排版体现在 JSON 内用户可见的正文和成稿中，段落换行写在字符串内，保留原 JSON 字段。' +
-      '\n个人偏好：' + JSON.stringify(preferences.map(memory => memory.text)) };
+      '\n个人偏好：' + JSON.stringify(preferences) };
   }
 
-  return { list, apply, command, suggestion, savePreference, forgetPreference, modelRequest, sync: index.sync };
+  return { list, apply, command, suggestion, savePreference, forgetPreference, recalledPreferences, modelRequest, sync: index.sync };
 }

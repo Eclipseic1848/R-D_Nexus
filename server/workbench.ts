@@ -37,6 +37,7 @@ type WorkbenchContext = {
   saved?: string;
   savedId?: string;
   preferences?: { id: string; text: string }[];
+  recallDocumentPreferences?: (query: string) => Promise<string[]>;
   today: string;
   tools: CoreMindToolDefinition[];
   visibleIds: ReadonlySet<string>;
@@ -111,7 +112,7 @@ function mentionedTaskIds(items: ReadonlyMap<string, WorkBenchItem>, message: st
 }
 
 export async function answerWorkbench(input: unknown, context: WorkbenchContext,
-  { run = runCoreMindJson, intentRun = run, dataRoot }: { run?: typeof runCoreMindJson; intentRun?: typeof runCoreMindJson; dataRoot?: string } = {}): Promise<WorkbenchAnswer> {
+  { run = runCoreMindJson, intentRun = run, documentRun = run, dataRoot }: { run?: typeof runCoreMindJson; intentRun?: typeof runCoreMindJson; documentRun?: typeof runCoreMindJson; dataRoot?: string } = {}): Promise<WorkbenchAnswer> {
   const request = question(input, context.visibleIds);
   const hasThread = input && typeof input === 'object' && 'threadId' in input && input.threadId;
   const intent = await classifyWorkbenchMemory({ question: request.问题, history: hasThread ? request.对话 : [],
@@ -129,7 +130,12 @@ export async function answerWorkbench(input: unknown, context: WorkbenchContext,
     const message = decision?.action === 'offer' ? '这次按「' + decision.preference + '」处理。' : '';
     return finish({ message, itemIds: [], items: [], links: [] });
   }
-  if (intent.documentMode === 'compose') return finish(await composeWorkbenchDocument(request, { run, dataRoot, documentTitle: intent.documentTitle }));
+  if (intent.documentMode === 'compose') {
+    const previous = hasThread ? [...request.对话].reverse().find(turn => turn.role === 'user')?.message : undefined;
+    const query = [request.问题, previous].filter(Boolean).join('\n').slice(0, 6500);
+    const preferences = await context.recallDocumentPreferences?.(query) ?? [];
+    return finish(await composeWorkbenchDocument(request, { run: documentRun, dataRoot, documentTitle: intent.documentTitle, preferences }));
+  }
   const reportPrefix = 'work-report/workbench?date=';
   function onlyReportDate(ids: readonly string[] = []) {
     const dates = [...new Set(ids.filter(id => id.startsWith(reportPrefix)).map(id => id.slice(reportPrefix.length)).filter(validCalendarDate))];
