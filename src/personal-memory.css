@@ -1,4 +1,4 @@
-.memory-settings.content-panel { max-width: 680px; padding: 8px 18px; }
+.memory-settings.content-panel { padding: 8px 18px; }
 .memory-settings h2 { margin: 0; padding-block: 10px; font-size: 14px; font-weight: 550; color: var(--ink-soft); }
 .memory-settings .text-button { display: inline-flex; align-items: center; gap: 6px; }
 .memory-settings > .button-row { display: grid; justify-items: start; gap: 8px; padding-block: 12px; border-block-start: 1px solid var(--border); }

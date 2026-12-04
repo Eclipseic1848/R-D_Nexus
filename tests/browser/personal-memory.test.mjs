@@ -47,6 +47,12 @@ test('业务成员从工作台记住偏好，再从个人入口更正和忘掉',
   assert.match(await memory.locator('time').innerText(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u);
   assert.equal(await page.getByText('项可见记录', { exact: false }).count(), 0);
   const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const panel = await page.getByRole('region', { name: '已保存 1 条个人记忆' }).boundingBox();
+  const workspaceFooter = await page.locator('main > .workspace-footer').boundingBox();
+  assert.ok(panel && workspaceFooter &&
+    Math.abs(panel.x + panel.width - workspaceFooter.x - workspaceFooter.width) < 1,
+    '记忆列表应与工作区右侧对齐');
   await page.setViewportSize({ width: 390, height: 844 });
   const row = await memory.locator('.memory-entry-row').boundingBox();
   const edit = await memory.getByRole('button', { name: '更正' }).boundingBox();
