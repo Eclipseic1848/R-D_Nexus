@@ -721,13 +721,14 @@ export function App() {
     <thead><tr><th>业务对象</th><th>类型</th><th>当前状态</th><th>负责人</th><th>{inInbox ? '截止日期' : '计划完成'}</th><th>{inInbox ? '下一步' : '操作'}</th></tr></thead>
     <tbody>{list.map(r => {
       const next = inInbox ? pendingById.get(r.id) : null;
+      const openPending = () => next?.route ? navigate(next.route) : open(r.id, undefined, next?.actionId);
       const dueAt = next && workbenchDueDate(r.data, next.dueAt);
       const due = dueAt && <time dateTime={dueAt} className={dueAt <= inboxToday ? 'inbox-due-urgent' : undefined}>{workbenchDueText(dueAt, inboxToday)}</time>;
       return <tr key={r.id} data-record-id={r.id}>
-        <td><button className="object-name" onClick={() => open(r.id)}>{titleOf(r)}</button><small>{r.id}{r.archived ? ' · 已归档' : ''}{r.frozen ? ' · 已冻结' : ''}</small>{due && <small className="inbox-mobile-due">{due}</small>}</td>
+        <td><button className="object-name" onClick={() => next?.route ? navigate(next.route) : open(r.id)}>{titleOf(r)}</button><small>{r.id}{r.archived ? ' · 已归档' : ''}{r.frozen ? ' · 已冻结' : ''}</small>{due && <small className="inbox-mobile-due">{due}</small>}</td>
         <td>{catalog.classes[r.type]?.name}</td><td>{showsWorkflowStatus(r.type) && <Badge>{status(r)}</Badge>}</td>
         <td><span className="owner-cell"><i>{titleOf(byId[r.data.ownedBy]).slice(0, 1)}</i>{titleOf(byId[r.data.ownedBy])}</span></td><td>{inInbox ? due || '—' : r.data.plannedEnd || '—'}</td>
-        <td><button className="text-button" onClick={() => open(r.id, undefined, next?.actionId)}>{next?.actionLabel || '查看'}<ChevronRight size={14} /></button>
+        <td><button className="text-button" onClick={openPending}>{next?.actionLabel || '查看'}<ChevronRight size={14} /></button>
           {next?.actionReason && <small className="inbox-action-reason">{next.actionReason}</small>}</td>
       </tr>;
     })}</tbody>
@@ -862,6 +863,8 @@ export function App() {
   </Suspense> : <Empty text="当前账号无法打开此页面" />)}
   {route === 'knowledge-library' && <Suspense fallback={<p role="status">正在打开知识库…</p>}>
     <KnowledgeLibrary key={state.user.id} params={params} navigate={navigate} updateParams={updateParams} open={open} drafts={conversationDrafts}
+      sourceChoices={visible.filter(item => !item.knowledgeLibrary && !item.archived && !item.deleted && item.data.nameZh)
+        .map(item => ({ id: item.id, title: titleOf(item) }))}
       search={async id => {
         if (id && !byId[id]) await refresh();
         if (sameSession()) navigate(id ? workspaceRoute('assistant/knowledge/' + id, {
@@ -953,6 +956,9 @@ export function App() {
   {tab === '全部字段' && <section className="panel content-panel"><h2>{catalog.classes[record.type]?.name}档案</h2><div className="property-grid">{catalog.effectiveSlots[record.type].filter(key => !['entityId', 'isSynthetic'].includes(key) && (key !== 'currentStatus' || showsWorkflowStatus(record.type))).map(key => <div key={key}><span>{catalog.attributes[key]?.name || catalog.relations[key]?.name || key}{catalog.schema.$defs[record.type].required?.includes(key) && ' *'}</span><div>{valueView(key, record.data[key])}</div></div>)}</div></section>}
   {tab === '关联对象' && <section className="panel"><div className="panel-title"><div><h2>直接关联</h2></div></div><div className="relationship-list">{related.map((e, i) => <div key={i}><span>{recordLink(e.source)}</span><span className="relation-label">{e.label}<ArrowRight size={16} /></span><span>{recordLink(e.target)}</span></div>)}</div>{!related.length && <Empty text="尚无关联对象" />}</section>}
   {tab === '证据附件' && <section className="panel content-panel"><RecordAttachments key={record.id} record={record} />
+    {state.user.role !== 'viewer' && !record.knowledgeLibrary && !record.archived && <div className="button-row">
+      <button type="button" onClick={() => navigate(workspaceRoute('knowledge-library', { source: record.id }))}>从此记录起草知识</button>
+    </div>}
     <h3>关联证据</h3>{['sourcedFrom', 'supportedBy', 'produces'].filter(key => record.data[key]).map(key => <div className="evidence-group" key={key}><b>{catalog.relations[key]?.name}</b>{valueView(key, record.data[key])}</div>)}</section>}
   {tab === '历史记录' && <section className="panel content-panel"><h2>历史与追溯</h2><RecordAuditHistory key={record.id} recordId={record.id} workflows={state.workflowCatalog} />{records.filter(r => r.id !== record.id && (record.data.revisionOfRequirement && r.data.revisionOfRequirement === record.data.revisionOfRequirement || r.data.revisionOfRequirement === record.id)).map(r => <button className="focus-row" key={r.id} onClick={() => open(r.id)}><FileText size={20} /><div><b>{titleOf(r)}</b><p>{r.id}</p></div><Badge>{status(r)}</Badge></button>)}</section>}
   {tab === '办理操作' && <section className="panel content-panel"><h2>可办理操作</h2><div className="operation-grid">{actions.map(a => {

@@ -18,7 +18,7 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
     return async (path, body, status = 200, method = 'POST') => {
       const response = await fetch(origin + '/api/' + path, body === undefined ? { headers: { cookie } }
         : { method, headers: { cookie, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const result = await response.json();
+      const result = response.headers.get('content-type') === 'application/octet-stream' ? await response.text() : await response.json();
       assert.equal(response.status, status, JSON.stringify(result));
       cookie = response.headers.get('set-cookie')?.split(';')[0] || cookie;
       return result;
@@ -54,7 +54,7 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   await viewer(path, { action: 'save', scope: 'department', organizationId: testDept.id,
     title: '不允许起草', body: '只读账号不能创建草稿。' }, 403);
   const { item: draft } = await author(path, { action: 'save', scope: 'department', organizationId: testDept.id,
-    title: '提测检查清单', body: '提测前校验绿灯。' });
+    title: '提测检查清单', body: '提测前校验绿灯。', category: 'manual', topic: '测试管理' });
   assert.equal((await reviewer(path)).items.some(item => item.id === draft.id), false);
   const { file: attachment } = await author('files', { recordId: draft.id, name: '测试附件.txt', mediaType: 'text/plain',
     content: Buffer.from('检查规则原件。', 'utf8').toString('base64') }, 201);
@@ -82,7 +82,11 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   const restored = (await author(path)).items.find(item => item.id === draft.id);
   assert.equal(restored.body, draft.body);
   assert.equal((await author(draftPath + '/files')).files[0].id, attachment.id);
-  const { item: submitted } = await author(path, { action: 'submit', id: draft.id, version: restored.version });
+  const { item: firstSubmission } = await author(path, { action: 'submit', id: draft.id, version: restored.version });
+  await reviewer(path, { action: 'return', id: draft.id, version: firstSubmission.version }, 422);
+  const { item: returned } = await reviewer(path, { action: 'return', id: draft.id, version: firstSubmission.version, reason: '核对测试术语' });
+  assert.equal((await author(path + '?entry=' + draft.id)).item.returned.reason, '核对测试术语');
+  const { item: submitted } = await author(path, { action: 'submit', id: draft.id, version: returned.version });
   await other(path, { action: 'publish', id: draft.id, version: submitted.version }, 404);
   const departmentBank = memoryBackend.bank('shared', 'department:' + testDept.id);
   assert.deepEqual(await memoryBackend.recall(departmentBank, '提测前检查什么？', [draft.id]), []);
@@ -91,8 +95,16 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
     .some(hit => hit.id === published.id && hit.version === String(published.version)));
   assert.equal(published.revision, 1);
   await other('records/' + published.id, undefined, 404);
+  assert.equal((await viewer(path + '?filter=current&category=manual&q=测试管理')).items[0].id, published.id);
+  const { item: withFeedback } = await viewer(path, { action: 'giveFeedback', id: published.id, content: '请更新检查项', location: '第 2 页' });
+  assert.equal(withFeedback.review.feedback[0].location, '第 2 页');
+  assert.ok((await author('state')).notifications.some(notice => notice.id === published.id && notice.actionLabel === '复审知识'));
 
-  const { item: revision } = await author(path, { action: 'revise', id: published.id, version: published.version });
+  const { item: revision } = await author(path, { action: 'completeReview', id: published.id, version: published.version,
+    decision: 'revise', reason: '根据反馈更新检查项' });
+  assert.equal((await author(path + '?entry=' + published.id)).item.review.lastReview.revisionId, revision.id);
+  assert.equal((await reviewer(path + '?entry=' + published.id)).item.review.lastReview.revisionId, undefined);
+  assert.equal((await viewer(path + '?entry=' + published.id)).item.review.feedback[0].decision, 'revise');
   const { files: revisedFiles } = await author('records/' + revision.id + '/files');
   assert.equal(revisedFiles[0].sha256, attachment.sha256);
   assert.notEqual(revisedFiles[0].id, attachment.id);
@@ -118,8 +130,8 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   const citations = thread.messages.at(-1).knowledgeCitations;
   assert.equal(citations[0].recordId, versionTwo.id);
   assert.equal(citations[0].revision, 2);
-  const { thread: old } = await reviewer('assistant/chat', { capabilityId: 'knowledge.search', contextId: published.id, message: '提测检查清单' });
-  assert.equal(old.messages.at(-1).knowledgeCitations[0].recordId, published.id);
+  await reviewer('assistant/chat', { capabilityId: 'knowledge.search', contextId: published.id, message: '提测检查清单' }, 404);
+  assert.equal((await reviewer(path + '?entry=' + published.id)).item.body, '提测前校验绿灯。');
 
   await admin('records', { type: 'PermissionPolicy', data: { entityId: 'POLICY-KNOWLEDGE-READ', nameZh: '指定知识查看' } }, 201);
   const { record: grant } = await admin('records', { type: 'AccessGrant', data: { nameZh: '提测清单跨部门查看',
@@ -167,11 +179,38 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   assert.equal((await author('state')).recycledKnowledgeDrafts.length, 0);
   assert.equal((await author(path)).items.find(item => item.id === versionTwo.id).canRevise, false);
   await author(path, { action: 'revise', id: versionTwo.id, version: versionTwo.version }, 403);
-  await other(path, { action: 'withdraw', id: versionTwo.id, version: versionTwo.version }, 404);
-  const { item: withdrawn } = await reviewer(path, { action: 'withdraw', id: versionTwo.id, version: versionTwo.version });
+  const versionInput = { id: versionTwo.id, version: versionTwo.version };
+  await other(path, { action: 'withdraw', ...versionInput, reason: '清单失效' }, 404);
+  await reviewer(path, { action: 'withdraw', ...versionInput }, 422);
+  await reviewer(path, { action: 'archive', ...versionInput, reason: '留存依据' }, 409);
+  const { item: withdrawn } = await reviewer(path, { action: 'withdraw', ...versionInput, reason: '清单失效' });
   assert.equal(withdrawn.status, 'withdrawn');
+  assert.equal(withdrawn.withdrawal.reason, '清单失效');
+  assert.equal(withdrawn.withdrawal.by, 'library.manager');
+  assert.ok(Date.parse(withdrawn.withdrawal.at));
   assert.equal((await reviewer(path + '?filter=current')).items.some(item => item.id === published.id), false);
   assert.deepEqual(await memoryBackend.recall(departmentBank, '提测检查清单', [published.id, versionTwo.id]), []);
   const { thread: afterWithdrawal } = await reviewer('assistant/chat', { capabilityId: 'knowledge.search', message: '提测检查清单' });
   assert.ok(!afterWithdrawal.messages.at(-1).knowledgeCitations?.some(item => [published.id, versionTwo.id].includes(item.recordId)));
+
+  const archiveAction = { action: 'archive', id: withdrawn.id, version: withdrawn.version, reason: '留存此前的采纳依据' };
+  await viewer(path, archiveAction, 403);
+  const { item: archived } = await reviewer(path, archiveAction);
+  assert.equal(archived.archive.reason, archiveAction.reason);
+  assert.equal(archived.archive.by, 'library.manager');
+  assert.ok(Date.parse(archived.archive.at));
+  assert.equal(archived.canArchive, false);
+  assert.equal(archived.revision, 2);
+  assert.equal(archived.active, false);
+  assert.equal((await reviewer(path + '?filter=current')).items.some(item => item.id === published.id), false);
+  assert.equal((await reviewer(path + '?filter=previous')).items.some(item => item.id === archived.id), false);
+  assert.deepEqual((await reviewer(path + '?filter=archived')).items.map(item => item.id), [archived.id]);
+  assert.equal((await reviewer(path + '?entry=' + archived.id)).item.body, '提测前校验蓝灯。');
+  assert.equal((await other(path + '?entry=' + archived.id)).item, null);
+  assert.equal((await other(path + '?filter=archived')).total, 0);
+
+  const { item: oldArchive } = await reviewer(path, { action: 'archive', id: published.id, version: published.version, reason: '保留旧版原件' });
+  assert.equal(oldArchive.canRevise, false);
+  assert.equal(await reviewer('files/' + attachment.id), '检查规则原件。');
+  await other('files/' + attachment.id, undefined, 404);
 });

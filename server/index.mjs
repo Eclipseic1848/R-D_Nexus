@@ -47,11 +47,14 @@ import { answerWorkbench, workbenchData } from './workbench.ts';
 import { createWorkbenchTools } from './workbench-tools.ts';
 import { canViewWenceTurn, createWence } from './wence.ts';
 import { wenceProfile } from './wence-scope.ts';
-import { canRestoreKnowledgeDraft, checkKnowledgeDraftRestore, knowledgeLibraryAccess, knowledgeLibraryWritable, ordinaryKnowledgeSources, readKnowledgeLibrary, writeKnowledgeLibrary } from './knowledge-library.ts';
-import { searchKnowledgePassages } from './knowledge-search.mjs';
+import { canPublishKnowledge, canRestoreKnowledgeDraft, checkKnowledgeDraftRestore, knowledgeLibraryAccess, knowledgeLibraryWritable, ordinaryKnowledgeSources, readKnowledgeLibrary, writeKnowledgeLibrary } from './knowledge-library.ts';
+import { distinctKnowledgeHits, recordPassages, searchKnowledgePassages } from './knowledge-search.mjs';
 import { createPersonalMemory } from './personal-memory.ts';
 import { createHindsightMemory } from './hindsight-memory.ts';
 import { createSharedMemory } from './shared-memory.ts';
+import { createWeKnoraClient } from './weknora.ts';
+import { createWeKnoraLibrary } from './weknora-library.ts';
+import { createKnowledgeReview } from './knowledge-review.ts';
 import { handleConversationHistory, saveAssistantRun } from './conversation-history.mjs';
 import { conversationCursor, conversationPage, conversationPageSize } from './conversation-page.mjs';
 import { quotePreparation, parseQuoteDraft } from './quote-preparation.ts';
@@ -67,7 +70,7 @@ import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './p
 import { nextCalendarDate, shanghaiDate, shanghaiDateTime, validCalendarDate } from './time.mjs';
 import { accountUsernamePattern } from './work-database.ts';
 import { directorCanReviewPersonnel, isAssignedTo, isOrganizationAuthority, isPersonalBusinessRecord, isSensitivePersonnelRecord, managerCanMaintain } from './organization-access.ts';
-import { accountRoleNames, canChooseManagementOrganization, isManagedOrganization, isManagementRole } from '../shared/account-roles.mjs';
+import { accountRoleNames, canChooseManagementOrganization, containsOrganization, isManagedOrganization, isManagementRole } from '../shared/account-roles.mjs';
 import { isBuiltInSourceChannel, isRegisteredRecordSource, recordDataForImportComparison, registerRecordSources } from './provenance.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -213,7 +216,13 @@ function canReadFeedbackIds(user, ids, records, visited = new Set()) {
 export function canRead(user, record, records = [], visited = new Set()) {
   if (!record) return false;
   const libraryAccess = knowledgeLibraryAccess(user, record, records, user.knowledgeAdministrator);
-  if (libraryAccess !== undefined) return libraryAccess;
+  if (libraryAccess !== undefined) {
+    const sourceId = record.knowledgeLibrary.sourceId;
+    if (!libraryAccess || !sourceId) return libraryAccess;
+    const source = recordById(records, sourceId);
+    return Boolean(source && !source.knowledgeLibrary && !source.archived && !source.deleted
+      && !visited.has(record.id) && canRead(user, source, records, new Set([...visited, record.id])));
+  }
   if (user.role === 'admin') return true;
   if (isSensitivePersonnelRecord(record.type)) return directorCanReviewPersonnel(user, record, records);
   if (knowledgeReadGrant(record)) return false;
@@ -602,17 +611,90 @@ export function pruneExpiredAttempts(attempts, now = Date.now()) {
   }
 }
 
-export function createApp({ seed, memoryBackend = createHindsightMemory(), filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, analysisLearningRuntimeOptions, knowledgeRuntimeOptions, businessDiscussionRuntimeOptions, dailyRuntimeOptions, workReportRuntimeOptions, projectPlanningRuntimeOptions, productVersionPlanningRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions, workbenchRuntimeOptions, wenceRuntimeOptions } = {}) {
+export function createApp({ seed, memoryBackend = createHindsightMemory(), weknoraClient = createWeKnoraClient(), filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, analysisLearningRuntimeOptions, knowledgeRuntimeOptions, businessDiscussionRuntimeOptions, dailyRuntimeOptions, workReportRuntimeOptions, projectPlanningRuntimeOptions, productVersionPlanningRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions, workbenchRuntimeOptions, wenceRuntimeOptions } = {}) {
   const entry = publicOrigin ? URL.parse(publicOrigin) : null;
   if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
     throw new Error('RD_NEXUS_ORIGIN 须填写完整的 HTTP 访问地址，可含端口');
   }
   const workDatabase = !seed;
   const store = openStore(filename, seed, initialPassword, initialAdmin);
+  const knowledgeReview = createKnowledgeReview(store.db);
   const personalMemory = createPersonalMemory(store.db, memoryBackend);
   const sharedMemory = memoryBackend && createSharedMemory(store, memoryBackend);
+  const weknora = weknoraClient && createWeKnoraLibrary(store.db, weknoraClient, id => {
+    const item = ordinaryKnowledgeSources(store.records()).find(row => row.id === id && row.knowledgeLibrary);
+    const body = item?.data.answerText;
+    if (typeof body === 'string' && body.trim()) return [item.data.nameZh, body].join('\n\n');
+  });
+  const retiredKnowledge = () => store.records().filter(row => row.knowledgeLibrary?.status === 'withdrawn'
+    || row.knowledgeLibrary?.archive).map(row => row.id);
   const administrator = initialAdmin?.username || 'Eclipseic1848';
   const libraryContext = user => ({ user, store, canRead, administrator });
+  const reviewSubject = row => ({ id: row.id, seriesId: row.knowledgeLibrary.seriesId, ownerId: row.knowledgeLibrary.owner });
+  function describeKnowledgeReview(actor, item, records = store.records(), includeOwners = false) {
+    const row = recordById(records, item.id);
+    if (!row?.knowledgeLibrary) return;
+    const subject = reviewSubject(row);
+    const manages = actor.role !== 'viewer' && knowledgeReview.currentOwner(subject) === actor.id;
+    const publishes = canPublishKnowledge(libraryContext(actor), row, records);
+    const accounts = store.accounts();
+    const nameFor = id => {
+      const account = accounts.find(account => account.username === id);
+      return recordById(records, account?.personId)?.data.nameZh || account?.name || id;
+    };
+    const canTransfer = item.active && publishes;
+    const owners = canTransfer && includeOwners ? accounts.filter(account => account.active && account.personId && account.role !== 'viewer'
+      && (!account.expiresAt || Date.parse(account.expiresAt) > Date.now())
+      && values(recordById(records, account.personId)?.data.belongsToOrg)
+        .some(id => containsOrganization(row.knowledgeLibrary.organizationId, id, records)))
+      .map(account => ({ id: account.username, name: nameFor(account.username) })) : undefined;
+    const result = knowledgeReview.describe(subject, actor.id, {
+      canManage: actor.role !== 'viewer' && (manages || publishes),
+      canSetReview: item.canEdit || (item.active && (manages || publishes)), canGiveFeedback: item.active,
+    }, nameFor);
+    if (result.lastReview?.revisionId && !canRead(actor, recordById(records, result.lastReview.revisionId), records))
+      delete result.lastReview.revisionId;
+    return { ...result, canTransfer, owners };
+  }
+  function knowledgeReviewNotices(actor, records, all) {
+    return ordinaryKnowledgeSources(records, false, all).flatMap(row => {
+      if (!row.knowledgeLibrary || actor.role === 'viewer') return [];
+      const subject = reviewSubject(row);
+      const manages = knowledgeReview.currentOwner(subject) === actor.id;
+      const publishes = canPublishKnowledge(libraryContext(actor), row, all);
+      if (!manages && !publishes) return [];
+      const review = knowledgeReview.describe(subject, actor.id, { canManage: true, canSetReview: true, canGiveFeedback: true }, () => undefined);
+      const withdrawal = publishes && review.lastReview?.decision === 'requestWithdrawal';
+      const pending = manages && (review.due || review.feedback.some(item => item.status === 'open'));
+      if (!withdrawal && !pending) return [];
+      return [{ id: row.id, title: row.data.nameZh, status: withdrawal ? '待撤回' : '待复审',
+        actionLabel: withdrawal ? '核对撤回建议' : '复审知识', actionEnabled: true, dueAt: withdrawal ? null : review.dueOn ?? null,
+        route: 'knowledge-library?' + new URLSearchParams({ entry: row.id }) }];
+    });
+  }
+  const syncKnowledgeFiles = id => weknora?.sync([id]).catch(error => {
+    console.error('知识原件索引同步失败', error instanceof Error ? error.name : 'Error');
+  });
+  async function searchIndexedKnowledge(query, currentSources, cache) {
+    const ids = () => currentSources().filter(row => row.knowledgeLibrary).map(row => row.id);
+    const key = JSON.stringify([query, ids().sort()]);
+    const fetchHits = () => weknora.search(query, ids).catch(() => []);
+    if (cache && !cache.has(key)) cache.set(key, fetchHits());
+    const results = cache ? await cache.get(key) : await fetchHits();
+    const current = new Map(currentSources().map(row => [row.id, row]));
+    return results.flatMap(hit => {
+      const item = current.get(hit.recordId);
+      if (!item) return [];
+      const file = hit.fileId && filesForRecord(item.id).find(file => file.id === hit.fileId);
+      if (hit.fileId && !file) return [];
+      if (!file) {
+        const parts = recordPassages(item).filter(part => hit.content.includes(part.text));
+        if (parts.length) return parts.map(part => ({ item, location: part.location, snippet: part.text }));
+      }
+      const locations = hit.locations.length ? hit.locations : [{ label: '原文摘录' }];
+      return locations.map(({ label, page, quote }) => ({ item, file, location: label, page, snippet: quote || hit.content }));
+    });
+  }
   const memoryCommand = (user, message, requestId, offered) => personalMemory.command(user.id, message, draft =>
     writeKnowledgeLibrary({ ...libraryContext(user), input: { ...draft, action: 'save', scope: 'center', requestId } }).item, offered);
   const readKnowledgeAttachments = knowledgeAttachmentReader(store.db);
@@ -996,12 +1078,95 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), filen
       if (route === '/api/catalog' && req.method === 'GET') return await sendWorkspaceJson(req, res, catalogJson, elapsed, catalogEtag);
       if (route === '/api/knowledge-library' && ['GET', 'POST'].includes(req.method)) {
         if (req.method === 'GET') {
-          const response = JSON.stringify(readKnowledgeLibrary(libraryContext(user), requestUrl.searchParams));
+          let result = readKnowledgeLibrary(libraryContext(user), requestUrl.searchParams);
+          if (weknora && result.item?.managed) {
+            const before = result.item;
+            if (before.canEdit || before.canPublish || before.active) void syncKnowledgeFiles(before.id);
+            const documents = await weknora.list(before.id);
+            let comparisonText;
+            if (weknoraClient.chunks && requestUrl.searchParams.get('compare') === '1') {
+              const parts = await Promise.all(documents.filter(file => file.documentId && file.status === 'ready').map(async file => {
+                const chunks = await weknoraClient.chunks(file.documentId).catch(() => []);
+                return chunks.length ? [file.name, ...chunks.map(chunk => chunk.text)].join('\n') : '';
+              }));
+              comparisonText = [before.body, ...parts].filter(Boolean).join('\n\n');
+            }
+            const actor = store.session(token) || fail(401, '请重新登录');
+            result = readKnowledgeLibrary(libraryContext(actor), requestUrl.searchParams);
+            if (result.item) {
+              const attached = new Set(filesForRecord(result.item.id).map(file => file.id));
+              result.item.documents = documents.filter(file => attached.has(file.fileId)).map(({ fileId, status, message }) => ({ fileId, status,
+                ...(result.item.canEdit && { message }) }));
+              if (comparisonText && result.item.version === before.version && documents.every(file => attached.has(file.fileId))) {
+                result.item.comparisonText = comparisonText;
+              }
+            }
+          }
+          if (result.item?.managed) result.item.review = describeKnowledgeReview(store.session(token) || fail(401, '请重新登录'), result.item, undefined, true);
+          const response = JSON.stringify(result);
           return await sendWorkspaceJson(req, res, response, elapsed);
         }
-        const input = await bodyOf(req), actor = store.session(token);
+        const input = await bodyOf(req);
+        let actor = store.session(token);
         if (!actor) fail(401, '请重新登录');
-        const result = writeKnowledgeLibrary({ ...libraryContext(actor), input });
+        if (['giveFeedback', 'setReviewDate', 'completeReview', 'transferReview'].includes(input?.action)) {
+          if (typeof input.id !== 'string') fail(400, '请选择知识记录');
+          const params = new URLSearchParams({ entry: input.id });
+          const { item } = readKnowledgeLibrary(libraryContext(actor), params);
+          if (!item?.managed) fail(404, '知识记录不存在或无查看权限');
+          const records = store.records(), row = recordById(records, input.id), subject = reviewSubject(row);
+          const rights = describeKnowledgeReview(actor, item, records, input.action === 'transferReview');
+          if (input.action !== 'giveFeedback') checkVersion(row, input.version);
+          const audit = subjectId => store.audit(actor.id, 'knowledge.review.' + input.action, item.id, '成功', subjectId);
+          if (input.action === 'completeReview' && input.decision === 'revise') {
+            if (!item.active || !rights.canManage) fail(403, '请由知识负责人办理复审');
+            const result = writeKnowledgeLibrary({ ...libraryContext(actor), input: { ...input, action: 'revise' },
+              reviewMaintainer: knowledgeReview.currentOwner(subject), onRevision: revisionId => {
+                audit(knowledgeReview.complete(subject, actor.id, input.decision, input.reason, undefined, revisionId).id);
+              } });
+            void syncKnowledgeFiles(result.item.id);
+            return send(200, result);
+          }
+          store.transaction(() => {
+            if (input.action === 'giveFeedback') {
+              if (!rights.canGiveFeedback) fail(409, '请从当前生效的知识版本提交反馈');
+              audit(knowledgeReview.feedback(subject, actor.id, input.content, input.location).id);
+            } else if (input.action === 'setReviewDate') {
+              if (!rights.canSetReview) fail(403, '请由知识负责人设置复审日期');
+              knowledgeReview.setDate(subject, input.dueOn);
+              audit('已更新复审日期');
+            } else if (input.action === 'completeReview') {
+              if (!item.active || !rights.canManage) fail(403, '请由知识负责人办理复审');
+              audit(knowledgeReview.complete(subject, actor.id, input.decision, input.reason, input.dueOn).id);
+            } else {
+              if (!rights.canTransfer) fail(403, '请由发布负责人办理交接');
+              if (!rights.owners?.some(owner => owner.id === input.ownerId)) fail(422, '请选择适用组织的在岗人员');
+              knowledgeReview.transfer(subject, actor.id, input.ownerId);
+              audit(input.ownerId);
+            }
+          });
+          item.review = describeKnowledgeReview(actor, item, undefined, true);
+          return send(200, { item });
+        }
+        let documentReady = false;
+        if (weknora && typeof input?.id === 'string' && ['retryDocument', 'submit', 'publish'].includes(input.action)) {
+          const { item } = readKnowledgeLibrary(libraryContext(actor), new URLSearchParams({ entry: input.id }));
+          if (input.action === 'retryDocument') {
+            if (!item?.canEdit) fail(403, '请由起草人重新处理原件');
+            if (typeof input.fileId !== 'string' || !await weknora.retry(input.id, input.fileId)) fail(404, '知识原件不存在');
+            const currentActor = store.session(token) || fail(401, '请重新登录');
+            const current = readKnowledgeLibrary(libraryContext(currentActor), new URLSearchParams({ entry: input.id }));
+            return send(200, current);
+          }
+          if (!item?.body && (input.action === 'submit' ? item?.canEdit : item?.canPublish)) {
+            documentReady = (await weknora.list(input.id)).some(file => file.status === 'ready');
+            actor = store.session(token) || fail(401, '请重新登录');
+          }
+        }
+        const result = writeKnowledgeLibrary({ ...libraryContext(actor), input, documentReady });
+        if (input.action === 'revise' || input.action === 'publish') void syncKnowledgeFiles(result.item.id);
+        if (weknora && ['withdraw', 'archive'].includes(input.action)) void weknora.prune(retiredKnowledge).catch(() => {});
+        if (weknora && input.action === 'removeAttachment') void weknora.prune().catch(() => {});
         if (sharedMemory && ['publish', 'withdraw'].includes(input.action)) {
           const { pending } = await sharedMemory.sync();
           if (pending) return send(200, { ...result, memorySyncPending: true });
@@ -1025,7 +1190,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), filen
         };
         const initial = current();
         const centerAccess = initial.profile.role === 'center';
-        const sharedRecall = new Map();
+        const sharedRecall = new Map(), indexedRecall = new Map();
         const wence = createWence({
           user: current, store, run: withModelAudit(user, 'wence', wenceRuntimeOptions?.run, centerAccess),
           dataRoot: wenceRuntimeOptions?.dataRoot ?? (workDatabase ? resolve(dirname(filename), 'coremind') : undefined),
@@ -1039,12 +1204,13 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), filen
             };
             const sources = currentSources();
             const ordinary = sharedMemory ? sources.filter(row => !row.knowledgeLibrary) : sources;
-            const attachments = await readKnowledgeAttachments(sources.map(row => row.id));
+            const attachments = await readKnowledgeAttachments(sources.filter(row => !weknora || !row.knowledgeLibrary).map(row => row.id));
             const { top } = searchKnowledgePassages(query, ordinary, attachments);
             const recalled = sharedMemory ? await sharedMemory.search(query, currentSources, sharedRecall) : [];
-            top.unshift(...recalled);
-            const hits = top.map(hit => ({ id: hit.item.id, title: hit.item.data.nameZh, location: hit.location, excerpt: hit.snippet,
-              revision: hit.item.knowledgeLibrary?.revision, ...(hit.file && { downloadUrl: '/api/files/' + encodeURIComponent(hit.file.id) }) }));
+            const indexed = weknora ? await searchIndexedKnowledge(query, currentSources, indexedRecall) : [];
+            const hits = distinctKnowledgeHits([...indexed, ...recalled, ...top]).map(hit => ({ id: hit.item.id, title: hit.item.data.nameZh, location: hit.location, excerpt: hit.snippet,
+              revision: hit.item.knowledgeLibrary?.revision, ...(hit.file && { downloadUrl: '/api/files/' + encodeURIComponent(hit.file.id)
+                + (hit.page ? '?inline=1#page=' + hit.page : '') }) }));
             return { hits, references: hits.map(({ id, title, location, downloadUrl, revision }) => ({ id, title: title + ' · ' + location, downloadUrl,
               ...(revision && { route: 'knowledge-library?' + new URLSearchParams({ entry: id, location }) }) })) };
           },
@@ -2001,6 +2167,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), filen
         if (input.capabilityId === 'knowledge.search') return send(200, await chatWithKnowledge(input, {
           personalCommand: (question, requestId) => memoryCommand(user, question, requestId),
           sharedSearch: sharedMemory?.search,
+          indexedSearch: weknora && searchIndexedKnowledge,
           store, currentUser: () => store.session(token) || fail(401, '请重新登录'), canRead, readAttachments: readKnowledgeAttachments,
           run: withModelAudit(user, 'knowledge.search', knowledgeRuntimeOptions?.run),
           dataRoot: knowledgeRuntimeOptions?.dataRoot ?? (workDatabase ? resolve(dirname(filename), 'coremind') : undefined),
@@ -2254,7 +2421,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), filen
         indexWorkspaceRecords(all);
         const records = visibleRecords(user, all), ids = new Set(records.map(r => r.id));
         const live = all.filter(record => !record.deleted);
-        const notifications = inboxNotifications(user, records, all);
+        const notifications = [...inboxNotifications(user, records, all), ...knowledgeReviewNotices(user, records, all)];
         const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type)
           && (user.role === 'admin' || (!governanceRecords.has(type) && !isSensitivePersonnelRecord(type) && (!workDatabase || !isOrganizationAuthority(type)))));
         const planningRequirementIds = planning.eligibleRequirementIds(records);
@@ -2652,14 +2819,19 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), filen
         const old = store.db.prepare('SELECT id,name,size,sha256 FROM files WHERE recordId=? AND sha256=?').get(target.id, file.sha256);
         if (old) return send(200, { file: old, message: '相同内容已存在' });
         store.transaction(() => { saveFile(file, content); commit(before, [...before], user, 'file.upload', [target.id], randomUUID(), `上传附件：${file.name}`); });
+        if (target.knowledgeLibrary) void syncKnowledgeFiles(target.id);
         return send(201, { file, message: '附件已保存' });
       }
       const fileRoute = /^\/api\/files\/([a-f0-9-]+)$/.exec(route);
       if (fileRoute && req.method === 'GET') {
         const file = store.db.prepare('SELECT * FROM files WHERE id=?').get(fileRoute[1]);
         if (!file) fail(404, '附件不存在'); recordOf(store.records(), file.recordId, user);
-        store.audit(user.id, 'file.download', file.recordId, '成功', `下载附件：${file.name}`);
-        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.size, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' }); return res.end(Buffer.from(file.content));
+        const bytes = Buffer.from(file.content);
+        const inline = requestUrl.searchParams.get('inline') === '1' && /\.pdf$/iu.test(file.name) && bytes.subarray(0, 1024).includes('%PDF-');
+        store.audit(user.id, inline ? 'file.preview' : 'file.download', file.recordId, '成功', `${inline ? '预览' : '下载'}附件：${file.name}`);
+        res.writeHead(200, { 'Content-Type': inline ? 'application/pdf' : 'application/octet-stream', 'Content-Length': file.size,
+          'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
+        return res.end(bytes);
       }
       if (route.startsWith('/api/')) fail(404, '接口不存在');
       if (!['GET', 'HEAD'].includes(req.method)) fail(405, '不支持此请求方法');
@@ -2690,6 +2862,13 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), filen
     const shared = await sharedMemory.sync(options);
     if (shared.pending) fail(503, '还有组织共享记忆尚未同步，请稍后重试。');
     return { personal, shared: shared.changed };
+  }, syncKnowledge: async (options = {}) => {
+    if (!weknora) fail(503, '请先配置 WeKnora 服务');
+    const ids = ordinaryKnowledgeSources(store.records()).filter(row => row.knowledgeLibrary).map(row => row.id);
+    await weknora.sync(ids, options);
+    await weknora.prune(retiredKnowledge);
+    const status = await weknora.status(ids);
+    return { records: ids.length, documents: status.ready + status.pending + status.failed, ...status };
   }, close: () => new Promise(resolveClose => server.close(() => { store.close(); resolveClose(); })) };
 }
 
