@@ -51,6 +51,44 @@ test('共享真实评测入口在准备运行前拒绝无效轮数和任务组',
   await assert.rejects(runLiveEvaluation(1, 'unknown'), /请选择/u);
 });
 
+test('项目计划逐阶段区分任务改名和只留里程碑，改工时按本轮18人时检查', async () => {
+  const { assessDesign } = await import('../scripts/agent-eval/live-design.mjs');
+  for (const milestoneOnly of [false, true]) {
+    const outcomes = new Map();
+    await assessDesign({ requireFact: (condition, message) => assert.ok(condition, message),
+      run: async ({ input, tools }) => {
+        await tools.find(tool => tool.name === 'read_project_source').execute({});
+        const turn = input.turns.at(-1), edit = !!input.targetKey;
+        const paraphrase = turn.content.includes('标题沿用原文');
+        const item = { key: 't', title: paraphrase ? '改过的名称' : '整理盐雾复核清单', hours: edit ? 18 : 14,
+          evidence: [{ sourceId: edit ? turn.id : input.projectId, quote: edit ? '改为18人时' : '整理盐雾复核清单预计14人时' }] };
+        const asMilestone = paraphrase && milestoneOnly;
+        return { value: { reply: '已拟订草稿', plan: { tasks: asMilestone ? [] : [item], milestones: asMilestone ? [item] : [] } } };
+      },
+      async assess(id, check, { observations }) {
+        if (!['PLAN-project-source', 'PLAN-project-paraphrase', 'PLAN-hours-edit'].includes(id)) return;
+        let failure;
+        try { await check(); } catch (error) { failure = error.message; }
+        outcomes.set(id, { failure, observations });
+      } });
+    assert.equal(outcomes.get('PLAN-project-source').failure, undefined);
+    const wrong = outcomes.get('PLAN-project-paraphrase');
+    assert.match(wrong.failure, milestoneOnly ? /任务数量/u : /任务名称/u);
+    for (const stage of [wrong.observations.raw, wrong.observations.retained]) {
+      assert.equal(stage.taskCount, milestoneOnly ? 0 : 1);
+      assert.equal(stage.milestoneCount, milestoneOnly ? 1 : 0);
+      assert.equal(stage.targetTitleMatches, 0);
+    }
+    const edited = outcomes.get('PLAN-hours-edit');
+    assert.equal(edited.failure, undefined);
+    for (const stage of [edited.observations.raw, edited.observations.retained]) {
+      assert.equal(stage.targetTitleMatches, 1);
+      assert.equal(stage.hoursMatches, 1);
+      assert.equal(stage.hourSourceMatches, 1);
+    }
+  }
+});
+
 test('全量真实评测包含工作流和全部日期问法，每个题号只调度一次，仍可单组运行', async () => {
   async function scheduled(family) {
     const ids = [];
@@ -101,6 +139,12 @@ test('测试设计用例按实际步骤顺序判定状态和单次提交', () =>
     expected: '待同步记录成功提交至服务端并仅产生一条提交记录。\n' + noSecond,
   }));
   assert.equal(coverageMatches(offline, { steps: submit + '\n' + disconnect }), false);
+  const unrelated = '打开设置页查看终端编号。';
+  assert.equal(coverageMatches({ ...offline, step: unrelated }, { steps: [disconnect, unrelated, submit].join('\n') }), false);
+  assert.equal(coverageMatches({ ...online, step: unrelated }, {
+    steps: [reconnect, unrelated, submit].join('\n'), expected: online.expected,
+  }), false);
+  assert.equal(coverageMatches(online, { steps: [reconnect, submit, finish].join('\n'), expected: online.expected }), false);
   assert.equal(coverageMatches({ ...online, step: finish, expected: singleRecord },
     { steps: onlineSteps, expected: '登记产生了两次提交请求，' + singleRecord }), false);
 });

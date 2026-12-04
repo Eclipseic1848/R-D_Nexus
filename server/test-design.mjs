@@ -42,10 +42,31 @@ function testDesignSource({ contextId, records, user, canRead, canWrite }) {
   return source;
 }
 
-function editableFields(input) {
+function separateModelSteps(steps, coverage, expected, scenarios) {
+  if (!scenarios || !Array.isArray(coverage) || !coverage.length) return steps;
+  const verified = verifiedCaseEvidence(coverage, steps, expected, scenarios);
+  if (verified.length === coverage.length) return steps;
+  // 已成立的整行声明仍是一个步骤，避免同一原句被不同情形再次认领。
+  const keep = new Set(verified.map(claim => claim.step.trim()));
+  const pairs = { '“': '”', '‘': '’', '「': '」', '『': '』', '"': '"' };
+  const quotes = [];
+  const boundary = /["“”‘’「」『』]|[。！？]+(?=[ \t]*[^\s。！？；;])/gu;
+  function separate(token) {
+    if (token === quotes.at(-1)) quotes.pop();
+    else if (pairs[token]) quotes.push(pairs[token]);
+    else if (!quotes.length && /^[。！？]/u.test(token)) return token + '\n';
+    return token;
+  }
+  const separated = steps.split(/([；;\r\n]+)/u)
+    .map(line => keep.has(line.trim()) ? line : line.replace(boundary, separate)).join('');
+  // 满额的合法用例保留原文，避免仅因排版导致经办人无法保存。
+  return separated.length <= 2000 ? separated : steps;
+}
+
+function editableFields(input, scenarios) {
   const title = text(input?.title), steps = text(input?.steps), expected = text(input?.expected);
   return title && title.length <= 160 && steps && steps.length <= 2000 && expected && expected.length <= 2000
-    ? { title, steps, expected } : null;
+    ? { title, steps: separateModelSteps(steps, input.coverage, expected, scenarios), expected } : null;
 }
 
 function verifiedQuote(value, acceptanceCriteria) {
@@ -154,7 +175,7 @@ export async function generateTestDesign(args, { run, currentArgs } = {}) {
   });
   if (currentArgs && !isCurrent()) fail(409, '测试设计依据已有更新，请重新打开');
   const accepted = (Array.isArray(value?.cases) ? value.cases : []).flatMap(input => {
-    const fields = editableFields(input);
+    const fields = editableFields(input, source.scenarios);
     const quote = verifiedQuote(input?.quote, source.revision.acceptanceCriteria);
     if (!fields || !quote) return [];
     const item = { id: caseIdPrefix + randomUUID(), ...fields, quote,
@@ -224,7 +245,8 @@ export function testDesignRevision(args, source, fields = {}) {
           || (patch.action !== undefined && patch.action !== (patch.id ? 'update' : 'add'))
           || (patch.id && (!existing || seen.has(patch.id) || (patch.quote && patch.quote !== existing.quote)))) fail(502, '未能定位要修改的用例，请重试');
         if (existing) seen.add(existing.id);
-        const updated = editableFields({ ...existing, ...patch });
+        const editedSteps = patch.steps !== undefined && patch.steps !== existing?.steps;
+        const updated = editableFields({ ...existing, ...patch }, editedSteps ? design.scenarios : undefined);
         const quote = verifiedQuote(existing?.quote || patch.quote, revision.data.acceptanceCriteria);
         if (!updated || !quote) fail(502, '用例缺少可核对的原文、步骤或预期，请重试');
         const item = { id: existing?.id || caseIdPrefix + randomUUID(), ...updated, quote,

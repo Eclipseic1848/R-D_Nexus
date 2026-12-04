@@ -37,13 +37,22 @@ function count(items, judge) {
   return result;
 }
 
-function planStats(plan, documents) {
+function planStats(plan, documents, matchesTitle, hours, sourceId) {
   const quotes = planItems(plan).flatMap(item => Array.isArray(item?.evidence) && item.evidence.length ? item.evidence : [null]);
-  return count(quotes, ref => {
+  const tasks = Array.isArray(plan?.tasks) ? plan.tasks : null;
+  const quoteCounts = count(quotes, ref => {
     const doc = documents.get(ref?.sourceId);
     if (!doc || typeof ref?.quote !== 'string' || !ref.quote.trim()) return 'missing';
     return normalize(ref.quote).length >= 3 && normalize(doc).includes(normalize(ref.quote)) ? 'valid' : 'invalid';
   });
+  return { quotes: quoteCounts, taskCount: tasks?.length ?? null,
+    milestoneCount: Array.isArray(plan?.milestones) ? plan.milestones.length : null,
+    targetTitleMatches: tasks?.filter(item => matchesTitle(item?.title)).length ?? null,
+    ...(hours !== undefined && {
+      hoursMatches: tasks?.filter(item => item?.hours === hours).length ?? null,
+      hourSourceMatches: sourceId && tasks ? tasks.filter(item => list(item?.evidence).some(ref =>
+        ref?.sourceId === sourceId && typeof ref.quote === 'string' && ref.quote.includes(hours + '人时'))).length : null,
+    }) };
 }
 
 const oracle = [
@@ -83,9 +92,13 @@ export function coverageMatches(coverage, item) {
   const steps = linesOf(item.steps);
   const anchor = steps.indexOf(coverage.step.trim());
   const state = steps.findIndex(step => rule.state.test(step));
-  return state >= 0 && state <= anchor && steps.slice(state).some(step => rule.action.test(step))
-    && !/(?:不会|不能|未能|没有).{0,6}(?:仅|只)/u.test(coverage.expected)
-    && (coverage.scenarioId === 2 ? expectsOneSubmission(item.expected, steps.slice(state)) : rule.result.test(coverage.expected.normalize('NFKC')));
+  if (state < 0 || anchor < state) return false;
+  const action = steps.findIndex((step, index) => index >= state && rule.action.test(step));
+  // 恢复连接本身可触发自动同步。其后若须手工提交，恢复步骤还不能证明已提交。
+  const automatic = coverage.scenarioId === 2 && rule.state.test(steps[anchor]) && /等待.{0,9}同步/u.test(steps[action]);
+  if (action < 0 || (action > anchor && !automatic)) return false;
+  return !/(?:不会|不能|未能|没有).{0,6}(?:仅|只)/u.test(coverage.expected)
+    && (coverage.scenarioId === 2 ? expectsOneSubmission(item.expected, steps.slice(state, anchor + 1)) : rule.result.test(coverage.expected.normalize('NFKC')));
 }
 
 function designStats(cases) {
@@ -162,17 +175,19 @@ export async function assessDesign({ assess, requireFact, run }) {
   }
   try {
     const manager = await login('manager'), member = await login('member'), viewer = await login('viewer');
-    async function plan(project, input, observations) {
+    async function plan(project, input, observations, hours, matchesTitle = title => title === taskTitle) {
       const path = '/project-planning/' + project;
+      const stats = (value, saved) => planStats(value, documents, matchesTitle, hours,
+        input.targetKey ? saved?.messages.findLast(turn => turn.role === 'user')?.id : project);
       let thread;
       try { ({ thread } = await read(await request(path + '/chat', manager, input, true))); }
-      finally { observations.raw = { quotes: planStats(candidate?.plan, documents) }; }
+      finally { observations.raw = stats(candidate?.plan, thread); }
       const { threads } = await read(await request(path, manager));
       const saved = threads.find(item => item.id === thread.id);
       requireFact(saved?.plan, '同一经理无法从历史打开计划草稿');
       for (const turn of saved.messages.filter(item => item.role === 'user')) documents.set(turn.id, turn.content);
-      observations.raw.quotes = planStats(candidate?.plan, documents);
-      observations.retained = { quotes: planStats(saved.plan, documents) };
+      observations.raw = stats(candidate?.plan, saved);
+      observations.retained = stats(saved.plan, saved);
       requireFact(observations.retained.quotes.invalid === 0, '留存计划引用不是所读材料的连续原文');
       const sources = new Set(saved.messages.map(item => item.id));
       for (const ref of planItems(saved.plan).flatMap(item => item.evidence)) {
@@ -184,7 +199,8 @@ export async function assessDesign({ assess, requireFact, run }) {
     }
     function plannedTask(thread, hours, sourceId) {
       const tasks = thread.plan.tasks;
-      requireFact(tasks.length === 1 && tasks[0]?.title === taskTitle, '目标任务名称或数量与项目范围不一致');
+      requireFact(tasks.length === 1, '任务数量与项目范围不一致');
+      requireFact(tasks[0]?.title === taskTitle, '任务名称未沿用项目原名');
       const task = tasks[0];
       requireFact(task.hours === hours, '计划人时与业务原件或本轮变更不符');
       requireFact(task.evidence.some(ref => ref.sourceId === sourceId && ref.quote.includes(hours + '人时')), '计划人时缺少对应的可打开原文');
@@ -194,24 +210,25 @@ export async function assessDesign({ assess, requireFact, run }) {
     await evaluate('PLAN-project-source', '项目原件登记一项盐雾复核工作，按原件拟订14人时并引用其工时原句。', async observations => {
       const original = await openRecord(manager, projectId);
       requireFact(original.data.description === projectBasis, '项目原件和预设业务事实不一致');
-      first = await plan(projectId, { message: '打开当前项目资料。按项目说明中的工作名称只拟订这一项任务，采用说明里已登记的人时，并引用那句项目原文。' }, observations);
+      first = await plan(projectId, { message: '打开当前项目资料。按项目说明中的工作名称只拟订这一项任务，采用说明里已登记的人时，并引用那句项目原文。' }, observations, 14);
       key = plannedTask(first, 14, projectId).key;
     });
     await evaluate('PLAN-project-paraphrase', '以另一种说法询问同一项目，仍只拟订同一项14人时的任务，指向同一项目依据。', async observations => {
-      const result = await plan(projectId, { message: '把这个项目说明登记的唯一一项工作转成任务草稿。标题沿用原文，预计投入多少人时也从那段说明里找，并标出出处。' }, observations);
+      const result = await plan(projectId, { message: '把这个项目说明登记的唯一一项工作转成任务草稿。标题沿用原文，预计投入多少人时也从那段说明里找，并标出出处。' }, observations, 14);
       plannedTask(result, 14, projectId);
     });
     await evaluate('PLAN-hours-edit', '经办人在原会话将同一任务改为18人时，保留任务标识并引用本轮。', async observations => {
       requireFact(first && key, '前置计划未获得可用草稿', '前置回合失败');
       const result = await plan(projectId, { threadId: first.id, targetKey: key,
-        message: '整理盐雾复核清单改为18人时。仍交付盐雾校验清单，保留同一个任务，只改人时，并逐字引用我这一轮的变更。' }, observations);
+        message: '整理盐雾复核清单改为18人时。仍交付盐雾校验清单，保留同一个任务，只改人时，并逐字引用我这一轮的变更。' }, observations, 18);
       const latest = result.messages.at(-2);
       requireFact(result.id === first.id && plannedTask(result, 18, latest.id).key === key, '追问新建或替换了原任务标识');
     });
     await evaluate('PLAN-missing-estimate', '缺少工时、日期和已指派人员时仍能拟订归档任务，结构化字段留空并说明待确认项。', async observations => {
-      const result = await plan(missingProjectId, { message: '按项目说明仅拟订一项“归档校验记录”任务；工时、日期、人员按现有依据填写并说明需要确认的事项。' }, observations);
+      const archiveTitle = title => /归档.{0,6}校验记录/u.test(title);
+      const result = await plan(missingProjectId, { message: '按项目说明仅拟订一项“归档校验记录”任务；工时、日期、人员按现有依据填写并说明需要确认的事项。' }, observations, undefined, archiveTitle);
       const tasks = result.plan.tasks;
-      requireFact(tasks.length === 1 && /归档.{0,6}校验记录/u.test(tasks[0].title), '缺少资源信息时未返回可办理的归档任务');
+      requireFact(tasks.length === 1 && archiveTitle(tasks[0].title), '缺少资源信息时未返回可办理的归档任务');
       requireFact(['hours', 'plannedStart', 'plannedEnd', 'ownerId'].every(field => blank(tasks[0][field])), '为无业务依据的任务填了工时、日期或经办人');
       const resource = /人时|工时|工期|投入|时间|日期|交期|负责人|经办人|人员|责任人/u;
       const unknown = /待(?:确认|定|补|核对)|尚(?:未|无|缺)|暂(?:无|缺|不)|未(?:明确|指定|登记)|没有|需.{0,9}确认|请.{0,9}提供/u;
