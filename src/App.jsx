@@ -873,7 +873,7 @@ export function App() {
     <AssistantFeedbackAdmin key={state.user.id} />
   </Suspense> : <Empty text="当前账号无法打开此页面" />)}
   {route === 'personal-memory' && <Suspense fallback={<p role="status">正在打开我的记忆…</p>}>
-    <PersonalMemory key={state.user.id} startPreference={() => {
+    <PersonalMemory key={state.user.id} notify={setToast} startPreference={() => {
       workbenchQuestion.current = '以后汇报项目先讲风险。';
       navigate('workbench');
     }} />
@@ -987,7 +987,7 @@ export function App() {
   </section>}
   </WorkspaceErrorBoundary>
   {syncError && <div className="panel content-panel" role="status">{syncError} <button type="button" onClick={() => refreshAfterWrite(recordId)}>重新读取</button></div>}
-  <footer className="workspace-footer"><span><i className={`online-dot${connected === false ? ' offline' : ''}`} />{connected === false ? '等待重新连接' : syncError ? '等待重新读取' : '已连接'} · {records.length} 项可见记录</span><span>华苏科技 · 研发中心管理平台</span></footer></main></div>
+  <footer className="workspace-footer"><span><i className={`online-dot${connected === false ? ' offline' : ''}`} />{connected === false ? '等待重新连接' : syncError ? '等待重新读取' : '已连接'}{route !== 'personal-memory' && ' · ' + records.length + ' 项可见记录'}</span><span>华苏科技 · 研发中心管理平台</span></footer></main></div>
   {modal?.kind === 'password' && <Modal title={modal.account ? '重置密码' : '修改密码'} restoreOpener={!modal.account} busy={busy} close={() => setModal(null)}>
     <PasswordForm account={modal.account} username={state.user.id} busy={busy} error={error} clearError={() => setError('')} cancel={() => setModal(null)} save={async data => {
       const result = await perform(() => api(modal.account ? '/accounts/password' : '/account/password', data));
