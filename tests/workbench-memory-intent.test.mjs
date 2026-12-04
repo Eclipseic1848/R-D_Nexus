@@ -125,3 +125,15 @@ test('当前授权和上下文对操作方向意见相反时独立核对，撤�
   assert.equal(intent.action, 'forget');
   assert.equal(intent.id, 'own');
 });
+
+test('旧会话无候选时按用户原话恢复复合要求，保留历史中写明的文种', async () => {
+  const question = '把这项保留到以后。';
+  const text = '演练材料用行动卡作小标题，后面分条写';
+  const history = [{ role: 'user', message: text }, { role: 'assistant', message: '可以。' }];
+  const run = async ({ input }) => {
+    if ('有待确认候选' in input) return { value: { scope: 'standing', authorization: question, reference: 'history' } };
+    if (input.候选发言) return { value: { id: 'h1', excerpt: '用行动卡作小标题，后面分条写', appliesTo: '演练材料' } };
+    return { value: { scope: 'standing', origin: 'offered', authorization: question, needsBusinessReply: false, documentMode: 'business' } };
+  };
+  assert.equal((await classifyWorkbenchMemory({ question, history, run })).preference, '演练材料：用行动卡作小标题，后面分条写');
+});

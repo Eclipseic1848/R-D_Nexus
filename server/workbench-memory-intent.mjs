@@ -57,7 +57,6 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
       if (current.scope === 'standing') {
         if (current.reference === 'offered' && offered) value.origin = 'offered';
         else if (current.reference === 'saved' && saved) value.origin = 'saved';
-        else if (current.reference === 'history' && value.origin === 'current') return;
       }
     }
     if (!value || !['compose', 'business'].includes(value.documentMode) || typeof value.needsBusinessReply !== 'boolean') return;
@@ -109,7 +108,7 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
     const origin = action === 'save' && src.role === 'user' && src.id !== 'now'
       && ['current', 'priorAssistant'].includes(value.origin) ? 'priorUser' : value.origin;
     if (origin === 'current') {
-      if (src.id !== 'now' || (turns.length && consent === quote && quote === question)) return;
+      if (src.id !== 'now' || current?.reference === 'history' || (turns.length && consent === quote && quote === question)) return;
     } else if (origin === 'priorUser') {
       if (src.id === 'now' || src.role !== 'user') return;
     } else if (origin === 'priorAssistant') {
@@ -122,12 +121,12 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
       // 同一句指代可以同时选定以前的做法，并首次限定它适用的材料或流程。
       const { value: rule } = await request({ 当前发言: question, 用户历史原话: userSource.text, 历史已选片段: quote },
         '将用户在两次发言中确定的要求合并成一条可执行的个人偏好。只输出 JSON 对象，必须同时有 applicability 与 instruction 两个字段。'
-        + '先单独阅读当前发言，回答“用户把这种做法应用于哪项工作、哪种材料或哪个场景”。明确提到该对象时，applicability 必须逐字摘录本轮的具体对象名称，哪怕本轮以指代或序号描述做法。仅当本轮没有提出任何具体适用对象时才填 null。仅收业务对象。存储位置、个人记忆本身、表示采纳的命令、时态和指示词均不是适用对象。'
+        + '先单独阅读当前发言，回答“用户把这种做法应用于哪项工作、哪种材料或哪个场景”。明确提到该对象时，applicability 必须逐字摘录本轮的具体对象名称，哪怕本轮以指代或序号描述做法。若本轮未指明对象，可以从已选历史片段中逐字复制该做法的原有适用对象；两处都没有时才填 null。仅收业务对象。存储位置、个人记忆本身、表示采纳的命令、时态和指示词均不是适用对象。'
         + '再根据当前选择及用户历史原话，把被采纳的具体操作填入 instruction，只能从历史原话连续摘录。去掉仅供选择的选项序号、未选的其他做法和旁边的无关事实。保留原有适用材料、所有并列的格式要求及指定名称或顺序；若选定的操作本身就是排序，须保留该排序。无法确定选项时填 null。');
       const target = rule?.applicability;
       const instruction = typeof rule?.instruction === 'string' && rule.instruction.trim();
       if (!instruction || !userSource.text.includes(instruction) || !(quote.includes(instruction) || instruction.includes(quote))) return;
-      if (target !== null && !(typeof target === 'string' && target.trim() && (question.includes(target.trim()) || instruction.includes(target.trim())))) return;
+      if (target !== null && !(typeof target === 'string' && target.trim() && (question.includes(target.trim()) || quote.includes(target.trim()) || instruction.includes(target.trim())))) return;
       const applicability = target?.trim();
       preference = applicability && !instruction.includes(applicability) ? applicability + '：' + instruction : instruction;
     }
@@ -142,6 +141,24 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
   const corrected = await resolve(correction);
   if (corrected) return corrected;
   const unresolvedScope = current?.scope ?? correction?.scope;
+  // 最后仅做指代消解：模型选原话编号与摘录，服务端核对来源、作者和适用范围。
+  if (unresolvedScope === 'standing' && current?.authorization && turns.length) {
+    const { value: target } = await request({ 候选发言: turns, 当前授权: question },
+      '用户已要求保存个人做法。定位其所指的一条可执行约定，只输出 JSON {id,excerpt,appliesTo,adoptsAssistant}。'
+      + '根据当前授权从候选发言中选择对应的唯一编号 id；excerpt 逐字摘取选定方案的完整具体要求，保留所有并列写法，排除未选方案、插话和业务事实。'
+      + 'appliesTo 逐字摘取本轮授权提出的适用材料或业务对象，本轮未指定时才从所选原文摘取原有对象，无则为 null。'
+      + '优先用户亲述的要求。如果用户明确采纳了由助手独自提出的建议，才可选助手原话并把 adoptsAssistant 设为 true。无法落实时 id 为 null。');
+    const src = sources.get(target?.id);
+    const excerpt = typeof target?.excerpt === 'string' && target.excerpt.trim();
+    const applies = target?.appliesTo;
+    if (src && src.id !== 'now' && (src.role === 'user' || target.adoptsAssistant === true)
+      && excerpt && src.text.includes(excerpt) && (applies === null || (typeof applies === 'string'
+        && applies.trim() && (question.includes(applies) || excerpt.includes(applies) || src.text.includes(applies))))) {
+      const preference = applies && !excerpt.includes(applies) ? applies + '：' + excerpt : excerpt;
+      if (preference.length <= 300) return { action: 'save', preference,
+        documentMode: correction?.documentMode === 'compose' ? 'compose' : 'business', needsBusinessReply: correction?.needsBusinessReply === true };
+    }
+  }
   if (['standing', 'preference', 'withdraw'].includes(unresolvedScope)) return {
     action: 'clarify', message: unresolvedScope === 'withdraw' ? clarifyRemoval : clarify,
     documentMode: correction.documentMode === 'compose' ? 'compose' : 'business', needsBusinessReply: correction.needsBusinessReply === true };
