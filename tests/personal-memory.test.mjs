@@ -1,4 +1,4 @@
-import { memoryTestBackend } from './fixtures/memory-backend.mjs';
+import { memoryIntentFixture, memoryTestBackend } from './fixtures/memory-backend.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomBytes } from 'node:crypto';
@@ -11,39 +11,23 @@ test('个人记忆服从明确指令，跨登录沿用，账号隔离，可纠�
   const modelInputs = [];
   const backend = memoryTestBackend();
   let interruptWrite = false;
+  let intentCalls = 0;
   const app = createApp({ memoryBackend: { ...backend, async retain(...args) {
     if (interruptWrite) throw new Error('验收模拟写入中断');
     return backend.retain(...args);
   } }, seed: seedRecords, filename: ':memory:', initialPassword: password,
     initialAdmin: { username: 'admin' },
-    workbenchRuntimeOptions: { run: async modelRequest => {
+    workbenchRuntimeOptions: { intentRun: async request => {
+      intentCalls++;
+      return memoryIntentFixture(request);
+    }, run: async modelRequest => {
       prompts.push(modelRequest.systemPrompt);
       modelInputs.push(modelRequest.input);
       const message = modelRequest.input.问题;
-      const seen = modelRequest.input.待确认的个人偏好 || modelRequest.input.刚保存且仍生效的个人偏好;
-      const decision = (action, preference, source) => ({ value: {
-        reportIntent: 'memory', memoryAction: action, memoryText: preference, memoryTurn: message.includes(source) ? 0 :
-          (modelRequest.input.对话.filter(turn => turn.role === 'user').reverse().findIndex(turn => turn.message.includes(source)) + 1 || -1),
-        memoryConsent: message,
-      } });
-      if (message === '将其变成我的记忆') {
-        const source = modelRequest.input.对话.findLast(turn => turn.role === 'user')?.message;
-        return decision('save', '有条目的有章节有段落的表达', source);
-      }
       if (message === '我希望你在回复中，有条目的有章节有段落的表达')
-        return { value: { message: '好的。你还可以要求我写明日期和出处。' } };
-      if (message === '这种按部门看成本的方式很合我的习惯') return decision('offer', '按部门看成本', '按部门看成本');
-      if (seen && message === '不用了，这回这样就好') return decision('decline');
-      if (seen && (message === '就照你说的办，以后都用' || message === '刚才那条记一下')) return decision('accept');
-      if (message === '我喜欢先看成本超预算的项目') return decision('offer', '先看成本超预算的项目', '先看成本超预算的项目');
-      if (message === '把这条设为默认' && !modelRequest.input.对话.length) return decision('save', '助手擅自添加的内容', '不存在的用户原话');
-      if (message === '把刚才的偏好记下') return { value: { reportIntent: 'memory', memoryAction: 'save',
-        memoryText: '项目负责人全名', memoryTurn: 1, memoryConsent: message } };
-      if (message === '以后用短句，同时给我项目摘要') return { value: { reportIntent: 'none', message: '项目摘要正文。',
-        memoryAction: 'save', memoryText: '用短句', memoryTurn: 0, memoryConsent: '以后' } };
+        return { value: { reportIntent: 'none', message: '好的。你还可以要求我写明日期和出处。' } };
+      if (message === '以后用短句，同时给我项目摘要') return { value: { reportIntent: 'none', message: '项目摘要正文。' } };
       if (message === '告诉我结果就行') return { value: { reportIntent: 'none', message: '【已记为长期偏好】' } };
-      if (message === '记住小王这个月薪酬是10000元') return decision('save', '小王这个月薪酬是10000元', message);
-      if (['以后看项目时，先展示交付风险', '以后汇报预算先讲月度差额'].includes(message)) return decision('save', message.slice(2), message);
       return { value: { reportIntent: 'none', message: '工作汇总' } };
     } }, knowledgeRuntimeOptions: { run: async modelRequest => {
       prompts.push(modelRequest.systemPrompt);
@@ -160,6 +144,10 @@ test('个人记忆服从明确指令，跨登录沿用，账号隔离，可纠�
   assert.equal(mixed.message, '项目摘要正文。\n\n已记住「用短句」。');
   const [short] = await read(me);
   await request('/personal-memory', me, { action: 'remove', id: short.id });
+  await continueWork(mixed.thread.id, '把刚才的摘要再缩短一点。');
+  const priorSummary = modelInputs.at(-1).对话;
+  assert.deepEqual(priorSummary.map(turn => [turn.role, turn.message]), [['assistant', '项目摘要正文。']]);
+  assert.doesNotMatch(JSON.stringify(priorSummary), /用短句|已记住|personal-memory/u);
   const format = await continueWork(undefined, '我希望你在回复中，有条目的有章节有段落的表达');
   assert.deepEqual(await read(me), []);
   const pref = '有条目的有章节有段落的表达';
@@ -173,7 +161,9 @@ test('个人记忆服从明确指令，跨登录沿用，账号隔离，可纠�
   const answer = (await request('/workbench/chat', me, turn)).payload;
   assert.equal(answer.message, '已记住「' + pref + '」。');
   assert.equal(answer.links[0].route, 'personal-memory');
+  const callsAfterCommit = intentCalls;
   await request('/workbench/chat', me, turn);
+  assert.equal(intentCalls, callsAfterCommit, '同一请求重放应复用已确认的结果');
   const confirmedAgain = await continueWork(format.id, '刚才那条记一下');
   assert.equal(confirmedAgain.messages.at(-1).message, '已记住「' + pref + '」。');
   assert.deepEqual((await read(me)).map(item => item.text), [pref]);

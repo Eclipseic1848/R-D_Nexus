@@ -1,3 +1,4 @@
+import { memoryIntentFixture } from './fixtures/memory-backend.mjs';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
@@ -16,7 +17,7 @@ test('工作台流式正文保留无关写入后的增量，前文来源归档�
     { change: Promise.withResolvers(), finish: Promise.withResolvers() }]));
   const app = createApp({
     seed: () => [source, other], filename: ':memory:', initialPassword: password,
-    workbenchRuntimeOptions: { run: async ({ input, tools }) => {
+    workbenchRuntimeOptions: { intentRun: memoryIntentFixture, run: async ({ input, tools }) => {
       if (input.问题 === firstQuestion) {
         const result = await tools.find(tool => tool.name === 'read_business_record').execute({ id: source.id });
         assert.equal(result.record.id, source.id);

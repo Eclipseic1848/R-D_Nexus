@@ -1,3 +1,4 @@
+import { memoryIntentFixture } from './fixtures/memory-backend.mjs';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
@@ -10,7 +11,7 @@ test('工作台重登后可以续谈，只有本人能删除，迟到回复不�
   let releaseTurn;
   let beginTurn;
   const pending = new Promise(resolve => { beginTurn = resolve; });
-  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password, workbenchRuntimeOptions: {
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password, workbenchRuntimeOptions: { intentRun: memoryIntentFixture,
     run: async ({ input }) => {
       latestInput = input;
       if (JSON.stringify(input).includes('等待中的问题')) {
@@ -67,7 +68,7 @@ test('工作台首问在历史跨页后重放原答复，同请求并发只生�
   let calls = 0;
   const started = Promise.withResolvers();
   const complete = Promise.withResolvers();
-  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password, workbenchRuntimeOptions: {
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password, workbenchRuntimeOptions: { intentRun: memoryIntentFixture,
     run: async ({ input }) => {
       const call = ++calls;
       if (JSON.stringify(input).includes('并发首问')) {
