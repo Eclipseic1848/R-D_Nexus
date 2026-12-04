@@ -1,4 +1,4 @@
-import { memoryTestBackend } from '../fixtures/memory-backend.mjs';
+import { memoryIntentFixture, memoryTestBackend } from '../fixtures/memory-backend.mjs';
 import assert from 'node:assert/strict';
 import { closeBrowserApp } from './close-app.mjs';
 import { randomBytes } from 'node:crypto';
@@ -12,14 +12,8 @@ import { seedRecords } from '../../server/seed.mjs';
 test('业务成员从工作台记住偏好，再从个人入口更正和忘掉', { timeout: 45_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
   const app = createApp({ memoryBackend: memoryTestBackend(), filename: ':memory:', initialPassword: password, seed: seedRecords,
-    workbenchRuntimeOptions: { run: async ({ input }) => {
-      const source = '这种按部门看成本的方式很合我的习惯';
-      if (input.问题 === source) return { value: { reportIntent: 'memory', memoryAction: 'offer', memoryText: '按部门看成本', memoryTurn: 0 } };
-      if (input.问题 === '不用记住') return { value: { reportIntent: 'memory', memoryAction: 'decline' } };
-      if (input.问题 === '将其变成我的记忆') return { value: { reportIntent: 'memory', memoryAction: 'save',
-        memoryText: '有条目的有章节有段落的表达', memoryTurn: 1, memoryConsent: input.问题 } };
-      return { value: { reportIntent: 'none', message: '项目概览' } };
-    } } });
+    workbenchRuntimeOptions: { intentRun: memoryIntentFixture,
+      run: async () => ({ value: { reportIntent: 'none', message: '项目概览' } }) } });
   t.after(() => closeBrowserApp(app));
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });

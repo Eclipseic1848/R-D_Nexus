@@ -70,7 +70,9 @@ export function modelSuites() {
             },
           };
         };
-        const answer = () => answerWorkbench(question, context, { run });
+        const answer = () => answerWorkbench(question, context, { run, intentRun: async () => ({ value: {
+          scope: 'ordinary', needsBusinessReply: true, documentMode: 'business',
+        } }) });
         if (n >= 4) return assert.rejects(answer, { status: n === 4 ? 502 : 400 });
         const result = await answer();
         assert.equal(result.message, note);

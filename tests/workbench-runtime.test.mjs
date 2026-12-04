@@ -16,7 +16,28 @@ test('普通项目汇报保留正文并忽略无关的日报入口', async () =>
 });
 import { runCoreMindJson } from '../server/coremind-runtime.mjs';
 import { createWorkbenchTools } from '../server/workbench-tools.ts';
-import { answerWorkbench } from '../server/workbench.ts';
+import { answerWorkbench as runWorkbench } from '../server/workbench.ts';
+import { memoryIntentFixture } from './fixtures/memory-backend.mjs';
+
+function answerWorkbench(input, context, options) {
+  return runWorkbench(input, context, { ...options, intentRun: memoryIntentFixture });
+}
+import { composeWorkbenchDocument } from '../server/workbench-document.mjs';
+
+test('工作台成稿的开篇标题和正文在预览与最终回复中保持分段', async () => {
+  const input = { 问题: '请以按期交接为参考写份简报。', 对话: [] };
+  const value = { title: '交接进度', answer: '设备今天按期交接。' };
+  const result = await composeWorkbenchDocument(input, { run: async request => {
+    assert.deepEqual(request.input, input);
+    assert.equal(request.tools, undefined);
+    assert.equal(request.previewText({ title: value.title }), undefined);
+    assert.equal(request.previewText(value), '交接进度\n\n设备今天按期交接。');
+    return { value };
+  } });
+  assert.equal(result.message, '交接进度\n\n设备今天按期交接。');
+  assert.deepEqual(result.links, []);
+});
+
 
 test('真实 CoreMind 工具往返能区分两个任务并打开原件，风险编号、凭据脱敏和权限保持正确', async t => {
   const ids = ['Task-00000000-0000-4000-8000-000000000001', 'Task-00000000-0000-4000-8000-000000000002'];

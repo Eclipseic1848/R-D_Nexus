@@ -830,7 +830,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     const active = visibleRecords(user, all).filter(item => !item.deleted && !item.archived);
     return { all, records: active, desk: workbenchData(active, inboxNotifications(user, active, all)) };
   }
-  async function chatInWorkbench(token, input, offered, previousSources, saved) {
+  async function chatInWorkbench(token, input, offered, previousSources, savedId) {
     const currentUser = () => store.session(token) || fail(401, '请重新登录');
     const actor = currentUser();
     function toolScope(user, { all, records, desk }) {
@@ -891,14 +891,22 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       return result;
     } }));
     const memoryReply = await memoryCommand(actor, input?.message, input?.requestId, false);
+    const preferences = personalMemory.list(actor.id).filter(item => !item.pending).map(({ id, text }) => ({ id, text }));
+    const saved = preferences.find(item => item.id === savedId);
     const reply = memoryReply ? { ...memoryReply, items: [], itemIds: [], personalCommand: true } : await answerWorkbench(input,
-      { ...scope, tools, today: initial.desk.today, visibleIds: modelVisibleIds, offered, saved }, {
+      { ...scope, tools, today: initial.desk.today, visibleIds: modelVisibleIds, offered, saved: saved?.text, savedId: saved?.id, preferences }, {
       ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...workbenchRuntimeOptions,
       run: withModelAudit(actor, 'workbench', workbenchRuntimeOptions?.run),
+      intentRun: withModelAudit(actor, 'workbench.memory-intent', workbenchRuntimeOptions?.intentRun, false),
     });
     const user = currentUser();
     // 回复正文也会引用业务事实，发回前核对模型实际读取的内容。
     if (reads.length && !await toolReadsStillMatch(user, readWorkbench(user))) fail(409, '相关业务记录已更新，请重新提问。');
+    if (reply.memoryDecision?.action === 'forget') {
+      const target = preferences.find(item => item.id === reply.memoryDecision.id);
+      if (!target) fail(409, '请选择要忘掉的个人记忆。');
+      return { ...reply, memoryDecision: { action: 'forget', id: target.id, preference: target.text }, historySourceIds: [...historySourceIds] };
+    }
     return { ...reply, historySourceIds: [...historySourceIds] };
   }
   function withModelAudit(user, context, run = runCoreMindJson, allowPreferences = true) {
@@ -1228,10 +1236,10 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       }
       const historyResponse = await handleConversationHistory({
         route, method: req.method, user, store, params: requestUrl.searchParams,
-        readBody: () => bodyOf(req), chatWorkbench: (input, offered, previousSources, saved) => chatInWorkbench(token, input, offered, previousSources, saved),
+        readBody: () => bodyOf(req), chatWorkbench: (input, offered, previousSources, savedId) => chatInWorkbench(token, input, offered, previousSources, savedId),
         offerMemory: preference => personalMemory.suggestion(user.id, preference),
         saveMemory: preference => personalMemory.savePreference(user.id, preference),
-        activePreference: id => personalMemory.list(user.id).find(item => item.id === id && !item.pending)?.text,
+        forgetMemory: (id, text) => personalMemory.forgetPreference(user.id, id, text),
         readCurrentUser,
         readWorkbenchContext: (id, actor) => recordOf(store.records(), id, actor),
         referenceReader: () => {

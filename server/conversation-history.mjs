@@ -30,18 +30,22 @@ export function saveAssistantRun(store, user, capabilityId, contextId, title, in
 
 function publicWorkbenchThread(thread, canReadReference, includeCommands = true) {
   let restricted = false;
-  const messages = thread.messages.filter(turn => includeCommands || !turn.personalCommand).map(({ sourceIds, request, personalCommand, savedPreferenceId: _savedPreferenceId, ...message }) => {
+  const messages = thread.messages.filter(turn => includeCommands || !turn.personalCommand || turn.businessMessage)
+    .map(({ sourceIds, request, personalCommand, businessMessage, savedPreferenceId: _savedPreferenceId, ...message }) => {
     if (sourceIds?.some(id => !canReadReference(id))) {
       restricted = true;
       return { role: message.role, message: '这条答复引用的资料已变更权限。' };
     }
+    // 混合办理只把业务正文和业务入口传给下一轮，历史回看仍展示完整回执。
+    if (!includeCommands && businessMessage) return { ...message, message: businessMessage,
+      links: message.links?.filter(link => link.route !== 'personal-memory') };
     return message;
   });
   return { id: thread.id, title: restricted ? '访问范围已变更的对话' : thread.title, contextId: thread.contextId, updatedAt: thread.updatedAt, messages };
 }
 
 export async function handleConversationHistory({
-  route, method, user, store, params, readBody, chatWorkbench, readWorkbenchContext, readCurrentUser, referenceReader, offerMemory, saveMemory, activePreference,
+  route, method, user, store, params, readBody, chatWorkbench, readWorkbenchContext, readCurrentUser, referenceReader, offerMemory, saveMemory, forgetMemory,
 }) {
   const match = /^\/api\/assistant\/history\/([a-f0-9-]+)$/u.exec(route);
   if (method === 'DELETE' && match) {
@@ -97,7 +101,7 @@ export async function handleConversationHistory({
     const actor = readCurrentUser();
     if (!actor || actor.id !== user.id) fail(401, '请重新登录');
     if (contextId) readWorkbenchContext(contextId, actor);
-    return saveWorkbenchAnswer({ input, contextId, requestId, user: actor, store, chatWorkbench, referenceReader, offerMemory, saveMemory, activePreference });
+    return saveWorkbenchAnswer({ input, contextId, requestId, user: actor, store, chatWorkbench, referenceReader, offerMemory, saveMemory, forgetMemory });
   };
   let pending = pendingWorkbenchRequests.get(store);
   if (!pending) pendingWorkbenchRequests.set(store, pending = new Map());
@@ -111,7 +115,7 @@ export async function handleConversationHistory({
   }
 }
 
-async function saveWorkbenchAnswer({ input, contextId, requestId, user, store, chatWorkbench, referenceReader, offerMemory, saveMemory, activePreference }) {
+async function saveWorkbenchAnswer({ input, contextId, requestId, user, store, chatWorkbench, referenceReader, offerMemory, saveMemory, forgetMemory }) {
   const previous = input.threadId ? store.thread(user.id, input.threadId) : null;
   if (input.threadId && (previous?.kind !== workbenchKind || previous.contextId !== contextId)) fail(404, '找不到这段工作台对话');
   const message = typeof input.message === 'string' ? input.message.trim() : '';
@@ -127,7 +131,7 @@ async function saveWorkbenchAnswer({ input, contextId, requestId, user, store, c
   const newConversationAttempt = () => store.workbenchThreadByRequest(user.id, contextId ?? '', requestId);
   const priorResponse = replay(previous || newConversationAttempt());
   if (priorResponse) return priorResponse;
-  const previousSources = previous?.messages.filter(turn => !turn.personalCommand).slice(-workbenchHistoryLimit)
+  const previousSources = previous?.messages.filter(turn => !turn.personalCommand || turn.businessMessage).slice(-workbenchHistoryLimit)
     .flatMap(turn => turn.sourceIds?.every(canReadReference) ? turn.sourceIds : []) || [];
   const history = previous
     ? publicWorkbenchThread(previous, canReadReference, false).messages.slice(-workbenchHistoryLimit)
@@ -138,14 +142,16 @@ async function saveWorkbenchAnswer({ input, contextId, requestId, user, store, c
   const last = previous?.messages.at(-1);
   const lastVisible = last?.sourceIds?.every(canReadReference);
   const offered = lastVisible ? last.memorySuggestion : undefined;
-  const saved = lastVisible && last.savedPreferenceId ? activePreference(last.savedPreferenceId) : undefined;
-  let { historySourceIds = [], personalCommand, memoryDecision, ...answer } = await chatWorkbench({ ...input, history, requestId }, offered, previousSources, saved);
+  const savedId = lastVisible ? last.savedPreferenceId : undefined;
+  let { historySourceIds = [], personalCommand, memoryDecision, ...answer } = await chatWorkbench({ ...input, history, requestId }, offered, previousSources, savedId);
   canReadReference = referenceReader();
   if (previousSources.some(id => !canReadReference(id))) fail(409, '对话依据的访问权限已更新，请重新提问');
   if (memoryDecision && previous && !store.thread(user.id, previous.id)) fail(404, '找不到这段工作台对话');
-  let savedPreferenceId;
-  if (memoryDecision?.action === 'save') {
-    const receipt = await saveMemory(memoryDecision.preference);
+  let savedPreferenceId, businessMessage;
+  if (memoryDecision?.action === 'save' || memoryDecision?.action === 'forget') {
+    businessMessage = answer.message?.trim() || undefined;
+    const receipt = memoryDecision.action === 'save' ? await saveMemory(memoryDecision.preference)
+      : await forgetMemory(memoryDecision.id, memoryDecision.preference);
     savedPreferenceId = receipt.savedPreferenceId;
     answer = { ...answer, message: [answer.message, receipt.message].filter(Boolean).join('\n\n'), links: [...answer.links, ...receipt.links] };
     personalCommand = true;
@@ -162,7 +168,7 @@ async function saveWorkbenchAnswer({ input, contextId, requestId, user, store, c
       id: previous?.id || randomUUID(), kind: workbenchKind, contextId, updatedAt,
       title: previous?.title || message.split(/\r?\n/u)[0].slice(0, 45),
       messages: [...(previous?.messages || []), { role: 'user', message, personalCommand },
-        { ...answer, role: 'assistant', request: requestId, sourceIds, personalCommand, memorySuggestion, savedPreferenceId }],
+        { ...answer, role: 'assistant', request: requestId, sourceIds, personalCommand, memorySuggestion, savedPreferenceId, businessMessage }],
     };
     store.saveThread(user.id, thread);
     return { status: 200, body: { ...answer, thread: publicWorkbenchThread(thread, canReadReference) } };

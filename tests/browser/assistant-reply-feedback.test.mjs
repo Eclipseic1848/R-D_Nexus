@@ -1,3 +1,4 @@
+import { memoryIntentFixture } from '../fixtures/memory-backend.mjs';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
@@ -19,7 +20,7 @@ test('工作助手生成中及历史均保留答复层级，评价仍可回查�
   t.after(() => release.resolve());
   const reason = '还希望看到联调负责人。';
   const app = createApp({ filename: ':memory:', initialPassword: password, initialAdmin: { username: 'admin' }, seed: seedRecords,
-    workbenchRuntimeOptions: { run: async () => {
+    workbenchRuntimeOptions: { intentRun: memoryIntentFixture, run: async () => {
       const stream = currentAssistantStream();
       stream?.delta(firstPart);
       await release.promise;

@@ -1,3 +1,4 @@
+import { memoryIntentFixture } from '../fixtures/memory-backend.mjs';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
@@ -62,7 +63,7 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
     const inbox = await tools.find(tool => tool.name === 'read_my_inbox').execute({ scope: 'overdue' });
     return { value: { message: `先核对「${inbox.items[0].title}」实际完成的部分，再填写今天的投入。`, itemIds: [inbox.items[0].id], linkIds: [] } };
   };
-  const app = createApp({ filename: ':memory:', initialPassword: password, seed, workbenchRuntimeOptions: { run } });
+  const app = createApp({ filename: ':memory:', initialPassword: password, seed, workbenchRuntimeOptions: { intentRun: memoryIntentFixture, run } });
   let browser;
   t.after(async () => {
     await browser?.close();

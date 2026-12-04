@@ -1,3 +1,4 @@
+import { memoryIntentFixture } from './fixtures/memory-backend.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -56,7 +57,7 @@ test('工作台每轮调用模型，用授权工具查日报、待办和业务�
       nameZh: '更新验收资料', plannedEnd: '9998-12-31' }), updatedAt: '2026-11-12T09:00:00Z' },
   ];
   const running = await listen(createApp({ filename: ':memory:', seed, initialPassword: fixturePassword,
-    workbenchRuntimeOptions: { run: request => { calls++; return respond(request); } } }));
+    workbenchRuntimeOptions: { intentRun: memoryIntentFixture, run: request => { calls++; return respond(request); } } }));
   t.after(() => running.app.close());
   const member = running.client(), viewer = running.client();
   const path = '/api/workbench';

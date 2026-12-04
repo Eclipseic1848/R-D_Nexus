@@ -1,3 +1,4 @@
+import { memoryIntentFixture } from '../fixtures/memory-backend.mjs';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
@@ -106,7 +107,7 @@ test('任务及设备的对话可连续查证并带入原确认表，成员只�
     return { value: { message: '十一号可预约一台。', linkIds: result.linkIds } };
   };
   const password = randomBytes(18).toString('base64url');
-  const app = createApp({ filename: ':memory:', initialPassword: password, seed, workbenchRuntimeOptions: { run } });
+  const app = createApp({ filename: ':memory:', initialPassword: password, seed, workbenchRuntimeOptions: { intentRun: memoryIntentFixture, run } });
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(async () => { await browser.close(); await app.close(); });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));

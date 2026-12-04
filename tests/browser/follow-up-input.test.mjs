@@ -1,3 +1,4 @@
+import { memoryIntentFixture } from '../fixtures/memory-backend.mjs';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
@@ -15,7 +16,7 @@ test('工作台在输入框预测一个追问，支持 Tab、触屏采用和自�
   const asked = [];
   const finish = Promise.withResolvers();
   const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password,
-    workbenchRuntimeOptions: { run: async ({ input }) => {
+    workbenchRuntimeOptions: { intentRun: memoryIntentFixture, run: async ({ input }) => {
       asked.push(input.问题);
       const stream = currentAssistantStream();
       stream.delta('正在核对交付记录。');

@@ -41,7 +41,7 @@ export function createPersonalMemory(db: DatabaseSync, backend?: MemoryBackend) 
   const listByOwner = db.prepare('SELECT id,text,updatedAt FROM personal_memories WHERE username=? ORDER BY updatedAt DESC,rowid DESC');
   const removeByOwner = db.prepare('DELETE FROM personal_memories WHERE username=? AND id=?');
   const findByKey = db.prepare('SELECT id FROM personal_memories WHERE username=? AND matchKey=?');
-  const findByOwner = db.prepare('SELECT id FROM personal_memories WHERE username=? AND id=?');
+  const findByOwner = db.prepare('SELECT id,text FROM personal_memories WHERE username=? AND id=?');
   const updateByOwner = db.prepare('UPDATE personal_memories SET text=?,matchKey=?,updatedAt=? WHERE username=? AND id=?');
   const addByOwner = db.prepare('INSERT INTO personal_memories (id, username, text, matchKey, updatedAt) VALUES (?,?,?,?,?)');
   const offerOnce = db.prepare('INSERT OR IGNORE INTO personal_memory_suggestions (username, fingerprint) VALUES (?,?)');
@@ -88,6 +88,16 @@ export function createPersonalMemory(db: DatabaseSync, backend?: MemoryBackend) 
     });
   }
 
+  function forgetPreference(owner: string, id: string, expectedText: string): Promise<CommandReply> {
+    return index.inOrder(owner, async () => {
+      const row = findByOwner.get(owner, id);
+      if (!row) fail(404, '这条记忆已不存在。');
+      if (row.text !== expectedText) fail(409, '这条记忆已更正，请核对后再忘掉。');
+      await remove(owner, id);
+      return { message: '已忘掉「' + expectedText + '」。', links: [memoryLink] };
+    });
+  }
+
   function suggestion(owner: string, preference: string) {
     const { text: candidate, matchKey } = textValue(preference);
     if (findByKey.get(owner, matchKey)) return;
@@ -108,6 +118,7 @@ export function createPersonalMemory(db: DatabaseSync, backend?: MemoryBackend) 
       return { message: `已起草《${item.title}》，打开草稿即可提交确认。`,
         links: [{ id: item.id, label: '打开待提交的知识草稿', route: 'knowledge-library?entry=' + encodeURIComponent(item.id) }] };
     }
+    if (!parsePreference) return null;
     const forget = /^(?:请)?(?:忘掉|忘记|删除我的记忆[：:]?)\s*(.*)$/u.exec(input);
     if (forget) {
       const named = tidy(forget[1]).replace(/(?:这个习惯|这条记忆|这个偏好)$/u, '');
@@ -129,7 +140,6 @@ export function createPersonalMemory(db: DatabaseSync, backend?: MemoryBackend) 
         return { message: `已忘掉「${memory.text}」。`, links: [memoryLink] };
       });
     }
-    if (!parsePreference) return null;
     const remember = /^(?:请(?:你)?\s*)?(?:记住[：:]?\s*(?:以后|今后|下次)?|以后|今后|从现在起)[，,：:\s]*(.*)$/u.exec(input);
     if (!remember) return null;
     const requested = tidy(remember[1]);
@@ -148,5 +158,5 @@ export function createPersonalMemory(db: DatabaseSync, backend?: MemoryBackend) 
       '\n个人偏好：' + JSON.stringify(preferences.map(memory => memory.text)) };
   }
 
-  return { list, apply, command, suggestion, savePreference, modelRequest, sync: index.sync };
+  return { list, apply, command, suggestion, savePreference, forgetPreference, modelRequest, sync: index.sync };
 }
