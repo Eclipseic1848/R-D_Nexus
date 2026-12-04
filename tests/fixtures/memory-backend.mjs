@@ -19,6 +19,7 @@ export function memoryTestBackend() {
 
 // 受控语义模型只用于检验业务处理。换种说法能否识别由真实模型泛化用例验证。
 export async function memoryIntentFixture({ input }) {
+  if (input.历史已选片段) return { value: { applicability: null, instruction: input.历史已选片段 } };
   const message = input.当前发言;
   const result = (scope, details = {}) => ({ value: { scope, documentMode: 'business', needsBusinessReply: false, ...details } });
   const current = (scope, quote, extra) => result(scope, { origin: 'current', source: 'now', quote, authorization: message, ...extra });

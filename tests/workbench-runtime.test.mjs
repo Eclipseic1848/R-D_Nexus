@@ -24,6 +24,23 @@ function answerWorkbench(input, context, options) {
 }
 import { composeWorkbenchDocument } from '../server/workbench-document.mjs';
 
+test('工作台周报将每次规划的栏目标题与整篇主标题分别呈现', async () => {
+  for (const heading of ['交付观察', '本期复核']) {
+    const value = { title: '项目周报', answer: '本周围绕联调开展。', sections: [
+      { heading, body: '已完成接口联调。' }, { heading: '下周工作', body: '安排回归测试。' },
+    ] };
+    const result = await composeWorkbenchDocument({ 问题: '根据已知进展撰写周报。', 对话: [] }, {
+      run: async request => {
+        assert.equal(request.previewText({ ...value, sections: [value.sections[0], { heading: '下周工作' }] }),
+          '项目周报\n\n本周围绕联调开展。\n\n## ' + heading + '\n\n已完成接口联调。');
+        return { value };
+      },
+    });
+    assert.equal(result.message, '项目周报\n\n本周围绕联调开展。\n\n## ' + heading +
+      '\n\n已完成接口联调。\n\n## 下周工作\n\n安排回归测试。');
+  }
+});
+
 test('工作台成稿的开篇标题和正文在预览与最终回复中保持分段', async () => {
   const input = { 问题: '请以按期交接为参考写份简报。', 对话: [] };
   const value = { title: '交接进度', answer: '设备今天按期交接。' };

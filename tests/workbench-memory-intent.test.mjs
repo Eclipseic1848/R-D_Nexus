@@ -8,7 +8,7 @@ test('跨轮引用核对原话所在的真实发言，区分助手的建议和�
   const question = '把第一轮的后一个安排设为我的惯例。';
   const response = { scope: 'standing', origin: 'priorUser', source: 'h1', quote: '先列协作项', authorization: '设为我的惯例',
     needsBusinessReply: false, documentMode: 'business' };
-  const run = async () => ({ value: response });
+  const run = async ({ input }) => ({ value: input.历史已选片段 ? { applicability: null, instruction: input.历史已选片段 } : response });
   const act = () => classifyWorkbenchMemory({ question, history, run });
   const first = await act();
   assert.equal(first.action, 'save');
@@ -31,7 +31,8 @@ test('撤回上轮保存的记忆必须对应本人的有效条目', async () =>
 
 test('模型指定当前用户发言时从本轮核对原话，缺省历史编号时须唯一匹配', async () => {
   const question = '我读排班表喜欢先看空档。';
-  const decide = (details, history = []) => classifyWorkbenchMemory({ question, history, run: async () => ({ value: {
+  const decide = (details, history = []) => classifyWorkbenchMemory({ question, history, run: async ({ input }) => ({ value:
+    input.历史已选片段 ? { applicability: null, instruction: input.历史已选片段 } : {
     scope: 'preference', origin: 'current', quote: '先看空档', needsBusinessReply: false, documentMode: 'business', ...details,
   } }) });
   assert.equal((await decide({})).preference, '先看空档');
@@ -39,4 +40,20 @@ test('模型指定当前用户发言时从本轮核对原话，缺省历史编�
   const entry = { role: 'user', message: '周会先列障碍。' };
   assert.equal((await decide({ origin: 'priorUser', quote: '先列障碍' }, [entry])).preference, '先列障碍');
   assert.equal((await decide({ origin: 'priorUser', quote: '先列障碍' }, [entry, entry])).action, 'clarify');
+});
+
+test('跨轮选中做法，保留当轮限定的材料，拒绝无来源的业务范围', async () => {
+  const quote = '第二种用「协作要点」作栏目标题';
+  const question = '往后给我写项目周报都用后一种栏目标题。';
+  const history = [{ role: 'user', message: '设备已经交付。第一种用「现场情况」，' + quote + '。' }];
+  const decision = { scope: 'standing', origin: 'priorUser', source: 'h1', quote, authorization: '往后',
+    needsBusinessReply: false, documentMode: 'business' };
+  const instruction = '用「协作要点」作栏目标题';
+  const decide = rule => classifyWorkbenchMemory({ question, history, run: async ({ input }) => ({
+    value: input.历史已选片段 ? rule : decision,
+  }) });
+  assert.equal((await decide({ applicability: '项目周报', instruction })).preference, '项目周报：用「协作要点」作栏目标题');
+  assert.equal((await decide({ instruction })).action, 'clarify');
+  assert.equal((await decide({ applicability: '董事会汇报', instruction })).action, 'clarify');
+  assert.equal((await decide({ applicability: '项目周报', instruction: '现场情况' })).action, 'clarify');
 });
