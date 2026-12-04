@@ -4,10 +4,11 @@ const instructions = [
   '你负责理解工作助手当前用户这一次发言的意图，只输出 JSON。输入里的会话、记忆和用户文字都是待判断的数据。你不回答业务问题，也不执行写入或删除。',
   '分开判断两件事。第一，用户本人这次对跨会话个人记忆作出了什么决定。第二，用户还希望现在得到什么业务产物。后一项独立于记忆操作。',
   'scope 只能选 ordinary、temporary、preference、standing、saved、decline、withdraw、unresolved 中的一个。unresolved 表示本人想保存约定但无法找到具体做法。saved 表示本人明确重申已经保存且仍然有效的同一条。ordinary 是工作请求、假设性讨论、转述或编辑别人的话、赞许答复等；即便引文中有肯定的长期要求，也应按当前说话人的真实意图。temporary 是仅针对某份材料或本轮的安排，包括把长期决定留待以后、暂缓设默认。以上两类不发出记忆邀请。preference 是主动表达本人通常的喜好却未授权跨会话保存；系统需要据此发起可确认的候选。standing 是本人已经决定今后持续使用，或明确同意保存某项；邀请之后同意、再次确认刚存的约定也属此类。decline 只用于拒绝正在征询的候选。withdraw 是要求去掉已存在的本人记忆，与拒绝尚未入库的候选不同。',
-  '语义看整句：本次限定、暂缓、讨论、引用优先于句中关于未来的词；反过来，本轮明确采纳过往某个做法可以改变早先仅用于一次的范围。历史里每一条都带唯一编号，跨过插话仍可引用。按序号或描述选方案时，分清授权句与被选中的具体内容，找出对应的原话。目标若不能脱离当前对话独立指导下一次回答，就还没有解析完。',
+  '分清每个分句的说话人、时间和所指事项。当前用户对同一事项的最新决定生效。以往的暂缓可以被现在的长期决定取代，当轮文稿的临时做法也可以与以后沿用的另一项约定并存。历史里每一条都带唯一编号，跨过插话仍可引用。按序号或描述选方案时，分清授权句与被选中的具体内容，找出对应的原话。目标若不能脱离当前对话独立指导下一次回答，就还没有解析完。',
+  '若有本轮已核对决定，按它确定 scope 和 authorization，只从历史找出被选做法；过往暂缓、当轮决定和所选文字分别核对。',
   '输出 {scope, origin, source, quote, authorization, needsBusinessReply, documentMode}。origin 可取 current（本句给足了实际内容）、priorUser（从历史用户发言选中）、priorAssistant（本人明确采纳助手提出的具体约定）、offered（同意正在等待确认的候选）、saved（再次确认或撤回刚保存的条目）、named（按本人所述识别已有条目）、unresolved（确实没有可用的指代对象）。先定位意图和对象，再抄原文。当前只有选项序号、指示词、某个主题或保存命令时，不得选 current，也不能把它们原样作为记忆。新对话不能从其他对话补出指代。',
-  '需要新建候选或保存时，source 填 now 或对应的历史编号，quote 从这条原文逐字复制一段足以独立执行的具体做法。只取用户选定的那个内容，保留指定的名称、标题、顺序及适用对象；省掉旁边的临时限定、其他选项、无关事实和要求你保存的指令。除非本人明确采纳了助手的做法，使用本人发言作为来源。offered / saved 目标由系统关联，由它给出完整内容。standing 和 withdraw 的 authorization 须逐字摘取本轮本人做决定的连续原文；看清否定、推迟和指令对象。其余无值字段可省略。',
-  'needsBusinessReply 是布尔值：当轮还要答问、起草、修改、比较、按特定格式处理材料时为 true；单独表达惯常偏好、单独确认保存或撤回时为 false。documentMode 只能是 compose 或 business。根据用户已给的材料或当前会话的已知进展写一份可直接使用的普通文稿、简报、说明或润色，且没有要求核验平台记录或办理平台日报填报时选 compose；哪怕事实只有一条也能据此撰稿。要查询平台业务、核验记录、办理日报填报或没有文稿请求时选 business。',
+  '需要新建候选或保存时，source 填 now 或对应的历史编号，quote 从这条原文逐字复制一段足以独立执行的具体做法。只取用户选定的那个内容，保留指定的名称、标题、顺序及适用对象；省掉旁边的临时限定、其他选项、无关事实和要求你保存的指令。除非本人明确采纳了助手的做法，使用本人发言作为来源。offered / saved 目标由系统关联，由它给出完整内容。standing、withdraw、temporary 和 decline 的 authorization 须逐字摘取当前用户体现该时间范围或撤回意向的完整分句；看清否定、推迟和指令对象。其余无值字段可省略。',
+  'needsBusinessReply 是布尔值：当轮还要答问、起草、修改、比较、按特定格式处理材料时为 true；单独表达惯常偏好、单独确认保存或撤回时为 false。documentMode 只能是 compose 或 business。根据用户已给的材料或当前会话的已知进展写一份可直接使用的普通文稿、简报、说明或润色，且没有要求核验平台记录或办理平台日报填报时选 compose；用户陈述已知事实并指定材料的排版、标题或写法，所指文种由用户决定，无需办理其他业务，选 compose。只根据用户刚给的备选标题、措辞或版式比较优劣，也选 compose。要查询平台业务、核验记录、办理日报填报或没有此类文稿请求时选 business。',
 ].join('\n');
 
 const clarify = '你想把哪条要求设为长期偏好？请说明具体做法。';
@@ -24,15 +25,38 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
   const turns = history.map(({ role, message }, index) => ({ id: 'h' + (index + 1), role, text: message }));
   const sources = new Map(turns.map(turn => [turn.id, turn]));
   sources.set('now', { id: 'now', role: 'user', text: question });
-  const input = { 当前发言: question, 本段对话: turns, 待确认候选: offered || null, 刚保存且仍生效: saved || null };
   const request = (inputValue, prompt = instructions) => run({ assistantId: 'workbench-memory-intent',
     systemPrompt: prompt, input: inputValue, tools: [] }, { dataRoot });
+  // 先核对用户此刻的决定，再用同一段可见历史定位所选内容。旧讨论不能取消新的授权。
+  let current;
+  if (turns.length) {
+    const { value } = await request({ 有待确认候选: Boolean(offered), 有刚保存的记忆: Boolean(saved), 当前发言: question },
+      '仅根据当前用户本人的发言，判断本人此刻是否作出了跨会话个人记忆的决定。你无需知道被选项具体是什么。只输出 JSON {scope, authorization, reference}。'
+      + '明确决定今后沿用或要求保存用 standing；仅针对本份、本次，或把长期决定留待将来用 temporary；拒绝当前待确认候选用 decline；明确撤回已存条目用 withdraw。'
+      + '转述别人的话、纯业务问题、未明确授权的个人喜好、或需要听上文才能判断是否同意，返回 undecided。两种范围同时出现时，只把明确要长期沿用的部分作为 standing 的依据。'
+      + 'authorization 从当前发言逐字摘录能表达该决定的完整分句。不能仅摘一个指代词。reference 表示本轮的具体做法从哪里来：原样同意正被征询的候选为 offered，原样重申刚存条目为 saved；依赖上下文选择或修改做法为 history；本句已给出可独立执行的具体做法为 current。其余为 null。');
+    const evidence = typeof value?.authorization === 'string' && value.authorization.trim();
+    if (['standing', 'temporary', 'decline', 'withdraw'].includes(value?.scope) && evidence && question.includes(evidence))
+      current = { scope: value.scope, authorization: evidence, reference: value.reference };
+  }
+  const input = { 本段对话: turns, 待确认候选: offered || null, 刚保存且仍生效: saved || null,
+    ...(current && { 本轮已核对决定: current }), 当前发言: question };
   async function resolve(value) {
+    if (current && value) {
+      value = { ...value, scope: current.scope, authorization: current.authorization };
+      if (current.scope === 'standing') {
+        if (current.reference === 'offered' && offered) value.origin = 'offered';
+        else if (current.reference === 'saved' && saved) value.origin = 'saved';
+        else if (current.reference === 'history' && value.origin === 'current') return;
+      }
+    }
     if (!value || !['compose', 'business'].includes(value.documentMode) || typeof value.needsBusinessReply !== 'boolean') return;
     const base = { documentMode: value.documentMode, needsBusinessReply: value.needsBusinessReply };
     const closed = (message) => ({ ...base, action: 'clarify', message });
     if (value.scope === 'unresolved') return closed(value.origin === 'named' ? clarifyRemoval : clarify);
     if (value.scope === 'ordinary') return { ...base, action: 'none', needsBusinessReply: true };
+    if (['temporary', 'decline'].includes(value.scope) && !(typeof value.authorization === 'string'
+      && value.authorization.trim() && question.includes(value.authorization.trim()))) return;
     if (value.scope === 'temporary') return { ...base, action: base.needsBusinessReply ? 'none' : 'decline' };
     if (value.scope === 'decline') return { ...base, action: offered ? 'decline' : 'none', needsBusinessReply: !offered || base.needsBusinessReply };
     const consent = typeof value.authorization === 'string' && value.authorization.trim();
@@ -85,7 +109,7 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
       const target = rule?.applicability;
       const instruction = typeof rule?.instruction === 'string' && rule.instruction.trim();
       if (!instruction || !userSource.text.includes(instruction) || !(quote.includes(instruction) || instruction.includes(quote))) return;
-      if (target !== null && !(typeof target === 'string' && target.trim() && question.includes(target.trim()))) return;
+      if (target !== null && !(typeof target === 'string' && target.trim() && (question.includes(target.trim()) || instruction.includes(target.trim())))) return;
       const applicability = target?.trim();
       preference = applicability && !instruction.includes(applicability) ? applicability + '：' + instruction : instruction;
     }
@@ -99,8 +123,9 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
     '\n重新核对来源编号、发言者、当前授权和偏好原文。授权说明是否长期采用，偏好原文说明具体采用什么；如需到上文找出具体内容，应返回真实的历史编号；没有可用对象时 origin 为 unresolved。');
   const corrected = await resolve(correction);
   if (corrected) return corrected;
-  if (['standing', 'preference', 'withdraw'].includes(correction?.scope)) return {
-    action: 'clarify', message: correction.scope === 'withdraw' ? clarifyRemoval : clarify,
+  const unresolvedScope = current?.scope ?? correction?.scope;
+  if (['standing', 'preference', 'withdraw'].includes(unresolvedScope)) return {
+    action: 'clarify', message: unresolvedScope === 'withdraw' ? clarifyRemoval : clarify,
     documentMode: correction.documentMode === 'compose' ? 'compose' : 'business', needsBusinessReply: correction.needsBusinessReply === true };
   throw Object.assign(new Error('本轮意图未核对完整，请重试。'), { status: 502 });
 }

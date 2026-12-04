@@ -57,3 +57,30 @@ test('跨轮选中做法，保留当轮限定的材料，拒绝无来源的业�
   assert.equal((await decide({ applicability: '董事会汇报', instruction })).action, 'clarify');
   assert.equal((await decide({ applicability: '项目周报', instruction: '现场情况' })).action, 'clarify');
 });
+
+test('前一轮长篇讨论中的暂缓不能覆盖本轮新的长期授权', async () => {
+  const prior = '这次先讨论两种排法，第二种用「现场进度」作栏目标题。先不设为默认。';
+  const history = [{ role: 'user', message: prior }, { role: 'assistant', message: '目前是讨论阶段，本次先不设默认。'.repeat(12) }];
+  const question = '我选后一种。今后的项目周报给我都用这种栏目。';
+  const intent = await classifyWorkbenchMemory({ question, history, run: async ({ input }) => {
+    if ('有待确认候选' in input) {
+      assert.ok(!('本段对话' in input));
+      return { value: { scope: 'standing', authorization: '今后的项目周报给我都用这种栏目' } };
+    }
+    if (input.历史已选片段) return { value: { applicability: '项目周报', instruction: '用「现场进度」作栏目标题' } };
+    return { value: { scope: 'temporary', origin: 'priorUser', source: 'h1', quote: '第二种用「现场进度」作栏目标题',
+      authorization: '先不设为默认', documentMode: 'business', needsBusinessReply: false } };
+  } });
+  assert.equal(intent.action, 'save');
+  assert.equal(intent.preference, '项目周报：用「现场进度」作栏目标题');
+});
+
+test('对候选原样表示同意时沿用已展示内容，单独的指代不能当成偏好', async () => {
+  const offered = '按照日期排列待处理工单';
+  const input = { question: '可以，就一直按那个来。', history: [{ role: 'user', message: offered }] };
+  const run = reference => async ({ input: data }) => ({ value: '有待确认候选' in data
+    ? { scope: 'standing', authorization: '一直按那个来', reference }
+    : { scope: 'standing', origin: 'current', source: 'now', quote: '按那个来', documentMode: 'business', needsBusinessReply: false } });
+  assert.equal((await classifyWorkbenchMemory({ ...input, offered, run: run('offered') })).preference, offered);
+  assert.equal((await classifyWorkbenchMemory({ ...input, run: run('history') })).action, 'clarify');
+});

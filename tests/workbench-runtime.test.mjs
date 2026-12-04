@@ -27,7 +27,7 @@ import { composeWorkbenchDocument } from '../server/workbench-document.mjs';
 test('工作台周报将每次规划的栏目标题与整篇主标题分别呈现', async () => {
   for (const heading of ['交付观察', '本期复核']) {
     const value = { title: '项目周报', answer: '本周围绕联调开展。', sections: [
-      { heading, body: '已完成接口联调。' }, { heading: '下周工作', body: '安排回归测试。' },
+      { heading, body: ['已完成接口', '联调。', '\n\n'] }, { heading: '下周工作', body: '安排回归测试。' },
     ] };
     const result = await composeWorkbenchDocument({ 问题: '根据已知进展撰写周报。', 对话: [] }, {
       run: async request => {
