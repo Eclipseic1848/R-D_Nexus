@@ -27,7 +27,7 @@ import { composeWorkbenchDocument } from '../server/workbench-document.mjs';
 test('工作台周报将每次规划的栏目标题与整篇主标题分别呈现', async () => {
   for (const heading of ['交付观察', '本期复核']) {
     const value = { title: '项目周报', answer: '本周围绕联调开展。', sections: [
-      { heading, body: '已完成接口联调。' }, { heading: '下周工作', body: '安排回归测试。' },
+      { heading, body: ['已完成接口', '联调。', '\n\n'] }, { heading: '下周工作', body: '安排回归测试。' },
     ] };
     const result = await composeWorkbenchDocument({ 问题: '根据已知进展撰写周报。', 对话: [] }, {
       run: async request => {
@@ -39,6 +39,17 @@ test('工作台周报将每次规划的栏目标题与整篇主标题分别呈�
     assert.equal(result.message, '项目周报\n\n本周围绕联调开展。\n\n## ' + heading +
       '\n\n已完成接口联调。\n\n## 下周工作\n\n安排回归测试。');
   }
+});
+
+test('本轮指定主标题后，起草模型带回旧默认值时仍呈现当前标题', async () => {
+  const value = { title: '旧主标题', sections: [{ heading: '当前进展', body: '接口联调完成。' }] };
+  const result = await composeWorkbenchDocument({ 问题: '这份叫现场交接。' }, { documentTitle: '现场交接',
+    run: async request => {
+      assert.equal(request.input.本轮指定的主标题, '现场交接');
+      assert.ok(request.previewText(value).startsWith('现场交接'));
+      return { value };
+    } });
+  assert.equal(result.message, '现场交接\n\n## 当前进展\n\n接口联调完成。');
 });
 
 test('工作台成稿的开篇标题和正文在预览与最终回复中保持分段', async () => {

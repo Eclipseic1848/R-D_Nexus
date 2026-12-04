@@ -129,7 +129,7 @@ export async function answerWorkbench(input: unknown, context: WorkbenchContext,
     const message = decision?.action === 'offer' ? '这次按「' + decision.preference + '」处理。' : '';
     return finish({ message, itemIds: [], items: [], links: [] });
   }
-  if (intent.documentMode === 'compose') return finish(await composeWorkbenchDocument(request, { run, dataRoot }));
+  if (intent.documentMode === 'compose') return finish(await composeWorkbenchDocument(request, { run, dataRoot, documentTitle: intent.documentTitle }));
   const reportPrefix = 'work-report/workbench?date=';
   function onlyReportDate(ids: readonly string[] = []) {
     const dates = [...new Set(ids.filter(id => id.startsWith(reportPrefix)).map(id => id.slice(reportPrefix.length)).filter(validCalendarDate))];

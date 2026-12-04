@@ -20,6 +20,7 @@ export function memoryTestBackend() {
 // 受控语义模型只用于检验业务处理。换种说法能否识别由真实模型泛化用例验证。
 export async function memoryIntentFixture({ input }) {
   if (input.历史已选片段) return { value: { applicability: null, instruction: input.历史已选片段 } };
+  if ('有待确认候选' in input) return { value: { scope: 'undecided', authorization: '' } };
   const message = input.当前发言;
   const result = (scope, details = {}) => ({ value: { scope, documentMode: 'business', needsBusinessReply: false, ...details } });
   const current = (scope, quote, extra) => result(scope, { origin: 'current', source: 'now', quote, authorization: message, ...extra });
@@ -28,7 +29,7 @@ export async function memoryIntentFixture({ input }) {
     ['我喜欢先看成本超预算的项目', '先看成本超预算的项目'],
   ]);
   if (prefer.has(message)) return current('preference', prefer.get(message));
-  if (['不用了，这回这样就好', '不用记住'].includes(message)) return result('decline');
+  if (['不用了，这回这样就好', '不用记住'].includes(message)) return result('decline', { authorization: message });
   if (['就照你说的办，以后都用', '刚才那条记一下'].includes(message))
     return result('standing', { origin: input.待确认候选 ? 'offered' : input.刚保存且仍生效 ? 'saved' : 'unresolved', authorization: message });
   if (message === '将其变成我的记忆') {
