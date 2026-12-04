@@ -15,7 +15,7 @@ import { label, scopedRecordFields, strings, wenceCenter, wenceScope } from './w
 import type { WenceProfile, WenceRecord, WenceUser } from './wence-scope.ts';
 import { scopeWenceRole } from './wence-role-policy.ts';
 
-type Reference = { id: string; title: string; downloadUrl?: string; route?: string };
+type Reference = { id: string; title: string; downloadUrl?: string; route?: string; excerpt?: string };
 type StaffingPeriod = { from: string; through: string };
 type Turn = { id: string; role: 'user' | 'assistant'; message: string; references?: Reference[]; dependencies?: string[]; access?: string; personalCommand?: boolean; compensation?: boolean; staffingPeriod?: StaffingPeriod; links?: { route: string; label: string }[] };
 type Thread = { id: string; kind: 'wence'; updatedAt: string; title: string; messages: Turn[]; requestId?: string };
@@ -267,7 +267,8 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
       if (!visible.has(reference.id)) continue;
       keepCitation(reference);
       const passages = knowledgeCitations.get(reference.id) ?? [];
-      if (!passages.some(item => item.title === reference.title && item.downloadUrl === reference.downloadUrl && item.route === reference.route)) {
+      if (!passages.some(item => item.title === reference.title && item.downloadUrl === reference.downloadUrl
+        && item.route === reference.route && item.excerpt === reference.excerpt)) {
         passages.push(reference);
         knowledgeCitations.set(reference.id, passages);
       }
@@ -375,7 +376,7 @@ export function createWence(context: Custody) {
         && !(turn.dependencies ?? []).some(id => scope.oldKnowledge.has(id))).slice(-12);
       const samePeriod = /^(?:同一(?:周|期间|时间段|统计区间)|沿用上轮(?:的)?(?:统计区间|日期范围))/u.test(message);
       const newPeriod = /\d\s*[年月日号]|\d{1,4}[-/]\d{1,2}|周[一二三四五六日天末]|星期[一二三四五六日天]|[上下整](?:个)?(?:周|星期)|今天|明天|昨天|(?:改|延长|缩短)到/u.test(message);
-      const previousPeriod = samePeriod && !newPeriod ? dialogue.findLast(turn => turn.role === 'assistant')?.staffingPeriod : undefined;
+      const previousPeriod = samePeriod && !newPeriod ? dialogue.at(-1)?.staffingPeriod : undefined;
       const earlierReferences = new Map(dialogue.flatMap(turn =>
         (turn.references ?? []).filter(reference => scope.visible.has(reference.id)).map(reference => [reference.id, reference] as const)));
       const reads: {name: string; args: Parameters<CoreMindToolDefinition['execute']>; result: string}[] = [];
@@ -497,7 +498,8 @@ export function createWence(context: Custody) {
         : [...scope.citations.values()].filter(reference => inDateScope(reference.id)).slice(0, 8);
       const unique = [...new Map(references.map(item => [item.id, item])).values()].flatMap(item => {
         const passages = live.knowledgeCitations.get(item.id) ?? scope.knowledgeCitations.get(item.id) ?? [];
-        return [item, ...passages.filter(ref => ref.title !== item.title || ref.downloadUrl !== item.downloadUrl || ref.route !== item.route)];
+        return [item, ...passages.filter(ref => ref.title !== item.title || ref.downloadUrl !== item.downloadUrl
+          || ref.route !== item.route || ref.excerpt !== item.excerpt)];
       }).slice(0, 12);
       const compensation = reads.some(read => read.name === 'read_individual_compensation');
       const staffingPeriods = new Map<string, StaffingPeriod>();
