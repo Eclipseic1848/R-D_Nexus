@@ -335,8 +335,10 @@ export function scopeWenceRole(
     && (profile !== 'ip' || ids(row.data.aboutEntity).every(id => byId.get(id)?.type !== 'ApplicationCase' || selections.has(id))),
   readingFields, true);
   for (const row of readable) {
-    if (profile !== 'knowledge' && personalKnowledge(row) && (row.knowledgeLibrary
-      ? row.knowledgeLibrary.status === 'published' : !status(row) || published.test(status(row)))) add(row, readingFields, true);
+    if (profile === 'knowledge') continue;
+    const available = row.knowledgeLibrary ? row.knowledgeLibrary.status === 'published'
+      : personalKnowledge(row) && (!status(row) || published.test(status(row)));
+    if (available) add(row, readingFields, true);
   }
   addLinks(readable.filter(row => selections.has(row.id)), ['currentStatus', 'classifiedAs', 'inPeriod'],
     row => matches(row, ['ControlledConcept', 'TimePeriod']), [...identity, 'periodStart', 'periodEnd']);

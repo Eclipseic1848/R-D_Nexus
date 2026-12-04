@@ -25,6 +25,21 @@ const run = (profile, actor, records, hidden = []) => {
     all.filter(row => !hidden.includes(row.id)), 'center', all).map(row => [row.id, row]));
 };
 
+test('获准问策的部门岗位可读已发布知识，范围沿用知识与原件读权', () => {
+  const knowledge = (id, organizationId, status) => row(id, 'KnowledgeItem', {
+    ownedBy: 'staff1', belongsToOrg: [organizationId], securityLevel: 'restricted', answerText: `${id} 的正文`,
+  }, { knowledgeLibrary: { status, organizationId, seriesId: id, revision: 1 } });
+  const rows = [knowledge('department-published', 'research1', 'published'), knowledge('center-published', 'center', 'published'),
+    knowledge('reviewing', 'research1', 'submitted'), knowledge('withdrawn', 'research1', 'withdrawn'),
+    knowledge('other-department', 'research2', 'published'), knowledge('source-no-longer-readable', 'research1', 'published')];
+  const scoped = run('project', 'lead1', rows, ['other-department', 'source-no-longer-readable']);
+  for (const id of ['department-published', 'center-published']) {
+    assert.equal(scoped.get(id)?.wenceEvidence, 'record');
+    assert.equal(scoped.get(id)?.data.answerText, `${id} 的正文`);
+  }
+  for (const id of ['reviewing', 'withdrawn', 'other-department', 'source-no-longer-readable']) assert.ok(!scoped.has(id), id);
+});
+
 test('项目主责和正式任命可查跨部工作，本部协作只查承担任务和直接依赖', () => {
   const records = [
     row('owned', 'Project', { ownedBy: 'lead1' }), row('participating', 'Project', { ownedBy: 'lead2', participatedBy: ['lead1'] }),
