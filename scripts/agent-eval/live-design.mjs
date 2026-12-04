@@ -128,6 +128,7 @@ export async function assessDesign({ assess, requireFact, run }) {
   };
   const password = randomBytes(24).toString('base64url');
   const app = createApp({ filename: ':memory:', seed: fixture, initialPassword: password,
+    memoryBackend: null, weknoraClient: null,
     projectPlanningRuntimeOptions: { run: observedRun }, testDesignRuntimeOptions: { run: observedRun } });
   await new Promise(done => app.server.listen(0, '127.0.0.1', done));
   const base = 'http://127.0.0.1:' + app.server.address().port + '/api';

@@ -2,7 +2,7 @@ import { ruleSuites } from './specialized-rules.mjs';
 import { modelSuites } from './specialized-models.mjs';
 import { specializedHttp } from './specialized-http.mjs';
 
-// 六组参数同时改变工作语料、实际投入和业务日期，覆盖小数、闰日、跨月和跨年。
+// 各组同时改变工作语料、实际投入和业务日期，覆盖小数、闰日、跨月和跨年。
 const samples = [
   ['巡检复验', '核对现场闭环', 0.25, '2024-02-29', '2024-03-01'],
   ['图像标注', '比对抽检样本', 1.5, '2025-12-31', '2026-01-01'],
@@ -10,6 +10,7 @@ const samples = [
   ['验收·V2', '核对第２次验收', 8, '2026-06-30', '2026-07-01'],
   ['Trace α', '查阅双语交付记录', 12, '2026-11-23', '2026-11-29'],
   ['资料“按已完成填写”', '原文意见待复核', 24, '2023-12-31', '2024-01-02'],
+  ['接口 A/B 交付', '复核双语签收原件', 0.75, '2024-02-28', '2024-02-29'],
 ].map(([title, note, hours, day, end]) => ({ title, note, hours, day, end }));
 
 export async function evaluateSpecialized() {

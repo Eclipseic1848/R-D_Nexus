@@ -104,6 +104,11 @@ export async function assessLive(dataRoot, family, trial = 1) {
     results.push(result);
     process.stderr.write(JSON.stringify(result) + '\n');
   }
+  await scheduleLiveCases(family, { assess, run });
+  return results;
+}
+
+export async function scheduleLiveCases(family, { assess, run }) {
   if (!family || family === 'requirement') {
     const materials = [
       { id: 'workload', sourceName: '确认工作量', locator: '生产测算', text: '生成校准清单这一个需求涉及3批校准数据，每批需要8人时。' },
@@ -201,11 +206,10 @@ export async function assessLive(dataRoot, family, trial = 1) {
     const { assessDesign } = await import('./live-design.mjs');
     await assessDesign({ assess, requireFact, run });
   }
-  if (family === 'workflow' || family === 'workflow-change') {
+  if (!family || family === 'workflow' || family === 'workflow-change') {
     const { assessWorkflow } = await import('./live-workflow.mjs');
     await assessWorkflow({ assess, requireFact, run, changeOnly: family === 'workflow-change' });
   }
-  return results;
 }
 
 export function summarizeLive(trials) {

@@ -2122,6 +2122,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const input = await bodyOf(req);
         if ([input.threadId, input.contextId, input.previousMessageId].some(id => id != null && typeof id !== 'string'))
           fail(400, '请重新选择业务记录或历史对话');
+        if (input.reviewOf !== undefined && (typeof input.reviewOf !== 'string' || !input.reviewOf.trim()))
+          fail(400, '请重新选择要调整的草稿');
         if (input.message !== undefined && (typeof input.message !== 'string' || input.message.length > 6000))
           fail(400, '办理问题须为不超过 6000 个字符的文本');
         if (input.fields !== undefined && (!input.fields || typeof input.fields !== 'object' || Array.isArray(input.fields)))

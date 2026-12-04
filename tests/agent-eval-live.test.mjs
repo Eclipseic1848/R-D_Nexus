@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkEstimate, liveFailure, runLiveEvaluation, summarizeLive } from '../scripts/agent-eval/live.mjs';
+import { checkEstimate, liveFailure, runLiveEvaluation, scheduleLiveCases, summarizeLive } from '../scripts/agent-eval/live.mjs';
 import { coverageMatches } from '../scripts/agent-eval/live-design.mjs';
 
 test('需求测算按工时、人民币总额和本轮变更的工作量原文评分', () => {
@@ -49,6 +49,24 @@ test('真实模型评测保留每次采样结果，逐题判定稳定性', () =>
 test('共享真实评测入口在准备运行前拒绝无效轮数和任务组', async () => {
   await assert.rejects(runLiveEvaluation(0), /重复轮数/u);
   await assert.rejects(runLiveEvaluation(1, 'unknown'), /请选择/u);
+});
+
+test('全量真实评测包含工作流和全部日期问法，每个题号只调度一次，仍可单组运行', async () => {
+  async function scheduled(family) {
+    const ids = [];
+    await scheduleLiveCases(family, { assess: id => ids.push(id), run: () => assert.fail('盘点题目时不能调用模型') });
+    return ids;
+  }
+  const all = await scheduled();
+  const workflow = await scheduled('workflow');
+  assert.equal(workflow.length, 12);
+  assert.deepEqual(await scheduled('workflow-change'), workflow.filter(id => id.startsWith('CHANGE-')));
+  const dates = await scheduled('wence-date');
+  assert.deepEqual(dates, ['WENCE-algorithm-date-scope', 'WENCE-algorithm-follow-up', 'WENCE-algorithm-date-paraphrase']);
+  assert.deepEqual((await scheduled('evidence')).filter(id => id.startsWith('WENCE-algorithm-')), dates);
+  assert.equal(all.length, 43);
+  assert.equal(new Set(all).size, all.length);
+  for (const id of [...workflow, ...dates]) assert.ok(all.includes(id), id);
 });
 
 test('直接运行与流式失败仅按已观测的 SDK 错误码记录模型服务暂时异常', () => {

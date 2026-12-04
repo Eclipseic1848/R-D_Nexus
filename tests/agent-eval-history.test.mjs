@@ -110,6 +110,19 @@ test('历史评测从只读快照执行规则，分开缺原输入、模型存�
   assert.ok(!JSON.stringify(report).includes(privateValue));
 });
 
+test('错误的反馈来源列表计为损坏终态，仍处理后续的有效历史', t => {
+  const { path, db } = fixture(t);
+  const put = db.prepare("INSERT INTO assistant_threads VALUES('owner',?)");
+  const messages = [{ role: 'user', content: '反馈原话' }];
+  for (const feedbackIds of ['F', [null], ['F']]) {
+    put.run(JSON.stringify({ kind: 'requirement-analysis', messages, feedbackIds }));
+  }
+  put.run(JSON.stringify({ kind: 'indicator-inquiry', response: { question: '来源', answer: '已核对' } }));
+  const report = evaluateHistory(path);
+  assert.deepEqual(report.storedContract, { valid: 1, invalid: 2, pending: 1 });
+  assert.ok(historyErrors(report).length);
+});
+
 test('核验运行时原指纹，按原项目周和申报对象重新计算办理依据，分开缺失与不匹配', t => {
   const { path, db } = fixture(t);
   const add = thread => db.prepare('INSERT INTO assistant_threads VALUES(?,?)').run('owner', JSON.stringify(thread));

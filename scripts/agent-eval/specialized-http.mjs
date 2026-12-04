@@ -13,7 +13,7 @@ const editable = new Map([
   ['governance.review', 'note'],
 ]);
 
-// 正常 HTTP 入口负责身份、业务上下文、依据版本和存储。仅替换模型响应。
+// 隔离库办理真实业务流程，模型返回可控结果，外部记忆和索引服务不参与。
 export async function specializedHttp() {
   const password = randomBytes(18).toString('base64url');
   let respond;
@@ -33,6 +33,8 @@ export async function specializedHttp() {
   ];
   const app = createApp({
     filename: ':memory:',
+    memoryBackend: null,
+    weknoraClient: null,
     seed,
     initialPassword: password,
     businessDiscussionRuntimeOptions: options,

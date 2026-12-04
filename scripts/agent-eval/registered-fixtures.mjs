@@ -84,7 +84,7 @@ export function example(taskType, i) {
     ...(registeredContexts[taskType] && { contextId: key(registeredContexts[taskType], i) }), ...(taskType === 'daily.compose' && { compose: true }) };
 }
 
-export function checkReply(taskType, i, request, reply) {
+export function checkReply(taskType, i, request, reply, expectedTitles) {
   const ref = type => assert.ok(reply.references.some(item => item.id === key(type, i)), '缺少来源 ' + type);
   switch (taskType) {
     case 'requirement.draft': {
@@ -95,8 +95,7 @@ export function checkReply(taskType, i, request, reply) {
       break;
     }
     case 'project.tasks': {
-      const titles = request.fields.taskTitles.split(/\r?\n/u).map(line => line.trim().replace(/^(?:[-*•]\s+|\d+[.)、]\s*)/u, ''));
-      assert.deepEqual(reply.proposal.operations.map(item => item.data.nameZh), titles);
+      assert.deepEqual(reply.proposal.operations.map(item => item.data.nameZh), expectedTitles ?? taskList(i));
       assert.ok(reply.proposal.operations.every(item => item.type === 'Task' && item.data.taskInProject === request.contextId));
       break;
     }

@@ -61,6 +61,7 @@ export async function assessWorkflow({ assess, requireFact, run, changeOnly = fa
   const options = { run: observe };
   const password = randomBytes(24).toString('base64url');
   const app = createApp({ filename: ':memory:', seed: seedWorkflow, initialPassword: password, productVersionPlanningRuntimeOptions: options,
+    memoryBackend: null, weknoraClient: null,
     changeImpactRuntimeOptions: options, inspectionRectificationRuntimeOptions: options });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const url = 'http://127.0.0.1:' + app.server.address().port + '/api';
