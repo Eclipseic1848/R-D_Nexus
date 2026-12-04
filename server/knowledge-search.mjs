@@ -30,9 +30,14 @@ export function recordPassages(record) {
 }
 
 export function distinctKnowledgeHits(hits) {
+  const locationKey = hit => JSON.stringify([hit.item.id, hit.file?.id, hit.location]);
+  const quotedLocations = new Set(hits.filter(hit => hit.quote).map(locationKey));
   const seen = new Set();
   return hits.filter(hit => {
-    const key = JSON.stringify([hit.item.id, hit.file?.id, hit.location, hit.location === '原文摘录' ? hit.snippet : undefined]);
+    const location = locationKey(hit);
+    if (!hit.quote && quotedLocations.has(location)) return false;
+    const excerpt = hit.quote || (hit.location === '原文摘录' ? hit.snippet : '');
+    const key = JSON.stringify([location, excerpt.replace(/\s+/gu, ' ').trim()]);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

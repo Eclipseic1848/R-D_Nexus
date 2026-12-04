@@ -692,7 +692,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         if (parts.length) return parts.map(part => ({ item, location: part.location, snippet: part.text }));
       }
       const locations = hit.locations.length ? hit.locations : [{ label: '原文摘录' }];
-      return locations.map(({ label, page, quote }) => ({ item, file, location: label, page, snippet: quote || hit.content }));
+      return locations.map(({ label, page, quote }) => ({ item, file, location: label, page, quote, snippet: quote || hit.content }));
     });
   }
   const memoryCommand = (user, message, requestId, parsePreference = true) => personalMemory.command(user.id, message, draft =>
@@ -1211,7 +1211,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
             const hits = distinctKnowledgeHits([...indexed, ...recalled, ...top]).map(hit => ({ id: hit.item.id, title: hit.item.data.nameZh, location: hit.location, excerpt: hit.snippet,
               revision: hit.item.knowledgeLibrary?.revision, ...(hit.file && { downloadUrl: '/api/files/' + encodeURIComponent(hit.file.id)
                 + (hit.page ? '?inline=1#page=' + hit.page : '') }) }));
-            return { hits, references: hits.map(({ id, title, location, downloadUrl, revision }) => ({ id, title: title + ' · ' + location, downloadUrl,
+            return { hits, references: hits.map(({ id, title, location, downloadUrl, revision, excerpt }) => ({ id, title: title + ' · ' + location, downloadUrl,
+              ...(revision && downloadUrl && { excerpt: excerpt.slice(0, 1800) }),
               ...(revision && { route: 'knowledge-library?' + new URLSearchParams({ entry: id, location }) }) })) };
           },
         });
