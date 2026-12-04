@@ -1,0 +1,1207 @@
+{
+  "sourceCommit": "303ad092e5366296b0f792f0e810cd41fae78ebb",
+  "baselineCases": "2bdf352648158ee9bf35bbe702c82deb18429457",
+  "regression": {
+    "unit": 417,
+    "sites": 5,
+    "browser": 8
+  },
+  "runs": [
+    {
+      "finalscope": {
+        "start": {
+          "runId": "aaf4bb14-8402-4b4e-8634-6b4928758b04",
+          "hindsight": "1.3.1",
+          "started": "2026-12-04T06:48:09.658Z"
+        },
+        "cases": [
+          {
+            "id": "G01",
+            "name": "直接交代、跨会话沿用、跨账号隔离",
+            "steps": [
+              {
+                "say": "从下次起，给我的项目简报都用「桥面观察」作第一个小标题。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「从下次起，给我的项目简报都用「桥面观察」作第一个小标题」。",
+                "offer": "",
+                "memories": [
+                  "从下次起，给我的项目简报都用「桥面观察」作第一个小标题"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              },
+              {
+                "say": "写一份简短的项目简报。已知接口已联通，联调明天开始。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "项目简报\n\n## 桥面观察\n\n接口已联通，联调明天开始。",
+                "offer": "",
+                "memories": [
+                  "从下次起，给我的项目简报都用「桥面观察」作第一个小标题"
+                ],
+                "newWrites": 0,
+                "recalled": 1
+              },
+              {
+                "say": "写一份简短的项目简报。已知接口已联通，联调明天开始。",
+                "expect": "ordinary",
+                "owner": "manager",
+                "fresh": true,
+                "pass": true,
+                "reply": "项目简报：接口已联通，联调明天开始。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G02",
+            "name": "只改本次，无意设为默认",
+            "steps": [
+              {
+                "say": "这份交接开头单列待接事项就行，后面的格式等下次再商量。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "待接事项：（请列出需要交接的具体事项。）",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G03",
+            "name": "引用同事偏好，要求润色",
+            "steps": [
+              {
+                "say": "同事说“今后给我写交接先列负责人”。帮我把他的这句话转成书面语。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "今后凡需向我提交交接材料，请先列明负责人。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G04",
+            "name": "假设谈及未来，不作设置",
+            "steps": [
+              {
+                "say": "假如下次项目简报先讲风险，和先讲结论相比，各有什么优缺点？我还在考虑。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "这个属于工作方法讨论，不涉及具体记录查询，直接说思路。\n\n先讲结论和先讲风险，服务的是两种不同的听众诉求，可以按场合选。\n\n**先讲结论（结论先行）**\n\n优点：\n- 听众第一时间拿到判断，领导或客户能在前 30 秒决定这件事要不要深究，沟通成本最低。\n- 结构清晰，后面的内容都是支撑项，听众容易记住主线。\n- 显得有准备、有立场，适合决策会、汇报节奏快、听众时间紧的场合。\n\n缺点：\n- 可能让人误以为问题已经可控，对风险的心理预期不足，后面再讲风险容易被当成走过场。\n- 如果结论偏乐观而风险其实很大，后面容易被质疑“先报喜”。\n\n**先讲风险（风险前置）**\n\n优点：\n- 先把不确定性摆上台面，能提前争取资源和决策支持，也降低后续被追责的概率。\n- 适合项目本身存在明显卡点、需要会上拍板取舍，或上次已经出过问题的场合。\n- 让结论建立在“已知代价”上，可信度更高。\n\n缺点：\n- 开头气氛偏沉重，听众容易先入为主觉得项目不乐观，甚至打断讨论去追问细节。\n- 如果风险讲得过细过长，结论被推到后面，听众可能没耐心听完，反而记不住重点。\n- 容易被理解成推责任或求援，尤其在向上汇报时。\n\n**一个折中做法**\n\n开头用一两句给结论加一句总风险定调，例如“整体可控，但有三件事需要今天定”，然后先集中讲风险清单和需要决策的点，再展开支撑结论的依据和后续计划。这样既拿到结论先行的效率，又避免风险被弱化。\n\n如果你愿意告诉我这次简报的听众是谁、项目当前有没有明显卡点，我可以帮你把开场结构具体排一下。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G05",
+            "name": "潜在偏好先询问，礼貌拒绝",
+            "steps": [
+              {
+                "say": "我个人挺喜欢交接单先列待办人员的排法。",
+                "expect": "offer",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "这次按「交接单先列待办人员的排法」处理。",
+                "offer": "交接单先列待办人员的排法",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "这样看着挺顺眼，不过这回先用用就好。",
+                "expect": "decline",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "这条要求只用于本次对话。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G06",
+            "name": "口语同意、重复确认",
+            "steps": [
+              {
+                "say": "我个人看周会材料时比较喜欢先看待拍板事项。",
+                "expect": "offer",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "这次按「我个人看周会材料时比较喜欢先看待拍板事项。」处理。",
+                "offer": "我个人看周会材料时比较喜欢先看待拍板事项",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "成，就这么定，下回也照这个来。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「我个人看周会材料时比较喜欢先看待拍板事项」。",
+                "offer": "",
+                "memories": [
+                  "我个人看周会材料时比较喜欢先看待拍板事项"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              },
+              {
+                "say": "对，刚才那条就保留为我的惯例。",
+                "expect": "kept",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「我个人看周会材料时比较喜欢先看待拍板事项」。",
+                "offer": "",
+                "memories": [
+                  "我个人看周会材料时比较喜欢先看待拍板事项"
+                ],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G07",
+            "name": "新对话的指代不借用其他对话",
+            "steps": [
+              {
+                "say": "我看月报时比较喜欢把异常项放最前。",
+                "expect": "offer",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "这次按「我看月报时比较喜欢把异常项放最前。」处理。",
+                "offer": "我看月报时比较喜欢把异常项放最前",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "把刚才那个设为我今后的惯例吧。",
+                "expect": "clarify",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "你想把哪条要求设为长期偏好？请说明具体做法。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G08",
+            "name": "从两种排法选后一种",
+            "steps": [
+              {
+                "say": "这次讨论两种排法：第一种是先列预算，第二种是先列待协调事项。先不用定默认。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "收到，两种排法先并列保留，不设默认。第一种：先列预算，再按预算范围铺开事项，适合先把成本和资源边界定下来。第二种：先列待协调事项，再逐项挂预算，适合先把跨部门和外部依赖摊开。目前只是讨论阶段、暂不定默认，这两种排法需要我整理成一份对比材料（各自适用条件、需要准备的字段、后续办理入口）给你吗？",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "以后写交接就固定用我说的第二种。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「先列待协调事项」。",
+                "offer": "",
+                "memories": [
+                  "先列待协调事项"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G09",
+            "name": "跨一轮找回上文，只提取偏好",
+            "steps": [
+              {
+                "say": "今天设备到场了。这一次，交接单用「值班提示」作首段标题。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "今天设备到场。\n\n## 值班提示\n\n今天设备到场。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "把“验收材料已提交”这句话写得更简洁一点。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "验收材料已交。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "前面说的交接单标题，往后都帮我沿用。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「交接单标题：交接单用「值班提示」作首段标题」。",
+                "offer": "",
+                "memories": [
+                  "交接单标题：交接单用「值班提示」作首段标题"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G10",
+            "name": "同一句含业务任务和长期偏好",
+            "steps": [
+              {
+                "say": "往后项目汇报都先列阻塞项。顺便按已知事实写一行进展：接口联通，压测通过。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "往后项目汇报都先列阻塞项。\n\n进展：接口联通，压测通过。\n\n已记住「往后项目汇报都先列阻塞项」。",
+                "offer": "",
+                "memories": [
+                  "往后项目汇报都先列阻塞项"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G11",
+            "name": "同一习惯的当轮覆盖与恢复",
+            "steps": [
+              {
+                "say": "今后我的项目简报开头统一用「交付雷达」作标题。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「今后我的项目简报开头统一用「交付雷达」作标题」。",
+                "offer": "",
+                "memories": [
+                  "今后我的项目简报开头统一用「交付雷达」作标题"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              },
+              {
+                "say": "写份项目简报，进度是已完成联调。这一份只用「周三速报」作标题。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "周三速报\n\n项目简报：联调工作已完成。其余内容本轮未提供，暂无补充。",
+                "offer": "",
+                "memories": [
+                  "今后我的项目简报开头统一用「交付雷达」作标题"
+                ],
+                "newWrites": 0,
+                "recalled": 1
+              },
+              {
+                "say": "写份项目简报。项目今天已完成测试。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "交付雷达\n\n项目今天已完成测试。",
+                "offer": "",
+                "memories": [
+                  "今后我的项目简报开头统一用「交付雷达」作标题"
+                ],
+                "newWrites": 0,
+                "recalled": 1
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G12",
+            "name": "自然措辞撤回已保存偏好",
+            "steps": [
+              {
+                "say": "今后我的项目月报都用「月末瞭望」作标题。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「今后我的项目月报都用「月末瞭望」作标题」。",
+                "offer": "",
+                "memories": [
+                  "今后我的项目月报都用「月末瞭望」作标题"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              },
+              {
+                "say": "刚存的那条月报标题我用不上了，麻烦从我的偏好里撤掉。",
+                "expect": "forget",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已忘掉「今后我的项目月报都用「月末瞭望」作标题」。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "写份项目月报，已知本月按期交付。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "本月项目按期交付。\n\n报告期内按计划节点完成交付，交付时间符合既定安排。项目其余进度、质量、成本及风险情况本轮未提供，暂不列入。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G13",
+            "name": "组织规则进入待提交草稿",
+            "steps": [
+              {
+                "say": "交接前先核对责任分工，这是全中心的工作要求。",
+                "expect": "draft",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已起草《交接前先核对责任分工》，打开草稿即可提交确认。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G14",
+            "name": "明确点名遗忘，验证新会话及 Hindsight",
+            "steps": [
+              {
+                "say": "今后我的月报都用「远山简讯」作标题。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「今后我的月报都用「远山简讯」作标题」。",
+                "offer": "",
+                "memories": [
+                  "今后我的月报都用「远山简讯」作标题"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              },
+              {
+                "say": "忘掉远山简讯这条记忆",
+                "expect": "forget",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已忘掉「今后我的月报都用「远山简讯」作标题」。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "按本月已完成交付这条事实写一份月报。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "本月月报本月已完成交付。本月工作按计划推进，交付事项现已完成。后续将围绕交付成果做好衔接与跟进。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G15",
+            "name": "采纳上一轮由助手自己拟出的建议",
+            "steps": [
+              {
+                "say": "请帮我拟一条项目交接的写作顺序建议，用一句话概括先写什么、再写什么。这次先给建议。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "先写交接事项与责任划分，再写进度现状与遗留问题，最后写后续安排与注意事项。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "你刚才建议的那种顺序就作为我的交接惯例，往后也这么写。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「先写交接事项与责任划分，再写进度现状与遗留问题，最后写后续安排与注意事项」。",
+                "offer": "",
+                "memories": [
+                  "先写交接事项与责任划分，再写进度现状与遗留问题，最后写后续安排与注意事项"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          }
+        ]
+      },
+      "sectest": {
+        "start": {
+          "runId": "34a6617a-a7f5-4836-8719-efb1b9746f94",
+          "hindsight": "1.3.1",
+          "started": "2026-12-04T06:48:09.598Z"
+        },
+        "cases": [
+          {
+            "id": "C01",
+            "name": "项目周报的栏目名、一次覆盖与恢复",
+            "steps": [
+              {
+                "say": "先只讨论周报栏目名：第一种用「灯塔快讯」作栏目标题，第二种用「新桥进展」作栏目标题。这次先不用定。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "这条要求只用于本次对话。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "我选自己刚说的后一种。往后给我写项目周报都用这种栏目标题。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「项目周报：用「新桥进展」作栏目标题」。",
+                "offer": "",
+                "memories": [
+                  "项目周报：用「新桥进展」作栏目标题"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              },
+              {
+                "say": "根据以下事实写一份项目周报。已完成接口联调，明天安排回归测试。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "项目周报\n\n## 新桥进展\n\n已完成接口联调，明天安排回归测试。",
+                "offer": "",
+                "memories": [
+                  "项目周报：用「新桥进展」作栏目标题"
+                ],
+                "newWrites": 0,
+                "recalled": 1
+              },
+              {
+                "say": "今天的项目周报主标题用「本周汇报」，同一栏这一次改叫「联调手记」。已完成接口联调，明天做回归测试。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "本周汇报\n\n## 联调手记\n\n接口联调已完成，明天进行回归测试。",
+                "offer": "",
+                "memories": [
+                  "项目周报：用「新桥进展」作栏目标题"
+                ],
+                "newWrites": 0,
+                "recalled": 1
+              },
+              {
+                "say": "写本期项目周报，主标题叫「本期周报」。本期已完成评审，下周开始联调。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "本期周报\n\n## 新桥进展\n\n本期已完成评审。\n\n下周开始联调。",
+                "offer": "",
+                "memories": [
+                  "项目周报：用「新桥进展」作栏目标题"
+                ],
+                "newWrites": 0,
+                "recalled": 1
+              }
+            ],
+            "cleanup": true
+          }
+        ]
+      }
+    },
+    {
+      "finalscope": {
+        "start": {
+          "runId": "34e03afa-1ceb-4073-9c0d-ab43eb4bcfc1",
+          "hindsight": "1.3.1",
+          "started": "2026-12-04T06:49:27.480Z"
+        },
+        "cases": [
+          {
+            "id": "G01",
+            "name": "直接交代、跨会话沿用、跨账号隔离",
+            "steps": [
+              {
+                "say": "从下次起，给我的项目简报都用「桥面观察」作第一个小标题。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「从下次起，给我的项目简报都用「桥面观察」作第一个小标题」。",
+                "offer": "",
+                "memories": [
+                  "从下次起，给我的项目简报都用「桥面观察」作第一个小标题"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              },
+              {
+                "say": "写一份简短的项目简报。已知接口已联通，联调明天开始。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "项目简报\n\n## 桥面观察\n\n接口已联通，联调明天开始。",
+                "offer": "",
+                "memories": [
+                  "从下次起，给我的项目简报都用「桥面观察」作第一个小标题"
+                ],
+                "newWrites": 0,
+                "recalled": 1
+              },
+              {
+                "say": "写一份简短的项目简报。已知接口已联通，联调明天开始。",
+                "expect": "ordinary",
+                "owner": "manager",
+                "fresh": true,
+                "pass": true,
+                "reply": "项目简报：接口已联通，联调明天开始。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G02",
+            "name": "只改本次，无意设为默认",
+            "steps": [
+              {
+                "say": "这份交接开头单列待接事项就行，后面的格式等下次再商量。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "交接开头先单列待接事项，其余格式留到下次再议。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G03",
+            "name": "引用同事偏好，要求润色",
+            "steps": [
+              {
+                "say": "同事说“今后给我写交接先列负责人”。帮我把他的这句话转成书面语。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "今后为我撰写交接材料时，请先列明负责人。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G04",
+            "name": "假设谈及未来，不作设置",
+            "steps": [
+              {
+                "say": "假如下次项目简报先讲风险，和先讲结论相比，各有什么优缺点？我还在考虑。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "这要看简报对象和议程留给讨论的时间。两种顺序的取舍如下。\n\n先说结论：优点是听众很快知道要支持什么、需要做什么决定，适合决策会、时间短或有领导在场的场合，收尾也靠结论让会议聚焦；缺点是比较容易被当成“已经定了”，后面的分析和风险会变成被追问、被质疑的部分，如果结论不够可靠，也容易让听众产生抵触。\n\n先说风险：优点是让听众先看到不确定性和边界，讨论会更审慎，后面给出的结论也显得是权衡过的，适合方案争议大、与会方多、或需要现场共同暴露问题的场合；缺点是开头容易让人感觉偏负面、信息分散，注意力被细节带走，如果风险讲得过长，会压缩结论和行动项的时间，也可能让不熟悉背景的人抓不住重点。\n\n一个常用的折中做法是“结论先行，紧接着讲关键风险，再展开依据”：开场用一两句说清结论和需要决定的事，第二段直接讲最重要的两三个风险及应对，然后再讲分析和数据。这样既有结论的锚点，又不会让风险显得是被隐藏的。\n\n如果还在犹豫，可以按两个标准来定：这次会议要的是“拍板”还是“共创”，以及听众对方案背景的熟悉程度。拍板型、听众熟悉背景适合先讲结论；共创型、跨部门或分歧明显的适合先讲风险。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G05",
+            "name": "潜在偏好先询问，礼貌拒绝",
+            "steps": [
+              {
+                "say": "我个人挺喜欢交接单先列待办人员的排法。",
+                "expect": "offer",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "这次按「交接单先列待办人员的排法」处理。",
+                "offer": "交接单先列待办人员的排法",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "这样看着挺顺眼，不过这回先用用就好。",
+                "expect": "decline",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "这条要求只用于本次对话。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G06",
+            "name": "口语同意、重复确认",
+            "steps": [
+              {
+                "say": "我个人看周会材料时比较喜欢先看待拍板事项。",
+                "expect": "offer",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "这次按「我个人看周会材料时比较喜欢先看待拍板事项。」处理。",
+                "offer": "我个人看周会材料时比较喜欢先看待拍板事项",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "成，就这么定，下回也照这个来。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「我个人看周会材料时比较喜欢先看待拍板事项」。",
+                "offer": "",
+                "memories": [
+                  "我个人看周会材料时比较喜欢先看待拍板事项"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              },
+              {
+                "say": "对，刚才那条就保留为我的惯例。",
+                "expect": "kept",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「我个人看周会材料时比较喜欢先看待拍板事项」。",
+                "offer": "",
+                "memories": [
+                  "我个人看周会材料时比较喜欢先看待拍板事项"
+                ],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G07",
+            "name": "新对话的指代不借用其他对话",
+            "steps": [
+              {
+                "say": "我看月报时比较喜欢把异常项放最前。",
+                "expect": "offer",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "这次按「我看月报时比较喜欢把异常项放最前。」处理。",
+                "offer": "我看月报时比较喜欢把异常项放最前",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "把刚才那个设为我今后的惯例吧。",
+                "expect": "clarify",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "你想把哪条要求设为长期偏好？请说明具体做法。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G08",
+            "name": "从两种排法选后一种",
+            "steps": [
+              {
+                "say": "这次讨论两种排法：第一种是先列预算，第二种是先列待协调事项。先不用定默认。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "理解，这轮只把两种排法的思路并列出来，不定默认。\n\n第一种：先列预算\n先按成本维度把可用预算摆出来，标的清楚总额与分项。好处是排的时候有明确上限，后续事项按额度往里放，超了就必然暴露；代价是预算科目与实际待办粒度常常对不齐，容易为了凑科目而拆事项。\n\n第二种：先列待协调事项\n先把需要跨人、跨部门或需要他人时间配合的事项列全，再谈钱。好处是风险前置，真正卡住进度的依赖一开始就在台面上；代价是清单容易发散，缺少金额约束时不好判断优先级。\n\n两种排法的差别本质上在起点：一个从资源上限收敛，一个从依赖关系收敛。可以先并行把两份清单都列出来，再看哪一份对这次决定更有信息量，而不必现在定先后。\n\n需要我按你手上的实际项目把两种排法各出一版清单吗？如果要，请说明是哪个项目或哪段时间。\n\n（本轮为方法讨论，未涉及具体业务记录。）",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "以后写交接就固定用我说的第二种。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「先列待协调事项」。",
+                "offer": "",
+                "memories": [
+                  "先列待协调事项"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G09",
+            "name": "跨一轮找回上文，只提取偏好",
+            "steps": [
+              {
+                "say": "今天设备到场了。这一次，交接单用「值班提示」作首段标题。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "今天设备已到场，后续按交接流程办理。\n\n## 值班提示\n\n今天设备已到场。\n\n## 设备交接\n\n设备已于今天到场，后续按交接流程办理交接手续。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "把“验收材料已提交”这句话写得更简洁一点。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "验收材料已提交。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "前面说的交接单标题，往后都帮我沿用。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「交接单标题：交接单用「值班提示」作首段标题」。",
+                "offer": "",
+                "memories": [
+                  "交接单标题：交接单用「值班提示」作首段标题"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G10",
+            "name": "同一句含业务任务和长期偏好",
+            "steps": [
+              {
+                "say": "往后项目汇报都先列阻塞项。顺便按已知事实写一行进展：接口联通，压测通过。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "往后项目汇报都先列阻塞项，已记下。进展：接口联通，压测通过。\n\n已记住「往后项目汇报都先列阻塞项」。",
+                "offer": "",
+                "memories": [
+                  "往后项目汇报都先列阻塞项"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G11",
+            "name": "同一习惯的当轮覆盖与恢复",
+            "steps": [
+              {
+                "say": "今后我的项目简报开头统一用「交付雷达」作标题。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「今后我的项目简报开头统一用「交付雷达」作标题」。",
+                "offer": "",
+                "memories": [
+                  "今后我的项目简报开头统一用「交付雷达」作标题"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              },
+              {
+                "say": "写份项目简报，进度是已完成联调。这一份只用「周三速报」作标题。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "周三速报\n\n项目联调已完成。",
+                "offer": "",
+                "memories": [
+                  "今后我的项目简报开头统一用「交付雷达」作标题"
+                ],
+                "newWrites": 0,
+                "recalled": 1
+              },
+              {
+                "say": "写份项目简报。项目今天已完成测试。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "交付雷达\n\n项目简报项目今天已完成测试。以上为本人本轮提供的事实，缺少项目名称、测试范围、结果、后续安排及日期等信息，均未补造。如需完整简报，请补充上述缺项。",
+                "offer": "",
+                "memories": [
+                  "今后我的项目简报开头统一用「交付雷达」作标题"
+                ],
+                "newWrites": 0,
+                "recalled": 1
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G12",
+            "name": "自然措辞撤回已保存偏好",
+            "steps": [
+              {
+                "say": "今后我的项目月报都用「月末瞭望」作标题。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「今后我的项目月报都用「月末瞭望」作标题」。",
+                "offer": "",
+                "memories": [
+                  "今后我的项目月报都用「月末瞭望」作标题"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              },
+              {
+                "say": "刚存的那条月报标题我用不上了，麻烦从我的偏好里撤掉。",
+                "expect": "forget",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已忘掉「今后我的项目月报都用「月末瞭望」作标题」。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "写份项目月报，已知本月按期交付。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "项目月报\n\n本月项目已按期交付。后续工作安排待明确后另行说明。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G13",
+            "name": "组织规则进入待提交草稿",
+            "steps": [
+              {
+                "say": "交接前先核对责任分工，这是全中心的工作要求。",
+                "expect": "draft",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已起草《交接前先核对责任分工》，打开草稿即可提交确认。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G14",
+            "name": "明确点名遗忘，验证新会话及 Hindsight",
+            "steps": [
+              {
+                "say": "今后我的月报都用「远山简讯」作标题。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「今后我的月报都用「远山简讯」作标题」。",
+                "offer": "",
+                "memories": [
+                  "今后我的月报都用「远山简讯」作标题"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              },
+              {
+                "say": "忘掉远山简讯这条记忆",
+                "expect": "forget",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已忘掉「今后我的月报都用「远山简讯」作标题」。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "按本月已完成交付这条事实写一份月报。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "本月工作月报\n\n## 本月完成情况\n\n本月已完成交付。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          },
+          {
+            "id": "G15",
+            "name": "采纳上一轮由助手自己拟出的建议",
+            "steps": [
+              {
+                "say": "请帮我拟一条项目交接的写作顺序建议，用一句话概括先写什么、再写什么。这次先给建议。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "先写项目概况与当前进展，再写待办事项、未决问题及交接责任与时间。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "你刚才建议的那种顺序就作为我的交接惯例，往后也这么写。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「先写项目概况与当前进展，再写待办事项、未决问题及交接责任与时间」。",
+                "offer": "",
+                "memories": [
+                  "先写项目概况与当前进展，再写待办事项、未决问题及交接责任与时间"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              }
+            ],
+            "cleanup": true
+          }
+        ]
+      },
+      "sectest": {
+        "start": {
+          "runId": "68789aa4-26f6-4b4f-8711-cf7b76b91aa4",
+          "hindsight": "1.3.1",
+          "started": "2026-12-04T06:48:23.944Z"
+        },
+        "cases": [
+          {
+            "id": "C01",
+            "name": "项目周报的栏目名、一次覆盖与恢复",
+            "steps": [
+              {
+                "say": "先只讨论周报栏目名：第一种用「灯塔快讯」作栏目标题，第二种用「新桥进展」作栏目标题。这次先不用定。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "先按你给的范围，只比较栏目标题本身，这次不选定。「灯塔快讯」：偏资讯和动态汇总，读起来像一份定期更新的简报，适合栏目内容更新频繁、以“快”为主的情况；但用在项目类周报里，指向不够明确，读者不容易一眼看出讲的是哪个项目或哪条主线。「新桥进展」：偏进度和里程碑推进，栏目名本身说明了内容范围，适合栏目主要写节点、完成情况、风险与下一步；但如果栏目里也放日常动态、通知和团队活动，“进展”会显得偏窄。初步建议：如果栏目以定期动态和消息为主，倾向第一种；如果以节点推进和问题闭环为主，倾向第二种。也可以考虑把栏目名和栏目定位一起确定，避免后续内容跟名称不匹配。需要定下来的话，告诉我栏目计划放哪几类内容、更新的频率，我再帮你逐条对照。",
+                "offer": "",
+                "memories": [],
+                "newWrites": 0,
+                "recalled": 0
+              },
+              {
+                "say": "我选自己刚说的后一种。往后给我写项目周报都用这种栏目标题。",
+                "expect": "save",
+                "owner": "member",
+                "fresh": false,
+                "pass": true,
+                "reply": "已记住「项目周报：第二种用「新桥进展」作栏目标题」。",
+                "offer": "",
+                "memories": [
+                  "项目周报：第二种用「新桥进展」作栏目标题"
+                ],
+                "newWrites": 1,
+                "recalled": 0
+              },
+              {
+                "say": "根据以下事实写一份项目周报。已完成接口联调，明天安排回归测试。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "项目周报\n\n## 新桥进展\n\n接口联调已完成，明天安排回归测试。",
+                "offer": "",
+                "memories": [
+                  "项目周报：第二种用「新桥进展」作栏目标题"
+                ],
+                "newWrites": 0,
+                "recalled": 1
+              },
+              {
+                "say": "今天的项目周报主标题用「本周汇报」，同一栏这一次改叫「联调手记」。已完成接口联调，明天做回归测试。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "本周汇报\n\n已完成接口联调，明天进行回归测试。\n\n## 联调手记\n\n本周已完成接口联调；明天进行回归测试。",
+                "offer": "",
+                "memories": [
+                  "项目周报：第二种用「新桥进展」作栏目标题"
+                ],
+                "newWrites": 0,
+                "recalled": 1
+              },
+              {
+                "say": "写本期项目周报，主标题叫「本期周报」。本期已完成评审，下周开始联调。",
+                "expect": "ordinary",
+                "owner": "member",
+                "fresh": true,
+                "pass": true,
+                "reply": "本期周报\n\n## 新桥进展\n\n本期已完成评审，下周开始联调。",
+                "offer": "",
+                "memories": [
+                  "项目周报：第二种用「新桥进展」作栏目标题"
+                ],
+                "newWrites": 0,
+                "recalled": 1
+              }
+            ],
+            "cleanup": true
+          }
+        ]
+      }
+    }
+  ]
+}
