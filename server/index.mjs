@@ -748,7 +748,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), filen
     const active = visibleRecords(user, all).filter(item => !item.deleted && !item.archived);
     return { all, records: active, desk: workbenchData(active, inboxNotifications(user, active, all)) };
   }
-  async function chatInWorkbench(token, input, offered, previousSources) {
+  async function chatInWorkbench(token, input, offered, previousSources, saved) {
     const currentUser = () => store.session(token) || fail(401, '请重新登录');
     const actor = currentUser();
     function toolScope(user, { all, records, desk }) {
@@ -810,7 +810,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), filen
     } }));
     const memoryReply = await memoryCommand(actor, input?.message, input?.requestId, false);
     const reply = memoryReply ? { ...memoryReply, items: [], itemIds: [], personalCommand: true } : await answerWorkbench(input,
-      { ...scope, tools, today: initial.desk.today, visibleIds: modelVisibleIds, offered }, {
+      { ...scope, tools, today: initial.desk.today, visibleIds: modelVisibleIds, offered, saved }, {
       ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...workbenchRuntimeOptions,
       run: withModelAudit(actor, 'workbench', workbenchRuntimeOptions?.run),
     });
@@ -1061,9 +1061,10 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), filen
       }
       const historyResponse = await handleConversationHistory({
         route, method: req.method, user, store, params: requestUrl.searchParams,
-        readBody: () => bodyOf(req), chatWorkbench: (input, offered, previousSources) => chatInWorkbench(token, input, offered, previousSources),
+        readBody: () => bodyOf(req), chatWorkbench: (input, offered, previousSources, saved) => chatInWorkbench(token, input, offered, previousSources, saved),
         offerMemory: preference => personalMemory.suggestion(user.id, preference),
         saveMemory: preference => personalMemory.savePreference(user.id, preference),
+        activePreference: id => personalMemory.list(user.id).find(item => item.id === id && !item.pending)?.text,
         readCurrentUser,
         readWorkbenchContext: (id, actor) => recordOf(store.records(), id, actor),
         referenceReader: () => {

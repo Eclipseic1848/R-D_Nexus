@@ -4,6 +4,16 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
+
+test('普通项目汇报保留正文并忽略无关的日报入口', async () => {
+  const id = 'work-report/workbench?date=2026-12-04';
+  const reply = await answerWorkbench({ message: '按我惯用的格式汇总项目' }, {
+    today: '2026-12-04', tools: [], visibleIds: new Set(), items: new Map(),
+    links: new Map([[id, { id, route: id, label: '填写日报' }]]),
+  }, { run: async () => ({ value: { reportIntent: 'none', message: '需求评审已完成。', linkIds: [id] } }) });
+  assert.equal(reply.message, '需求评审已完成。');
+  assert.deepEqual(reply.links, []);
+});
 import { runCoreMindJson } from '../server/coremind-runtime.mjs';
 import { createWorkbenchTools } from '../server/workbench-tools.ts';
 import { answerWorkbench } from '../server/workbench.ts';

@@ -20,7 +20,7 @@ test('个人记忆服从明确指令，跨登录沿用，账号隔离，可纠�
       prompts.push(modelRequest.systemPrompt);
       modelInputs.push(modelRequest.input);
       const message = modelRequest.input.问题;
-      const seen = modelRequest.input.待确认的个人偏好;
+      const seen = modelRequest.input.待确认的个人偏好 || modelRequest.input.刚保存且仍生效的个人偏好;
       const decision = (action, preference, source) => ({ value: {
         reportIntent: 'memory', memoryAction: action, memoryText: preference, memoryTurn: message.includes(source) ? 0 :
           (modelRequest.input.对话.filter(turn => turn.role === 'user').reverse().findIndex(turn => turn.message.includes(source)) + 1 || -1),
@@ -34,7 +34,7 @@ test('个人记忆服从明确指令，跨登录沿用，账号隔离，可纠�
         return { value: { message: '好的。你还可以要求我写明日期和出处。' } };
       if (message === '这种按部门看成本的方式很合我的习惯') return decision('offer', '按部门看成本', '按部门看成本');
       if (seen && message === '不用了，这回这样就好') return decision('decline');
-      if (seen && message === '就照你说的办，以后都用') return decision('accept');
+      if (seen && (message === '就照你说的办，以后都用' || message === '刚才那条记一下')) return decision('accept');
       if (message === '我喜欢先看成本超预算的项目') return decision('offer', '先看成本超预算的项目', '先看成本超预算的项目');
       if (message === '把这条设为默认' && !modelRequest.input.对话.length) return decision('save', '助手擅自添加的内容', '不存在的用户原话');
       if (message === '把刚才的偏好记下') return { value: { reportIntent: 'memory', memoryAction: 'save',
@@ -174,6 +174,8 @@ test('个人记忆服从明确指令，跨登录沿用，账号隔离，可纠�
   assert.equal(answer.message, '已记住「' + pref + '」。');
   assert.equal(answer.links[0].route, 'personal-memory');
   await request('/workbench/chat', me, turn);
+  const confirmedAgain = await continueWork(format.id, '刚才那条记一下');
+  assert.equal(confirmedAgain.messages.at(-1).message, '已记住「' + pref + '」。');
   assert.deepEqual((await read(me)).map(item => item.text), [pref]);
   assert.deepEqual(await read(other), []);
   await ask(me, '汇总我的项目');
