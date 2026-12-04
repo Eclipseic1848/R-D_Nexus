@@ -16,7 +16,8 @@ import type { WenceProfile, WenceRecord, WenceUser } from './wence-scope.ts';
 import { scopeWenceRole } from './wence-role-policy.ts';
 
 type Reference = { id: string; title: string; downloadUrl?: string; route?: string };
-type Turn = { id: string; role: 'user' | 'assistant'; message: string; references?: Reference[]; dependencies?: string[]; access?: string; personalCommand?: boolean; compensation?: boolean; links?: { route: string; label: string }[] };
+type StaffingPeriod = { from: string; through: string };
+type Turn = { id: string; role: 'user' | 'assistant'; message: string; references?: Reference[]; dependencies?: string[]; access?: string; personalCommand?: boolean; compensation?: boolean; staffingPeriod?: StaffingPeriod; links?: { route: string; label: string }[] };
 type Thread = { id: string; kind: 'wence'; updatedAt: string; title: string; messages: Turn[]; requestId?: string };
 type Context = { user: WenceUser; records: WenceRecord[]; profile: WenceProfile; canRead: (row: WenceRecord) => boolean };
 type Store = {
@@ -372,6 +373,9 @@ export function createWence(context: Custody) {
       const history = previous ? currentHistory(previous, actor.profile, scope.visible) : [];
       const dialogue = history.filter(turn => !turn.personalCommand && !turn.compensation
         && !(turn.dependencies ?? []).some(id => scope.oldKnowledge.has(id))).slice(-12);
+      const samePeriod = /^(?:同一(?:周|期间|时间段|统计区间)|沿用上轮(?:的)?(?:统计区间|日期范围))/u.test(message);
+      const newPeriod = /\d\s*[年月日号]|\d{1,4}[-/]\d{1,2}|周[一二三四五六日天末]|星期[一二三四五六日天]|[上下整](?:个)?(?:周|星期)|今天|明天|昨天|(?:改|延长|缩短)到/u.test(message);
+      const previousPeriod = samePeriod && !newPeriod ? dialogue.findLast(turn => turn.role === 'assistant')?.staffingPeriod : undefined;
       const earlierReferences = new Map(dialogue.flatMap(turn =>
         (turn.references ?? []).filter(reference => scope.visible.has(reference.id)).map(reference => [reference.id, reference] as const)));
       const reads: {name: string; args: Parameters<CoreMindToolDefinition['execute']>; result: string}[] = [];
@@ -388,6 +392,7 @@ export function createWence(context: Custody) {
           const live = toolsFor(context.user(), context, message);
           const authorized = live.tools.find(tool => tool.name === item.name);
           if (!authorized) fail(409, '当前职责已有变化，请重新打开问策Agent');
+          if (item.name === 'read_center_staffing' && previousPeriod) args[0] = { ...args[0], ...previousPeriod };
           const result = await authorized.execute(...args);
           for (const reference of live.citations.values()) scope.keepCitation(reference);
           for (const id of live.dependencies) scope.dependencies.add(id);
@@ -408,6 +413,7 @@ export function createWence(context: Custody) {
           '追问同一项任务的计划完成日时，沿用上轮出处定位任务，用 read_center_record 核对当前记录的计划结束日期，只保留该任务和支持其结论的出处，写出完整年月日。当前记录缺少计划日期时说明未登记。'] : []),
         '整理周会材料或执行部门、中心约定时，用 search_center_knowledge 核对适用的发布要求。',
         '涉及中心事实时，用业务工具核对。整理上文已有结论时，可沿用对话中已经核对的依据。需要补充事实时，先找最相关的业务记录，再查关键关联。通用方案要说明假设。',
+        ...(scope.tools.some(tool => tool.name === 'read_center_staffing') ? ['核对人员负荷时，工具的 from 和 through 使用用户指定的起止日期。同一期间的追问沿用上轮起止日期，用户明确修改时按新日期查询。正文的统计区间以本轮工具返回的 from 和 through 为准。'] : []),
         '宽泛问题先核对与问题最相关的少量业务记录，按紧急程度给出结论和覆盖范围。拿到足够支撑结论的依据后就作答，按用户追问再查其他方向。',
         ...(centerAccess ? ['用户限定已签约时以当前签约范围为准，空名单只说明未核实已签约客户。按已读的合同办理状态解释未计入原因。立项、拟签合同、报价或同一项目的多条关联记录都不能当作另一家已签客户。',
           '针对人数、工时、财务、个人薪酬、设备优先选对应工具。查特定团队必须把组织名称或编号传给人员工具，以工具返回的名册、有效任职和待核对的计数回答，避免从文字列表另行推算。若在岗数据不足，说明无法确认在岗人数。排期空档只能推荐核实。财务给出范围、币种与缺口，已登记小计不能作为完整年度盈亏。'] : []),
@@ -417,6 +423,7 @@ export function createWence(context: Custody) {
       ].join('\n');
       const modelInput = { 今日: scope.today, 业务范围: centerAccess ? label(scope.center) : actor.profile.label, 问题: message,
         ...(signedScope && { 当前签约范围: signedCustomers, 未计入的合同记录: unsignedContracts }),
+        ...(previousPeriod && { 沿用的人员统计区间: previousPeriod }),
         对话: dialogue.map(turn => ({ role: turn.role, message: turn.message, references: turn.references })) };
       const request = { assistantId: 'wence', sessionId: undefined, systemPrompt, input: modelInput, tools };
       const options = { dataRoot: context.dataRoot };
@@ -493,6 +500,13 @@ export function createWence(context: Custody) {
         return [item, ...passages.filter(ref => ref.title !== item.title || ref.downloadUrl !== item.downloadUrl || ref.route !== item.route)];
       }).slice(0, 12);
       const compensation = reads.some(read => read.name === 'read_individual_compensation');
+      const staffingPeriods = new Map<string, StaffingPeriod>();
+      for (const read of reads) {
+        if (read.name !== 'read_center_staffing' || !read.args[0].from || !read.args[0].through) continue;
+        const { from, through } = JSON.parse(read.result);
+        if (from && through) staffingPeriods.set(`${from}/${through}`, { from, through });
+      }
+      const staffingPeriod = staffingPeriods.size === 1 ? staffingPeriods.values().next().value : undefined;
       const dependencies = [...new Set([...scope.dependencies, ...dialogue.flatMap(turn => turn.dependencies ?? [])])];
       const access = accessStamp(actor.profile, dependencies, scope.visible);
       if (access !== accessStamp(latest.profile, dependencies, live.visible) || dependencies.some(id => !live.visible.has(id)))
@@ -500,6 +514,7 @@ export function createWence(context: Custody) {
       const item: Thread = { id, kind: 'wence', updatedAt: new Date().toISOString(), title: previous?.title || message.slice(0, 45), requestId: input.requestId,
         messages: [...(previous?.messages || []), { id: randomUUID(), role: 'user', message, dependencies, access, compensation, ...(command && {personalCommand: true}) },
           { id: randomUUID(), role: 'assistant', message: answer, references: unique, dependencies, access, compensation,
+            ...(staffingPeriod && { staffingPeriod }),
             ...(command && {links: command.links, personalCommand: true}) }] };
       context.store.saveThread(actor.user.id, item);
       return show(thread(id));

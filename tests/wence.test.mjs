@@ -66,6 +66,45 @@ const seed = () => [
   row('plan2', 'WorkAllocation', { workAssignee: 'employee', workFor: 'project', plannedStart: '2026-11-25T03:00:00Z', plannedEnd: '2026-11-25T05:00:00Z' }),
 ];
 
+test('问策同一周换人时沿用上轮统计区间，明确延长时计入周末', async t => {
+  const password = randomBytes(18).toString('base64url');
+  const app = createApp({ filename: ':memory:', initialPassword: password, initialAdmin: { username: 'admin' },
+    seed: () => [...seed(), ...staffingWeek('center'), row('weekend-training', 'TrainingActivity', {
+      ownedBy: 'WENCE-STAFF-B', participatedBy: ['WENCE-STAFF-B'], currentStatus: '已安排',
+      plannedStart: '2026-11-29T09:00:00+08:00', plannedEnd: '2026-11-29T11:00:00+08:00',
+    })],
+    wenceRuntimeOptions: { run: async ({ input, tools }) => {
+      const first = input.对话.length === 0;
+      const report = await tools.find(item => item.name === 'read_center_staffing').execute({
+        asOf: '2026-11-25', from: '2026-11-23', through: first ? '2026-11-27' : '2026-11-29',
+        personId: first ? 'WENCE-STAFF-A' : 'WENCE-STAFF-B',
+      }, { callId: 'staffing' });
+      return { value: { message: `${report.from} 至 ${report.through}，占用 ${report.staffing[0].bookedHours} 人时。` } };
+    } },
+  });
+  t.after(() => app.close());
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const base = 'http://127.0.0.1:' + app.server.address().port + '/api';
+  const headers = { 'Content-Type': 'application/json' };
+  const login = await fetch(base + '/login', { method: 'POST', headers, body: JSON.stringify({ username: 'admin', password }) });
+  assert.equal(login.status, 200);
+  headers.Cookie = login.headers.get('set-cookie').split(';')[0];
+  async function ask(message, threadId) {
+    const response = await fetch(base + '/wence/chat', {
+      method: 'POST', headers, body: JSON.stringify({ message, threadId, requestId: randomUUID() }),
+    });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    return result.thread;
+  }
+  const first = await ask('核对周宁 2026 年 11 月 23 日到 27 日的人员负荷。');
+  assert.match(first.messages.at(-1).message, /2026-11-27.*24 人时/u);
+  const follow = await ask('同一周再看排期核对组的赵晴，培训和客户支持合计多少人时？', first.id);
+  assert.match(follow.messages.at(-1).message, /2026-11-27.*5 人时/u);
+  const extended = await ask('同一周也把截止日期延长到周日，再查赵晴。', first.id);
+  assert.match(extended.messages.at(-1).message, /2026-11-29.*7 人时/u);
+});
+
 test('问策按复核的应出勤、排期、实报分别核算本人负荷并追溯项目', () => {
   const week = '2026-11-23';
   const base = [...seed(), ...staffingWeek('center')];
