@@ -71,7 +71,7 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
       return [
         step('.knowledge-editor input', '给资料命名', '标题写清适用事项，便于同事按业务名称搜索。'),
         step('.knowledge-editor textarea', '写下可复用的原文', '交代适用条件、操作步骤和该核对的材料。'),
-        step('.knowledge-editor select', '选择适用范围', '核对这份资料由哪个部门或中心使用。'),
+        step('[data-tour="knowledge-scope"]', '选择适用范围', '核对这份资料由哪个部门或中心使用。'),
         step('.knowledge-editor [type="submit"]', '保存草稿', '保存后可以继续修改，准备好时再提交发布确认。'),
       ];
     case 'knowledge-library/detail':
@@ -79,11 +79,13 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
         knowledgeText,
         step('.knowledge-detail .knowledge-passage', '核对资料原文', '从引用片段回查上下文，确认这段内容适合当前业务。'),
         knowledgeAsk,
+        step('[data-tour="knowledge-feedback"]', '反馈条款', '发现条款有遗漏时，可说明原文位置和建议，由知识负责人复审。'),
         step('[data-tour="knowledge-revise"]', '起草修订', '现行知识需要调整时，从此版本开始修订。'),
       ];
     case 'knowledge-library/draft':
       return [
         knowledgeText,
+        step('[data-tour="knowledge-upload"]', '上传知识原件', '上传 PDF 或 Word，核对解析结果后再提交。'),
         step('.knowledge-detail .knowledge-passage', '复核草稿正文', '逐段核对操作步骤、适用范围和引用的材料。'),
         step('[data-tour="knowledge-submit"]', '提交发布确认', '核实正文和附件后，交给有发布权限的负责人确认。'),
       ];

@@ -161,9 +161,9 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
           <h2>{message.role === 'user' ? '你' : '问策Agent'}</h2>
           {message.role === 'assistant' ? <AssistantReplyBody text={message.message} /> : <p>{message.message}</p>}
           {message.references?.length ? <ul aria-label="业务依据">
-            {message.references.map(reference => <li key={reference.id}>
-              {reference.route ? <button type="button" className="text-button" onClick={() => navigate(referenceRoute(reference.route!))}>{reference.title}<ArrowUpRight size={14} aria-hidden="true" /></button>
-                : reference.downloadUrl ? <a href={reference.downloadUrl}>{reference.title}<ArrowUpRight size={14} aria-hidden="true" /></a>
+            {message.references.map(reference => <li key={JSON.stringify([reference.id, reference.title, reference.downloadUrl])}>
+              {reference.downloadUrl ? <a href={reference.downloadUrl}>{reference.title}<ArrowUpRight size={14} aria-hidden="true" /></a>
+                : reference.route ? <button type="button" className="text-button" onClick={() => navigate(referenceRoute(reference.route!))}>{reference.title}<ArrowUpRight size={14} aria-hidden="true" /></button>
                   : <button type="button" className="text-button" onClick={() => open(reference.id)}>{reference.title}<ArrowUpRight size={14} aria-hidden="true" /></button>}
             </li>)}
           </ul> : null}

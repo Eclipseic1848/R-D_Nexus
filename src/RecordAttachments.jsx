@@ -2,7 +2,15 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowDownToLine, FileText, Layers, Upload } from 'lucide-react';
 import { api, dateText } from './api';
 
-export function RecordAttachments({ record, removeFile }) {
+/**
+ * @param {{
+ *   record: {id: string, version?: number, canEdit?: boolean, frozen?: boolean},
+ *   removeFile?: (id: string) => Promise<void>,
+ *   onUploaded?: () => void,
+ *   renderFileStatus?: (file: {id: string, name: string}) => import('react').ReactNode,
+ * }} props
+ */
+export function RecordAttachments({ record, removeFile, onUploaded, renderFileStatus }) {
   const picker = useRef(null);
   const heading = useRef(null);
   const confirm = useRef(null);
@@ -46,6 +54,7 @@ export function RecordAttachments({ record, removeFile }) {
       setFiles(current => current?.some(item => item.id === result.file.id) ? current : [...(current || []), result.file]);
       if (files === null) setAttempt(value => value + 1);
       setMessage(result.message);
+      onUploaded?.();
     } catch (error) {
       setUploadError(error.message);
     } finally {
@@ -73,7 +82,7 @@ export function RecordAttachments({ record, removeFile }) {
     <div className="panel-title">
       <div><h2 ref={heading} tabIndex={-1}>证据与文件</h2></div>
       {record.canEdit && !record.frozen && <>
-        <button type="button" disabled={uploading} onClick={() => picker.current.click()}>
+        <button type="button" data-tour={onUploaded ? 'knowledge-upload' : undefined} disabled={uploading} onClick={() => picker.current.click()}>
           <Upload size={16} aria-hidden="true" />{uploading ? '正在上传…' : '上传文件'}
         </button>
         <input type="file" ref={picker} accept=".pdf,.txt,.md,.csv,.json,.png,.jpg,.jpeg,.docx,.xlsx" hidden onChange={upload} />
@@ -86,7 +95,9 @@ export function RecordAttachments({ record, removeFile }) {
     </div> : files === null ? <p role="status">正在读取附件…</p> : !files.length
       ? <div className="empty"><Layers size={32} aria-hidden="true" /><b>尚未上传附件</b></div> : null}
     {!!files?.length && <div className="file-list">{files.map(file => <div key={file.id}>
-      <FileText size={25} aria-hidden="true" /><div><b>{file.name}</b><small>{Math.round((file.size || file.bytes || 0) / 1024)} KB · {dateText(file.createdAt)}</small></div>
+      <FileText size={25} aria-hidden="true" /><div><b>{file.name}</b><small>{Math.round((file.size || file.bytes || 0) / 1024)} KB · {dateText(file.createdAt)}</small>
+        {renderFileStatus?.(file)}
+      </div>
       <a className="button" href={'/api/files/' + encodeURIComponent(file.id)} download aria-label={'下载 ' + file.name}>
         <ArrowDownToLine size={15} aria-hidden="true" />下载
       </a>
