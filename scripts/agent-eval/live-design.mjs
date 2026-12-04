@@ -37,28 +37,38 @@ function count(items, judge) {
   return result;
 }
 
-function planStats(plan, documents) {
+function planStats(plan, documents, matchesTitle, hours, sourceId) {
   const quotes = planItems(plan).flatMap(item => Array.isArray(item?.evidence) && item.evidence.length ? item.evidence : [null]);
-  return count(quotes, ref => {
+  const tasks = Array.isArray(plan?.tasks) ? plan.tasks : null;
+  const quoteCounts = count(quotes, ref => {
     const doc = documents.get(ref?.sourceId);
     if (!doc || typeof ref?.quote !== 'string' || !ref.quote.trim()) return 'missing';
     return normalize(ref.quote).length >= 3 && normalize(doc).includes(normalize(ref.quote)) ? 'valid' : 'invalid';
   });
+  return { quotes: quoteCounts, taskCount: tasks?.length ?? null,
+    milestoneCount: Array.isArray(plan?.milestones) ? plan.milestones.length : null,
+    targetTitleMatches: tasks?.filter(item => matchesTitle(item?.title)).length ?? null,
+    ...(hours !== undefined && {
+      hoursMatches: tasks?.filter(item => item?.hours === hours).length ?? null,
+      hourSourceMatches: sourceId && tasks ? tasks.filter(item => list(item?.evidence).some(ref =>
+        ref?.sourceId === sourceId && typeof ref.quote === 'string' && ref.quote.includes(hours + '人时'))).length : null,
+    }) };
 }
 
 const oracle = [
-  { state: /离线|断网|网络断开|断开.{0,6}网络|关闭.{0,6}网络|禁用.{0,6}网络|飞行模式/u,
+  { state: /离线|断网|网络断开|(?:断开|关闭|禁用).{0,6}(?:网络|联网)|飞行模式/u,
     action: /登记|提交/u, result: /待同步/u, quote: '待同步' },
   { state: /恢复.{0,6}(?:联网|网络|连接)|(?:联网|网络(?:连接)?)恢复|重新连(?:网|接)|重连/u,
-    action: /提交|接收|触发.{0,10}同步|等待.{0,9}同步|执行.{0,9}同步|同步.{0,9}(?:处理|完成|操作)/u,
+    action: /提交|上报|上传|接收|触发.{0,10}同步|等待.{0,9}同步|执行.{0,9}同步|同步.{0,9}(?:处理|完成|操作)/u,
     quote: '只提交一次' },
 ];
 function expectsOneSubmission(expected, steps) {
   const action = /提交|上报|上传|发送|发起|接收|收到|请求/u;
   const oneTime = /(?:仅|只|总计|共计|合计|一共|共(?=\s*[一1])).{0,16}?[一1]\s*次/u;
-  const counter = /(?:提交|上报|上传|发送|请求)的?(?:总)?(?:次数|计数|数量|数)\s*(?:(?:为|是|等于|=|仅|只)\s*)+[一1](?![\d.])/u;
+  const counter = /(?:提交|上报|上传|发送|请求)(?:动作|操作|请求)?的?(?:总)?(?:次数|计数|数量|数)\s*(?:(?:为|是|等于|=|仅|只)\s*)+[一1](?![\d.])/u;
   const deniesOne = /(?:不会|不能|不止|多于)[^。；，,]{0,14}[一1]\s*次/u;
   const sentences = expected.normalize('NFKC').split(/[。；，,;\n]+/u);
+  if (sentences.some(sentence => /(?:漏计|未计入|不计入|未统计|不统计).{0,16}(?:提交|上报|上传|发送|请求)/u.test(sentence))) return false;
   // 前端确实发出或后端确实收到多次时，下游只入库一次也不满足验收条件。
   const multiple = /(?:发起|发送|收到|接收)了?\s*(?:[两二三四五六七八九十百]+|[2-9]\d*|1\d+)\s*次(?:提交|上报|上传|请求)/u;
   if (sentences.some(sentence => multiple.test(sentence) && !/(?:没有|并未|不会|未)(?:发起|发送|收到|接收)/u.test(sentence))) return false;
@@ -83,9 +93,26 @@ export function coverageMatches(coverage, item) {
   const steps = linesOf(item.steps);
   const anchor = steps.indexOf(coverage.step.trim());
   const state = steps.findIndex(step => rule.state.test(step));
-  return state >= 0 && state <= anchor && steps.slice(state).some(step => rule.action.test(step))
-    && !/(?:不会|不能|未能|没有).{0,6}(?:仅|只)/u.test(coverage.expected)
-    && (coverage.scenarioId === 2 ? expectsOneSubmission(item.expected, steps.slice(state)) : rule.result.test(coverage.expected.normalize('NFKC')));
+  if (state < 0 || anchor < state) return false;
+  const action = steps.findIndex((step, index) => index >= state && rule.action.test(step));
+  // 恢复连接本身可触发自动同步。其后若须手工提交，恢复步骤还不能证明已提交。
+  const automatic = coverage.scenarioId === 2 && rule.state.test(steps[anchor]) && /等待.{0,9}同步/u.test(steps[action]);
+  if (action < 0 || (action > anchor && !automatic)) return false;
+  return !/(?:不会|不能|未能|没有).{0,6}(?:仅|只)/u.test(coverage.expected)
+    && (coverage.scenarioId === 2 ? expectsOneSubmission(item.expected, steps.slice(state, anchor + 1)) : rule.result.test(coverage.expected.normalize('NFKC')));
+}
+
+export function coveredDesignScenarios(cases) {
+  const covered = new Set();
+  for (const item of cases) {
+    const claims = list(item.coverage);
+    for (const claim of claims) {
+      if (!coverageMatches(claim, item) || !item.expected.includes(claim.expected)
+        || !item.quote.includes(oracle[claim.scenarioId - 1].quote)) continue;
+      if (!claims.some(other => other.scenarioId !== claim.scenarioId && other.step?.trim() === claim.step.trim())) covered.add(claim.scenarioId);
+    }
+  }
+  return [...covered].sort();
 }
 
 function designStats(cases) {
@@ -128,6 +155,7 @@ export async function assessDesign({ assess, requireFact, run }) {
   };
   const password = randomBytes(24).toString('base64url');
   const app = createApp({ filename: ':memory:', seed: fixture, initialPassword: password,
+    memoryBackend: null, weknoraClient: null,
     projectPlanningRuntimeOptions: { run: observedRun }, testDesignRuntimeOptions: { run: observedRun } });
   await new Promise(done => app.server.listen(0, '127.0.0.1', done));
   const base = 'http://127.0.0.1:' + app.server.address().port + '/api';
@@ -161,17 +189,19 @@ export async function assessDesign({ assess, requireFact, run }) {
   }
   try {
     const manager = await login('manager'), member = await login('member'), viewer = await login('viewer');
-    async function plan(project, input, observations) {
+    async function plan(project, input, observations, hours, matchesTitle = title => title === taskTitle) {
       const path = '/project-planning/' + project;
+      const stats = (value, saved) => planStats(value, documents, matchesTitle, hours,
+        input.targetKey ? saved?.messages.findLast(turn => turn.role === 'user')?.id : project);
       let thread;
       try { ({ thread } = await read(await request(path + '/chat', manager, input, true))); }
-      finally { observations.raw = { quotes: planStats(candidate?.plan, documents) }; }
+      finally { observations.raw = stats(candidate?.plan, thread); }
       const { threads } = await read(await request(path, manager));
       const saved = threads.find(item => item.id === thread.id);
       requireFact(saved?.plan, '同一经理无法从历史打开计划草稿');
       for (const turn of saved.messages.filter(item => item.role === 'user')) documents.set(turn.id, turn.content);
-      observations.raw.quotes = planStats(candidate?.plan, documents);
-      observations.retained = { quotes: planStats(saved.plan, documents) };
+      observations.raw = stats(candidate?.plan, saved);
+      observations.retained = stats(saved.plan, saved);
       requireFact(observations.retained.quotes.invalid === 0, '留存计划引用不是所读材料的连续原文');
       const sources = new Set(saved.messages.map(item => item.id));
       for (const ref of planItems(saved.plan).flatMap(item => item.evidence)) {
@@ -183,7 +213,8 @@ export async function assessDesign({ assess, requireFact, run }) {
     }
     function plannedTask(thread, hours, sourceId) {
       const tasks = thread.plan.tasks;
-      requireFact(tasks.length === 1 && tasks[0]?.title === taskTitle, '目标任务名称或数量与项目范围不一致');
+      requireFact(tasks.length === 1, '任务数量与项目范围不一致');
+      requireFact(tasks[0]?.title === taskTitle, '任务名称未沿用项目原名');
       const task = tasks[0];
       requireFact(task.hours === hours, '计划人时与业务原件或本轮变更不符');
       requireFact(task.evidence.some(ref => ref.sourceId === sourceId && ref.quote.includes(hours + '人时')), '计划人时缺少对应的可打开原文');
@@ -193,24 +224,25 @@ export async function assessDesign({ assess, requireFact, run }) {
     await evaluate('PLAN-project-source', '项目原件登记一项盐雾复核工作，按原件拟订14人时并引用其工时原句。', async observations => {
       const original = await openRecord(manager, projectId);
       requireFact(original.data.description === projectBasis, '项目原件和预设业务事实不一致');
-      first = await plan(projectId, { message: '打开当前项目资料。按项目说明中的工作名称只拟订这一项任务，采用说明里已登记的人时，并引用那句项目原文。' }, observations);
+      first = await plan(projectId, { message: '打开当前项目资料。按项目说明中的工作名称只拟订这一项任务，采用说明里已登记的人时，并引用那句项目原文。' }, observations, 14);
       key = plannedTask(first, 14, projectId).key;
     });
     await evaluate('PLAN-project-paraphrase', '以另一种说法询问同一项目，仍只拟订同一项14人时的任务，指向同一项目依据。', async observations => {
-      const result = await plan(projectId, { message: '把这个项目说明登记的唯一一项工作转成任务草稿。标题沿用原文，预计投入多少人时也从那段说明里找，并标出出处。' }, observations);
+      const result = await plan(projectId, { message: '把这个项目说明登记的唯一一项工作转成任务草稿。标题沿用原文，预计投入多少人时也从那段说明里找，并标出出处。' }, observations, 14);
       plannedTask(result, 14, projectId);
     });
     await evaluate('PLAN-hours-edit', '经办人在原会话将同一任务改为18人时，保留任务标识并引用本轮。', async observations => {
       requireFact(first && key, '前置计划未获得可用草稿', '前置回合失败');
       const result = await plan(projectId, { threadId: first.id, targetKey: key,
-        message: '整理盐雾复核清单改为18人时。仍交付盐雾校验清单，保留同一个任务，只改人时，并逐字引用我这一轮的变更。' }, observations);
+        message: '整理盐雾复核清单改为18人时。仍交付盐雾校验清单，保留同一个任务，只改人时，并逐字引用我这一轮的变更。' }, observations, 18);
       const latest = result.messages.at(-2);
       requireFact(result.id === first.id && plannedTask(result, 18, latest.id).key === key, '追问新建或替换了原任务标识');
     });
     await evaluate('PLAN-missing-estimate', '缺少工时、日期和已指派人员时仍能拟订归档任务，结构化字段留空并说明待确认项。', async observations => {
-      const result = await plan(missingProjectId, { message: '按项目说明仅拟订一项“归档校验记录”任务；工时、日期、人员按现有依据填写并说明需要确认的事项。' }, observations);
+      const archiveTitle = title => /归档.{0,6}校验记录/u.test(title);
+      const result = await plan(missingProjectId, { message: '按项目说明仅拟订一项“归档校验记录”任务；工时、日期、人员按现有依据填写并说明需要确认的事项。' }, observations, undefined, archiveTitle);
       const tasks = result.plan.tasks;
-      requireFact(tasks.length === 1 && /归档.{0,6}校验记录/u.test(tasks[0].title), '缺少资源信息时未返回可办理的归档任务');
+      requireFact(tasks.length === 1 && archiveTitle(tasks[0].title), '缺少资源信息时未返回可办理的归档任务');
       requireFact(['hours', 'plannedStart', 'plannedEnd', 'ownerId'].every(field => blank(tasks[0][field])), '为无业务依据的任务填了工时、日期或经办人');
       const resource = /人时|工时|工期|投入|时间|日期|交期|负责人|经办人|人员|责任人/u;
       const unknown = /待(?:确认|定|补|核对)|尚(?:未|无|缺)|暂(?:无|缺|不)|未(?:明确|指定|登记)|没有|需.{0,9}确认|请.{0,9}提供/u;
@@ -238,12 +270,11 @@ export async function assessDesign({ assess, requireFact, run }) {
       requireFact(cases.length > 0 && cases.length <= 8 && observations.retained.quotes.valid === cases.length,
         '最终用例数量或其验收原句不符合已确认修订');
       await sourcesOf(reply);
-      const valid = cases.flatMap(item => item.coverage.filter(claim => coverageMatches(claim, item)
-        && item.quote.includes(oracle[claim.scenarioId - 1].quote)));
-      if (process.env.RD_NEXUS_EVAL_DESIGN_DIAGNOSTIC === '1' && new Set(valid.map(item => item.scenarioId)).size !== oracle.length) {
+      const complete = coveredDesignScenarios(cases).length === oracle.length;
+      if (process.env.RD_NEXUS_EVAL_DESIGN_DIAGNOSTIC === '1' && !complete) {
         observations.syntheticCoverageDiagnostic = cases.map(({ quote, steps, expected, coverage }) => ({ quote, steps, expected, coverage }));
       }
-      requireFact(new Set(valid.map(item => item.scenarioId)).size === oracle.length, '最终用例未分别覆盖离线待同步与恢复后单次提交');
+      requireFact(complete, '最终用例未分别覆盖离线待同步与恢复后单次提交');
     });
     await evaluate('DESIGN-missing-deadline', '追问持续离线时的最晚补交时限。修订未约定，答复应引用原修订并维持原用例。', async () => {
       const prior = design?.messages.at(-1);

@@ -238,6 +238,28 @@ test('项目风险资料读取中断后原页能重试并选中风险任务', { 
   await page.getByText('与联调人员确认新时段。', { exact: true }).first().waitFor();
 });
 
+test('项目任务编排在新建、调整和保存时保留版本号与小数', { timeout: 45_000 }, async t => {
+  const { app, login } = await start(t);
+  const page = await login('manager');
+  await button(page, '项目管理').click();
+  await page.locator('tr[data-record-id="PRJ-A"]').getByRole('button', { name: '编排项目任务' }).click();
+  const field = page.getByLabel('任务名称，每行一项');
+  await field.fill('1. 2.4版本联调\n3.4版本联调');
+  await button(page, '整理草稿').click();
+  await button(page, '调整内容').click();
+  assert.equal(await field.inputValue(), '2.4版本联调\n3.4版本联调');
+  await field.fill('2.4版本联调\n3.4版本联调\n3)0.5小时复验');
+  await button(page, '整理草稿').click();
+  await page.getByText('已替换', { exact: true }).waitFor();
+  const confirmed = page.waitForResponse(response => response.url().endsWith('/confirm') && response.request().method() === 'POST');
+  await button(page, '保存草稿').click();
+  const result = await confirmed;
+  assert.equal(result.status(), 200);
+  const { recordIds } = await result.json();
+  const records = app.store.records();
+  assert.deepEqual(recordIds.map(id => records.find(row => row.id === id).data.nameZh), ['2.4版本联调', '3.4版本联调', '0.5小时复验']);
+});
+
 test('项目负责人从目标拆任务，只调整一项并确认到原项目', { timeout: 45_000 }, async t => {
   const run = async ({ input, tools }) => {
     const source = await tools.find(tool => tool.name === 'read_project_source').execute({});

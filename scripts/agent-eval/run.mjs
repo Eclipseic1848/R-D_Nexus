@@ -1,15 +1,15 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { evaluateHistory, historyErrors } from './history.mjs';
 import { evaluateTraces } from './traces.mjs';
 import { evaluateRegistered } from './registered.mjs';
 import { evaluateSpecialized } from './specialized.mjs';
-import { summarizeVariantCoverage } from './coverage.mjs';
+import { compareEvaluationReports, summarizeVariantCoverage } from './coverage.mjs';
 
 const { values } = parseArgs({ options: {
-  database: { type: 'string' }, 'sdk-root': { type: 'string' }, 'out-dir': { type: 'string' },
+  database: { type: 'string' }, 'sdk-root': { type: 'string' }, 'out-dir': { type: 'string' }, baseline: { type: 'string' },
   all: { type: 'boolean' }, 'variants-only': { type: 'boolean' }, 'live-repeats': { type: 'string' },
 } });
 if (values['variants-only'] && (values.database || values['sdk-root'])) throw new Error('仅跑变体时应省略历史库参数');
@@ -17,6 +17,7 @@ const liveRepeats = Number(values['live-repeats']);
 if (values['live-repeats'] !== undefined && (values['variants-only'] || !Number.isSafeInteger(liveRepeats) || liveRepeats < 1))
   throw new Error('真实模型重复轮数须为正整数，并使用包含业务评测的模式');
 const started = performance.now();
+const baseline = values.baseline === undefined ? undefined : JSON.parse(readFileSync(values.baseline, 'utf8'));
 const report = { timestamp: new Date().toISOString(),
   revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
   changedEvaluationOrApp: !!execFileSync('git', ['status', '--porcelain', '--', 'server', 'scripts/agent-eval', 'shared', 'tests', 'package.json'],
@@ -32,7 +33,7 @@ if (!values['variants-only'] && (values.database || values['sdk-root'] || exists
   if (values['sdk-root']) {
     report.traces = await evaluateTraces(db, values['sdk-root']);
     const c = report.traces.counts;
-    if (c.missing || c.invalidLog || c.invalidFinal || c.analysisContractFailed || c.noRequests ||
+    if (c.invalidThread || c.draftReadError || c.missing || c.invalidLog || c.invalidFinal || c.analysisContractFailed || c.noRequests ||
       c.callsWithoutResult || c.resultsWithoutCall || c.duplicatePendingCallIds || c.knowledgeContractFailed ||
       c.reviewShapeFailed || c.testDesignContractFailed) report.errors.push('运行记录回放有缺失或失败');
   }
@@ -44,6 +45,10 @@ report.cases = [
 const coverage = summarizeVariantCoverage(report.cases);
 report.tasks = coverage.tasks;
 report.errors.push(...coverage.errors);
+if (values.baseline !== undefined) {
+  report.baseline = compareEvaluationReports(baseline, report);
+  report.errors.push(...report.baseline.errors);
+}
 if (liveRepeats) {
   if (!process.env.DEEPSEEK_API_KEY?.trim()) report.errors.push('缺少服务端模型凭据，未执行真实模型评测');
   else {
@@ -62,9 +67,9 @@ if (liveRepeats) {
 }
 if (values.all) {
   const suites = [
-    ['业务回归', ['--test', '--test-reporter=tap', 'tests/*.test.mjs']],
-    ['Sites', ['--test', '--test-reporter=tap', 'tests/sites-worker.test.mjs', 'tests/sites/*.test.mjs']],
     ['构建', [process.env.npm_execpath, 'run', 'build']],
+    ['业务回归', ['--test', '--test-concurrency=3', '--test-reporter=tap', 'tests/*.test.mjs']],
+    ['Sites', ['--test', '--test-reporter=tap', 'tests/sites-worker.test.mjs', 'tests/sites/*.test.mjs']],
     ['浏览器回归', ['--test', '--test-concurrency=3', '--test-reporter=tap', 'tests/browser/*.test.mjs']],
   ];
   for (const [name, args] of suites) {
@@ -85,11 +90,14 @@ if (values.all) {
 }
 report.elapsedMs = Math.round(performance.now() - started);
 const failures = report.cases.filter(row => !row.passed);
+const comparison = report.baseline?.cases;
 const markdown = ['# 研枢助手评测', '', '工作区基于提交 `' + report.revision + '`' +
   (report.changedEvaluationOrApp ? '，包含未提交的评测或应用改动' : '') + '。评测开始于 ' + report.timestamp + '。',
   '', report.history ? `业务库 ${report.history.rows} 条，删除标记 ${report.history.deleted} 条，终态结构通过 ${report.history.storedContract.valid} 条。` : '本次没有读取历史库。',
   report.traces ? `关联运行记录 ${report.traces.counts.sessions || 0} 份，终稿解析 ${report.traces.counts.parsed || 0}/${report.traces.counts.requests || 0} 轮。` : '本次没有读取 SDK 轨迹。',
   '', `受控变体 ${report.cases.length - failures.length}/${report.cases.length}。模型执行器使用可控输出，业务服务、权限与校验运行真实代码。`,
+  ...(comparison ? ['', `基线原已通过的用例，本次同口径通过 ${comparison.retainedPassed}/${comparison.originalPassed}。缺席 ${comparison.missing.length}，口径变化 ${comparison.changed.length}，由通过转为失败 ${comparison.regressed.length}，新增 ${comparison.added.length}。`,
+    `历史库聚合结果：${report.baseline.history.status}。SDK 轨迹聚合结果：${report.baseline.traces.status}。逐题编号见 [JSON 报告](report.json) 的 baseline.cases。`] : []),
   '', '| 任务 | 执行层 | 通过 | 总数 |', '| --- | --- | ---: | ---: |',
   ...report.tasks.map(t => `| ${t.taskType} | ${Object.entries(t.methods).map(([name, n]) => name + ' ' + n).join('、')} | ${t.passed} | ${t.total} |`),
   ...(report.live ? [`\n真实模型业务题通过 ${report.live.passed}/${report.live.total} 次，${report.live.stableCases}/${report.live.cases} 题在全部 ${report.live.repeats} 轮通过。[逐题成绩](live.json)`] : []),

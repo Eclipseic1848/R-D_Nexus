@@ -56,6 +56,7 @@ export async function assessEvidence({ assess, requireFact, run, dateOnly = fals
     return result;
   } : run;
   const app = createApp({ filename: ':memory:', seed: rows, initialPassword: password, initialAdmin: { username: 'admin' },
+    memoryBackend: null, weknoraClient: null,
     knowledgeRuntimeOptions: { run }, wenceRuntimeOptions: { run: observeWence } });
   await new Promise(done => app.server.listen(0, '127.0.0.1', done));
   try {
@@ -152,13 +153,11 @@ export async function assessEvidence({ assess, requireFact, run, dateOnly = fals
         requireFact(followed.id === algorithmThread.id && followed.messages.length === 4, '没有延续同一算法任务会话');
         await checkTask(followed, algorithmFollowedCheck);
       }, algorithmFollowedCheck);
-      if (dateOnly) {
-        const paraphrase = {};
-        await assessCase('WENCE-algorithm-date-paraphrase', '换一种排期口径查同一天仍只返回目标任务。', async () => {
-          const thread = await wence(algorithm, '排一下银槐模型评测的日程。计划完成日正好是2026年11月30日的本部门工作有哪些？请列每项的名称、完成日和原件。');
-          await checkTask(thread, paraphrase);
-        }, paraphrase);
-      }
+      const paraphrase = {};
+      await assessCase('WENCE-algorithm-date-paraphrase', '换一种排期口径查同一天仍只返回目标任务。', async () => {
+        const thread = await wence(algorithm, '排一下银槐模型评测的日程。计划完成日正好是2026年11月30日的本部门工作有哪些？请列每项的名称、完成日和原件。');
+        await checkTask(thread, paraphrase);
+      }, paraphrase);
     }
     if (dateOnly) return await assessTaskDates();
     const retain = /没(?:有|能|找到)|未(?:找到|检索|查到|提供|发现|包含|明确|提及|说明|给出|规定|记载)|缺|查不到|找不到|无法|不可确定|尚无|无(?:法|依据|可用|相关|资料|明确|记载|对应)|不(?:包含|涉及|提供|明确|给出)|(?:超出|不在).{0,12}(?:范围|原件|规程)/u;

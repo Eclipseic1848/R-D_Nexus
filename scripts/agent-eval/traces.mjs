@@ -8,6 +8,7 @@ import { analyzeRequirement } from '../../server/requirement-analysis.mjs';
 import { verifiedCaseEvidence } from '../../shared/test-design-coverage.ts';
 import { comparePlanDraft, compareTestDraft, planSources } from './draft-outcomes.mjs';
 import { draftReader } from './draft-scope.mjs';
+import { parseStoredThread } from './history.mjs';
 
 const types = new Map(Object.entries({
   'requirement-analysis': 'requirement-analysis', 'project-planning': 'project-planning',
@@ -205,22 +206,30 @@ export async function evaluateTraces(database, sdkRoot) {
   const started = performance.now();
   const db = new DatabaseSync(database, { readOnly: true });
   const sessions = new Map(), drafts = new Map(), draftScope = {};
+  const counts = {}, byType = {};
   try {
     db.exec('PRAGMA query_only=ON; BEGIN');
     const readDrafts = draftReader(db);
     const hasOwner = db.prepare("SELECT name FROM pragma_table_info('assistant_threads') WHERE name='username'").get();
     for (const row of db.prepare(hasOwner ? 'SELECT username,json FROM assistant_threads' : 'SELECT json FROM assistant_threads').iterate()) {
-      const thread = JSON.parse(row.json);
+      const thread = parseStoredThread(row.json);
+      if (!thread) { increment(counts, 'invalidThread'); continue; }
       if (thread.kind === 'deleted-thread') continue;
       const type = types.get(thread.capabilityId) || types.get(thread.kind) || 'other';
       collectReceipts(thread, id => sessions.set(id, type));
-      for (const [id, draft] of readDrafts(thread, row.username, draftScope)) {
+      let threadDrafts;
+      try { threadDrafts = readDrafts(thread, row.username, draftScope); }
+      catch (error) {
+        if (!(error instanceof TypeError || error instanceof SyntaxError)) throw error;
+        increment(counts, 'draftReadError');
+        continue;
+      }
+      for (const [id, draft] of threadDrafts) {
         // 一份 SDK 记录只能对应一个可定位的业务快照。
         drafts.set(id, drafts.has(id) ? null : draft);
       }
     }
   } finally { db.close(); }
-  const counts = {}, byType = {};
   for (const [id, type] of sessions) {
     const group = byType[type] ??= {};
     increment(group, 'sessions');

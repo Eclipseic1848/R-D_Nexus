@@ -1,6 +1,7 @@
 import { isManagementRole } from '../shared/account-roles.mjs';
 import { formatIndicatorValue } from '../shared/indicator-format.mjs';
 import { knowledgeSourceTypes } from '../shared/knowledge-passages.mjs';
+import { projectTaskTitles } from '../shared/project-task-titles.mjs';
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from './catalog.mjs';
 import { projectExecutionCapability } from './project-execution.mjs';
@@ -57,7 +58,7 @@ function draftRequirement({ fields, messageText, context, draft }) {
 
 function draftProjectTasks({ fields, messageText, context, draft }) {
   const titles = fields.taskTitles == null || fields.taskTitles === '' ? messageText : fields.taskTitles;
-  const lines = text(titles, '任务名称').split(/\r?\n/).map(line => line.trim().replace(/^(?:[-*•]\s+|\d+[.)、]\s*)/, '')).filter(Boolean);
+  const lines = projectTaskTitles(text(titles, '任务名称'));
   if (!lines.length || lines.length > 20 || lines.some(line => line.length > 120)) error(400, '一次可编排1至20项任务，每个名称不超过120个字符');
   if (new Set(lines).size !== lines.length) error(400, '任务名称有重复，请先核对逐行任务清单');
   return {

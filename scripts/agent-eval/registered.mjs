@@ -44,6 +44,7 @@ function variants(taskType, history) {
   add('历史编号-布尔', '类型错误', { threadId: false }, [400]);
   add('业务对象编号-布尔', '类型错误', { contextId: false }, [400]);
   add('上轮消息编号-数组', '类型错误', { previousMessageId: [] }, [400]);
+  add('改稿消息编号-布尔', '类型错误', { reviewOf: false }, [400], { checkThreadCount: true });
   add('首问-未选择历史', '边界值', { threadId: null });
   add('办理模式-错误类型', '类型错误', { compose: 'false' }, [400]);
   add('询问模式-错误类型', '类型错误', { discuss: 'true' }, [400]);
@@ -55,8 +56,13 @@ function variants(taskType, history) {
   if (taskType === 'project.tasks') {
     for (const value of [false, 0]) add('任务名称-' + typeof value, '类型错误', { fields: { taskTitles: value } }, [400]);
     add('任务-重复清单', '约束违反', { fields: { taskTitles: '核对\n1. 核对' } }, [400]);
-    add('任务-一行上限', '边界值', { fields: { taskTitles: '实'.repeat(120) } });
-    add('任务-编号和无序清单', '正常变体', { fields: { taskTitles: '1、核对原文\r\n• 填写回执' } });
+    for (const [id, category, taskTitles, expectedTitles] of [
+      ['任务-一行上限', '边界值', '实'.repeat(120), ['实'.repeat(120)]],
+      ['任务-编号和无序清单', '正常变体', '1、核对原文\r\n• 填写回执', ['核对原文', '填写回执']],
+      ['任务-版本号开头', '正常变体', '2.4.0 版本联调', ['2.4.0 版本联调']],
+      ['任务-不同小数不可合并', '边界值', '0.5 小时复验\n1.5 小时复验', ['0.5 小时复验', '1.5 小时复验']],
+      ['任务-编号后有版本号', '正常变体', '1. 2.4版本联调\n2)3.5版本回归\n4.1版本验收', ['2.4版本联调', '3.5版本回归', '4.1版本验收']],
+    ]) add(id, category, { fields: { taskTitles } }, [200], { expectedTitles });
   }
   if (taskType === 'requirement.draft') {
     add('验收条件-缺失', '缺失参数', { fields: {} }, [400]);
@@ -104,11 +110,12 @@ export async function evaluateRegistered(history) {
   const initialPassword = randomBytes(24).toString('hex');
   let modelCalls = 0, invalidResult = false;
   const model = { run: async request => { modelCalls++; return invalidResult ? { value: {} } : modelResponse(request); } };
-  const app = createApp({ filename: ':memory:', seed: seedRegistered, initialPassword,
+  const app = createApp({ filename: ':memory:', seed: seedRegistered, initialPassword, memoryBackend: null, weknoraClient: null,
     knowledgeRuntimeOptions: model, dailyRuntimeOptions: model, changeImpactRuntimeOptions: model, businessDiscussionRuntimeOptions: model,
     projectExecutionRuntimeOptions: model, testDesignRuntimeOptions: model, inspectionRectificationRuntimeOptions: model });
   const rows = [];
   try {
+    const threadCount = app.store.db.prepare('SELECT count(*) AS n FROM assistant_threads');
     await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${app.server.address().port}/api`;
     const login = await fetch(base + '/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -140,8 +147,10 @@ export async function evaluateRegistered(history) {
               ...(test.review && { reviewOf: prior.messages.at(-1).id }) });
           }
           const before = modelCalls;
+          const threadsBefore = test.checkThreadCount ? threadCount.get().n : undefined;
           const { status, data } = await ask(request, test.anonymous);
           assert.ok(test.statuses.includes(status), `预期 HTTP ${test.statuses.join('/')}，实际 ${status}`);
+          if (test.checkThreadCount) assert.equal(threadCount.get().n, threadsBefore, '错误的改稿请求新建了会话');
           if (status === 200) {
             const thread = data.thread, reply = thread.messages.at(-1);
             assert.equal(thread.capabilityId, taskType);
@@ -149,7 +158,7 @@ export async function evaluateRegistered(history) {
               assert.equal(reply.references.length, 1);
               assert.equal(reply.content, (test.followUp ? '沿用上轮依据' : '本轮核对依据') + reply.references[0].name);
               if (request.contextId) assert.equal(reply.references[0].id, request.contextId);
-            } else checkReply(taskType, test.i, request, reply);
+            } else checkReply(taskType, test.i, request, reply, test.expectedTitles);
             if (reply.proposal) assert.equal(reply.proposal.status, 'pending');
             if (test.followUp) { assert.equal(thread.id, prior.id); assert.equal(thread.messages.length, 4); }
             if (test.independent) { assert.notEqual(thread.id, prior.id); assert.equal(thread.messages.length, 2); }

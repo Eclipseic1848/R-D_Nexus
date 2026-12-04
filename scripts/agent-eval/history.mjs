@@ -25,6 +25,13 @@ const bump = (counts, key, by = 1) => { counts[key] = (counts[key] || 0) + by; }
 const ms = start => Math.round((performance.now() - start) * 100) / 100;
 const defaultDb = resolve('data/workspace.sqlite');
 
+export function parseStoredThread(json) {
+  try {
+    const thread = JSON.parse(json);
+    return isObject(thread) ? thread : null;
+  } catch { return null; }
+}
+
 export function historyErrors(h) {
   const errors = [];
   if (h.malformed || h.unknown || h.storedContract.invalid || h.analysisEvidence.invalid || h.analysisEvidence.quoteNotInStoredSource
@@ -75,7 +82,8 @@ function shape(thread, kind) {
     ? hasText(row.content || row.message) || (Array.isArray(row.materialIds) && row.materialIds.length > 0)
     : row.role === 'assistant' && hasText(row.content || row.message)));
   // 反馈转入需求分析时会先保存原话，尚未发起生成的会话单列。
-  if (!answered && valid && kind === 'requirement-analysis' && thread.feedbackIds?.length) {
+  if (!answered && valid && kind === 'requirement-analysis' && Array.isArray(thread.feedbackIds)
+    && thread.feedbackIds.length && thread.feedbackIds.every(hasText)) {
     return { turns: users.length, pending: true };
   }
   let structured = true;
@@ -234,9 +242,8 @@ export function evaluateHistory(filename = defaultDb, { seeded = resolve(filenam
     }
     for (const { rowid, username, json } of db.prepare('SELECT rowid,username,json FROM assistant_threads ORDER BY rowid').iterate()) {
       report.rows++;
-      let thread;
-      try { thread = JSON.parse(json); } catch { report.malformed++; continue; }
-      if (!isObject(thread)) { report.malformed++; continue; }
+      const thread = parseStoredThread(json);
+      if (!thread) { report.malformed++; continue; }
       const kind = thread.kind ?? 'workflow';
       if (kind === 'deleted-thread') { report.deleted++; continue; }
       if (!kinds.has(kind)) { report.unknown++; continue; }
