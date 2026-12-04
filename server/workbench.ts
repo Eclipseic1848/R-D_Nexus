@@ -29,6 +29,7 @@ function workbenchError(status: number, message: string): never {
 }
 
 type MemoryDecision = { action: 'save' | 'offer'; preference: string };
+type WorkbenchAnswer = WorkBenchReply & { memoryDecision?: MemoryDecision };
 type WorkbenchContext = {
   offered?: string;
   today: string;
@@ -72,9 +73,9 @@ const workbenchPrompt = [
   '安排人员或查询任务排期入口时，用 read_staffing_match 核对当前任务的技能、排期和请假，缺少日期或人时时返回可填写的排期入口。追问周投入用 read_person_week 核对已提交、已确认、跨周和缺报。核对设备优先用 read_resource_schedule 查询日期和校准；容量、数量、单位或使用方缺失时先说明查到的占用，再询问缺项。用户改时间需要重新查证。人员分派和预约交给相应入口确认。',
   '可帮助生成待确认的文稿。实际提交、修改和审批由用户在相应业务入口操作，不得声称已执行。以清晰段落和换行组织正文。正文不写系统编号、网址或技术字段，相关入口通过返回字段提供。',
   '每一轮先结合当前用户原话和对话判断个人偏好。明确要求长期沿用或保存（包括“将其变成我的记忆”“刚才那种以后都用”）时 reportIntent 为 memory，memoryAction 为 save，memoryConsent 必须逐字引用本轮明确请求保存或跨会话沿用的短语。仅表达意愿、格式要求或喜好，并不等于要求长期保存。例如“我希望你在回复中，有条目的有章节有段落的表达”应按当轮要求回复并可 offer；随后的“将其变成我的记忆”才是保存授权。“汇报项目时一律先说风险”已明确要求默认沿用，可以直接 save。memoryTurn 用整数标记偏好原话所在的用户发言：0 是当前问题，1 是上一条用户发言，2 是再上一条（只数用户）。memoryText 必须从那条用户原话中连续摘取偏好的内容，保留用户措辞，不改写，不用助手回复代替。用户明确采纳助手自拟的具体约定时，memoryTurn 用 -1，memoryText 原样摘录最近一轮助手答复中被选中的文字；如果只是推测用户喜欢这个方案，用 offer 征求同意。指代上文时只提取用户说过或本轮明确选中的内容，不把助手举例、额外条款、知识或业务记录写成用户要求。指向不清时用 clarify 并在 message 里具体询问。',
-  '用户对待确认偏好表示同意（任何自然说法）用 accept，拒绝用 decline。更改候选内容并明确要求保存用 save。表达可复用的个人喜好但没有表示以后沿用，用 offer，给出 memoryText、memorySource，message 正常回应当轮需求；系统会问是否长期采用。已存在的偏好、普通称赞、引用他人要求、一次性指令或没有表达偏好的业务请求照常回答，不发起记忆操作。个人偏好不得当成组织规则。只有系统写入回执能告知已保存，模型正文始终不要声称已保存。',
+  '用户对待确认偏好表示同意（任何自然说法）用 accept 并以 memoryConsent 摘录本轮同意原话，拒绝用 decline。更改候选内容并明确要求保存用 save。表达可复用的个人喜好但没有表示以后沿用，用 offer，给出 memoryText、memorySource，message 正常回应当轮需求；系统会问是否长期采用。已存在的偏好、普通称赞、引用他人要求、一次性指令或没有表达偏好的业务请求照常回答，不发起记忆操作。个人偏好不得当成组织规则。只有系统写入回执能告知已保存，模型正文始终不要声称已保存。',
   '示例：用户说“以后周报先列风险”，返回 {"reportIntent":"memory","memoryAction":"save","memoryText":"周报先列风险","memoryConsent":"以后","memoryTurn":0}。用户随后说“按刚才说的存一下”，从上一条用户发言摘偏好，memoryTurn 为 1，memoryConsent 为“按刚才说的存一下”。',
-  '所有个人记忆操作使用 reportIntent=memory，除此以外沿用日报及普通问答协议。对单独的 save、accept、decline 只需相应字段，无需 message。',
+  '只办理记忆时使用 reportIntent=memory。用户同时提出业务问题时，用正常 reportIntent 和完整业务正文、依据，另加 memoryAction 及相应的记忆字段。对单独的 save、accept、decline 只需相应字段，无需 message。',
   '返回 JSON，itemIds 和 linkIds 只引用本轮查到的记录和入口。只咨询日报填报时 reportIntent 为 consult，按 read_my_work_report 返回的步骤和填报入口回答。普通业务问答用 none，以 message 回答；记忆请求仍使用 memory。缺少拟稿事实或本人不能填报时也用 consult，告诉用户需要补充什么。',
   '要求起草、修改或带入日报时 reportIntent 为 draft。调用 read_my_work_report 核对本人可填报的日期，以 reportDate 返回该日期，以 reportDraft 返回可直接填写的成稿原文。',
   '拟稿时必须返回 reportSupplement。用户同时查询的数量、合计、进度等业务问题逐项在这里给出查证后的结论，附上相应记录。生成成稿后，点本轮回复的「带入…日报草稿」，成稿自动追加到所选日期的「工作原文」。除成稿和带入外没有其他问题，reportSupplement 才填 null。',
@@ -108,7 +109,7 @@ function mentionedTaskIds(items: ReadonlyMap<string, WorkBenchItem>, message: st
 }
 
 export async function answerWorkbench(input: unknown, context: WorkbenchContext,
-  { run = runCoreMindJson, dataRoot }: { run?: typeof runCoreMindJson; dataRoot?: string } = {}): Promise<WorkBenchReply & { memoryDecision?: MemoryDecision }> {
+  { run = runCoreMindJson, dataRoot }: { run?: typeof runCoreMindJson; dataRoot?: string } = {}): Promise<WorkbenchAnswer> {
   const request = question(input, context.visibleIds);
   const hasThread = input && typeof input === 'object' && 'threadId' in input && input.threadId;
   const sources = [request.问题, ...(hasThread ? request.对话.filter(turn => turn.role === 'user').map(turn => turn.message).reverse() : [])];
@@ -124,25 +125,26 @@ export async function answerWorkbench(input: unknown, context: WorkbenchContext,
     input: { ...request, 今日: context.today, ...(previousDate && { 上轮日报日期: previousDate }), ...(context.offered && { 待确认的个人偏好: context.offered }) }, tools: context.tools,
   };
   let { value } = await run(prompt, { dataRoot });
-  function memoryReply(result: Record<string, unknown>) {
-    if (result?.reportIntent !== 'memory') return;
+  function memoryReply(result: Record<string, unknown>): WorkbenchAnswer | undefined {
     const reply = { items: [], itemIds: [], links: [] };
     const clarify = '你想把哪条要求作为以后默认使用的个人偏好？';
     const action = result.memoryAction;
     if (action === 'decline') return { ...reply, message: '这条要求只用于本次对话。' };
-    if (action === 'accept' && context.offered)
+    const consent = typeof result.memoryConsent === 'string' && result.memoryConsent.trim();
+    if (action === 'accept' && context.offered) {
+      if (!consent || !request.问题.includes(consent)) return;
       return { ...reply, message: '', memoryDecision: { action: 'save', preference: context.offered } as const };
+    }
     if (action === 'save' || action === 'offer') {
-      const consent = typeof result.memoryConsent === 'string' && result.memoryConsent.trim();
       const excerpt = typeof result.memoryText === 'string' && result.memoryText.trim();
       const fromAssistant = result.memoryTurn === -1 && hasThread;
       const selected = fromAssistant ? [...request.对话].reverse().find(turn => turn.role === 'assistant')?.message
         : typeof result.memoryTurn === 'number' && Number.isInteger(result.memoryTurn) && sources[result.memoryTurn];
       const source = selected || (excerpt && sources.find(text => text.includes(excerpt)));
       if (!source || !excerpt || (action === 'save' && !(consent && request.问题.includes(consent)))) return;
-      if (!source.includes(excerpt) && (fromAssistant || source === request.问题)) return;
+      if (!source.includes(excerpt)) return;
       if (source === request.问题 && consent === source && excerpt === consent && sources.length > 1) return;
-      const preference = source.includes(excerpt) ? excerpt : source.trim();
+      const preference = excerpt;
       if (preference.length <= 300) {
         const message = action === 'offer' ? '这次按「' + preference + '」处理。' : '';
         return { ...reply, message, memoryDecision: { action, preference } as MemoryDecision };
@@ -151,12 +153,18 @@ export async function answerWorkbench(input: unknown, context: WorkbenchContext,
     return { ...reply, message: action === 'clarify' && typeof result.message === 'string'
       && /[？?]/u.test(result.message) ? result.message.trim() : clarify };
   }
-  if (value?.reportIntent === 'memory') {
-    const memory = memoryReply(value);
-    if (memory) return memory;
-    const corrected = await run({ ...prompt, systemPrompt: workbenchPrompt +
-      '\n上次记忆动作缺少可核对的原文。仅输出完整 JSON。save 示例 {"reportIntent":"memory","memoryAction":"save","memoryTurn":1,"memoryText":"分章节列出要点","memoryConsent":"将其变成我的记忆"}。请将示例字段换成本轮真实原话。如果没有长期授权就用 offer。若仍不清楚所指，请返回 clarify 和一个具体问题。', input: { ...prompt.input, 上次判断: value } }, { dataRoot });
-    return memoryReply(corrected.value) ?? { message: '你想把哪条要求作为以后默认使用的个人偏好？', items: [], itemIds: [], links: [] };
+  let memory: WorkbenchAnswer | undefined;
+  if (value?.reportIntent === 'memory' || value?.memoryAction) {
+    memory = memoryReply(value);
+    if (!memory) {
+      const corrected = await run({ ...prompt, systemPrompt: workbenchPrompt +
+        '\n上次记忆动作缺少可核对的原文。仅输出完整记忆 JSON，memoryText 逐字复制连续原文，save 或 accept 的 memoryConsent 必须逐字复制当前用户同意的话。指代不明时返回 clarify 并询问具体内容。', input: { ...prompt.input, 上次判断: value } }, { dataRoot });
+      memory = memoryReply(corrected.value) ?? { message: '你想把哪条要求作为以后默认使用的个人偏好？', items: [], itemIds: [], links: [] };
+    }
+    if (value.reportIntent === 'memory') {
+      if (!memory.memoryDecision || typeof value.message !== 'string' || !value.message.trim() || claimsPersonalMemory(value.message)) return memory;
+      value = { ...value, reportIntent: 'none' };
+    }
   }
   const reportLinks = () => [...context.links.values()].filter(link => link.route.startsWith(reportPrefix));
   async function verifiedDraftLink() {
@@ -190,8 +198,11 @@ export async function answerWorkbench(input: unknown, context: WorkbenchContext,
       '\n核对用户的原话并重新给出完整 JSON。要保存个人偏好请返回 memory 操作及原话，成功回执由系统生成。普通问答使用非空 message 字符串，itemIds、linkIds 为已核对的字符串数组。要起草日报时补齐成稿和日期。',
     input: { ...prompt.input, 上次回答: value, 本轮已核对的日报入口: reportLinks() } }, { dataRoot });
     value = corrected.value;
-    const memory = memoryReply(value);
-    if (memory) return memory;
+    if (value?.reportIntent === 'memory') {
+      const correctedMemory = memoryReply(value);
+      if (correctedMemory) return correctedMemory;
+      workbenchError(502, '本轮记忆内容未核对完整，请重试');
+    }
     target = await verifiedDraftLink();
     if (!completeReport()) workbenchError(502, '本轮日报内容或填报日期未核对完整，请重试');
     if (!completeReply()) workbenchError(502, '本轮回答未完成，请重试');
@@ -224,5 +235,7 @@ export async function answerWorkbench(input: unknown, context: WorkbenchContext,
   if (target && !selected.some(link => link.id === target.id)) selected.push(target);
   const links = selected.map(link => link.id === target?.id
     && date ? { ...link, label: '带入 ' + date + ' 日报草稿', reportDraft: { date, text: message } } : link);
-  return { message: target ? message : message.trim(), ...(reportSupplement && { reportSupplement }), itemIds: items.map(item => item.id), items, links };
+  const clarification = memory && !memory.memoryDecision ? memory.message : '';
+  return { message: [target ? message : message.trim(), clarification].filter(Boolean).join('\n\n'), ...(reportSupplement && { reportSupplement }),
+    ...(memory?.memoryDecision && { memoryDecision: memory.memoryDecision }), itemIds: items.map(item => item.id), items, links };
 }

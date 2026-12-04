@@ -143,7 +143,7 @@ async function saveWorkbenchAnswer({ input, contextId, requestId, user, store, c
   if (memoryDecision && previous && !store.thread(user.id, previous.id)) fail(404, '找不到这段工作台对话');
   if (memoryDecision?.action === 'save') {
     const receipt = await saveMemory(memoryDecision.preference);
-    answer = { ...answer, ...receipt };
+    answer = { ...answer, message: [answer.message, receipt.message].filter(Boolean).join('\n\n'), links: [...answer.links, ...receipt.links] };
     personalCommand = true;
   }
   const sourceIds = [...new Set([...historySourceIds, ...previousSources, ...(answer.itemIds || [])])];
