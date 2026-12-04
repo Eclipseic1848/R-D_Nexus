@@ -613,8 +613,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), filen
   const sharedMemory = memoryBackend && createSharedMemory(store, memoryBackend);
   const administrator = initialAdmin?.username || 'Eclipseic1848';
   const libraryContext = user => ({ user, store, canRead, administrator });
-  const memoryCommand = (user, message, requestId, offered) => personalMemory.command(user.id, message, draft =>
-    writeKnowledgeLibrary({ ...libraryContext(user), input: { ...draft, action: 'save', scope: 'center', requestId } }).item, offered);
+  const memoryCommand = (user, message, requestId, parsePreference = true) => personalMemory.command(user.id, message, draft =>
+    writeKnowledgeLibrary({ ...libraryContext(user), input: { ...draft, action: 'save', scope: 'center', requestId } }).item, parsePreference);
   const readKnowledgeAttachments = knowledgeAttachmentReader(store.db);
   const selectFiles = store.db.prepare('SELECT id,recordId,name,mediaType,size,sha256,createdAt,createdBy FROM files WHERE recordId=?');
   const filesForRecord = id => selectFiles.all(id);
@@ -808,9 +808,9 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), filen
       reads.push({ name: tool.name, args, fingerprint: digest(result) });
       return result;
     } }));
-    const memoryReply = await memoryCommand(actor, input?.message, input?.requestId, offered);
+    const memoryReply = await memoryCommand(actor, input?.message, input?.requestId, false);
     const reply = memoryReply ? { ...memoryReply, items: [], itemIds: [], personalCommand: true } : await answerWorkbench(input,
-      { ...scope, tools, today: initial.desk.today, visibleIds: modelVisibleIds }, {
+      { ...scope, tools, today: initial.desk.today, visibleIds: modelVisibleIds, offered }, {
       ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...workbenchRuntimeOptions,
       run: withModelAudit(actor, 'workbench', workbenchRuntimeOptions?.run),
     });
@@ -1062,7 +1062,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), filen
       const historyResponse = await handleConversationHistory({
         route, method: req.method, user, store, params: requestUrl.searchParams,
         readBody: () => bodyOf(req), chatWorkbench: (input, offered, previousSources) => chatInWorkbench(token, input, offered, previousSources),
-        offerMemory: (message, priorMessages) => personalMemory.suggestion(user.id, message, priorMessages),
+        offerMemory: preference => personalMemory.suggestion(user.id, preference),
+        saveMemory: preference => personalMemory.savePreference(user.id, preference),
         readCurrentUser,
         readWorkbenchContext: (id, actor) => recordOf(store.records(), id, actor),
         referenceReader: () => {

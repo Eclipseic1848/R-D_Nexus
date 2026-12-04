@@ -76,6 +76,14 @@ function joinTextFields(value, fields) {
 }
 
 export function restoreModelText(value, fields, assistantId) {
+  if (assistantId === 'workbench' && Array.isArray(value?.message) && value.message.every(part => typeof part === 'string')) {
+    // 模型有时把标题和列表项各放一片，却省略片首换行。普通句内切片仍连续拼接。
+    const parts = value.message;
+    const heading = /^(?:#{1,6}\s+\S.*|\*\*[^*\n]{2,30}\*\*)$/u;
+    const item = /^(?:[-+*•]\s+|\d{1,3}[.)、]\s+)\S/u;
+    value.message = parts.map((part, i) => i && !/^\s*\n/u.test(part) && !/\n\s*$/u.test(parts[i - 1])
+      && (heading.test(part) || heading.test(parts[i - 1]) || item.test(part)) ? '\n' + part : part);
+  }
   joinTextFields(value, fields);
   if (assistantId === 'test-design' && Array.isArray(value.cases)) {
     for (const item of value.cases) joinTextFields(item, ['steps', 'expected']);
@@ -86,10 +94,15 @@ export function restoreModelText(value, fields, assistantId) {
   return value;
 }
 
+// 保存回执由业务服务生成，普通模型答复里的成功声明不能作为回执展示。
+export function claimsPersonalMemory(text) {
+  return typeof text === 'string' && /(?:^|[\n。！!])\s*(?:[【#*「\[]+\s*)?(?:(?:好的|好|可以)[，,。]\s*)?(?:我|系统)?(?:已经|已)(?:经)?(?:为你|帮你|将其|将这条(?:要求|偏好)?)?(?:记住|记为(?:你的)?长期偏好|(?:保存|存入|写入|记录)(?:到|为|了|至)?(?:你的|我的|个人|长期|这条)*(?:记忆|偏好))/u.test(text);
+}
+
 // 可预览的正文沿用各业务页面的字段，校验依赖出处或数值的回答由调用方决定何时展示。
 function ordinaryText(assistantId, value, input) {
   if (assistantId === 'workbench') {
-    return ['none', 'consult'].includes(value.reportIntent) ? value.message : undefined;
+    return ['none', 'consult'].includes(value.reportIntent) && !claimsPersonalMemory(value.message) ? value.message : undefined;
   }
   if (assistantId === 'daily-worklog') {
     return [input?.progress && value.progress, input?.blockers && value.blockers].filter(v => typeof v === 'string' && v).join('\n\n');

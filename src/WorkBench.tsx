@@ -236,7 +236,7 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
           <span className="workbench-speaker">{entry.role === 'assistant' ? '工作助手' : '你'}</span>
           {entry.role === 'assistant' ? <AssistantReplyBody text={entry.message} /> : <p>{entry.message}</p>}
           {entry.reportSupplement && <AssistantReplyBody text={entry.reportSupplement} />}
-          {entry.memorySuggestion && <p>你多次选择「{entry.memorySuggestion}」。以后也这样吗？回复“记住这个偏好”或“不用记住”。</p>}
+          {entry.memorySuggestion && <p>以后也按「{entry.memorySuggestion}」处理吗？</p>}
           {!!entry.items?.length && <ItemRows items={entry.items} {...itemProps} />}
           {!!entry.links?.length && <div className="workbench-links">{entry.links.map(link => {
             const purpose = assistantPurposeProps(link.reportDraft ? 'work-report.transfer' : link.route);

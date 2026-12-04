@@ -11,7 +11,13 @@ import { seedRecords } from '../server/seed.mjs';
 import { runCoreMindJson } from '../server/coremind-runtime.mjs';
 import { currentAssistantStream, currentAssistantUsage, serveAssistantStream, withAssistantUsage } from '../server/assistant-stream.mjs';
 import { replyMetadata } from '../server/assistant-feedback.mjs';
-import { subscribeModelStream } from '../server/model-stream.mjs';
+import { restoreModelText, subscribeModelStream } from '../server/model-stream.mjs';
+
+test('工作台保留流式标题与条目的换行，句内切片连续显示', () => {
+  const value = { message: ['本周', '进展如下。', '**一、需求评审**', '• 确认范围。', '• 输出纪要。', '\n\n**二、测试**', '\n- 完成回归。'] };
+  assert.equal(restoreModelText(value, ['message'], 'workbench').message,
+    '本周进展如下。\n**一、需求评审**\n• 确认范围。\n• 输出纪要。\n\n**二、测试**\n- 完成回归。');
+});
 import { discussBusiness } from '../server/business-discussion.mjs';
 
 test('普通追问和结构化草稿在模型输出结束前显示已核对的业务正文', () => {

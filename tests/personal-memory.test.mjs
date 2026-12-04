@@ -9,12 +9,38 @@ test('个人记忆服从明确指令，跨登录沿用，账号隔离，可纠�
   const password = randomBytes(18).toString('base64url');
   const prompts = [];
   const modelInputs = [];
-  const app = createApp({ memoryBackend: memoryTestBackend(), seed: seedRecords, filename: ':memory:', initialPassword: password,
+  const backend = memoryTestBackend();
+  let interruptWrite = false;
+  const app = createApp({ memoryBackend: { ...backend, async retain(...args) {
+    if (interruptWrite) throw new Error('验收模拟写入中断');
+    return backend.retain(...args);
+  } }, seed: seedRecords, filename: ':memory:', initialPassword: password,
     initialAdmin: { username: 'admin' },
     workbenchRuntimeOptions: { run: async modelRequest => {
       prompts.push(modelRequest.systemPrompt);
       modelInputs.push(modelRequest.input);
-      return { value: { message: '工作汇总' } };
+      const message = modelRequest.input.问题;
+      const seen = modelRequest.input.待确认的个人偏好;
+      const decision = (action, preference, source) => ({ value: {
+        reportIntent: 'memory', memoryAction: action, memoryText: preference, memoryTurn: message.includes(source) ? 0 :
+          (modelRequest.input.对话.filter(turn => turn.role === 'user').reverse().findIndex(turn => turn.message.includes(source)) + 1 || -1),
+        memoryConsent: message,
+      } });
+      if (message === '将其变成我的记忆') {
+        const source = modelRequest.input.对话.findLast(turn => turn.role === 'user')?.message;
+        return decision('save', '有条目的有章节有段落的表达', source);
+      }
+      if (message === '我希望你在回复中，有条目的有章节有段落的表达')
+        return { value: { message: '好的。你还可以要求我写明日期和出处。' } };
+      if (message === '这种按部门看成本的方式很合我的习惯') return decision('offer', '按部门看成本', '按部门看成本');
+      if (seen && message === '不用了，这回这样就好') return decision('decline');
+      if (seen && message === '就照你说的办，以后都用') return decision('accept');
+      if (message === '我喜欢先看成本超预算的项目') return decision('offer', '先看成本超预算的项目', '先看成本超预算的项目');
+      if (message === '把这条设为默认' && !modelRequest.input.对话.length) return decision('save', '助手擅自添加的内容', '不存在的用户原话');
+      if (message === '告诉我结果就行') return { value: { reportIntent: 'none', message: '【已记为长期偏好】' } };
+      if (message === '记住小王这个月薪酬是10000元') return decision('save', '小王这个月薪酬是10000元', message);
+      if (['以后看项目时，先展示交付风险', '以后汇报预算先讲月度差额'].includes(message)) return decision('save', message.slice(2), message);
+      return { value: { reportIntent: 'none', message: '工作汇总' } };
     } }, knowledgeRuntimeOptions: { run: async modelRequest => {
       prompts.push(modelRequest.systemPrompt);
       return { value: { answer: '请说明要查的对象。', status: 'clarify', sourceIds: [] } };
@@ -104,29 +130,40 @@ test('个人记忆服从明确指令，跨登录沿用，账号隔离，可纠�
   const continueWork = async (threadId, message) =>
     (await request('/workbench/chat', me, { threadId, message })).payload.thread;
   const first = await continueWork(undefined, '这次按部门看成本');
-  assert.equal(first.messages.at(-1).memorySuggestion, undefined);
-  const suggestion = await continueWork(first.id, '本次，按部门看成本。');
-  assert.equal(suggestion.messages.at(-1).memorySuggestion, '按部门看成本');
+  const temporary = await continueWork(first.id, '本次，按部门看成本。');
+  assert.equal(temporary.messages.at(-1).memorySuggestion, undefined);
+  const proposed = await continueWork(first.id, '这种按部门看成本的方式很合我的习惯');
+  assert.equal(proposed.messages.at(-1).memorySuggestion, '按部门看成本');
+  await ask(me, '就照你说的办，以后都用');
   assert.deepEqual(await read(me), []);
-  await ask(me, '可以');
-  assert.deepEqual(await read(me), []);
-  const rejected = await continueWork(first.id, '不用记住');
-  assert.match(rejected.messages.at(-1).message, /只用于本次对话/u);
-  const repeated = await continueWork(first.id, '这次按部门看成本');
+  const rejected = await continueWork(first.id, '不用了，这回这样就好');
+  assert.match(rejected.messages.at(-1).message, /只用于本次/u);
+  const repeated = await continueWork(first.id, '这种按部门看成本的方式很合我的习惯');
   assert.equal(repeated.messages.at(-1).memorySuggestion, undefined);
+  const suggested = await continueWork(undefined, '我喜欢先看成本超预算的项目');
+  const accepted = await continueWork(suggested.id, '就照你说的办，以后都用');
+  assert.match(accepted.messages.at(-1).message, /已记住「先看成本超预算的项目」/u);
+  const [approved] = await read(me);
+  await request('/personal-memory', me, { action: 'remove', id: approved.id });
+  const unclear = await ask(me, '把这条设为默认');
+  assert.match(unclear.message, /哪条要求/u);
+  await request('/workbench/chat', me, { message: '告诉我结果就行' }, 502);
+  const format = await continueWork(undefined, '我希望你在回复中，有条目的有章节有段落的表达');
   assert.deepEqual(await read(me), []);
-  await request('/logout', me, {});
-  me = await login('member');
-  const fresh = await continueWork(undefined, '本次按部门看成本');
-  const duplicate = await continueWork(fresh.id, '本次按部门看成本');
-  assert.equal(duplicate.messages.at(-1).memorySuggestion, undefined);
-
-  const next = await continueWork(first.id, '本次先看成本超预算的项目');
-  const proposed = await continueWork(next.id, '这次先看成本超预算的项目');
-  assert.equal(proposed.messages.at(-1).memorySuggestion, '先看成本超预算的项目');
-  const accepted = await continueWork(next.id, '可以');
-  assert.match(accepted.messages.at(-1).message, /已记住/u);
-  assert.deepEqual((await read(me)).map(item => item.text), ['先看成本超预算的项目']);
-  const again = await continueWork(next.id, '这次先看成本超预算的项目');
-  assert.equal(again.messages.at(-1).memorySuggestion, undefined);
+  const pref = '有条目的有章节有段落的表达';
+  const turn = { threadId: format.id, message: '将其变成我的记忆', requestId: 'save-format' };
+  interruptWrite = true;
+  const failed = (await request('/workbench/chat', me, turn, 503)).payload;
+  assert.match(failed.error, /同步暂未完成/u);
+  assert.equal(failed.message, undefined);
+  assert.equal((await read(me))[0].pending, true);
+  interruptWrite = false;
+  const answer = (await request('/workbench/chat', me, turn)).payload;
+  assert.equal(answer.message, '已记住「' + pref + '」。');
+  assert.equal(answer.links[0].route, 'personal-memory');
+  await request('/workbench/chat', me, turn);
+  assert.deepEqual((await read(me)).map(item => item.text), [pref]);
+  assert.deepEqual(await read(other), []);
+  await ask(me, '汇总我的项目');
+  assert.ok(prompts.at(-1).includes(pref));
 });
