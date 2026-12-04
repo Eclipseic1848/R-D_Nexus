@@ -55,6 +55,8 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
     const closed = (message) => ({ ...base, action: 'clarify', message });
     if (value.scope === 'unresolved') return closed(value.origin === 'named' ? clarifyRemoval : clarify);
     if (value.scope === 'ordinary') return { ...base, action: 'none', needsBusinessReply: true };
+    // 单纯的本轮办事请求不会改动记忆，无需用户另外授权才能处理。
+    if (value.scope === 'temporary' && base.needsBusinessReply && !offered) return { ...base, action: 'none' };
     if (['temporary', 'decline'].includes(value.scope) && !(typeof value.authorization === 'string'
       && value.authorization.trim() && question.includes(value.authorization.trim()))) return;
     if (value.scope === 'temporary') return { ...base, action: base.needsBusinessReply ? 'none' : 'decline' };

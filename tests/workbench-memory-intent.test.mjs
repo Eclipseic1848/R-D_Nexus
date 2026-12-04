@@ -84,3 +84,10 @@ test('对候选原样表示同意时沿用已展示内容，单独的指代不�
   assert.equal((await classifyWorkbenchMemory({ ...input, offered, run: run('offered') })).preference, offered);
   assert.equal((await classifyWorkbenchMemory({ ...input, run: run('history') })).action, 'clarify');
 });
+
+test('本轮润色请求即便没有长期授权也可正常办理', async () => {
+  const result = await classifyWorkbenchMemory({ question: '帮我把上一句话缩短。', history: [{ role: 'user', message: '材料已提交。' }],
+    run: async ({ input }) => ({ value: '有待确认候选' in input ? { scope: 'undecided' }
+      : { scope: 'temporary', needsBusinessReply: true, documentMode: 'compose' } }) });
+  assert.deepEqual(result, { action: 'none', needsBusinessReply: true, documentMode: 'compose' });
+});
