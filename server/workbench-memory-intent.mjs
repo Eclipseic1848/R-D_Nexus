@@ -8,6 +8,7 @@ const instructions = [
   '若有本轮已核对决定，按它确定 scope 和 authorization，只从历史找出被选做法；过往暂缓、当轮决定和所选文字分别核对。',
   '输出 {scope, origin, source, quote, authorization, needsBusinessReply, documentMode, documentTitle}。origin 可取 current（本句给足了实际内容）、priorUser（从历史用户发言选中）、priorAssistant（本人明确采纳助手提出的具体约定）、offered（同意正在等待确认的候选）、saved（再次确认或撤回刚保存的条目）、named（按本人所述识别已有条目）、unresolved（确实没有可用的指代对象）。先定位意图和对象，再抄原文。当前只有选项序号、指示词、某个主题或保存命令时，不得选 current，也不能把它们原样作为记忆。新对话不能从其他对话补出指代。',
   '需要新建候选或保存时，source 填 now 或对应的历史编号，quote 从这条原文逐字复制一段足以独立执行的具体做法。只取用户选定的那个内容，保留指定的名称、标题、顺序及适用对象；省掉旁边的临时限定、其他选项、无关事实和要求你保存的指令。除非本人明确采纳了助手的做法，使用本人发言作为来源。offered / saved 目标由系统关联，由它给出完整内容。standing、withdraw、temporary 和 decline 的 authorization 须逐字摘取当前用户体现该时间范围或撤回意向的完整分句；看清否定、推迟和指令对象。其余无值字段可省略。',
+  '区分描述写作习惯和索要一份成稿。用户在说自己希望助手怎样回复、某类材料通常怎样写，若没有要求现在交付某份具体材料，也未决定跨会话使用，应提出偏好候选；needsBusinessReply 为 false。候选保留材料的适用范围及所有并列的写法。',
   'documentTitle 仅逐字摘取本轮用户明确指定给当前成稿的整篇主标题。纯讨论的候选、引用他人的标题、栏目或小标题、只约定将来用法都不填；未指定主标题用 null。',
   'needsBusinessReply 是布尔值：当轮还要答问、起草、修改、比较、按特定格式处理材料时为 true；单独表达惯常偏好、单独确认保存或撤回时为 false。documentMode 只能是 compose 或 business。根据用户已给的材料或当前会话的已知进展写一份可直接使用的普通文稿、简报、说明或润色，且没有要求核验平台记录或办理平台日报填报时选 compose；用户陈述已知事实并指定材料的排版、标题或写法，所指文种由用户决定，无需办理其他业务，选 compose。只根据用户刚给的备选标题、措辞或版式比较优劣，也选 compose。要查询平台业务、核验记录、办理日报填报或没有此类文稿请求时选 business。',
 ].join('\n');
@@ -31,9 +32,9 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
   // 先核对用户此刻的决定，再用同一段可见历史定位所选内容。旧讨论不能取消新的授权。
   let current;
   if (turns.length) {
-    const { value } = await request({ 有待确认候选: Boolean(offered), 有刚保存的记忆: Boolean(saved), 当前发言: question },
+    const { value } = await request({ 有待确认候选: Boolean(offered), 有刚保存的记忆: Boolean(saved), 有本人已存记忆: preferences.length > 0, 当前发言: question },
       '仅根据当前用户本人的发言，判断本人此刻是否作出了跨会话个人记忆的决定。你无需知道被选项具体是什么。只输出 JSON {scope, authorization, reference}。'
-      + '明确决定今后沿用或要求保存用 standing；仅针对本份、本次，或把长期决定留待将来用 temporary；拒绝当前待确认候选用 decline；明确撤回已存条目用 withdraw。'
+      + '明确决定今后沿用或要求保存用 standing；仅针对本份、本次，或把长期决定留待将来用 temporary；拒绝当前待确认候选用 decline；本人决定停止或移除原有习惯用 withdraw，无需是本次对话保存的；判断动词的方向，提到长期偏好也可能是要移除它。'
       + '转述别人的话、纯业务问题、未明确授权的个人喜好、或需要听上文才能判断是否同意，返回 undecided。两种范围同时出现时，只把明确要长期沿用的部分作为 standing 的依据。'
       + 'authorization 从当前发言逐字摘录能表达该决定的完整分句。不能仅摘一个指代词。reference 表示本轮的具体做法从哪里来：原样同意正被征询的候选为 offered，原样重申刚存条目为 saved；依赖上下文选择或修改做法为 history；本句已给出可独立执行的具体做法为 current。其余为 null。');
     const evidence = typeof value?.authorization === 'string' && value.authorization.trim();
@@ -41,9 +42,17 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
       current = { scope: value.scope, authorization: evidence, reference: value.reference };
   }
   const input = { 本段对话: turns, 待确认候选: offered || null, 刚保存且仍生效: saved || null,
-    ...(current && { 本轮已核对决定: current }), 当前发言: question };
+    ...(current && { 本轮已核对决定: { scope: current.scope, authorization: current.authorization } }), 当前发言: question };
   async function resolve(value) {
     if (current && value) {
+      if ((value.scope === 'withdraw' && current.scope === 'standing')
+        || (value.scope === 'standing' && current.scope === 'withdraw')) {
+        const { value: direction } = await request({ 本轮原话: question },
+          '仅核对当前用户希望已有的个人偏好发生什么变化。原话是要保留或添加、还是要取消或移除？只输出 JSON {change,evidence}。'
+          + 'change 用 keep、remove 或 unclear；evidence 原样摘录本轮体现变化方向的完整动词分句。');
+        if (!['keep', 'remove'].includes(direction?.change) || typeof direction.evidence !== 'string' || !direction.evidence.trim() || !question.includes(direction.evidence)) return;
+        current = { ...current, scope: direction.change === 'remove' ? 'withdraw' : 'standing', authorization: direction.evidence };
+      }
       value = { ...value, scope: current.scope, authorization: current.authorization };
       if (current.scope === 'standing') {
         if (current.reference === 'offered' && offered) value.origin = 'offered';
@@ -83,9 +92,10 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
     }
     if (!['preference', 'standing'].includes(value.scope)) return;
     const action = value.scope === 'standing' ? 'save' : 'offer';
-    if (value.origin === 'unresolved') return closed(clarify);
+    if (value.origin === 'unresolved') return action === 'save' && turns.length ? undefined : closed(clarify);
     if (value.origin === 'offered' || value.origin === 'saved') {
       const preference = value.origin === 'offered' ? offered : saved;
+      if (action === 'save' && !preference && turns.length) return;
       return action === 'save' && preference ? { ...base, action, preference } : closed(clarify);
     }
     const quote = typeof value.quote === 'string' && value.quote.trim();
@@ -95,22 +105,25 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
     const src = value.source ? sources.get(value.source) : value.origin === 'current' ? sources.get('now')
       : matches.length === 1 ? matches[0] : undefined;
     if (!src || !quote || quote.length > 300 || !src.text.includes(quote)) return;
-    if (value.origin === 'current') {
+    // 历史编号及原话已核实。本人说过的具体做法以服务端保存的发言人为准。
+    const origin = action === 'save' && src.role === 'user' && src.id !== 'now'
+      && ['current', 'priorAssistant'].includes(value.origin) ? 'priorUser' : value.origin;
+    if (origin === 'current') {
       if (src.id !== 'now' || (turns.length && consent === quote && quote === question)) return;
-    } else if (value.origin === 'priorUser') {
+    } else if (origin === 'priorUser') {
       if (src.id === 'now' || src.role !== 'user') return;
-    } else if (value.origin === 'priorAssistant') {
+    } else if (origin === 'priorAssistant') {
       if (src.role !== 'assistant' || action !== 'save') return;
     } else return;
     let preference = quote;
-    const userSource = value.origin === 'priorUser' ? src : value.origin === 'priorAssistant'
+    const userSource = origin === 'priorUser' ? src : origin === 'priorAssistant'
       ? turns.findLast(turn => turn.role === 'user' && turn.text.includes(quote)) : undefined;
     if (userSource) {
       // 同一句指代可以同时选定以前的做法，并首次限定它适用的材料或流程。
       const { value: rule } = await request({ 当前发言: question, 用户历史原话: userSource.text, 历史已选片段: quote },
         '将用户在两次发言中确定的要求合并成一条可执行的个人偏好。只输出 JSON 对象，必须同时有 applicability 与 instruction 两个字段。'
-        + '先单独阅读当前发言，回答“用户把这种做法应用于哪项工作、哪种材料或哪个场景”。明确提到该对象时，applicability 必须逐字摘录本轮的具体对象名称，哪怕本轮以指代或序号描述做法。仅当本轮没有提出任何具体适用对象时才填 null。排除表示采纳的命令、时态、指示词和套话。'
-        + '再根据当前选择及用户历史原话，把被采纳的具体操作填入 instruction，只能从历史原话连续摘录。去掉仅供选择的选项序号、未选的其他做法和旁边的无关事实。保留操作本身及其指定内容、名称或顺序；若选定的操作本身就是排序，须保留该排序。无法确定选项时填 null。');
+        + '先单独阅读当前发言，回答“用户把这种做法应用于哪项工作、哪种材料或哪个场景”。明确提到该对象时，applicability 必须逐字摘录本轮的具体对象名称，哪怕本轮以指代或序号描述做法。仅当本轮没有提出任何具体适用对象时才填 null。仅收业务对象。存储位置、个人记忆本身、表示采纳的命令、时态和指示词均不是适用对象。'
+        + '再根据当前选择及用户历史原话，把被采纳的具体操作填入 instruction，只能从历史原话连续摘录。去掉仅供选择的选项序号、未选的其他做法和旁边的无关事实。保留原有适用材料、所有并列的格式要求及指定名称或顺序；若选定的操作本身就是排序，须保留该排序。无法确定选项时填 null。');
       const target = rule?.applicability;
       const instruction = typeof rule?.instruction === 'string' && rule.instruction.trim();
       if (!instruction || !userSource.text.includes(instruction) || !(quote.includes(instruction) || instruction.includes(quote))) return;
@@ -125,7 +138,7 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
   const decision = await resolve(value);
   if (decision) return decision;
   const { value: correction } = await request({ ...input, 待核对的判断: value }, instructions +
-    '\n重新核对来源编号、发言者、当前授权和偏好原文。授权说明是否长期采用，偏好原文说明具体采用什么；如需到上文找出具体内容，应返回真实的历史编号；没有可用对象时 origin 为 unresolved。');
+    '\n重新核对来源编号、发言者、当前授权和偏好原文。授权说明是否长期采用，偏好原文说明具体采用什么；如需到上文找出具体内容，应返回真实的历史编号；优先核对用户自己说的要求，逐字复制其内容。助手对它的复述和追问不能取代用户原话。source 指向那条发言的 id，origin 根据该条 role 判断。没有可用对象时 origin 为 unresolved。');
   const corrected = await resolve(correction);
   if (corrected) return corrected;
   const unresolvedScope = current?.scope ?? correction?.scope;
