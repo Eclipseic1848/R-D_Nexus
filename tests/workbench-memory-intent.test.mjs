@@ -137,3 +137,25 @@ test('旧会话无候选时按用户原话恢复复合要求，保留历史中�
   };
   assert.equal((await classifyWorkbenchMemory({ question, history, run })).preference, '演练材料：用行动卡作小标题，后面分条写');
 });
+
+test('撤回时可按本人已有条目核对目标，起草本轮材料时单独核对交付内容', async () => {
+  const prefs = [{ id: 'p', text: '交接材料列明交接人' }];
+  const remove = await classifyWorkbenchMemory({ question: '取消交接材料列人的习惯', preferences: prefs,
+    run: async ({ input }) => ({ value: input.本人可选记忆 ? { number: 1 }
+      : { scope: 'withdraw', origin: 'unresolved', authorization: '取消交接材料列人的习惯', needsBusinessReply: false, documentMode: 'business' } }) });
+  assert.equal(remove.id, 'p');
+  const draft = await classifyWorkbenchMemory({ question: '按这些事实写份周报。', preferences: prefs,
+    run: async ({ input }) => ({ value: input.当前请求 ? { route: 'compose' }
+      : { scope: 'ordinary', needsBusinessReply: true, documentMode: 'business' } }) });
+  assert.equal(draft.documentMode, 'compose');
+});
+
+test('整项采纳前一轮唯一的复合写法时保留材料、栏目和分条要求', async () => {
+  const text = '我的交班说明用现场情况作小标题，接着逐条列出待办。';
+  const question = '这项可以成为我的惯例。';
+  const result = await classifyWorkbenchMemory({ question, history: [{ role: 'user', message: text }],
+    run: async ({ input }) => ({ value: input.历史用户整句 ? { keepWhole: true } : '有待确认候选' in input
+      ? { scope: 'standing', authorization: question, reference: 'history' }
+      : { scope: 'standing', origin: 'priorUser', source: 'h1', quote: '逐条列出待办', authorization: question, needsBusinessReply: false, documentMode: 'business' } }) });
+  assert.equal(result.preference, text);
+});

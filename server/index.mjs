@@ -894,9 +894,11 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     const preferences = personalMemory.list(actor.id).filter(item => !item.pending).map(({ id, text }) => ({ id, text }));
     const saved = preferences.find(item => item.id === savedId);
     const reply = memoryReply ? { ...memoryReply, items: [], itemIds: [], personalCommand: true } : await answerWorkbench(input,
-      { ...scope, tools, today: initial.desk.today, visibleIds: modelVisibleIds, offered, saved: saved?.text, savedId: saved?.id, preferences }, {
+      { ...scope, tools, today: initial.desk.today, visibleIds: modelVisibleIds, offered, saved: saved?.text, savedId: saved?.id, preferences,
+        recallDocumentPreferences: query => personalMemory.recalledPreferences(actor.id, query) }, {
       ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...workbenchRuntimeOptions,
       run: withModelAudit(actor, 'workbench', workbenchRuntimeOptions?.run),
+      documentRun: withModelAudit(actor, 'workbench', workbenchRuntimeOptions?.run, false),
       intentRun: withModelAudit(actor, 'workbench.memory-intent', workbenchRuntimeOptions?.intentRun, false),
     });
     const user = currentUser();

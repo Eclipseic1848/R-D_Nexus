@@ -81,7 +81,7 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
     if (value.scope === 'withdraw') {
       if (value.origin === 'saved' && savedId && preferences.some(row => row.id === savedId && row.text === saved))
         return { ...base, action: 'forget', id: savedId };
-      if (value.origin === 'unresolved' || !preferences.length) return closed(clarifyRemoval);
+      if (!preferences.length) return closed(clarifyRemoval);
       // 仅在用户主动要求遗忘时展示本人可管理的候选。编号由服务端映射，模型不能指定任意记录。
       const entries = preferences.map(({ text }, index) => ({ number: index + 1, text }));
       const { value: match } = await request({ ...input, 本人可选记忆: entries },
@@ -118,6 +118,12 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
     const userSource = origin === 'priorUser' ? src : origin === 'priorAssistant'
       ? turns.findLast(turn => turn.role === 'user' && turn.text.includes(quote)) : undefined;
     if (userSource) {
+      if (action === 'save' && userSource.text.length <= 300) {
+        const { value: reuse } = await request({ 历史用户整句: userSource.text, 本轮采纳: question },
+          '判断原封不动保存历史用户的整句话能否准确代表本轮决定。仅当原句全文都是同一项个人要求（可以含适用材料及多个并列写法），'
+          + '且用户现在整体采纳、未改变范围或选取一部分，返回 {"keepWhole":true}。涉及未选备选、临时限定、其他事实或其他工作指令时一律返回 {"keepWhole":false}。');
+        if (reuse?.keepWhole === true) return { ...base, action, preference: userSource.text };
+      }
       // 同一句指代可以同时选定以前的做法，并首次限定它适用的材料或流程。
       const { value: rule } = await request({ 当前发言: question, 用户历史原话: userSource.text, 历史已选片段: quote },
         '将用户在两次发言中确定的要求合并成一条可执行的个人偏好。只输出 JSON 对象，必须同时有 applicability 与 instruction 两个字段。'
@@ -133,13 +139,20 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
     if (preference.length <= 300) return { ...base, action, preference };
   }
 
+  async function route(decision, model) {
+    if (decision.documentMode !== 'business' || !decision.needsBusinessReply || (!preferences.length && model?.scope !== 'temporary')) return decision;
+    const { value } = await request({ 当前请求: question, 上轮发言: turns.at(-1)?.text },
+      '仅判断要交付哪种业务结果。用本轮给的事实直接写稿、按指定标题或版式编排材料、润色或比较候选写法，返回 {"route":"compose"}。'
+      + '查企业平台真实记录、问工作流程、咨询或操作实际日报填报等，返回 {"route":"business"}。按使用者点名的具体材料判断文种。');
+    return value?.route === 'compose' ? { ...decision, documentMode: 'compose' } : decision;
+  }
   const { value } = await request(input);
   const decision = await resolve(value);
-  if (decision) return decision;
+  if (decision) return route(decision, value);
   const { value: correction } = await request({ ...input, 待核对的判断: value }, instructions +
     '\n重新核对来源编号、发言者、当前授权和偏好原文。授权说明是否长期采用，偏好原文说明具体采用什么；如需到上文找出具体内容，应返回真实的历史编号；优先核对用户自己说的要求，逐字复制其内容。助手对它的复述和追问不能取代用户原话。source 指向那条发言的 id，origin 根据该条 role 判断。没有可用对象时 origin 为 unresolved。');
   const corrected = await resolve(correction);
-  if (corrected) return corrected;
+  if (corrected) return route(corrected, correction);
   const unresolvedScope = current?.scope ?? correction?.scope;
   // 最后仅做指代消解：模型选原话编号与摘录，服务端核对来源、作者和适用范围。
   if (unresolvedScope === 'standing' && current?.authorization && turns.length) {
