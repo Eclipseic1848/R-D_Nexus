@@ -16,6 +16,10 @@ test('问策逐轮复制正文和办理入口，链接能重新打开个人记�
   const password = randomBytes(18).toString('base64url');
   const app = createApp({ memoryBackend: memoryTestBackend(), filename: ':memory:', initialAdmin: { username: 'admin' }, initialPassword: password,
     seed: () => seedRecords().map(item => item.id === 'ORG-RD' ? { ...item, data: { ...item.data, nameZh: '研发中心' } } : item),
+    workbenchRuntimeOptions: { run: async ({ input }) => ({ value: {
+      reportIntent: 'memory', memoryAction: 'save', memoryText: '准备周会材料时，先列需要我拍板的事项',
+      memoryTurn: 0, memoryConsent: input.问题.slice(0, 2),
+    } }) },
     wenceRuntimeOptions: { run: async ({ input, systemPrompt }) => ({ value: {
       message: input.问题 === '帮我准备下次例会提纲。' && systemPrompt.includes('先列需要我拍板的事项')
         ? '一、需要我拍板的事项' : '这是只有正文的答复。', referenceIds: [],
