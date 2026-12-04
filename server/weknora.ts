@@ -49,14 +49,14 @@ export function createWeKnoraClient(env = process.env): WeKnoraClient | undefine
   const knowledgePath = (id: string) => '/knowledge/' + encodeURIComponent(id);
   const json = (input: object) => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
 
-  async function request<T>(path: string, init: RequestInit = {}, upload = false): Promise<T> {
+  async function request<T>(path: string, init: RequestInit = {}, timeout = 8_000, allowDuplicate = false): Promise<T> {
     const headers = new Headers(init.headers);
     headers.set('X-API-Key', apiKey!);
     const response = await fetch(new URL('/api/v1' + path, base!), {
-      ...init, headers, redirect: 'error', signal: AbortSignal.timeout(upload ? 45_000 : 8_000),
+      ...init, headers, redirect: 'error', signal: AbortSignal.timeout(timeout),
     }).catch(() => { throw new WeKnoraError(0); });
     const result = await response.json().catch(() => ({})) as Envelope<T>;
-    if (upload && response.status === 409 && result?.code === 'duplicate_file' && result.data) return result.data;
+    if (allowDuplicate && response.status === 409 && result?.code === 'duplicate_file' && result.data) return result.data;
     if (!response.ok || result?.success !== true) throw new WeKnoraError(response.ok ? 502 : response.status);
     return result.data as T;
   }
@@ -66,7 +66,7 @@ export function createWeKnoraClient(env = process.env): WeKnoraClient | undefine
       const form = new FormData();
       form.set('file', new Blob([new Uint8Array(content)]), name);
       if (metadata) form.set('metadata', JSON.stringify(metadata));
-      return documentState(await request(libraryPath + '/knowledge/file', { method: 'POST', body: form }, true));
+      return documentState(await request(libraryPath + '/knowledge/file', { method: 'POST', body: form }, 45_000, true));
     },
     async document(id) {
       return documentState(await request(knowledgePath(id)));
@@ -80,7 +80,7 @@ export function createWeKnoraClient(env = process.env): WeKnoraClient | undefine
       const result = await request<SearchResult[]>(libraryPath + '/hybrid-search', {
         method: 'POST', ...json({ query_text: query, knowledge_ids: [...allowed], match_count: 12,
           ...(rerankModel && { rerank: { enabled: true, model_id: rerankModel } }) }),
-      });
+      }, 25_000);
       if (!Array.isArray(result)) throw new WeKnoraError(502);
       return result.flatMap(hit => {
         if (!hit?.id || !allowed.has(hit.knowledge_id) || !hit.content?.trim()) return [];
