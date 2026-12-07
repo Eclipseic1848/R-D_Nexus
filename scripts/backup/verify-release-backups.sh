@@ -55,7 +55,7 @@ fi
 
 for snapshot in "$@"; do
   id=$(basename -- "$snapshot")
-  if ! "$node" "$script_dir/restore.mjs" "$snapshot" "$scratch/work-$id" >"$scratch/work.log" 2>&1; then
+  if ! "$node" "$script_dir/../restore.mjs" "$snapshot" "$scratch/work-$id" >"$scratch/work.log" 2>&1; then
     printf '备份 %s 的研枢工作库恢复失败。\n' "$id" >&2
     exit 1
   fi

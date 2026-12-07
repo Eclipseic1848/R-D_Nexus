@@ -10,7 +10,7 @@
     "dev": "node scripts/development/dev.mjs",
     "start": "node server/index.mjs --work",
     "backup": "node scripts/backup.mjs",
-    "restore": "node scripts/backup/restore.mjs",
+    "restore": "node scripts/restore.mjs",
     "lint": "node node_modules/eslint/bin/eslint.js src server shared scripts tests worker",
     "test": "node --test \"tests/{*.test.mjs,!(browser|sites)/**/*.test.mjs}\"",
     "typecheck": "node node_modules/typescript/bin/tsc",
