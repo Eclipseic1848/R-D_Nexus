@@ -171,6 +171,29 @@ test('账户编辑在窄屏可见，写入后的读取失败可单独重试', { 
     await row.getByText('桌面端已更新', { exact: true }).waitFor();
     await page.getByRole('button', { name: '创建账户', exact: true }).waitFor();
     assert.equal(app.store.accounts().find(account => account.username === 'member.1')?.name, '桌面端已更新');
+
+    await edit.click();
+    await page.getByLabel('姓名', { exact: true }).fill('需要保留的姓名');
+    const other = await returningUserPage(browser, app);
+    await other.goto(url + '/#accounts');
+    await other.getByLabel('账号', { exact: true }).fill('rd.admin');
+    await other.getByLabel('密码', { exact: true }).fill(password);
+    await other.getByRole('button', { name: '登录', exact: true }).click();
+    const otherRow = other.locator('.account-list article').filter({ hasText: 'member.1' });
+    await otherRow.getByRole('button', { name: '停用', exact: true }).click();
+    await other.getByRole('button', { name: '确认停用', exact: true }).click();
+    await otherRow.getByText('已停用', { exact: false }).waitFor();
+    await other.close();
+
+    await page.getByRole('button', { name: '保存授权', exact: true }).click();
+    await page.getByRole('alert').filter({ hasText: '账户授权已有更新' }).waitFor();
+    assert.equal(await page.getByLabel('姓名', { exact: true }).inputValue(), '需要保留的姓名');
+    assert.equal(await page.getByRole('button', { name: '保存授权', exact: true }).isEnabled(), false);
+    await page.getByText(/最新授权.*已停用/u).waitFor();
+    await page.getByRole('button', { name: '按最新授权继续编辑', exact: true }).click();
+    await page.getByRole('button', { name: '保存授权', exact: true }).click();
+    await row.getByText('需要保留的姓名', { exact: true }).waitFor();
+    assert.equal(app.store.accounts().find(account => account.username === 'member.1')?.active, false);
   } finally {
     await browser?.close();
     await app.close();

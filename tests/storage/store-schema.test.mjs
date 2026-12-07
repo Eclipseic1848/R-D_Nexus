@@ -27,7 +27,7 @@ async function legacyPath(t) {
 test('全新工作库记录迁移版本，真实附件查询和查重均可使用索引', async () => {
   const store = openStore(':memory:', undefined, password, { username: 'qa.admin', name: '验收管理员' });
   try {
-    assert.equal(schemaVersion(store.db), 4);
+    assert.equal(schemaVersion(store.db), 5);
     assert.equal((await store.authenticate('qa.admin', password)).role, 'admin');
     for (const [filter, bindings] of [
       ['recordId=?', ['FILE-RECORD']],
@@ -45,7 +45,7 @@ test('版本三会话库升级后使用历史索引，保留旧会话的账号�
   const store = openStore(':memory:', undefined, password, { username: 'qa.admin', name: '验收管理员' });
   try {
     const { db } = store;
-    db.exec(`DROP INDEX assistant_threads_history_order; PRAGMA user_version=3;
+    db.exec(`DROP INDEX assistant_threads_history_order; ALTER TABLE users DROP COLUMN version; PRAGMA user_version=3;
       INSERT INTO users(username) VALUES ('other.member');`);
     const before = { id: 'THREAD-B', updatedAt: '2026-10-02T00:00:00.000Z' };
     store.saveThread('qa.admin', { id: 'THREAD-A', updatedAt: '2026-10-01T00:00:00.000Z' });
@@ -60,7 +60,7 @@ test('版本三会话库升级后使用历史索引，保留旧会话的账号�
 
     migrateStoreSchema(db);
 
-    assert.equal(schemaVersion(db), 4);
+    assert.equal(schemaVersion(db), 5);
     assert.match(queryPlan(), /SEARCH assistant_threads USING INDEX assistant_threads_history_order/u);
     assert.doesNotMatch(queryPlan(), /TEMP B-TREE/u);
     assert.deepEqual(store.threads('qa.admin', 'workflow', null, null, { limit: 2 }).map(row => row.id), ['THREAD-C', 'THREAD-B']);
@@ -107,11 +107,12 @@ test('旧库升级和再次打开保留账户授权、附件内容、审计及�
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const store = openStore(filename);
     try {
-      assert.equal(schemaVersion(store.db), 4);
+      assert.equal(schemaVersion(store.db), 5);
       assert.equal(store.db.prepare("SELECT COUNT(*) AS count FROM sqlite_schema WHERE name='files_record_id'").get().count, 1);
       assert.deepEqual(store.records(), [record]);
       assert.deepEqual(await store.authenticate('old.manager', password), { id: 'old.manager', name: '旧经理', role: 'manager', personId: 'PERSON-1', expiresAt, managementOrgId: 'ORG-1' });
       assert.equal(await store.authenticate('old.disabled', password), null);
+      assert.deepEqual(store.accounts().map(account => account.version), [1, 1]);
       assert.deepEqual(Buffer.from(store.db.prepare('SELECT content FROM files WHERE id=?').get('FILE-1').content), file);
       assert.deepEqual({ ...store.db.prepare('SELECT fingerprint,response FROM requests WHERE id=?').get('request-1') }, { fingerprint: 'original-fingerprint', response });
       assert.equal(store.audits().length, 300);
@@ -151,8 +152,8 @@ test('索引创建失败会回滚已执行的建表和补列，改正旧库后�
   }
   const retried = openStore(filename);
   try {
-    assert.equal(schemaVersion(retried.db), 4);
-    assert.deepEqual(columns(retried.db, 'users').slice(-3), ['active', 'expiresAt', 'managementOrgId']);
+    assert.equal(schemaVersion(retried.db), 5);
+    assert.deepEqual(columns(retried.db, 'users').slice(-4), ['active', 'expiresAt', 'managementOrgId', 'version']);
     assert.equal(retried.accounts()[0].name, '旧经办人');
     assert.equal(retried.accounts()[0].active, true);
   } finally {
