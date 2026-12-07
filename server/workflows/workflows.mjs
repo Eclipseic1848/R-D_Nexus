@@ -636,7 +636,9 @@ define('worklog.submit', '提交日报与工时', 'WorkLog', '草稿|已退回',
   const hours = number(data.effortValue, '工时'); assert(hours > 0 && hours <= 24, '单条日报工时应大于0且不超过24小时');
   assert(data.reportedDate, '请先填写日报日期');
   const sameDay = typed(context.records, 'WorkLog').filter(item => item.id !== context.record.id && item.data.workAssignee === data.workAssignee && item.data.reportedDate === data.reportedDate && ['已提交', '已确认'].includes(status(item, context.records)));
-  assert(sameDay.every(item => item.data.effortUnit === 'person-hour') && hours + sameDay.reduce((sum, item) => sum + Number(item.data.effortValue), 0) <= 24, '同一人员当日累计工时不得超过24小时');
+  const validHours = sameDay.every(item => item.data.effortUnit === 'person-hour' && Number.isFinite(Number(item.data.effortValue)));
+  assert(validHours && decimalSum([24, -hours, ...sameDay.map(item => -Number(item.data.effortValue))]).coefficient >= 0n,
+    '同一人员当日累计工时不得超过24小时');
   if (context.user.role === 'member') assert(data.workAssignee === context.user.personId, '只能提交本人的日报');
   if (typeof context.input.evidence === 'string' && context.input.evidence.trim()) saveEvidence(context);
   context.details = { explanation: '日报与工时已提交，等待确认。' };
