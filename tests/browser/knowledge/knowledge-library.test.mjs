@@ -392,6 +392,15 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   await admin.getByLabel('搜索知识').fill('查不到的词');
   await admin.getByText('当前没有符合条件的资料', { exact: true }).waitFor();
   assert.equal(await admin.getByRole('alert').count(), 0);
+
+  await admin.setViewportSize({ width: 1280, height: 840 });
+  await openSidebarItem(admin, '研发交付', '知识成果');
+  await admin.getByRole('tab', { name: /知识与代码/u }).click();
+  await admin.getByRole('textbox', { name: '搜索当前记录' }).fill(nextTitle);
+  const archivedRow = admin.locator('tr').filter({ hasText: nextTitle });
+  await archivedRow.getByText('已归档', { exact: true }).filter({ visible: true }).first().waitFor();
+  const [archivedCsv] = await Promise.all([admin.waitForEvent('download'), openTitle('导出').click()]);
+  assert.match(await readFile(await archivedCsv.path(), 'utf8'), /"研发周报检查规则修订","[^"]+","已归档"/u);
 });
 
 test('精简工作区下，知识档案从业务列表编辑时读取原文，保存标题保留正文', { timeout: 35_000 }, async t => {

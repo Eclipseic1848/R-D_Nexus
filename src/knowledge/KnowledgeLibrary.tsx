@@ -4,6 +4,7 @@ import { diffChars, type Change } from 'diff';
 import { api, dateText, newRequestId } from '../api/api.js';
 import { useConversationDraft, type ConversationDrafts } from '../conversations/conversation-drafts.ts';
 import { RecordAttachments } from '../records/RecordAttachments.jsx';
+import { knowledgePublicationStatus } from '../../shared/knowledge/knowledge-status.ts';
 import { knowledgeBodyParts, knowledgeMatch } from '../../shared/knowledge/knowledge-passages.mjs';
 import { workspaceRoute } from '../workspace/workspace-route.js';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
@@ -53,10 +54,7 @@ type KnowledgeDraft = { title: string; body: string; scope: Scope; organizationI
 type VersionComparison = { entry: Entry; previous: Entry; changes?: Change[] };
 function entryStatus(entry: EntrySummary) {
   if (entry.status === 'existing') return ['业务参考资料', entry.sourceStatus && '原记录：' + entry.sourceStatus].filter(Boolean).join(' · ');
-  if (entry.archive) return '已归档';
-  if (entry.status === 'published') return entry.active ? '已发布 · 当前生效' : '已发布 · 历史版本';
-  if (entry.status === 'withdrawn') return '已撤回';
-  return entry.status === 'draft' ? '草稿' : '待发布';
+  return knowledgePublicationStatus(entry);
 }
 
 function KnowledgeReview({ review, recordVersion, location, busy, save, openRevision }: {
