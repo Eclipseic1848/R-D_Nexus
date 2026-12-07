@@ -174,8 +174,11 @@ test('账户编辑在窄屏可见，写入后的读取失败可单独重试', { 
 
     await edit.click();
     await page.getByLabel('姓名', { exact: true }).fill('需要保留的姓名');
-    const other = await page.context().newPage();
+    const other = await returningUserPage(browser, app);
     await other.goto(url + '/#accounts');
+    await other.getByLabel('账号', { exact: true }).fill('rd.admin');
+    await other.getByLabel('密码', { exact: true }).fill(password);
+    await other.getByRole('button', { name: '登录', exact: true }).click();
     const otherRow = other.locator('.account-list article').filter({ hasText: 'member.1' });
     await otherRow.getByRole('button', { name: '停用', exact: true }).click();
     await other.getByRole('button', { name: '确认停用', exact: true }).click();
