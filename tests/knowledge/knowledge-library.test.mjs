@@ -75,6 +75,12 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   assert.equal((await reviewer('state')).recycledKnowledgeDrafts.some(item => item.id === draft.id), false);
   const { record: expired } = await author('records', { type: 'Requirement', data: { nameZh: '已撤回需求', ownedBy: people.get('library.writer') } }, 201);
   await author('records/' + expired.id, { version: expired.version }, 200, 'DELETE');
+  const selection = { ids: [draft.id, expired.id], fields: ['deletedAt', 'description', 'currentStatus'], scope: 'recycle' };
+  const scoped = await author('export', selection);
+  assert.deepEqual(scoped.records.map(record => record.id), [draft.id, expired.id]);
+  assert.ok(scoped.records.every(record => typeof record.deletedAt === 'string'
+    && record.data.answerText === undefined && record.data.description === undefined));
+  assert.deepEqual((await reviewer('export', selection)).records.map(record => record.id), [expired.id]);
   const recycled = await author('export?recycle=1');
   assert.ok(recycled.records.some(item => item.id === expired.id));
   const exportedDraft = recycled.records.find(item => item.id === draft.id);

@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { ArrowDownToLine, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, FilePlus2, Pencil, Plus, RotateCcw, Search, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react';
 import { effectiveManagementOrganizationId, isManagementRole } from '../../shared/organization/account-roles.mjs';
-import { api, csv, dateText, download, formatIndicatorValue, formatMappingStatus, formatTestOutcome, newRequestId, previousCalendarDate, showsWorkflowStatus, titleOf, workflowStatus } from '../api/api';
+import { csv, dateText, download, exportRecordList, formatIndicatorValue, formatMappingStatus, formatTestOutcome, newRequestId, previousCalendarDate, showsWorkflowStatus, titleOf, workflowStatus } from '../api/api';
 import { assistantRecordTabs, assistantWorkspaces, businessModules, formProfiles, recordAssistantEntries } from './management';
 import { Badge, Empty } from '../app/App';
 import { WorkspaceTabs } from '../workspace/WorkspaceTabs';
@@ -143,9 +143,10 @@ export function ManagementWorkspace({ route, params, updateParams, catalog, reco
   };
   const exportCurrent = async () => {
     try {
-      const result = await api(recycled ? '/export?recycle=1' : '/export');
-      const allowed = new Map([...(result.labels || []), ...(result.records || result)].map(r => [r.id, r]));
-      const rows = matched.map(r => allowed.get(r.id)).filter(r => r && (recycled ? r.deleted : !r.deleted && (!r.archived || showArchived)));
+      const scope = recycled ? 'recycle' : showArchived ? 'includingArchived' : 'current';
+      const { records: rows, labels } = await exportRecordList(matched.map(item => item.id),
+        showStatus ? [...fields, 'currentStatus'] : fields, scope);
+      const allowed = new Map(labels.map(record => [record.id, record]));
       download(`${module?.label || '回收站'}-${activeTab?.label || '记录'}.csv`, csv([['编号', '名称', '类型', ...(showStatus ? ['状态'] : []), '负责人', ...fields.map(fieldLabel)], ...rows.map(r => [r.id, titleOf(r), label(r.type), ...(showStatus ? [workflowStatus(r, allowed.get(r.data.currentStatus))] : []), titleOf(allowed.get(r.data.ownedBy)), ...fields.map(k => catalog.relations[k] ? [].concat(r.data[k] || []).map(id => allowed.has(id) ? titleOf(allowed.get(id)) : '').join('、') : fieldValue(r, k))])]), 'text/csv;charset=utf-8');
       notify(`已导出 ${rows.length} 条记录`);
     } catch (error) { notify(error.message); }

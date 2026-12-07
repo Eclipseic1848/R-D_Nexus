@@ -10,12 +10,16 @@ export function streamApi(path, body, callbacks) {
   return requestApi(path, body, 'POST', callbacks);
 }
 
-async function requestApi(path, body, method, stream) {
-  const writing = body !== undefined;
-  const unavailable = writing ? '暂未收到办理结果，请检查网络后重试。' : '暂时无法读取，请检查网络后重试。';
+export function exportRecordList(ids, fields, scope) {
+  return requestApi('/export', { ids, fields, scope }, 'POST', undefined, true);
+}
+
+async function requestApi(path, body, method, stream, readOnly = false) {
+  const hasBody = body !== undefined;
+  const unavailable = hasBody && !readOnly ? '暂未收到办理结果，请检查网络后重试。' : '暂时无法读取，请检查网络后重试。';
   let response;
   try {
-    response = await fetch(`/api${path}`, writing ? {
+    response = await fetch(`/api${path}`, hasBody ? {
       method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', ...(stream && { Accept: 'text/event-stream' }) },
       body: JSON.stringify(body), signal: stream?.signal,
     } : { credentials: 'same-origin' });
