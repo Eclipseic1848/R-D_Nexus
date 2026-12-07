@@ -285,6 +285,8 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   await admin.getByLabel('筛选版本').selectOption('drafts');
   await admin.getByRole('button', { name: nextTitle, exact: true }).click();
   const compare = admin.getByRole('button', { name: '与上一版对比' });
+  await compare.waitFor();
+  assert.equal(await admin.getByRole('button', { name: '办理复审', exact: true }).count(), 0);
   await compare.click();
   const comparison = admin.getByRole('region', { name: '版本对比' });
   await comparison.getByRole('heading', { name: '第 1 版' }).waitFor();

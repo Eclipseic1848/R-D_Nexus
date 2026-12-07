@@ -49,7 +49,7 @@ export async function handleKnowledgeLibrary(
     if (input.action !== 'giveFeedback') checkVersion(row, input.version);
     const audit = subjectId => store.audit(actor.id, 'knowledge.review.' + input.action, item.id, '成功', subjectId);
     if (input.action === 'completeReview' && input.decision === 'revise') {
-      if (!item.active || !rights.canManage) fail(403, '请由知识负责人办理复审');
+      if (!rights.canCompleteReview) fail(403, '请由知识负责人办理当前生效版本的复审');
       const result = writeKnowledgeLibrary({ ...libraryContext(actor), input: { ...input, action: 'revise' },
         reviewMaintainer: knowledgeReview.currentOwner(subject), onRevision: revisionId => {
           knowledgeReview.checkVersion(subject, input.reviewVersion);
@@ -68,7 +68,7 @@ export async function handleKnowledgeLibrary(
         knowledgeReview.setDate(subject, input.dueOn);
         audit('已更新复审日期');
       } else if (input.action === 'completeReview') {
-        if (!item.active || !rights.canManage) fail(403, '请由知识负责人办理复审');
+        if (!rights.canCompleteReview) fail(403, '请由知识负责人办理当前生效版本的复审');
         knowledgeReview.checkVersion(subject, input.reviewVersion);
         audit(knowledgeReview.complete(subject, actor.id, input.decision, input.reason, input.feedbackIds, input.dueOn).id);
       } else {
