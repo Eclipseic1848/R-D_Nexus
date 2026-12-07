@@ -1,10 +1,10 @@
 import { useEffect } from 'react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { ArrowRight, ArrowUpRight, FileText, LockKeyhole, Pencil, Plus, Sparkles } from 'lucide-react';
-import { dateText, formatIndicatorValue, formatMappingStatus, formatTestOutcome, isA, previousCalendarDate, showsWorkflowStatus, titleOf, workflowStatus } from '../api';
+import { dateText, formatIndicatorValue, formatMappingStatus, formatTestOutcome, isA, previousCalendarDate, showsWorkflowStatus, titleOf, workflowStatus } from '../api/api';
 import { testRequestProgress } from '../../shared/quality/test-request.ts';
 import { formatQuoteDuration, formatTrackingInterval } from '../sales/quote-duration.ts';
-import { Badge } from '../Badge';
+import { Badge } from '../components/Badge';
 import './business-detail.css';
 
 const values = value => value == null || value === '' ? [] : Array.isArray(value) ? value : [value];

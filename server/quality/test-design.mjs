@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { catalog, isA } from '../catalog.mjs';
+import { catalog, isA } from '../ontology/catalog.mjs';
 import { approvedRevision } from '../projects/project-planning-workspace.mjs';
 import { caseStepLines, verifiedCaseEvidence } from '../../shared/quality/test-design-coverage.ts';
 import { modelReplyExample } from '../assistants/coremind-runtime.mjs';

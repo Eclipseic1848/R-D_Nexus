@@ -1,4 +1,4 @@
-import { getActions, runAction } from '../workflows.mjs';
+import { getActions, runAction } from '../workflows/workflows.mjs';
 
 type ValueRecord = {
   id: string;

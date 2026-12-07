@@ -5,8 +5,8 @@ import { answerIndicatorInquiry } from '../../server/operations/indicator-answer
 import { createProductVersionPlanningWorkspace } from '../../server/products/product-version-planning.mjs';
 import { generateProjectPlan } from '../../server/projects/project-planning.mjs';
 import { analyzeRequirement } from '../../server/requirements/requirement-analysis.mjs';
-import { seedRecords } from '../../server/seed.mjs';
-import { openStore } from '../../server/store.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
+import { openStore } from '../../server/storage/store.mjs';
 import { createWence } from '../../server/wence/wence.ts';
 import { createWorkReportWorkspace } from '../../server/work-reports/work-report.mjs';
 import { answerWorkbench } from '../../server/workbench/workbench.ts';

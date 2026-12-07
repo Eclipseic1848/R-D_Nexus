@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { currentAssistantStream } from '../../server/assistants/assistant-stream.mjs';
 import { createApp } from '../../server/index.mjs';
-import { passwordCredentials } from '../../server/store.mjs';
+import { passwordCredentials } from '../../server/storage/store.mjs';
 
 const row = (id, type, data) => ({ id, type, version: 1, data: { nameZh: id, ...data } });
 const nominees = [

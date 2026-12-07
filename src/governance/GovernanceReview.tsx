@@ -3,7 +3,7 @@ import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
-import { api, newRequestId } from '../api.js';
+import { api, newRequestId } from '../api/api.js';
 import { GovernanceConversation } from './GovernanceConversation.tsx';
 import type { ConversationCursor } from '../conversations/OlderConversations.tsx';
 import type { GovernanceCandidate, GovernanceField, GovernanceReference, GovernanceReview as Review } from '../../server/governance/governance-review.ts';

@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { MutableRefObject, RefObject } from 'react';
 import { ArrowRight, Bell, ChevronRight, ClipboardList, LoaderCircle, SendHorizontal, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
-import { api, dateText, newRequestId, shanghaiDate } from '../api.js';
+import { api, dateText, newRequestId, shanghaiDate } from '../api/api.js';
 import { workbenchDueText, workbenchMessageLimit } from '../../shared/workbench/workbench.ts';
 import type { WorkBenchData, WorkBenchItem, WorkBenchLink, WorkBenchTurn } from '../../shared/workbench/workbench.ts';
 import ConversationHistory from '../conversations/ConversationHistory.tsx';

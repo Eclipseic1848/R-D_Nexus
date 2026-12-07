@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { createKnowledgeReview } from '../../server/knowledge/knowledge-review.ts';
-import { nextCalendarDate, shanghaiDate } from '../../server/time.mjs';
+import { nextCalendarDate, shanghaiDate } from '../../shared/time/time.mjs';
 
 const posted = { id: '知识-第1版', seriesId: '知识系列', ownerId: '起草人' };
 const next = { id: '知识-第2版', seriesId: '知识系列', ownerId: '修订人' };

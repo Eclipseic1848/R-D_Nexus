@@ -1,8 +1,8 @@
-import { isManagementRole } from '../../shared/account-roles.mjs';
+import { isManagementRole } from '../../shared/organization/account-roles.mjs';
 import { randomUUID } from 'node:crypto';
-import { catalog, isA } from '../catalog.mjs';
+import { catalog, isA } from '../ontology/catalog.mjs';
 import { projectOwners } from '../projects/project-execution.mjs';
-import { validCalendarDate } from '../time.mjs';
+import { validCalendarDate } from '../../shared/time/time.mjs';
 import { currentAssistantStream } from '../assistants/assistant-stream.mjs';
 
 export const inspectionRectificationCapability = {

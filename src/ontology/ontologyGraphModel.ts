@@ -1,4 +1,4 @@
-import { isA } from '../api.js';
+import { isA } from '../api/api.js';
 import { businessModules } from '../management/management.js';
 
 type CatalogClass = { id: string; name: string; group: string; parent?: string; definition: string };

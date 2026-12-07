@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 // 独立的已验收清单可以发现整个执行器测试组被移除的情况。
-const baseline = JSON.parse(readFileSync(new URL('../../docs/助手评测数据-20261201.json', import.meta.url), 'utf8')).matrix;
+const baseline = JSON.parse(readFileSync(new URL('../../docs/agent-eval/助手评测数据-20261201.json', import.meta.url), 'utf8')).matrix;
 
 export function summarizeVariantCoverage(cases) {
   const seen = new Set(), groups = new Map(), errors = [];

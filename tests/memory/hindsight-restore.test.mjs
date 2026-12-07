@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { createApp } from '../../server/index.mjs';
-import { seedRecords } from '../../server/seed.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
 import { memoryTestBackend } from '../fixtures/memory-backend.mjs';
 
 test('恢复对账用当前工作库重投条目并重放遗忘', async t => {

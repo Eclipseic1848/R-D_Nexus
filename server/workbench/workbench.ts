@@ -1,10 +1,10 @@
-import { catalog, isA } from '../catalog.mjs';
+import { catalog, isA } from '../ontology/catalog.mjs';
 import { claimsPersonalMemory } from '../assistants/model-stream.mjs';
 import { classifyWorkbenchMemory } from './workbench-memory-intent.mjs';
 import { composeWorkbenchDocument } from './workbench-document.mjs';
 import { runCoreMindJson } from '../assistants/coremind-runtime.mjs';
 import type { CoreMindToolDefinition } from 'coremind-ai';
-import { shanghaiDate, validCalendarDate } from '../time.mjs';
+import { shanghaiDate, validCalendarDate } from '../../shared/time/time.mjs';
 import { workbenchDueDate, workbenchHistoryLimit, workbenchMessageLimit } from '../../shared/workbench/workbench.ts';
 import type { WorkBenchData, WorkBenchItem, WorkBenchLink, WorkBenchReply, WorkBenchTurn } from '../../shared/workbench/workbench.ts';
 

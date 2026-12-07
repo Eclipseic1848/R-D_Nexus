@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { closeBrowserApp } from '../close-app.mjs';
+import { closeBrowserApp } from '../fixtures/close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { openSidebarItem } from '../sidebar.mjs';
-import { returningUserPage } from '../returning-user.mjs';
+import { openSidebarItem } from '../fixtures/sidebar.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { createApp } from '../../../server/index.mjs';
 import { answerFromRetrievedPassage } from './knowledge-model.mjs';
 

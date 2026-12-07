@@ -3,7 +3,7 @@ import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronRight, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, SendHorizontal, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
-import { api } from '../api';
+import { api } from '../api/api';
 import { AnalysisLearning } from './AnalysisLearning';
 import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from '../conversations/OlderConversations.tsx';

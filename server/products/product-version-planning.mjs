@@ -1,8 +1,8 @@
-import { isManagementRole } from '../../shared/account-roles.mjs';
+import { isManagementRole } from '../../shared/organization/account-roles.mjs';
 import { randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
 import { parseAnalysisMaterial } from '../requirements/analysis-materials.mjs';
-import { isA } from '../catalog.mjs';
+import { isA } from '../ontology/catalog.mjs';
 import { currentAssistantStream } from '../assistants/assistant-stream.mjs';
 import { modelReplyExample, runCoreMindJson } from '../assistants/coremind-runtime.mjs';
 import { versionPlanReplyText } from '../../shared/assistants/planning-reply-text.mjs';

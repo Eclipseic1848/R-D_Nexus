@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { createApp } from '../../server/index.mjs';
-import { seedRecords } from '../../server/seed.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
 import { readAssistantStream } from '../../src/assistants/assistant-stream.mjs';
 
 const taskTitle = '整理盐雾复核清单';

@@ -1,5 +1,5 @@
 import { completedApplicationStatuses } from './application-preparation.ts';
-import { validCalendarDate } from '../time.mjs';
+import { validCalendarDate } from '../../shared/time/time.mjs';
 
 type Row = { id: string; type: string; frozen?: boolean; archived?: boolean; deleted?: boolean; data: Record<string, unknown> };
 const submitted = new Set(['已提交', '待补正', '审查中']);

@@ -4,8 +4,8 @@ import { build } from 'esbuild';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { createRequire } from 'node:module';
-import { catalog } from '../../server/catalog.mjs';
-import { seedRecords } from '../../server/seed.mjs';
+import { catalog } from '../../server/ontology/catalog.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
 import { assistantCapabilities, assistantReply } from '../../server/assistants/assistant.mjs';
 import { reviewProjectExecution } from '../../server/projects/project-execution.mjs';
 import { reviewRequirementChange } from '../../server/requirements/requirement-change-impact.mjs';
@@ -13,7 +13,7 @@ import { generateTestDesign, prepareTestDesign } from '../../server/quality/test
 import { verifiedCaseEvidence } from '../../shared/quality/test-design-coverage.ts';
 import { reviewInspectionRectification } from '../../server/quality/inspection-rectification.mjs';
 import { reviewDelivery } from '../../server/quality/delivery-check.ts';
-import { runAction } from '../../server/workflows.mjs';
+import { runAction } from '../../server/workflows/workflows.mjs';
 
 const built = await build({ entryPoints: ['src/assistants/AssistantWorkspace.jsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react'], loader: { '.css': 'empty' } });
 const module = { exports: {} };

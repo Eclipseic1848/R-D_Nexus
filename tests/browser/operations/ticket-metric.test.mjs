@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { closeBrowserApp } from '../close-app.mjs';
+import { closeBrowserApp } from '../fixtures/close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { openSidebarItem } from '../sidebar.mjs';
-import { returningUserPage } from '../returning-user.mjs';
+import { openSidebarItem } from '../fixtures/sidebar.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { createApp } from '../../../server/index.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
-import { shanghaiDate } from '../../../server/time.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
+import { shanghaiDate } from '../../../shared/time/time.mjs';
 
 test('从客户工单关单日期计算并发布业务指标', { timeout: 60_000 }, async t => {
   const password = randomBytes(18).toString('base64url');

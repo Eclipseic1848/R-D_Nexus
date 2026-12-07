@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { ArrowUpRight, Network } from 'lucide-react';
-import { titleOf } from '../api';
+import { titleOf } from '../api/api';
 
 export function RelationGraph({ record, records, edges, catalog, open, showAll }) {
   const root = useRef(), canvas = useRef();

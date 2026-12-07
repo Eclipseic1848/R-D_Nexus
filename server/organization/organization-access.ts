@@ -1,5 +1,5 @@
-import { isA } from '../catalog.mjs';
-import { containsOrganization, effectiveManagementOrganizationId, isManagedOrganization } from '../../shared/account-roles.mjs';
+import { isA } from '../ontology/catalog.mjs';
+import { containsOrganization, effectiveManagementOrganizationId, isManagedOrganization } from '../../shared/organization/account-roles.mjs';
 
 type ScopeRecord = {
   id: string;

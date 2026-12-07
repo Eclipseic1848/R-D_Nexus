@@ -3,10 +3,10 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { openSidebarItem } from '../sidebar.mjs';
-import { returningUserPage } from '../returning-user.mjs';
+import { openSidebarItem } from '../fixtures/sidebar.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { createApp } from '../../../server/index.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
 
 async function workspace(run) {
   const password = randomBytes(18).toString('base64url');

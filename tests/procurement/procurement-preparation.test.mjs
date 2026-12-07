@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { procurementEvidence, procurementOptions } from '../../server/procurement/procurement-preparation.ts';
 import { readFormEvidence } from '../../server/assistants/business-discussion.mjs';
-import { shanghaiDate } from '../../server/time.mjs';
+import { shanghaiDate } from '../../shared/time/time.mjs';
 
 const record = (id, type, data = {}, version = 1) => ({ id, type, version, data: { nameZh: id, ...data } });
 const canRead = (user, row) => !row.data.restricted || row.data.ownedBy === user.personId;

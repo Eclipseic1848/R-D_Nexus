@@ -1,13 +1,13 @@
 import { memoryIntentFixture, memoryTestBackend } from '../../fixtures/memory-backend.mjs';
 import assert from 'node:assert/strict';
-import { closeBrowserApp } from '../close-app.mjs';
+import { closeBrowserApp } from '../fixtures/close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { openSidebarItem } from '../sidebar.mjs';
-import { returningUserPage } from '../returning-user.mjs';
+import { openSidebarItem } from '../fixtures/sidebar.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { createApp } from '../../../server/index.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
 
 test('业务成员从工作台记住偏好，再从个人入口更正和忘掉', { timeout: 45_000 }, async t => {
   const password = randomBytes(18).toString('base64url');

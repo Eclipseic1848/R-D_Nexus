@@ -63,7 +63,7 @@
 | 已验证 | [本体与数据治理](../../issues/20)。核对术语、来源身份及导入字段冲突，查看影响并从原档案确认映射和回查依据 |
 | 后续扩展 | 研发经营分析 |
 
-[本机启动和开发说明](docs/开发与运行.md) · [本机部署与恢复](docs/本机部署与恢复.md) · [建设 Issue](../../issues)
+[本机启动和开发说明](docs/development/开发与运行.md) · [本机部署与恢复](docs/deployment/本机部署与恢复.md) · [建设 Issue](../../issues)
 
 ## English
 
@@ -83,4 +83,6 @@ The business ontology links records and their evidence across workflows. The pla
 
 The project planning assistant turns confirmed requirements into reviewable tasks and milestones. Product managers can check existing capabilities, agree on the scope of a target release, and trace that decision from the requirement or the release. Engineers can draft tasks before approval and assign them once the requirement is formally included in the release.
 
-[Local setup and development](docs/开发与运行.md) · [Issues](../../issues)
+[Local setup and development](docs/development/开发与运行.md) · [Issues](../../issues)
+
+[按功能查看仓库文件及固定路径说明](docs/development/仓库文件归类.md)

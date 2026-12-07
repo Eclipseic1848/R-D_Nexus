@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { ArrowDownToLine, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, FilePlus2, Pencil, Plus, RotateCcw, Search, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react';
-import { effectiveManagementOrganizationId, isManagementRole } from '../../shared/account-roles.mjs';
-import { api, csv, dateText, download, formatIndicatorValue, formatMappingStatus, formatTestOutcome, newRequestId, previousCalendarDate, showsWorkflowStatus, titleOf, workflowStatus } from '../api';
+import { effectiveManagementOrganizationId, isManagementRole } from '../../shared/organization/account-roles.mjs';
+import { api, csv, dateText, download, formatIndicatorValue, formatMappingStatus, formatTestOutcome, newRequestId, previousCalendarDate, showsWorkflowStatus, titleOf, workflowStatus } from '../api/api';
 import { assistantRecordTabs, assistantWorkspaces, businessModules, formProfiles, recordAssistantEntries } from './management';
-import { Badge, Empty } from '../App';
+import { Badge, Empty } from '../app/App';
 import { WorkspaceTabs } from '../workspace/WorkspaceTabs';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { globalSearchRank, listState, matchesRecordSearch } from '../workspace/workspace-route.js';

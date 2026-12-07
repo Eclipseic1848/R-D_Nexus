@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
-import { closeBrowserApp } from '../close-app.mjs';
+import { closeBrowserApp } from '../fixtures/close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { returningUserPage } from '../returning-user.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { createApp } from '../../../server/index.mjs';
 import { answerFromRetrievedPassage } from './knowledge-model.mjs';
 
 test('两名获授权的运维人员查询同一份手册，撤回授权后收回原件和历史', { timeout: 60_000 }, async t => {
-  const manual = resolve('docs', '研枢服务器部署与协同开发简明手册.docx');
+  const manual = resolve('docs/deployment', '研枢服务器部署与协同开发简明手册.docx');
   const password = randomBytes(18).toString('base64url');
   const initialAdmin = { username: 'pilot.admin', name: '试点管理员' };
   const app = createApp({ filename: ':memory:', initialAdmin, initialPassword: password, knowledgeRuntimeOptions: { run: answerFromRetrievedPassage } });

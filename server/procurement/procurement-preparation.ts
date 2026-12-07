@@ -1,6 +1,6 @@
-import { isManagementRole } from '../../shared/account-roles.mjs';
-import { catalog, isA } from '../catalog.mjs';
-import { shanghaiDate, validCalendarDate } from '../time.mjs';
+import { isManagementRole } from '../../shared/organization/account-roles.mjs';
+import { catalog, isA } from '../ontology/catalog.mjs';
+import { shanghaiDate, validCalendarDate } from '../../shared/time/time.mjs';
 
 type ProcurementRecord = {
   id: string;

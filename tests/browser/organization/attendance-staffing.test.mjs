@@ -3,8 +3,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { createApp } from '../../../server/index.mjs';
-import { returningUserPage } from '../returning-user.mjs';
-import { openSidebarItem } from '../sidebar.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
+import { openSidebarItem } from '../fixtures/sidebar.mjs';
 
 test('从出勤汇总录入并复核个人应出勤，问策可核对工时和依据', { timeout: 40_000 }, async t => {
   const password = randomBytes(18).toString('base64url');

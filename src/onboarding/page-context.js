@@ -1,5 +1,5 @@
 import { assistantRecordTabs, assistantWorkspaces, businessModules, recordAssistantEntries } from '../management/management.js';
-import { isManagementRole } from '../../shared/account-roles.mjs';
+import { isManagementRole } from '../../shared/organization/account-roles.mjs';
 
 export function pageTourContext({ route, title, state, catalog, byId, record, tab, modal, focusedCapability }) {
   const [root, section, target] = route.split('/');

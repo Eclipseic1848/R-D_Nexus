@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowUpRight, Plus, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import type { QuoteDraftLine, QuotePreparation as Preparation } from '../../server/sales/quote-preparation.ts';
 import { amountInCents, quoteLineAmount } from '../../server/finance/money.ts';
-import { api, newRequestId, shanghaiDate } from '../api.js';
+import { api, newRequestId, shanghaiDate } from '../api/api.js';
 import { formatQuoteDuration, parseQuoteDuration } from './quote-duration.ts';
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import './quote-preparation.css';

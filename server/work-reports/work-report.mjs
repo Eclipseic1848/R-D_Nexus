@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { catalog, isA } from '../catalog.mjs';
+import { catalog, isA } from '../ontology/catalog.mjs';
 import { currentAssistantStream } from '../assistants/assistant-stream.mjs';
 import { dailyTaskIds } from '../assistants/assistant.mjs';
 import { runCoreMindJson } from '../assistants/coremind-runtime.mjs';
-import { shanghaiDate, validCalendarDate } from '../time.mjs';
+import { shanghaiDate, validCalendarDate } from '../../shared/time/time.mjs';
 
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const live = item => item && !item.deleted && !item.archived;

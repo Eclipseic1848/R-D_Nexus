@@ -4,7 +4,7 @@ import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import type { ApplicationFollowUpInput, ApplicationPreparation as Preparation } from '../../server/applications/application-preparation.ts';
-import { api, newRequestId } from '../api.js';
+import { api, newRequestId } from '../api/api.js';
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import './application-preparation.css';
 import AssistantRunHistory, { RunReplyActions, type RunResult } from '../assistants/AssistantRunHistory.tsx';

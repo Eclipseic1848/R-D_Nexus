@@ -5,8 +5,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { createApp } from '../../server/index.mjs';
-import { seedRecords } from '../../server/seed.mjs';
-import { shanghaiDate } from '../../server/time.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
+import { shanghaiDate } from '../../shared/time/time.mjs';
 import { evaluateHistory } from '../../scripts/agent-eval/history.mjs';
 
 const fixturePassword = randomBytes(18).toString('base64url');

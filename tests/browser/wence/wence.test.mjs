@@ -1,14 +1,14 @@
 import { memoryIntentFixture, memoryTestBackend } from '../../fixtures/memory-backend.mjs';
 import assert from 'node:assert/strict';
-import { closeBrowserApp } from '../close-app.mjs';
+import { closeBrowserApp } from '../fixtures/close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { expandSidebarGroup, openSidebarItem } from '../sidebar.mjs';
-import { returningUserPage } from '../returning-user.mjs';
+import { expandSidebarGroup, openSidebarItem } from '../fixtures/sidebar.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { createApp } from '../../../server/index.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
-import { passwordCredentials } from '../../../server/store.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
+import { passwordCredentials } from '../../../server/storage/store.mjs';
 import { currentAssistantStream } from '../../../server/assistants/assistant-stream.mjs';
 import { staffingWeek } from '../../fixtures/wence-staffing.mjs';
 

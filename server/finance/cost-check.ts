@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { isA } from '../catalog.mjs';
+import { isA } from '../ontology/catalog.mjs';
 import { amountInCents } from './money.ts';
-import { validCalendarDate } from '../time.mjs';
+import { validCalendarDate } from '../../shared/time/time.mjs';
 import { isLaborBudget } from '../../shared/finance/labor-budget.ts';
 
 type CostRecord = {

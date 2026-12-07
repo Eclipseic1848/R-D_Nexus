@@ -101,7 +101,7 @@ async function requireNoMounts(snapshots) {
 }
 
 function verifyBackups(paths) {
-  const script = fileURLToPath(new URL('./verify-release-backups.sh', import.meta.url));
+  const script = fileURLToPath(new URL('./backup/verify-release-backups.sh', import.meta.url));
   execFileSync('bash', [script, ...paths], { stdio: 'inherit' });
 }
 

@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, CheckCircle2, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import type { StaffingMatch, StaffingQuery, StaffingTask } from '../../server/organization/staffing-match.ts';
-import { api, newRequestId, previousCalendarDate } from '../api.js';
+import { api, newRequestId, previousCalendarDate } from '../api/api.js';
 import './staffing-match.css';
 
 type Props = {

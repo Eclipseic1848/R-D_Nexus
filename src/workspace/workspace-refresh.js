@@ -1,5 +1,5 @@
 // @ts-check
-import { api } from '../api.js';
+import { api } from '../api/api.js';
 
 const readCatalog = () => api('/catalog').then(response => response.catalog || response);
 

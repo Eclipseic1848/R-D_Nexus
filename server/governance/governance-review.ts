@@ -1,7 +1,7 @@
-import { catalog, isA } from '../catalog.mjs';
+import { catalog, isA } from '../ontology/catalog.mjs';
 import { isRegisteredSourceCatalog, recordDataForImportComparison } from '../records/provenance.ts';
-import { validateRecord } from '../validate.mjs';
-import { workflowCatalog } from '../workflows.mjs';
+import { validateRecord } from '../ontology/validate.mjs';
+import { workflowCatalog } from '../workflows/workflows.mjs';
 import { businessModules } from '../../src/management/management.js';
 
 type ReviewRecord = {

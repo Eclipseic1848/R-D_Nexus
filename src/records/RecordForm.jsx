@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { formatMappingStatus, isA, newRequestId, shanghaiDateTime, shanghaiInstant, titleOf } from '../api';
+import { formatMappingStatus, isA, newRequestId, shanghaiDateTime, shanghaiInstant, titleOf } from '../api/api';
 import { formProfiles } from '../management/management';
 import { testRequestMaterials } from '../../shared/quality/test-request.ts';
 import { formatTrackingInterval, parseTrackingInterval } from '../sales/quote-duration.ts';

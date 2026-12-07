@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { closeBrowserApp } from '../close-app.mjs';
+import { closeBrowserApp } from '../fixtures/close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { openSidebarItem } from '../sidebar.mjs';
+import { openSidebarItem } from '../fixtures/sidebar.mjs';
 import { createApp } from '../../../server/index.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
-import { passwordCredentials } from '../../../server/store.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
+import { passwordCredentials } from '../../../server/storage/store.mjs';
 
 test('按岗位进入数据管理、名册、知识起草和问策历史，各流程保留自己的教程', { timeout: 60_000 }, async t => {
   const password = randomBytes(18).toString('base64url');

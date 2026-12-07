@@ -1,7 +1,7 @@
 import { createContext, useContext, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Check, ChevronDown, Copy, ThumbsDown, ThumbsUp } from 'lucide-react';
-import { api, dateText } from '../api.js';
+import { api, dateText } from '../api/api.js';
 import './assistant-feedback.css';
 
 type Rating = 'up' | 'down' | null;

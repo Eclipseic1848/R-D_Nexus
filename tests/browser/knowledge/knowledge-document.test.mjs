@@ -3,9 +3,9 @@ import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { createApp } from '../../../server/index.mjs';
-import { closeBrowserApp } from '../close-app.mjs';
-import { returningUserPage } from '../returning-user.mjs';
-import { openSidebarItem } from '../sidebar.mjs';
+import { closeBrowserApp } from '../fixtures/close-app.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
+import { openSidebarItem } from '../fixtures/sidebar.mjs';
 
 test('知识原件解析重试后，资料助手和问策保留同页的不同条款', { timeout: 45_000 }, async t => {
   const password = randomBytes(18).toString('base64url');

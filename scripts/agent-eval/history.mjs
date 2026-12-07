@@ -9,7 +9,7 @@ import { replayCapabilities, replayRecordedTurn } from '../../server/assistants/
 import { assistantRunFingerprint } from '../../server/conversations/conversation-history.mjs';
 import { applicationPreparation } from '../../server/applications/application-preparation.ts';
 import { canRead, canWrite, digest } from '../../server/index.mjs';
-import { shanghaiDate } from '../../server/time.mjs';
+import { shanghaiDate } from '../../shared/time/time.mjs';
 import { projectWeeklyView } from '../../server/operations/weekly-review.ts';
 import { storedFailureClass } from './model-audit.mjs';
 

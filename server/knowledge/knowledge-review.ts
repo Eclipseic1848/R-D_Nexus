@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { shanghaiDate, validCalendarDate } from '../time.mjs';
+import { shanghaiDate, validCalendarDate } from '../../shared/time/time.mjs';
 
 type Knowledge = { id: string; seriesId?: string; ownerId?: string };
 type Rights = { canSetReview: boolean; canManage: boolean; canGiveFeedback: boolean };

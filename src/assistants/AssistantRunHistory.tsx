@@ -1,6 +1,6 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { useEffect, useState } from 'react';
-import { api } from '../api.js';
+import { api } from '../api/api.js';
 import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
 

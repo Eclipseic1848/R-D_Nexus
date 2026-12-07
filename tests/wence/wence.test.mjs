@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { createApp } from '../../server/index.mjs';
-import { passwordCredentials } from '../../server/store.mjs';
+import { passwordCredentials } from '../../server/storage/store.mjs';
 import { financeView, personnelView } from '../../server/wence/wence-metrics.ts';
 import { wenceScope } from '../../server/wence/wence-scope.ts';
 import { staffingWeek } from '../fixtures/wence-staffing.mjs';

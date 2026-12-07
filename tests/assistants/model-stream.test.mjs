@@ -7,7 +7,7 @@ import test from 'node:test';
 import { EventEmitter } from 'node:events';
 import { randomBytes } from 'node:crypto';
 import { createApp } from '../../server/index.mjs';
-import { seedRecords } from '../../server/seed.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
 import { runCoreMindJson } from '../../server/assistants/coremind-runtime.mjs';
 import { currentAssistantStream, currentAssistantUsage, serveAssistantStream, withAssistantUsage } from '../../server/assistants/assistant-stream.mjs';
 import { replyMetadata } from '../../server/assistants/assistant-feedback.mjs';

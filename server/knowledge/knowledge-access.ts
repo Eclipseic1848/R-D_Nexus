@@ -1,4 +1,4 @@
-import { shanghaiDate } from '../time.mjs';
+import { shanghaiDate } from '../../shared/time/time.mjs';
 
 const policyId = 'POLICY-KNOWLEDGE-READ';
 

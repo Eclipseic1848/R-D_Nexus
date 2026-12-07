@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowRight, CheckCircle2, FileText, Flag } from 'lucide-react';
-import { qualitySummary, financialGroups, applicationCasesFor } from '../metrics';
-import { isA, titleOf } from '../api';
+import { qualitySummary, financialGroups, applicationCasesFor } from './metrics';
+import { isA, titleOf } from '../api/api';
 
 const qualityPlans = (records, record) => records.filter(plan => plan.type === 'TestPlan' && !plan.archived && !plan.deleted
   && (!record || plan.id === record.id || (record.type === 'ProductVersion' && [].concat(plan.data.targetsVersion || []).includes(record.id))));

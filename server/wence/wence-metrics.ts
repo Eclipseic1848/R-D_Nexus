@@ -1,9 +1,9 @@
 import { amountInCents, quoteNumber } from '../finance/money.ts';
-import { nextCalendarDate, shanghaiDate, validCalendarDate } from '../time.mjs';
-import { isA } from '../catalog.mjs';
+import { nextCalendarDate, shanghaiDate, validCalendarDate } from '../../shared/time/time.mjs';
+import { isA } from '../ontology/catalog.mjs';
 import { label, strings } from './wence-scope.ts';
 import type { WenceRecord } from './wence-scope.ts';
-import { containsOrganization } from '../../shared/account-roles.mjs';
+import { containsOrganization } from '../../shared/organization/account-roles.mjs';
 
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 function dateOnly(value: unknown) {

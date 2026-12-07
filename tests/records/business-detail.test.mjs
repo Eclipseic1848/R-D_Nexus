@@ -4,9 +4,9 @@ import { build } from 'esbuild';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { createRequire } from 'node:module';
-import { catalog } from '../../server/catalog.mjs';
-import { seedRecords } from '../../server/seed.mjs';
-import { linkInspectionRectification, runAction } from '../../server/workflows.mjs';
+import { catalog } from '../../server/ontology/catalog.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
+import { linkInspectionRectification, runAction } from '../../server/workflows/workflows.mjs';
 import { formatQuoteDuration, parseQuoteDuration } from '../../src/sales/quote-duration.ts';
 
 const built = await build({ entryPoints: ['src/records/BusinessDetail.jsx'], bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react'], loader: { '.css': 'empty' } });

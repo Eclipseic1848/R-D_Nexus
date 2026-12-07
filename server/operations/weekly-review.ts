@@ -1,7 +1,7 @@
-import { containsOrganization, effectiveManagementOrganizationId, isManagedOrganization, isManagementRole } from '../../shared/account-roles.mjs';
-import { isA } from '../catalog.mjs';
+import { containsOrganization, effectiveManagementOrganizationId, isManagedOrganization, isManagementRole } from '../../shared/organization/account-roles.mjs';
+import { isA } from '../ontology/catalog.mjs';
 import { defineTool } from 'coremind-ai';
-import { shanghaiDate, validCalendarDate } from '../time.mjs';
+import { shanghaiDate, validCalendarDate } from '../../shared/time/time.mjs';
 
 type RecordEntry = { id: string; type: string; version: number; updatedAt?: string;
   archived?: boolean; deleted?: boolean; data: Record<string, unknown> };

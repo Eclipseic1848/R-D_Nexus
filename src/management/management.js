@@ -1,6 +1,6 @@
-import { isManagementRole } from '../../shared/account-roles.mjs';
+import { isManagementRole } from '../../shared/organization/account-roles.mjs';
 import { isLaborBudget } from '../../shared/finance/labor-budget.ts';
-import { isA, shanghaiDate } from '../api.js';
+import { isA, shanghaiDate } from '../api/api.js';
 
 const tab = (id, label, types, createType, columns = ['nameZh', 'ownedBy', 'currentStatus', 'plannedEnd']) => ({ id, label, types, createType, columns });
 

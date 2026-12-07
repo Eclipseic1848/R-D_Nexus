@@ -2,7 +2,7 @@ import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { useContext, useEffect, useId, useState } from 'react';
 import { FollowUpInput } from './FollowUpInput.tsx';
 import { assistantPurposeProps } from './assistant-purpose.js';
-import { api } from '../api.js';
+import { api } from '../api/api.js';
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
 import ConversationHistory from '../conversations/ConversationHistory.tsx';

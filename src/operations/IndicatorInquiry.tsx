@@ -6,7 +6,7 @@ import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import type { IndicatorFacts, IndicatorInquiry as Inquiry, IndicatorPeriod, IndicatorReference } from '../../server/operations/indicator-inquiry.ts';
 import type { IndicatorTurn } from '../../server/operations/indicator-answer.ts';
-import { api, dateText, formatIndicatorValue as valueText } from '../api.js';
+import { api, dateText, formatIndicatorValue as valueText } from '../api/api.js';
 import ConversationDelete from '../conversations/ConversationDelete.tsx';
 import { ConversationTitle } from '../conversations/ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from '../conversations/OlderConversations.tsx';

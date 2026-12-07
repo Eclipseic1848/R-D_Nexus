@@ -1,5 +1,5 @@
 import { ChevronDown, History, Plus } from 'lucide-react';
-import { dateText } from '../api.js';
+import { dateText } from '../api/api.js';
 import ConversationDelete from './ConversationDelete.tsx';
 import './conversation-history.css';
 

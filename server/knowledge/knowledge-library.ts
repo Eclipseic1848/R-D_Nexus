@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { containsOrganization, effectiveManagementOrganizationId, isManagedOrganization } from '../../shared/account-roles.mjs';
+import { containsOrganization, effectiveManagementOrganizationId, isManagedOrganization } from '../../shared/organization/account-roles.mjs';
 import { canReadSharedKnowledge } from './knowledge-access.ts';
 import { canUseCenterWence } from '../wence/wence-scope.ts';
 import { recordPassages } from './knowledge-search.mjs';

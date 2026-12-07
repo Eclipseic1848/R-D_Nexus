@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowDownToLine, ArrowRight, FileText, Paperclip, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
-import { api, dateText } from '../api';
+import { api, dateText } from '../api/api';
 import './requirement-analysis-origin.css';
 
 const estimateFields = [

@@ -1,9 +1,9 @@
-import { containsOrganization, isManagedOrganization } from '../../shared/account-roles.mjs';
+import { containsOrganization, isManagedOrganization } from '../../shared/organization/account-roles.mjs';
 import { knowledgeSourceTypes } from '../../shared/knowledge/knowledge-passages.mjs';
-import { catalog, isA } from '../catalog.mjs';
+import { catalog, isA } from '../ontology/catalog.mjs';
 import { canReadSharedKnowledge } from '../knowledge/knowledge-access.ts';
 import { resourceWindow } from '../organization/resource-scheduling.ts';
-import { nextCalendarDate, shanghaiDate, validCalendarDate } from '../time.mjs';
+import { nextCalendarDate, shanghaiDate, validCalendarDate } from '../../shared/time/time.mjs';
 import type { WenceRecord, WenceRole, WenceUser } from './wence-scope.ts';
 
 type Publication = { status: string; organizationId: string; seriesId: string; revision: number };
