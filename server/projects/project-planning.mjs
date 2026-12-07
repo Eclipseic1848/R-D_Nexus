@@ -57,6 +57,11 @@ function sourceDocuments(source, messages = []) {
   return [...new Map(documents.map(document => [document.id, document])).values()];
 }
 
+export function planningBasis(source, messages) {
+  return { requirementId: source.requirement?.id, revisionId: source.revision?.id,
+    versionLabels: list(source.versions).map(item => item.title), documents: sourceDocuments(source, messages) };
+}
+
 function checkedEvidence(references, documents) {
   return list(references).slice(0, 6).flatMap(reference => {
     const source = documents.get(reference?.sourceId);
@@ -170,14 +175,14 @@ export async function generateProjectPlan({ source, thread, sessionId, targetKey
   const { modelReplyExample, runCoreMindJson } = await import('../assistants/coremind-runtime.mjs');
   const execute = run ?? runCoreMindJson;
   const prompt = instructions(modelReplyExample('可先分为交付准备和验收。', '交付日期何时确认？'));
-  const documents = sourceDocuments(source, thread.messages);
+  const { requirementId, revisionId, versionLabels, documents } = planningBasis(source, thread.messages);
   const readSource = defineTool({
     name: source.project ? 'read_project_source' : 'read_requirement_source',
     description: source.project ? '读取当前项目目标、交期、现有任务、里程碑和交付依据。首次不填 query，先查看已有资料。关键词无匹配时可留空继续浏览。' : '读取此次计划对应的需求、修订、验收条件、既有估算与准许使用的依据',
     parameters: { type: 'object', properties: source.project ? { query: { type: 'string' }, offset: { type: 'integer', minimum: 0 } } : {}, additionalProperties: false },
     effect: { operations: ['read'], reversible: true },
     execute: async ({ query, offset } = {}) => {
-      if (!source.project) return { requirementId: source.requirement.id, revisionId: source.revision?.id, documents };
+      if (!source.project) return { requirementId, revisionId, documents };
       const matched = documents.filter(item => !query || [item.id, item.sourceName, item.text].some(field => field.includes(query)));
       const start = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
       return { projectId: source.project.id, availableCount: documents.length, matchedCount: matched.length,
@@ -190,7 +195,7 @@ export async function generateProjectPlan({ source, thread, sessionId, targetKey
       + '\n本次由项目发起。先读取无关键词的项目资料。查询无匹配时，回查已有资料后再指出哪些具体信息待补。以项目目标、交期和经办人的原话为准。用户给的任务日期、人时和负责人直接填在任务字段里，中文日期转换为 YYYY-MM-DD，用该回合真实 id 和逐字原句作为 evidence。' : prompt)
       + '\n追问只调整部分工作时，保留稳定 key，返回本轮改动的 changedKeys 数组及改变的字段；其余草稿原样保留。指定 targetKey 时只调整该项。仅用户要求清空具体字段时，在该条目 clearFields 中列出字段名。',
     input: {
-      projectId: source.project?.id, requirementId: source.requirement?.id, versionLabels: list(source.versions).map(item => item.title), targetKey,
+      projectId: source.project?.id, requirementId, versionLabels, targetKey,
       ...(source.project && { today: shanghaiDate(), namedPeople: people.filter(person => thread.messages.some(turn => turn.role === 'user' && turn.content.includes(person.title))).map(person => person.title) }),
       turns: list(thread.messages).slice(-20).map(item => ({ id: item.id, role: item.role, content: text(item.content, 4000) })),
       previousPlan: thread.plan,

@@ -92,6 +92,33 @@ const source = {
 };
 const thread = { id: 'plan-1', messages: [{ id: 'm-1', role: 'user', content: '交付日期为 2026-12-01。' }] };
 
+test('同事更新需求后，项目计划助手拒绝保存过期答复', async t => {
+  const store = openStore(':memory:', seedRecords);
+  t.after(() => store.close());
+  const requirementId = 'REQ-017';
+  const user = { id: 'manager', role: 'manager' };
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  const workspace = createProjectPlanningWorkspace({
+    store, canRead: () => true, canWrite: () => true,
+    digest: value => createHash('sha256').update(JSON.stringify(value)).digest('hex'),
+    generate: async ({ source }) => {
+      started.resolve();
+      await finish.promise;
+      return { reply: source.requirement.description, plan: { tasks: [], milestones: [] } };
+    },
+  });
+  const running = workspace.chat(user, requirementId, { message: '按当前依据拟订计划' });
+  await started.promise;
+  const requirement = store.records().find(item => item.id === requirementId);
+  const description = '重新确认后的需求说明';
+  store.save([{ ...requirement, version: requirement.version + 1, data: { ...requirement.data, description } }]);
+  finish.resolve();
+  await assert.rejects(running, { status: 409, message: /需求依据已更新/u });
+  assert.equal(workspace.get(user, requirementId).thread, null);
+  const retry = await workspace.chat(user, requirementId, { message: '按修改后的需求拟订计划' });
+  assert.equal(retry.messages.at(-1).content, description);
+});
+
 test('项目计划的实时答复使用分行的自然句示例', async () => {
   const response = Object.assign(new EventEmitter(), { writeHead() {}, write() {} });
   await serveAssistantStream(response, '/api/project-planning/REQ-017/chat', () => true, () => generateProjectPlan({ source, thread }, {
@@ -270,7 +297,14 @@ test('从版本规划先拟任务，正式纳入后保存原草稿', async t => 
   const requirementId = 'REQ-017';
   const targetVersionId = 'VER-013';
   const versionPlanId = 'VersionPlan-release-handoff';
-  const app = createApp({ filename: ':memory:', seed: () => {
+  const planningStarted = Promise.withResolvers(), finishPlanning = Promise.withResolvers();
+  const run = async ({ tools }) => {
+    await tools[0].execute({});
+    planningStarted.resolve();
+    await finishPlanning.promise;
+    return { value: { reply: '已核对本版范围。', plan: { tasks: [], milestones: [] } } };
+  };
+  const app = createApp({ filename: ':memory:', projectPlanningRuntimeOptions: { run }, seed: () => {
     const records = seedRecords();
     const reference = records.find(record => record.id === 'VER-012');
     records.find(record => record.id === revision.id).data.targetsVersion.push(targetVersionId);
@@ -315,12 +349,18 @@ test('从版本规划先拟任务，正式纳入后保存原草稿', async t => 
   assert.equal((await request(endpoint + '/confirm', confirmation)).status, 409);
   assert.ok(!app.store.records().some(record => record.data.nameZh === plan.tasks[0].title));
 
+  const inProgress = request(endpoint + '/chat', { message: '核对本版待开发范围' });
+  await Promise.race([planningStarted.promise, inProgress.then(reply => assert.fail(JSON.stringify(reply.data)))]);
   const { data: { record: requirement } } = await request('/records/' + requirementId);
   const approved = await request('/records/' + requirementId + '/actions/requirement.plan', {
     version: requirement.version, requestId: 'release-handoff-approval',
     input: { versionId: targetVersionId, reason: '批准 Excel 导出安排' },
   });
+  finishPlanning.resolve();
   assert.equal(approved.status, 200, JSON.stringify(approved.data));
+  const reply = await inProgress;
+  assert.equal(reply.status, 200, JSON.stringify(reply.data));
+  assert.equal(reply.data.thread.messages.at(-1).content, '已核对本版范围。');
   assert.equal((await request(endpoint)).data.planningHold, undefined);
   const saved = await request(endpoint + '/confirm', confirmation);
   assert.equal(saved.status, 200, JSON.stringify(saved.data));
