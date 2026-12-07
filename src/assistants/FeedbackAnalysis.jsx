@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { api, isA, titleOf } from '../api/api';
@@ -10,6 +10,11 @@ export function FeedbackAnalysis({ record, records, catalog, navigate, refresh }
   const [requirementQuery, setRequirementQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const feedback = records.filter(item => item.type === 'Feedback' && !item.deleted && !item.archived && !item.frozen && item.canEdit);
   const requirements = records.filter(item => isA(catalog, item.type, 'Requirement') && !item.deleted && !item.archived && item.canEdit);
   const byId = new Map(records.map(item => [item.id, item]));
@@ -22,12 +27,18 @@ export function FeedbackAnalysis({ record, records, catalog, navigate, refresh }
     || matches(requirementQuery, [titleOf(item), item.id, ...linkedNames(item.data.requestedBy)]));
   async function proceed(event) {
     event.preventDefault();
+    const origin = window.location.hash;
+    const stillHere = () => mounted.current && window.location.hash === origin;
     setBusy(true); setError('');
     try {
       const result = await api('/feedback-analysis', { feedbackIds: selected, requirementId: requirement });
       if (result.recordId) await refresh();
-      navigate(result.recordId ? 'record/' + result.recordId : 'analysis/' + result.threadId);
-    } catch (failure) { setError(failure.message); } finally { setBusy(false); }
+      if (stillHere()) navigate(result.recordId ? 'record/' + result.recordId : 'analysis/' + result.threadId);
+    } catch (failure) {
+      if (stillHere()) setError(failure.message);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
   }
   return <section className="panel content-panel">
     <button type="button" className="text-button" onClick={() => navigate('record/' + record.id)}>返回客户反馈</button>

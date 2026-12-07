@@ -285,6 +285,38 @@ test('需求计划、项目目标拆解和产品版本规划各自恢复与删�
   }
 });
 
+test('离开客户反馈后，晚到的需求分析回执保留会话且不改变页面', { timeout: 35_000 }, async t => {
+  const { app, origin, browser, login } = await workspace(t);
+  const page = await login('manager', browser);
+  const feedback = app.store.records().find(row => row.type === 'Feedback');
+  const record = origin + '/#' + encodeURIComponent('record/' + feedback.id);
+  const receipt = Promise.withResolvers(), release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  await page.route('**/api/feedback-analysis', async route => {
+    const response = await route.fetch();
+    receipt.resolve(await response.json());
+    await release.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await page.goto(record);
+  await page.getByRole('button', { name: '从反馈整理需求', exact: true }).click();
+  await page.getByRole('button', { name: '带入需求分析', exact: true }).click();
+  const { threadId } = await receipt.promise;
+  await page.getByRole('button', { name: '返回客户反馈', exact: true }).click();
+  await page.waitForURL(record);
+  const lateReply = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/api/feedback-analysis'));
+  release.resolve();
+  assert.equal((await lateReply).status(), 201);
+  await page.waitForLoadState('networkidle');
+  assert.equal(page.url(), record);
+  assert.deepEqual(app.store.thread('manager', threadId).feedbackIds, [feedback.id]);
+  const history = await login('manager', browser);
+  await history.getByRole('button', { name: '开始分析新需求' }).click();
+  await history.getByRole('list', { name: '历史对话' }).getByText(feedback.data.nameZh, { exact: true }).click();
+  const original = app.store.thread('manager', threadId).messages[0].content;
+  await history.getByRole('log').getByText(original, { exact: true }).waitFor();
+});
+
 test('从客户反馈生成的分析能在需求池找回，跨浏览器删除后原链接失效', { timeout: 35_000 }, async t => {
   const { app, origin, browser, secondBrowser, login } = await workspace(t);
   const [manager, reviewer] = await Promise.all([login('manager', browser), login('manager', secondBrowser)]);
