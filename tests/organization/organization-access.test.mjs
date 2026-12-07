@@ -52,15 +52,18 @@ test('正式库按中心总监和部门经理的管理组织办理业务', async
     await create('Employment', {
       nameZh: '张明 · 研发中心总监', assignmentAgent: directorPerson.id, employmentUnit: office.id, holdsPosition: position.id,
     });
+    const update = async (username, expected, values) => {
+      const { accounts } = await admin('/api/accounts');
+      const { version } = accounts.find(account => account.username === username);
+      return admin('/api/accounts', expected, 'POST', { username, version, ...values });
+    };
     for (const managementOrgId of [center.id, second.id]) {
-      await admin('/api/accounts', 400, 'POST', { username: 'rd.lead', managementOrgId });
+      await update('rd.lead', 400, { managementOrgId });
     }
     for (const managementOrgId of [null, office.id, otherCenter.id]) {
-      await admin('/api/accounts', 400, 'POST', { username: 'rd.director', role: 'director', managementOrgId });
+      await update('rd.director', 400, { role: 'director', managementOrgId });
     }
-    const { account: promoted } = await admin('/api/accounts', 200, 'POST', {
-      username: 'rd.director', role: 'director', managementOrgId: center.id,
-    });
+    const { account: promoted } = await update('rd.director', 200, { role: 'director', managementOrgId: center.id });
     assert.equal(promoted.personId, directorPerson.id);
     assert.equal(promoted.role, 'director');
     assert.equal(promoted.managementOrgId, center.id);
@@ -188,11 +191,11 @@ test('正式库按中心总监和部门经理的管理组织办理业务', async
     assert.equal((await action(lead, logA, 'worklog.confirm', 200, approval)).record.frozen, true);
     assert.equal((await action(director, logB, 'worklog.confirm', 200, approval)).record.frozen, true);
 
-    await admin('/api/accounts', 200, 'POST', { username: 'rd.director', role: 'manager', managementOrgId: null });
+    await update('rd.director', 200, { role: 'manager', managementOrgId: null });
     assert.equal((await director('/api/session')).user, null);
     const officeLead = await login('rd.director');
     await officeLead(path(logB), 404);
-    await admin('/api/accounts', 200, 'POST', { username: 'rd.director', role: 'member' });
+    await update('rd.director', 200, { role: 'member' });
     assert.equal((await officeLead('/api/session')).user, null);
 
     const { audit, records } = await admin('/api/state');

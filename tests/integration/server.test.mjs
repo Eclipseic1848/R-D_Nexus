@@ -585,7 +585,11 @@ test('正式空库只开通指定管理员，个人开户后记录来源随业�
     assert.equal((await admin('/api/accounts', 'POST', {
       username: 'xu.backup', name: '许宁', role: 'member', personId: memberPerson.id, password: fixturePassword,
     })).status, 409);
-    assert.equal((await admin('/api/accounts', 'POST', { username: 'xu.engineer', personId: managerPerson.id })).status, 409);
+    const { accounts } = (await admin('/api/accounts')).body;
+    const { version } = accounts.find(account => account.username === 'xu.engineer');
+    const transfer = await admin('/api/accounts', 'POST', { username: 'xu.engineer', version, personId: managerPerson.id });
+    assert.equal(transfer.status, 409);
+    assert.match(transfer.body.error, /沿用原人员档案/u);
     assert.equal((await login(manager, 'liang.manager')).personId, managerPerson.id);
     assert.equal((await login(member, 'xu.engineer')).personId, memberPerson.id);
     assert.equal((await member('/api/accounts')).status, 403);
@@ -1531,15 +1535,22 @@ test('HTTP权限、持久化、版本冲突、幂等、失败回滚及附件同�
     assert.equal(savedAudit.detail, oldAuditDetail);
     const collaborator = running.client(); await login(collaborator, 'collaborator');
     assert.equal((await collaborator('/api/state')).status, 200);
-    assert.equal((await admin('/api/accounts', 'POST', { username: 'collaborator', active: false })).status, 200);
+    const updateAccount = async (username, data) => {
+      const { accounts } = (await admin('/api/accounts')).body;
+      const { version } = accounts.find(item => item.username === username);
+      return admin('/api/accounts', 'POST', { username, version, ...data });
+    };
+    assert.equal((await updateAccount('collaborator', { active: false })).status, 200);
     assert.equal((await collaborator('/api/state')).status, 401);
-    assert.equal((await admin('/api/accounts', 'POST', { username: 'admin', active: false })).status, 409);
-    assert.equal((await admin('/api/accounts', 'POST', { username: 'collaborator', active: true, expiresAt: new Date(Date.now() + 1200).toISOString() })).status, 200);
+    const disableSelf = await updateAccount('admin', { active: false });
+    assert.equal(disableSelf.status, 409);
+    assert.match(disableSelf.body.error, /不能停用当前管理员/u);
+    assert.equal((await updateAccount('collaborator', { active: true, expiresAt: new Date(Date.now() + 1200).toISOString() })).status, 200);
     await login(collaborator, 'collaborator');
     assert.equal((await collaborator('/api/state')).status, 200);
     await new Promise(resolve => setTimeout(resolve, 1300));
     assert.equal((await collaborator('/api/state')).status, 401);
-    assert.equal((await admin('/api/accounts', 'POST', { username: 'collaborator', active: false })).status, 200);
+    assert.equal((await updateAccount('collaborator', { active: false })).status, 200);
     await running.app.close(); running = await start(filename);
     const again = running.client(); await login(again, 'member');
     assert.equal((await again('/api/records/TASK-NEW')).body.record.data.description, '关联产品版本');

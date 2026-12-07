@@ -35,6 +35,9 @@ const migrations = [
     db.exec(`CREATE INDEX assistant_threads_history_order ON assistant_threads(
       username, COALESCE(json_extract(json, '$.kind'), 'workflow'), updatedAt DESC, id DESC);`);
   },
+  (db: DatabaseSync) => {
+    db.exec('ALTER TABLE users ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
+  },
 ];
 
 export function migrateStoreSchema(db: DatabaseSync) {

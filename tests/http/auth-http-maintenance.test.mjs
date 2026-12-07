@@ -54,6 +54,42 @@ test('密码计算期间仍可处理健康请求，期间停用账号即时阻�
   assert.equal(rejected.headers.get('set-cookie'), null);
 });
 
+test('账户编辑校验原授权版本，保留同事先提交的停用、降权和到期时间', async t => {
+  const { password, request } = await startApp(t);
+  const accountClient = async () => {
+    const response = await login(request, 'admin', password);
+    assert.equal(response.status, 200);
+    const cookie = response.headers.get('set-cookie').split(';')[0];
+    return body => request('/api/accounts', {
+      method: body ? 'POST' : 'GET',
+      headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  };
+  const first = await accountClient();
+  const second = await accountClient();
+  const { accounts } = await (await second()).json();
+  const { username, version, name } = accounts.find(account => account.username === 'member');
+  assert.equal((await second({ username, name })).status, 409);
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  const saved = await first({ username, version, role: 'viewer', expiresAt, active: false });
+  assert.equal(saved.status, 200);
+  const { account: latest } = await saved.json();
+  assert.equal(latest.version, version + 1);
+
+  const stale = await second({ username, version, name: '经办人新姓名' });
+  assert.equal(stale.status, 409);
+  assert.deepEqual((await stale.json()).details.currentAccount, latest);
+  const refreshed = (await (await second()).json()).accounts.find(account => account.username === username);
+  assert.equal(refreshed.name, name);
+  assert.equal(refreshed.active, false);
+  assert.equal(refreshed.role, 'viewer');
+  assert.equal(refreshed.expiresAt, expiresAt);
+  const edit = await second({ username, version: refreshed.version, name: '经办人新姓名' });
+  assert.equal(edit.status, 200);
+  assert.deepEqual((await edit.json()).account, { ...refreshed, name: '经办人新姓名', version: refreshed.version + 1 });
+});
+
 test('清理仅移除已过期登录计数，失败阈值和一分钟窗口保持现有行为', async t => {
   const counts = new Map([
     ['已过期', { count: 8, until: 999 }],

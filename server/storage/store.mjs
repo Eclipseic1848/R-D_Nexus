@@ -283,14 +283,20 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
     saveAnalysisOrigin(recordId, snapshot) {
       db.prepare('INSERT INTO analysis_origins(recordId,threadId,itemId,json) VALUES(?,?,?,?) ON CONFLICT(recordId) DO UPDATE SET json=excluded.json').run(recordId, snapshot.threadId, snapshot.itemId, JSON.stringify(snapshot));
     },
-    accounts: () => db.prepare('SELECT username,name,role,personId,active,expiresAt,managementOrgId FROM users ORDER BY rowid').all().map(row => ({ ...publicUser(row), username: row.username, active: !!row.active })),
-    saveAccount(input, credentials) {
-      if (db.prepare('SELECT username FROM users WHERE username=?').get(input.username)) db.prepare('UPDATE users SET name=?,role=?,personId=?,active=?,expiresAt=?,managementOrgId=? WHERE username=?').run(input.name, input.role, input.personId, input.active ? 1 : 0, input.expiresAt, input.managementOrgId, input.username);
-      else {
+    accounts: () => db.prepare('SELECT username,name,role,personId,active,expiresAt,managementOrgId,version FROM users ORDER BY rowid').all().map(row => ({ ...publicUser(row), username: row.username, active: !!row.active, version: row.version })),
+    saveAccount(input, credentials, expectedVersion) {
+      if (credentials) {
         const { salt, hash } = credentials;
         db.prepare('INSERT INTO users(username,name,role,personId,salt,hash,active,expiresAt,managementOrgId) VALUES(?,?,?,?,?,?,?,?,?)').run(input.username, input.name, input.role, input.personId, salt, hash, input.active ? 1 : 0, input.expiresAt, input.managementOrgId);
+      } else {
+        const version = expectedVersion ?? userByName.get(input.username)?.version;
+        if (version === undefined) return false;
+        const { changes } = db.prepare('UPDATE users SET name=?,role=?,personId=?,active=?,expiresAt=?,managementOrgId=?,version=version+1 WHERE username=? AND version=?')
+          .run(input.name, input.role, input.personId, input.active ? 1 : 0, input.expiresAt, input.managementOrgId, input.username, version);
+        if (!changes) return false;
       }
       db.prepare('DELETE FROM sessions WHERE username=?').run(input.username);
+      return true;
     },
     close: () => db.close(),
   };

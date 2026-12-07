@@ -145,6 +145,7 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
   const [form, setForm] = useState(initial);
   const newAccountDraft = useRef(null);
   const editBaseline = useRef(null);
+  const [latestAuthorization, setLatestAuthorization] = useState(null);
   const [editingName, setEditingName] = useState('');
   const editing = Boolean(editingName);
   const [pendingEdit, setPendingEdit] = useState(null);
@@ -220,8 +221,9 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
     const local = account.expiresAt ? shanghaiDateTime(account.expiresAt) : '';
     const fields = { username: account.username || account.id, name: account.name, role: account.role, personId: account.personId,
       managementOrgId: account.managementOrgId || '', password: '', active: account.active, expiresAt: local };
-    editBaseline.current = fields;
+    editBaseline.current = { ...fields, version: account.version };
     setForm(fields);
+    setLatestAuthorization(null);
     editSource.current = source;
     setEditingName(account.name); setError(''); setPendingDisable(null);
     focusForm();
@@ -250,27 +252,50 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
     await readAccounts();
     await refresh().catch(() => {});
   };
+  const editedFields = () => Object.fromEntries(['name', 'role', 'personId', 'managementOrgId', 'expiresAt']
+    .filter(key => form[key] !== editBaseline.current[key]).map(key => [key, form[key]]));
+  const reviewLatest = () => {
+    const changes = editedFields();
+    if (changes.role || changes.personId) changes.managementOrgId = form.managementOrgId;
+    edit(latestAuthorization, editSource.current);
+    setForm(current => ({ ...current, ...changes }));
+  };
+  const rememberLatest = failure => {
+    const latest = failure.details?.currentAccount;
+    if (latest) setAccounts(current => current.map(account => account.username === latest.username ? latest : account));
+    return latest;
+  };
   const save = async (event) => {
-    event.preventDefault(); setBusy(true); setError('');
+    event.preventDefault();
+    if (latestAuthorization) return;
+    setBusy(true); setError('');
     try {
-      const body = { ...form, expiresAt: form.expiresAt ? shanghaiInstant(form.expiresAt) : null };
-      if (isManagementRole(form.role) && state.workDatabase) body.managementOrgId = selectedManagementOrgId || null;
-      else delete body.managementOrgId;
-      if (editing) delete body.password;
+      const body = editing ? { username: form.username, version: editBaseline.current.version, ...editedFields() } : { ...form };
+      if (Object.hasOwn(body, 'expiresAt')) body.expiresAt = form.expiresAt ? shanghaiInstant(form.expiresAt) : null;
+      if (!isManagementRole(form.role) || !state.workDatabase) delete body.managementOrgId;
+      else if (!editing || Object.hasOwn(body, 'managementOrgId')) body.managementOrgId = form.managementOrgId || null;
       const { account } = await api('/accounts', body);
       setForm(editing ? newAccountDraft.current || initial() : initial());
       newAccountDraft.current = null;
       setEditingName('');
       await accountWritten(account, editing ? '账户授权已保存' : '新账户已建立');
-    } catch (failure) { setError(failure.message); } finally { setBusy(false); }
+    } catch (failure) {
+      setError(failure.message);
+      setLatestAuthorization(rememberLatest(failure) || null);
+    } finally { setBusy(false); }
   };
   const toggle = async account => {
     setBusy(true); setError(''); setDisableError('');
     try {
-      const { account: updated } = await api('/accounts', { username: account.username || account.id, active: !account.active });
+      const { account: updated } = await api('/accounts', {
+        username: account.username || account.id, version: account.version, active: !account.active,
+      });
       setPendingDisable(null);
       await accountWritten(updated, account.active ? '账户已停用' : '账户已启用');
-    } catch (failure) { if (account.active) setDisableError(failure.message); else setError(failure.message); } finally { setBusy(false); }
+    } catch (failure) {
+      rememberLatest(failure);
+      if (account.active) setDisableError(failure.message); else setError(failure.message);
+    } finally { setBusy(false); }
   };
   const readFailure = listError && <div className="account-read-error">
     {writeResult && <p role="status">{writeResult}。</p>}
@@ -338,9 +363,15 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
       </div>}
       {!editing && <label className="field"><span>初始密码</span><input type="password" value={form.password} disabled={busy} required minLength={10} maxLength={200} autoComplete="new-password" onChange={event => change('password', event.target.value)} /><small>10至200个字符</small></label>}
       <label className="field"><span>授权截止时间</span><input type="datetime-local" step="any" value={form.expiresAt} disabled={busy || editing && form.username === state.user.id} onChange={event => change('expiresAt', event.target.value)} /><small>留空表示长期有效</small></label>
-      <div className="button-row"><button className="primary" type="submit" disabled={busy}>{busy ? '正在保存…' : editing ? '保存授权' : '创建账户'}</button>{editing && <button type="button" disabled={busy} onClick={() => { setEditingName(''); setForm(newAccountDraft.current || initial()); newAccountDraft.current = null; setError(''); editSource.current?.focus(); }}>取消编辑</button>}</div>
+      <div className="button-row"><button className="primary" type="submit" disabled={busy || !!latestAuthorization}>{busy ? '正在保存…' : editing ? '保存授权' : '创建账户'}</button>{editing && <button type="button" disabled={busy} onClick={() => { setEditingName(''); setForm(newAccountDraft.current || initial()); newAccountDraft.current = null; setError(''); setLatestAuthorization(null); editSource.current?.focus(); }}>取消编辑</button>}</div>
       {writeResult && readFailure}
       {error && <p className="error" role="alert">{error}</p>}
+      {latestAuthorization && <div className="button-row">
+        <span>最新授权 · {latestAuthorization.name} · {accountRoleNames[latestAuthorization.role]} · {accountStatus(latestAuthorization, now)}
+          {' · '}{latestAuthorization.expiresAt ? dateText(latestAuthorization.expiresAt) : '长期有效'}
+          {state.workDatabase && isManagementRole(latestAuthorization.role) && ' · ' + managementScope(latestAuthorization)}</span>
+        <button type="button" disabled={busy} onClick={reviewLatest}>按最新授权继续编辑</button>
+      </div>}
     </form>
   </section>;
 }

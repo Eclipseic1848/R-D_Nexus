@@ -2300,6 +2300,10 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           const accounts = store.accounts();
           const existing = accounts.find(account => account.username === input.username);
           if (existing && input.password !== undefined) fail(400, '此入口不修改已有账号密码');
+          const accountChanged = () => fail(409, '账户授权已有更新，请核对最新授权后再保存', {
+            currentAccount: store.accounts().find(account => account.username === input.username),
+          });
+          if (existing && input.version !== existing.version) accountChanged();
           const next = { ...existing, ...input, active: input.active ?? existing?.active ?? true };
           if (typeof next.name !== 'string' || !next.name.trim() || next.name.length > 80) fail(400, '请输入有效姓名');
           if (typeof next.role !== 'string' || !Object.hasOwn(accountRoleNames, next.role)) fail(400, '账号角色无效');
@@ -2319,7 +2323,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           const expiresAt = next.expiresAt ? Date.parse(next.expiresAt) : null;
           if (input.username === user.id && (!next.active || next.role !== 'admin' || expiresAt)) fail(409, '不能停用当前管理员或使当前管理授权失效');
           const result = store.transaction(() => {
-            store.saveAccount({ ...next, expiresAt, managementOrgId }, credentials);
+            if (!store.saveAccount({ ...next, expiresAt, managementOrgId }, credentials, existing?.version)) accountChanged();
             const scope = managedOrganization?.data.nameZh || '随人员所属部门';
             return commit(before, [...before], user, existing ? 'account.update' : 'account.create', [next.personId], randomUUID(), `${existing ? '调整' : '创建'}账号${next.username}，角色${next.role}${managesOrganization ? `，管理范围：${scope}` : ''}，${next.active ? '启用' : '停用'}${expiresAt ? `，授权截止${shanghaiDateTime(expiresAt)}` : ''}`);
           });
