@@ -280,6 +280,14 @@ test('同一需求的池列表、详情和两处 CSV 沿用相同业务状态', 
   await page.getByRole('button', { name: '搜索业务对象' }).click();
   await filter.fill('REQ-STATUS-');
   await verifyCsv();
+  await filter.fill('REQ-STATUS-2');
+  const response = page.waitForResponse(result => result.request().method() === 'POST' && result.url().endsWith('/api/export'));
+  const [, ...filtered] = await downloadListCsv(page);
+  assert.equal(filtered.length, 1);
+  assert.match(filtered[0], /^"REQ-STATUS-2",/u);
+  const receipt = await response;
+  assert.deepEqual(receipt.request().postDataJSON().ids, ['REQ-STATUS-2']);
+  assert.deepEqual((await receipt.json()).records.map(record => record.id), ['REQ-STATUS-2']);
 }));
 
 test('需求池刷新一次取得首屏；切回窗口合并读取，保存后的新结果不被旧响应覆盖', { timeout: 45_000 }, () => workspace(async ({ app, page, url, login }) => {

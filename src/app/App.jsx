@@ -3,7 +3,7 @@ import { ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BookOpen, B
 import { accountRoleNames as roles } from '../../shared/organization/account-roles.mjs';
 import { workbenchDueDate, workbenchDueText } from '../../shared/workbench/workbench.ts';
 import { validCalendarDate } from '../../shared/time/time.mjs';
-import { api, csv, dateText, download, edgesOf, formatMappingStatus, isA, newRequestId, shanghaiDate, showsWorkflowStatus, titleOf, workflowStatus } from '../api/api';
+import { api, csv, dateText, download, exportRecordList, edgesOf, formatMappingStatus, isA, newRequestId, shanghaiDate, showsWorkflowStatus, titleOf, workflowStatus } from '../api/api';
 import { clearRosterPreviews } from '../organization/roster-preview-storage.js';
 import { ConversationDraftContext, createConversationDrafts } from '../conversations/conversation-drafts.ts';
 import { pageTourContext } from '../onboarding/page-context.js';
@@ -703,10 +703,10 @@ export function App() {
     const origin = workspaceHistory.current;
     setExportError(null);
     try {
-      const exported = await api('/export');
+      const { records: selected, labels } = await exportRecordList(matched.map(item => item.id),
+        ['currentStatus', 'plannedEnd', 'updatedAt'], includeArchived ? 'includingArchived' : 'current');
       if (!sameSession()) return;
-      const allowed = new Map((exported.records || exported).map(item => [item.id, item]));
-      const selected = matched.map(item => allowed.get(item.id)).filter(item => item && !item.deleted && (!item.archived || includeArchived));
+      const allowed = new Map(labels.map(item => [item.id, item]));
       const columns = ['编号', '名称', '类型', '状态', '负责人', '计划完成', '更新时间'];
       const rows = selected.map(item => [item.id, titleOf(item), catalog.classes[item.type]?.name,
         workflowStatus(item, allowed.get(item.data.currentStatus)), titleOf(allowed.get(item.data.ownedBy)), item.data.plannedEnd, dateText(item.updatedAt)]);

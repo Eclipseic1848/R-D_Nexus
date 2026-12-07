@@ -1511,6 +1511,29 @@ test('HTTP权限、持久化、版本冲突、幂等、失败回滚及附件同�
     assert.equal((await manager('/api/files', 'POST', { recordId: 'TASK-A', name: '错误.txt', content: 'invalid!' })).status, 400);
     assert.equal((await manager('/api/records/PRJ-A/archive', 'POST', { version: 1 })).status, 409);
     assert.equal((await admin('/api/records', 'POST', { type: 'Approval', data: { nameZh: '绕过审批' } })).status, 403);
+    const scoped = await viewer('/api/export', 'POST', {
+      ids: ['PRIVATE-001', 'TASK-A', 'TASK-A'], fields: ['currentStatus', 'taskInProject'], scope: 'current',
+    });
+    assert.equal(scoped.status, 200);
+    assert.deepEqual(scoped.body.records.map(item => item.id), ['TASK-A']);
+    assert.deepEqual(new Set(Object.keys(scoped.body.records[0].data)), new Set(['nameZh', 'ownedBy', 'currentStatus', 'taskInProject']));
+    const { ownedBy, currentStatus, taskInProject } = scoped.body.records[0].data;
+    const references = [ownedBy, currentStatus, taskInProject].flat().filter(Boolean);
+    assert.deepEqual(new Set(scoped.body.labels.map(item => item.id)), new Set(references));
+    assert.ok(scoped.body.labels.every(item => Object.keys(item.data).join() === 'nameZh'));
+    assert.match(running.app.store.auditPage({ user: { id: 'admin', role: 'admin' }, action: 'export', page: 1 })
+      .items.find(item => item.actor === 'viewer').detail, /业务列表1条/u);
+    const selected = { ids: ['TASK-NEW'], fields: [], scope: 'current' };
+    assert.equal((await viewer('/api/export', 'POST', selected)).body.records[0].id, 'TASK-NEW');
+    const restricted = await admin('/api/records/TASK-NEW', 'PUT', {
+      version: updated.body.record.version, data: { ...updated.body.record.data, securityLevel: 'restricted' },
+    });
+    assert.equal(restricted.status, 200, JSON.stringify(restricted.body));
+    assert.deepEqual((await viewer('/api/export', 'POST', selected)).body.records, []);
+    const archived = await admin('/api/records/TASK-NEW/archive', 'POST', { version: restricted.body.record.version });
+    assert.equal(archived.status, 200, JSON.stringify(archived.body));
+    assert.deepEqual((await admin('/api/export', 'POST', selected)).body.records, []);
+    assert.equal((await admin('/api/export', 'POST', { ...selected, scope: 'includingArchived' })).body.records[0].id, 'TASK-NEW');
     const source = (await admin('/api/export')).body;
     const repeated = await admin('/api/import/preview', 'POST', source);
     assert.equal(repeated.body.valid, true); assert.equal(repeated.body.added, 0); assert.equal(repeated.body.duplicates, source.records.length);

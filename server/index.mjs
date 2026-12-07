@@ -48,6 +48,7 @@ import { createWorkbenchTools } from './workbench/workbench-tools.ts';
 import { canViewWenceTurn, createWence } from './wence/wence.ts';
 import { wenceProfile } from './wence/wence-scope.ts';
 import { handleKnowledgeLibrary } from './knowledge/routes.mjs';
+import { readExportSelection, selectExportRecords } from './records/record-export.mjs';
 import { canPublishKnowledge, canRestoreKnowledgeDraft, checkKnowledgeDraftRestore, knowledgeLibraryAccess, knowledgeLibraryWritable, ordinaryKnowledgeSources, writeKnowledgeLibrary } from './knowledge/knowledge-library.ts';
 import { distinctKnowledgeHits, recordPassages, searchKnowledgePassages } from './knowledge/knowledge-search.mjs';
 import { createPersonalMemory } from './memory/personal-memory.ts';
@@ -394,10 +395,13 @@ function projectVisibleRecord(user, record, records, isVisible) {
   const maintain = !record.frozen && !systemRecords.has(record.type) && canWrite(user, record, records) && lineDraftOpen(record, records);
   return { ...record, data, canEdit: maintain && !record.archived && !record.deleted, canDelete: maintain && !record.deleted, canRestore: maintain && !!record.deleted };
 }
-function visibleRecords(user, records) {
+function readableRecords(user, records) {
   const readable = records.filter(r => canRead(user, r, records));
   const readableIds = new Set(readable.map(r => r.id));
-  const visible = readable.filter(r => withinRecordScope(r, id => readableIds.has(id)));
+  return readable.filter(r => withinRecordScope(r, id => readableIds.has(id)));
+}
+function visibleRecords(user, records) {
+  const visible = readableRecords(user, records);
   const allowed = new Set(visible.map(r => r.id));
   return visible.map(record => projectVisibleRecord(user, record, records, id => allowed.has(id)));
 }
@@ -2389,6 +2393,18 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           notifications, workflowCatalog };
         if (requestUrl.searchParams.get('includeCatalog') === '1') state.catalog = catalog;
         return await sendWorkspaceJson(req, res, JSON.stringify(state), elapsed);
+      }
+      if (route === '/api/export' && req.method === 'POST') {
+        const selection = readExportSelection(await bodyOf(req));
+        user = readCurrentUser();
+        if (!user) fail(401, '请先登录');
+        const all = store.records();
+        indexWorkspaceRecords(all);
+        const visible = readableRecords(user, all);
+        const recycled = selection.scope === 'recycle' ? recycledKnowledge(user, all, new Set(visible.map(record => record.id))) : [];
+        const result = selectExportRecords(selection, visible, recycled);
+        store.audit(user.id, 'export', '', '成功', `导出${selection.scope === 'recycle' ? '回收站' : '业务列表'}${result.records.length}条记录`);
+        return send(200, result);
       }
       if (route === '/api/export' && req.method === 'GET') {
         const all = store.records();
