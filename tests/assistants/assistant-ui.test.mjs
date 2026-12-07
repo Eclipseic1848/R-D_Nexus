@@ -560,3 +560,13 @@ test('巡检整改保留发现和原证据，项目经理可编辑要求、复�
   assert.doesNotMatch(render(AssistantMessage, { ...props, canStartRectification: false }), /data-confirm-proposal|data-cancel-proposal/u);
   assert.match(render(AssistantMessage, { ...props, canStartRectification: false, message: { ...result, proposal: saved } }), /查看整改任务/u);
 });
+
+test('编排项目任务保留数字版本号并移除明确列表编号', () => {
+  const projectTasks = assistantCapabilities(user, catalog).find(item => item.id === 'project.tasks');
+  const fields = { taskTitles: '2.4 版本联调\n3.4 版本联调\n1. 核对 4.2.1 交付\n2、留存记录' };
+  assert.equal(prepareAssistantRequest(projectTasks, 'PRJ-A', '整理版本联调任务', fields, records, catalog).fields.taskTitles, fields.taskTitles);
+  const { proposal } = reply('project.tasks', 'PRJ-A', '整理版本联调任务', fields);
+  assert.deepEqual(proposal.operations.map(item => item.data.nameZh), [
+    '2.4 版本联调', '3.4 版本联调', '核对 4.2.1 交付', '留存记录',
+  ]);
+});
