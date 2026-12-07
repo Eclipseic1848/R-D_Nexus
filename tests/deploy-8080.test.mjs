@@ -158,9 +158,11 @@ test('候选构建基线已过期时只解除本次维护标记，不触碰现�
   assert.deepEqual(result.stdout.trim().split(/\r?\n/u), ['取得维护标记', '解除维护标记']);
 });
 
-test('回读新服务的维护响应后才重新开放写入', { skip: !available }, () => {
-  const result = shell(String.raw`
+test('重新开放写入后登记并校验回滚备份，清理失败不回退已发布的服务', { skip: !available }, () => {
+  for (const failure of ['', 'record', 'prune']) {
+    const result = shell(String.raw`
     source "$1"
+    failure=$2
     sleep() { :; }
     curl() { printf 'HTTP/1.1 200 OK\r\nX-RD-Nexus-Release-Hold: 1\r\n'; }
     current=.
@@ -174,13 +176,24 @@ test('回读新服务的维护响应后才重新开放写入', { skip: !availabl
         "env RD_NEXUS_DATA_DIR=/var/lib/rd-nexus/work") echo "备份" ;;
         "ln -sfnT") [[ "$3" == ./new ]]; current=$3; echo "切换新链接" ;;
         "systemctl start") echo "启动新服务" ;;
+        "/opt/rd-nexus/node/bin/node ./new/scripts/release-backup-retention.mjs")
+          [[ "$3 $4 $6 $7" == 'record /srv/rd-nexus/backups new .' ]]
+          echo "登记回滚备份"
+          [[ "$failure" != record ]]
+          ;;
+        "nice -n")
+          [[ "$*" == 'nice -n 19 ionice -c3 flock /srv/rd-nexus/backups/.retention.lock /opt/rd-nexus/node/bin/node ./new/scripts/release-backup-retention.mjs prune /srv/rd-nexus/backups ./new /var/lib/rd-nexus/.release-hold' ]]
+          echo "恢复校验并清理"
+          [[ "$failure" != prune ]]
+          ;;
         *) return 17 ;;
       esac
     }
     switch_release . ./new
-  `);
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.stdout.trim().split(/\r?\n/u).slice(0, -2), [
-    '暂停业务', '停服', '备份', '切换新链接', '启动新服务', '核对新服务', '恢复业务',
-  ]);
+    `, failure);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /恢复业务\r?\n发布完成：\.\/new\r?\n备份：[^\r\n]+\r?\n登记回滚备份/u);
+    assert.equal(result.stdout.includes('恢复校验并清理'), failure !== 'record');
+    assert.equal(result.stderr.includes('回滚备份自动清理未完成'), Boolean(failure));
+  }
 });

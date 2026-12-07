@@ -62,6 +62,13 @@ wait_for_held_release() {
   return 1
 }
 
+maintain_release_backups() {
+  local old=$1 release=$2 snapshot=$3 backups="$deployment/backups" tool="$2/scripts/release-backup-retention.mjs"
+  sudo "$node_home/node" "$tool" record "$backups" "$snapshot" "${release##*/}" "${old##*/}" &&
+    sudo nice -n 19 ionice -c3 flock "$backups/.retention.lock" \
+      "$node_home/node" "$tool" prune "$backups" "$release" "$release_hold"
+}
+
 switch_release() (
   local old=$1 release=$2 snapshot switched=0
   snapshot="$deployment/backups/$(date +%Y%m%d-%H%M%S)"
@@ -116,6 +123,9 @@ switch_release() (
   trap - EXIT
   sudo rmdir "$release_hold"
   printf '发布完成：%s\n备份：%s\n' "$release" "$snapshot"
+  if ! maintain_release_backups "$old" "$release" "$snapshot"; then
+    printf '发布已完成，回滚备份自动清理未完成。请查看本次备份核验日志。\n' >&2
+  fi
 )
 
 main() {
