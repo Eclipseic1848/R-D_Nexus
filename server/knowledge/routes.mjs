@@ -52,7 +52,8 @@ export async function handleKnowledgeLibrary(
       if (!item.active || !rights.canManage) fail(403, '请由知识负责人办理复审');
       const result = writeKnowledgeLibrary({ ...libraryContext(actor), input: { ...input, action: 'revise' },
         reviewMaintainer: knowledgeReview.currentOwner(subject), onRevision: revisionId => {
-          audit(knowledgeReview.complete(subject, actor.id, input.decision, input.reason, undefined, revisionId).id);
+          knowledgeReview.checkVersion(subject, input.reviewVersion);
+          audit(knowledgeReview.complete(subject, actor.id, input.decision, input.reason, input.feedbackIds, undefined, revisionId).id);
         } });
       void syncKnowledgeFiles(result.item.id);
       return send(200, result);
@@ -63,14 +64,17 @@ export async function handleKnowledgeLibrary(
         audit(knowledgeReview.feedback(subject, actor.id, input.content, input.location).id);
       } else if (input.action === 'setReviewDate') {
         if (!rights.canSetReview) fail(403, '请由知识负责人设置复审日期');
+        knowledgeReview.checkVersion(subject, input.reviewVersion);
         knowledgeReview.setDate(subject, input.dueOn);
         audit('已更新复审日期');
       } else if (input.action === 'completeReview') {
         if (!item.active || !rights.canManage) fail(403, '请由知识负责人办理复审');
-        audit(knowledgeReview.complete(subject, actor.id, input.decision, input.reason, input.dueOn).id);
+        knowledgeReview.checkVersion(subject, input.reviewVersion);
+        audit(knowledgeReview.complete(subject, actor.id, input.decision, input.reason, input.feedbackIds, input.dueOn).id);
       } else {
         if (!rights.canTransfer) fail(403, '请由发布负责人办理交接');
         if (!rights.owners?.some(owner => owner.id === input.ownerId)) fail(422, '请选择适用组织的在岗人员');
+        knowledgeReview.checkVersion(subject, input.reviewVersion);
         knowledgeReview.transfer(subject, actor.id, input.ownerId);
         audit(input.ownerId);
       }

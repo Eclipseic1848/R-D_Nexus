@@ -19,13 +19,13 @@ function fixture(t) {
 test('反馈定位到提交时的版本，只有维护岗和反馈者可查看内容', t => {
   const reviews = fixture(t);
   const inquiry = reviews.feedback(posted, '同事甲', '建议补充回归范围说明', '第 2 页');
-  reviews.feedback(posted, '同事乙', '链接指向旧版');
+  const unseen = reviews.feedback(posted, '同事乙', '链接指向旧版');
   const own = reviews.describe(posted, '同事甲', reader, name).feedback;
   assert.deepEqual(own.map(({ id, location, status }) => [id, location, status]), [[inquiry.id, '第 2 页', 'open']]);
   assert.equal(reviews.describe(posted, '起草人', manager, name).feedback.length, 2);
   assert.equal(reviews.describe(next, '起草人', manager, name).feedback.length, 0);
 
-  reviews.complete(posted, '起草人', 'revise', '按照反馈补充说明', undefined, next.id);
+  reviews.complete(posted, '起草人', 'revise', '按照反馈补充说明', [inquiry.id], undefined, next.id);
   const accepted = reviews.describe(posted, '同事甲', reader, name);
   assert.deepEqual(accepted.feedback.map(({ status, decision }) => [status, decision]), [['closed', 'revise']]);
   assert.equal(accepted.lastReview, undefined);
@@ -33,6 +33,7 @@ test('反馈定位到提交时的版本，只有维护岗和反馈者可查看�
   assert.equal(internal.lastReview.revisionId, next.id);
   assert.equal(internal.lastReview.reason, '按照反馈补充说明');
   assert.equal(internal.lastReview.actorName, '起草人');
+  assert.equal(internal.feedback.find(item => item.id === unseen.id).status, 'open');
 });
 
 test('复审按上海日期判断，交接沿用同一知识系列，日期和反馈随原版本保留', t => {
@@ -43,16 +44,18 @@ test('复审按上海日期判断，交接沿用同一知识系列，日期和�
   const tomorrow = nextCalendarDate(today);
   reviews.setDate(posted, today);
   assert.equal(reviews.describe(posted, '起草人', manager, name).due, true);
-  reviews.feedback(posted, '同事甲', '需要核对适用范围');
+  const { id } = reviews.feedback(posted, '同事甲', '需要核对适用范围');
+  const beforeTransfer = reviews.describe(next, '起草人', manager, name).version;
 
   reviews.transfer(posted, '部门负责人', '接手人');
+  assert.throws(() => reviews.checkVersion(next, beforeTransfer), { status: 409 });
   assert.equal(reviews.currentOwner(posted), '接手人');
   assert.equal(reviews.currentOwner(next), '接手人');
   const transferred = reviews.describe(posted, '接手人', manager, name);
   assert.equal(transferred.due, true);
   assert.equal(transferred.feedback[0].status, 'open');
 
-  reviews.complete(posted, '接手人', 'continue', '当前仍然适用', tomorrow);
+  reviews.complete(posted, '接手人', 'continue', '当前仍然适用', [id], tomorrow);
   const scheduled = reviews.describe(posted, '接手人', manager, name);
   assert.equal(scheduled.dueOn, tomorrow);
   assert.equal(scheduled.due, false);

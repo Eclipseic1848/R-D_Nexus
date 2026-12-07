@@ -239,6 +239,26 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   await admin.getByRole('button', { name: title }).click();
   await admin.getByRole('button', { name: '确认发布' }).click();
   await admin.getByText('新版本已生效', { exact: true }).waitFor();
+  await admin.getByRole('button', { name: '办理复审', exact: true }).click();
+  await admin.getByLabel('复审依据').fill('本次复审核对周报规定。');
+  await employee.getByRole('button', { name: '返回知识库列表', exact: true }).click();
+  await employee.getByLabel('筛选版本').selectOption('current');
+  await employee.getByRole('button', { name: title, exact: true }).click();
+  await employee.getByRole('button', { name: '提交资料反馈', exact: true }).click();
+  await employee.getByLabel('反馈内容').fill('请补充回归范围说明。');
+  await employee.getByRole('button', { name: '提交反馈', exact: true }).click();
+  await employee.getByText('反馈已提交', { exact: true }).waitFor();
+
+  await admin.getByRole('button', { name: '确认办理', exact: true }).click();
+  await admin.getByRole('alert').filter({ hasText: '复审信息已有更新' }).waitFor();
+  const feedback = admin.getByRole('listitem').filter({ hasText: '请补充回归范围说明。' });
+  await feedback.getByText(/待处理/u).waitFor();
+  assert.equal(await admin.getByLabel('复审依据').inputValue(), '本次复审核对周报规定。');
+  assert.equal(await admin.getByRole('button', { name: '确认办理', exact: true }).isEnabled(), false);
+  await admin.getByRole('button', { name: '已核对，继续办理', exact: true }).click();
+  await admin.getByRole('button', { name: '确认办理', exact: true }).click();
+  await admin.getByText('复审结论已记录', { exact: true }).waitFor();
+  await feedback.getByText(/已处理/u).waitFor();
   const askItem = admin.getByRole('button', { name: '查这份资料', exact: true });
   assert.ok(await askItem.locator('.lucide-sparkles').isVisible());
   await askItem.click();
