@@ -655,7 +655,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     }, nameFor);
     if (result.lastReview?.revisionId && !canRead(actor, recordById(records, result.lastReview.revisionId), records))
       delete result.lastReview.revisionId;
-    return { ...result, canTransfer, owners };
+    return { ...result, canCompleteReview: item.active && result.canManage, canTransfer, owners };
   }
   function knowledgeReviewNotices(actor, records, all) {
     return ordinaryKnowledgeSources(records, false, all).flatMap(row => {

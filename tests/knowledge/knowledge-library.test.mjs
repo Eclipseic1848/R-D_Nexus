@@ -56,6 +56,12 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   const { item: draft } = await author(path, { action: 'save', scope: 'department', organizationId: testDept.id,
     title: '提测检查清单', body: '提测前校验绿灯。', category: 'manual', topic: '测试管理' });
   assert.equal((await reviewer(path)).items.some(item => item.id === draft.id), false);
+  const { item: draftDetail } = await author(path + '?entry=' + draft.id);
+  assert.equal(draftDetail.review.canManage, true);
+  assert.equal(draftDetail.review.canSetReview, true);
+  assert.equal(draftDetail.review.canCompleteReview, false);
+  await author(path, { action: 'completeReview', id: draft.id, version: draft.version, reviewVersion: draftDetail.review.version,
+    decision: 'continue', reason: '草稿未发布', feedbackIds: [] }, 403);
   const { file: attachment } = await author('files', { recordId: draft.id, name: '测试附件.txt', mediaType: 'text/plain',
     content: Buffer.from('检查规则原件。', 'utf8').toString('base64') }, 201);
   const draftPath = 'records/' + draft.id;
@@ -98,6 +104,7 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   assert.equal((await viewer(path + '?filter=current&category=manual&q=测试管理')).items[0].id, published.id);
   const entryPath = path + '?entry=' + published.id;
   const { item: beforeSchedule } = await author(entryPath);
+  assert.equal(beforeSchedule.review.canCompleteReview, true);
   const scheduling = { action: 'setReviewDate', id: published.id, version: published.version, reviewVersion: beforeSchedule.review.version };
   const { item: scheduled } = await author(path, { ...scheduling, dueOn: '2099-06-01' });
   await reviewer(path, { ...scheduling, dueOn: '2099-06-02' }, 409);
@@ -130,6 +137,9 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
     title: '提测检查清单', body: '提测前校验蓝灯。' });
   const { item: next } = await author(path, { action: 'submit', id: revision.id, version: edited.version });
   const { item: versionTwo } = await reviewer(path, { action: 'publish', id: revision.id, version: next.version });
+  const { item: previous } = await author(entryPath);
+  assert.equal(previous.review.canCompleteReview, false);
+  assert.equal(previous.review.lastReview.revisionId, revision.id);
   const { record: reference } = await admin('records', { type: 'Document', data: { nameZh: '小组讨论原稿' } }, 201);
   const referenceEntry = (await admin(path)).items.find(item => item.id === reference.id);
   assert.equal(referenceEntry.active, false);

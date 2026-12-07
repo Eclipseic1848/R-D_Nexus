@@ -17,7 +17,7 @@ type KnowledgeSource = { id: string; title: string };
 type KnowledgeDocument = { fileId: string; status: 'pending' | 'processing' | 'ready' | 'failed'; message?: string };
 const documentStatus = { pending: '等待解析', processing: '正在解析', ready: '解析完成', failed: '解析失败' };
 type Review = {
-  ownerName?: string; dueOn?: string; version?: number; canSetReview: boolean; canManage: boolean; canGiveFeedback: boolean; due: boolean;
+  ownerName?: string; dueOn?: string; version?: number; canSetReview: boolean; canManage: boolean; canCompleteReview: boolean; canGiveFeedback: boolean; due: boolean;
   canTransfer?: boolean; owners?: { id: string; name: string }[];
   feedback: { id: string; content: string; location?: string; openedAt: string; authorName?: string;
     status: 'open' | 'closed'; decision?: string }[];
@@ -70,7 +70,7 @@ function KnowledgeReview({ review, recordVersion, location, busy, save, openRevi
   const changed = action !== 'giveFeedback' && (basis.version !== recordVersion || basis.reviewVersion !== review.version);
   const last = review.lastReview, revisionId = last?.revisionId;
   const actions = {
-    giveFeedback: review.canGiveFeedback, completeReview: review.canManage, setReviewDate: review.canSetReview,
+    giveFeedback: review.canGiveFeedback, completeReview: review.canCompleteReview, setReviewDate: review.canSetReview,
     transferReview: review.canTransfer && !!review.owners?.length,
   };
 
