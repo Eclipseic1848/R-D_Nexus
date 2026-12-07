@@ -1,3 +1,4 @@
+import { knowledgePublicationStatus } from '../../shared/knowledge/knowledge-status.ts';
 import { readAssistantStream } from '../assistants/assistant-stream.mjs';
 export { formatIndicatorValue } from '../../shared/operations/indicator-format.mjs';
 
@@ -82,7 +83,7 @@ export const showsWorkflowStatus = type => !baseTypes.has(type);
 export const titleOf = record => record?.data?.nameZh || record?.id || '未填写';
 export function workflowStatus(record, statusRecord) {
   if (!record || !showsWorkflowStatus(record.type)) return '';
-  if (record.knowledgeLibrary) return ({ draft: '草稿', submitted: '待发布', published: '已发布' })[record.knowledgeLibrary.status];
+  if (record.knowledgeLibrary) return knowledgePublicationStatus(record.knowledgeLibrary);
   if (statusRecord && !statusRecord.deleted) return titleOf(statusRecord);
   return record.frozen ? '已冻结' : '草稿';
 }
