@@ -26,7 +26,7 @@ function displayStatus(status: string | null): string {
 const textHash = (content: string) => createHash('sha256').update(content, 'utf8').digest('hex');
 
 export function createWeKnoraLibrary(
-  db: DatabaseSync, client: WeKnoraClient, currentText: (recordId: string) => string | undefined = () => undefined,
+  db: DatabaseSync, client: WeKnoraClient, currentTexts: (recordIds: readonly string[]) => ReadonlyMap<string, string> = () => new Map(),
 ) {
   db.exec(`CREATE TABLE IF NOT EXISTS weknora_document_index (
     sourceId TEXT PRIMARY KEY, textRecordId TEXT, sha256 TEXT NOT NULL, documentId TEXT, status TEXT NOT NULL, message TEXT
@@ -76,8 +76,8 @@ export function createWeKnoraLibrary(
     }
   }
 
-  function textSource(recordId: string) {
-    const text = currentText(recordId);
+  function textSource(recordId: string, source = currentTexts([recordId])) {
+    const text = source.get(recordId);
     if (!text) return;
     const sha256 = textHash(text);
     return { text, sha256, sourceId: `正文:${recordId}:${sha256}` };
@@ -137,8 +137,9 @@ export function createWeKnoraLibrary(
     async status(recordIds: string[]) {
       await pending;
       const indexed: (Projection | undefined)[] = attachments(recordIds);
+      const source = recordIds.length ? currentTexts(recordIds) : new Map<string, string>();
       for (const recordId of new Set(recordIds)) {
-        const text = textSource(recordId);
+        const text = textSource(recordId, source);
         if (text) indexed.push(readIndex.get(text.sourceId) as Projection | undefined);
       }
       const ids = [...new Set(indexed.flatMap(item => item?.documentId ? [item.documentId] : []))];
@@ -190,9 +191,10 @@ export function createWeKnoraLibrary(
           if (file.documentId && !visible.has(file.documentId)) visible.set(file.documentId, file);
         }
         const selectedTexts = texts.all(JSON.stringify(recordIds)) as TextIndex[];
+        const source = selectedTexts.length ? currentTexts(selectedTexts.map(item => item.textRecordId)) : new Map<string, string>();
         for (const item of selectedTexts) {
           if (!item.documentId || visible.has(item.documentId)) continue;
-          const text = currentText(item.textRecordId);
+          const text = source.get(item.textRecordId);
           if (text && textHash(text) === item.sha256) {
             visible.set(item.documentId, { ...item, recordId: item.textRecordId, name: '正文' });
           }
@@ -225,10 +227,13 @@ export function createWeKnoraLibrary(
         const retired = new Set(retiredRecordIds());
         const retained = new Set<string>();
         const unused: StoredProjection[] = [];
-        for (const entry of projections.all() as StoredProjection[]) {
+        const entries = projections.all() as StoredProjection[];
+        const textIds = entries.flatMap(entry => entry.textRecordId && !retired.has(entry.textRecordId) ? [entry.textRecordId] : []);
+        const source = textIds.length ? currentTexts(textIds) : new Map<string, string>();
+        for (const entry of entries) {
           const recordId = entry.textRecordId ?? entry.recordId;
           const current = recordId && !retired.has(recordId)
-            && (!entry.textRecordId || textSource(recordId)?.sha256 === entry.sha256);
+            && (!entry.textRecordId || textSource(recordId, source)?.sha256 === entry.sha256);
           if (current) {
             if (entry.documentId) retained.add(entry.documentId);
           } else {
