@@ -30,6 +30,9 @@ export function createKnowledgeReview(db: DatabaseSync) {
   CREATE TABLE IF NOT EXISTS knowledge_review_dates (
     recordId TEXT PRIMARY KEY, dueOn TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS knowledge_review_versions (
+    seriesId TEXT PRIMARY KEY, version INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS knowledge_review_events (
     id TEXT PRIMARY KEY, recordId TEXT NOT NULL, actorId TEXT NOT NULL, openedAt TEXT NOT NULL,
     kind TEXT NOT NULL, content TEXT NOT NULL, location TEXT,
@@ -41,6 +44,10 @@ export function createKnowledgeReview(db: DatabaseSync) {
   const owner = db.prepare('SELECT ownerId FROM knowledge_review_owners WHERE seriesId=?');
   const setOwner = db.prepare(`INSERT INTO knowledge_review_owners (seriesId,ownerId) VALUES (?,?)
     ON CONFLICT(seriesId) DO UPDATE SET ownerId=excluded.ownerId`);
+  const revision = db.prepare('SELECT version FROM knowledge_review_versions WHERE seriesId=?');
+  const bumpRevision = db.prepare(`INSERT INTO knowledge_review_versions (seriesId,version) VALUES (?,1)
+    ON CONFLICT(seriesId) DO UPDATE SET version=version+1`);
+  const currentVersion = (item: Knowledge) => (revision.get(series(item))?.version as number | undefined) ?? 0;
   const date = db.prepare('SELECT dueOn FROM knowledge_review_dates WHERE recordId=?');
   const saveDate = db.prepare(`INSERT INTO knowledge_review_dates (recordId,dueOn) VALUES (?,?)
     ON CONFLICT(recordId) DO UPDATE SET dueOn=excluded.dueOn`);
@@ -56,13 +63,14 @@ export function createKnowledgeReview(db: DatabaseSync) {
     (id,recordId,actorId,openedAt,kind,content,location,decision,revisionId)
     VALUES (?,?,?,?,?,?,?,?,?)`);
   const resolveFeedback = db.prepare(`UPDATE knowledge_review_events SET resolutionId=?
-    WHERE recordId=? AND kind='feedback' AND resolutionId IS NULL`);
+    WHERE recordId=? AND kind='feedback' AND resolutionId IS NULL
+      AND id IN (SELECT value FROM json_each(?))`);
 
   function currentOwner(item: Knowledge): string | undefined {
     return (owner.get(series(item))?.ownerId as string | undefined) ?? item.ownerId;
   }
 
-  function setDate(item: Knowledge, dueOn: unknown): void {
+  function writeDate(item: Knowledge, dueOn: unknown): void {
     if (dueOn === '' || dueOn === null) {
       clearDate.run(item.id);
       return;
@@ -73,7 +81,15 @@ export function createKnowledgeReview(db: DatabaseSync) {
 
   return {
     currentOwner,
-    setDate,
+    checkVersion(item: Knowledge, expected: unknown) {
+      if (currentVersion(item) !== expected) {
+        throw Object.assign(new Error('复审信息已有更新，请核对最新日期、负责人和反馈后再办理'), { status: 409 });
+      }
+    },
+    setDate(item: Knowledge, dueOn: unknown) {
+      writeDate(item, dueOn);
+      bumpRevision.run(series(item));
+    },
     describe(item: Knowledge, actorId: string, rights: Rights, nameFor: (id: string) => string | undefined) {
       const ownerId = currentOwner(item);
       const dueOn = date.get(item.id)?.dueOn as string | undefined;
@@ -83,6 +99,7 @@ export function createKnowledgeReview(db: DatabaseSync) {
       return {
         ownerName: ownerId ? nameFor(ownerId) : undefined,
         dueOn, ...rights, due,
+        version: rights.canManage || rights.canSetReview ? currentVersion(item) : undefined,
         feedback: listed.map(event => ({
           id: event.id, content: event.content, location: event.location ?? undefined, openedAt: event.openedAt,
           authorName: nameFor(event.actorId), status: event.decision ? 'closed' as const : 'open' as const,
@@ -101,21 +118,24 @@ export function createKnowledgeReview(db: DatabaseSync) {
       const source = location === undefined || location === '' ? null
         : requiredText(location, 300, '请填写有效的原文位置，最多 300 字');
       insertEvent.run(id, item.id, actorId, new Date().toISOString(), 'feedback', text, source, null, null);
+      bumpRevision.run(series(item));
       return { id };
     },
 
-    complete(item: Knowledge, actorId: string, decision: unknown, reason: unknown, dueOn?: unknown, revisionId?: string) {
+    complete(item: Knowledge, actorId: string, decision: unknown, reason: unknown, feedbackIds: unknown, dueOn?: unknown, revisionId?: string) {
       if (decision !== 'continue' && decision !== 'revise' && decision !== 'requestWithdrawal') fail('请选择复审结论');
+      if (!Array.isArray(feedbackIds) || feedbackIds.some(id => typeof id !== 'string')) fail('请核对本次复审的反馈');
       const explanation = requiredText(reason, 4000, '请填写复审依据，最多 4000 字');
       const id = randomUUID();
       const now = new Date().toISOString();
-      if (dueOn !== undefined) setDate(item, dueOn);
+      if (dueOn !== undefined) writeDate(item, dueOn);
       else {
         const scheduled = date.get(item.id)?.dueOn;
         if (decision === 'continue' && typeof scheduled === 'string' && scheduled <= shanghaiDate(now)) clearDate.run(item.id);
       }
       insertEvent.run(id, item.id, actorId, now, 'review', explanation, null, decision, revisionId ?? null);
-      resolveFeedback.run(id, item.id);
+      resolveFeedback.run(id, item.id, JSON.stringify(feedbackIds));
+      bumpRevision.run(series(item));
       return { id };
     },
 
@@ -125,6 +145,7 @@ export function createKnowledgeReview(db: DatabaseSync) {
       if (previousOwner !== recipient) {
         setOwner.run(series(item), recipient);
         insertEvent.run(randomUUID(), item.id, actorId, new Date().toISOString(), 'transfer', JSON.stringify({ from: previousOwner, to: recipient }), null, null, null);
+        bumpRevision.run(series(item));
       }
     },
   };

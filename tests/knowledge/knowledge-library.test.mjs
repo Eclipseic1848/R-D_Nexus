@@ -96,11 +96,23 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   assert.equal(published.revision, 1);
   await other('records/' + published.id, undefined, 404);
   assert.equal((await viewer(path + '?filter=current&category=manual&q=测试管理')).items[0].id, published.id);
+  const entryPath = path + '?entry=' + published.id;
+  const { item: beforeSchedule } = await author(entryPath);
+  const scheduling = { action: 'setReviewDate', id: published.id, version: published.version, reviewVersion: beforeSchedule.review.version };
+  const { item: scheduled } = await author(path, { ...scheduling, dueOn: '2099-06-01' });
+  await reviewer(path, { ...scheduling, dueOn: '2099-06-02' }, 409);
+  assert.equal((await reviewer(entryPath)).item.review.dueOn, '2099-06-01');
   const { item: withFeedback } = await viewer(path, { action: 'giveFeedback', id: published.id, content: '请更新检查项', location: '第 2 页' });
+  await author(path, { action: 'completeReview', id: published.id, version: published.version, reviewVersion: scheduled.review.version,
+    decision: 'revise', reason: '同事反馈到达前的结论', feedbackIds: [] }, 409);
+  assert.equal((await viewer(entryPath)).item.review.feedback[0].status, 'open');
+  assert.equal(await author(path + '?filter=drafts').then(result => result.items.some(item => item.seriesId === published.seriesId)), false);
   assert.equal(withFeedback.review.feedback[0].location, '第 2 页');
   assert.ok((await author('state')).notifications.some(notice => notice.id === published.id && notice.actionLabel === '复审知识'));
 
+  const { item: current } = await author(entryPath);
   const { item: revision } = await author(path, { action: 'completeReview', id: published.id, version: published.version,
+    reviewVersion: current.review.version, feedbackIds: current.review.feedback.map(item => item.id),
     decision: 'revise', reason: '根据反馈更新检查项' });
   assert.equal((await author(path + '?entry=' + published.id)).item.review.lastReview.revisionId, revision.id);
   assert.equal((await reviewer(path + '?entry=' + published.id)).item.review.lastReview.revisionId, undefined);

@@ -16,7 +16,7 @@ type KnowledgeSource = { id: string; title: string };
 type KnowledgeDocument = { fileId: string; status: 'pending' | 'processing' | 'ready' | 'failed'; message?: string };
 const documentStatus = { pending: '等待解析', processing: '正在解析', ready: '解析完成', failed: '解析失败' };
 type Review = {
-  ownerName?: string; dueOn?: string; canSetReview: boolean; canManage: boolean; canGiveFeedback: boolean; due: boolean;
+  ownerName?: string; dueOn?: string; version?: number; canSetReview: boolean; canManage: boolean; canGiveFeedback: boolean; due: boolean;
   canTransfer?: boolean; owners?: { id: string; name: string }[];
   feedback: { id: string; content: string; location?: string; openedAt: string; authorName?: string;
     status: 'open' | 'closed'; decision?: string }[];
@@ -25,6 +25,7 @@ type Review = {
 const reviewActions = { giveFeedback: '提交资料反馈', completeReview: '办理复审', setReviewDate: '设置复审日期', transferReview: '交接负责人' };
 const reviewDecisions: Record<string, string> = { continue: '继续适用', revise: '发起修订', requestWithdrawal: '建议撤回' };
 type ReviewAction = keyof typeof reviewActions;
+type ReviewBasis = { version: number; reviewVersion?: number; feedbackIds: string[] };
 type Disposition = { at: string; by: string; name?: string; reason: string };
 const dispositionLabels = { return: '退回草稿', withdraw: '撤回发布', archive: '归档知识' };
 const dispositionReasons = { return: '退回原因', withdraw: '撤回原因', archive: '归档原因' };
@@ -58,13 +59,17 @@ function entryStatus(entry: EntrySummary) {
   return entry.status === 'draft' ? '草稿' : '待发布';
 }
 
-function KnowledgeReview({ review, location, busy, save, openRevision }: {
-  review: Review; location: string | null; busy: boolean;
-  save: (action: ReviewAction, fields: Record<string, string>) => Promise<boolean>;
+function KnowledgeReview({ review, recordVersion, location, busy, save, openRevision }: {
+  review: Review; recordVersion: number; location: string | null; busy: boolean;
+  save: (action: ReviewAction, fields: Record<string, string>, basis: ReviewBasis) => Promise<boolean>;
   openRevision: (id: string) => void;
 }) {
   const [action, setAction] = useState<ReviewAction>();
   const [decision, setDecision] = useState('continue');
+  const currentBasis = () => ({ version: recordVersion, reviewVersion: review.version,
+    feedbackIds: review.feedback.filter(item => item.status === 'open').map(item => item.id) });
+  const [basis, setBasis] = useState(currentBasis);
+  const changed = action !== 'giveFeedback' && (basis.version !== recordVersion || basis.reviewVersion !== review.version);
   const last = review.lastReview, revisionId = last?.revisionId;
   const actions = {
     giveFeedback: review.canGiveFeedback, completeReview: review.canManage, setReviewDate: review.canSetReview,
@@ -85,12 +90,12 @@ function KnowledgeReview({ review, location, busy, save, openRevision }: {
     {Object.values(actions).some(Boolean) && <div className="button-row">
       {(Object.keys(actions) as ReviewAction[]).filter(key => actions[key]).map(key => <button type="button" key={key}
         aria-expanded={action === key} disabled={busy} data-tour={key === 'giveFeedback' ? 'knowledge-feedback' : undefined}
-        onClick={() => { setAction(action === key ? undefined : key); setDecision('continue'); }}>{reviewActions[key]}</button>)}
+        onClick={() => { setAction(action === key ? undefined : key); setDecision('continue'); setBasis(currentBasis()); }}>{reviewActions[key]}</button>)}
     </div>}
     {action && actions[action] && <form className="knowledge-review-form" key={action} aria-label={reviewActions[action]} onSubmit={async event => {
       event.preventDefault();
       const fields = Object.fromEntries([...new FormData(event.currentTarget)].map(([key, value]) => [key, String(value).trim()]));
-      if (await save(action, fields)) setAction(undefined);
+      if (!changed && await save(action, fields, basis)) setAction(undefined);
     }}>
       {action === 'giveFeedback' && <>
         <label className="field"><span>条款位置</span><input name="location" defaultValue={location || ''} disabled={busy} /></label>
@@ -109,7 +114,10 @@ function KnowledgeReview({ review, location, busy, save, openRevision }: {
         <option value="" disabled>选择接手人</option>
         {review.owners?.map(owner => <option value={owner.id} key={owner.id}>{owner.name}</option>)}
       </select></label>}
-      <div className="button-row"><button className="primary" type="submit" disabled={busy}>{action === 'giveFeedback' ? '提交反馈' : '确认办理'}</button>
+      {changed && <p role="status">复审信息已有更新，请核对下方反馈和最新复审信息。
+        <button type="button" disabled={busy} onClick={() => setBasis(currentBasis())}>已核对，继续办理</button>
+      </p>}
+      <div className="button-row"><button className="primary" type="submit" disabled={busy || changed}>{action === 'giveFeedback' ? '提交反馈' : '确认办理'}</button>
         <button type="button" disabled={busy} onClick={() => setAction(undefined)}>取消</button></div>
     </form>}
     {!!review.feedback.length && <ul className="knowledge-feedback-list">
@@ -330,13 +338,16 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
     } finally { if (mounted.current) setBusy(false); }
   }
 
-  async function saveReview(action: ReviewAction, fields: Record<string, string>) {
+  async function saveReview(action: ReviewAction, fields: Record<string, string>, basis: ReviewBasis) {
     if (!item || busy) return false;
     const origin = window.location.hash;
     const stillHere = () => mounted.current && window.location.hash === origin;
     setBusy(true); setError(''); setNotice('');
     try {
-      const result: { item: Entry } = await api('/knowledge-library', { action, id: item.id, version: item.version, ...fields });
+      const result: { item: Entry } = await api('/knowledge-library', {
+        action, id: item.id, version: basis.version, reviewVersion: basis.reviewVersion, ...fields,
+        ...(action === 'completeReview' && { feedbackIds: basis.feedbackIds }),
+      });
       if (!stillHere()) return true;
       if (result.item.id !== item.id) go(result.item.id, undefined, 'drafts');
       else setReceipt(current => current?.path === readPath ? { path: readPath, data: { ...current.data, item: result.item } } : current);
@@ -344,7 +355,11 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
       setNotice({ giveFeedback: '反馈已提交', completeReview: '复审结论已记录', setReviewDate: '复审日期已更新', transferReview: '负责人已交接' }[action]);
       return true;
     } catch (cause) {
-      if (stillHere()) setError((cause as Error).message);
+      if (stillHere()) {
+        const failure = cause as Error & { status?: number };
+        setError(failure.message);
+        if (failure.status === 409) setLoadAttempt(value => value + 1);
+      }
       return false;
     } finally { if (mounted.current) setBusy(false); }
   }
@@ -500,7 +515,7 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
               aria-label={'重新解析 ' + file.name} disabled={busy} onClick={() => void retryDocument(file.id)}>重新解析</button>}
           </>;
         }} />
-      {item.review && <KnowledgeReview key={'review:' + item.id} review={item.review} location={sourceLocation} busy={busy}
+      {item.review && <KnowledgeReview key={'review:' + item.id} review={item.review} recordVersion={item.version} location={sourceLocation} busy={busy}
         save={saveReview} openRevision={id => pick(id)} />}
       </div>
     </section> : entryId ? <section className="panel content-panel">
