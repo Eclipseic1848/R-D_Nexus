@@ -62,6 +62,7 @@ export function managerCanMaintain(
     return person && isA(person.type, 'Person') ? ids(person.data.belongsToOrg) : [];
   };
   const scope = find(effectiveManagementOrganizationId(user, records));
+  if (!scope && user.role === 'manager' && projectIds.length === 0 && isAssignedTo(user, record)) return true;
   const inScope = (orgId: unknown) => {
     const visited = new Set<string>();
     let org = find(orgId);

@@ -2314,8 +2314,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           const validScope = managesOrganization && canChooseManagementOrganization(next.role, next.personId, next.managementOrgId, before);
           if (next.role === 'director' && !validScope) fail(400, '请为研发中心总监选择所属部门的上级管理组织');
           if (input.managementOrgId != null && !validScope) fail(400, managesOrganization ? '请选择本人所属部门或下级组织' : '请选择可管理组织的账号角色');
-          const managementOrgId = validScope ? next.managementOrgId : null;
-          const managedOrganization = before.find(item => item.id === managementOrgId);
+          const managementOrgId = managesOrganization ? next.managementOrgId ?? null : null;
+          const managedOrganization = validScope && before.find(item => item.id === managementOrgId);
           if (workDatabase && existing && next.personId !== existing.personId) fail(409, '账号沿用原人员档案，请为另一位人员开通个人账号');
           if (workDatabase && accounts.some(account => account.personId === next.personId && account.username !== next.username)) fail(409, '该人员已有账号，请在账号列表维护');
           if (!existing && !credentials) fail(400, '新账号密码须为10至200个字符');
@@ -2324,7 +2324,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           if (input.username === user.id && (!next.active || next.role !== 'admin' || expiresAt)) fail(409, '不能停用当前管理员或使当前管理授权失效');
           const result = store.transaction(() => {
             if (!store.saveAccount({ ...next, expiresAt, managementOrgId }, credentials, existing?.version)) accountChanged();
-            const scope = managedOrganization?.data.nameZh || '随人员所属部门';
+            const scope = validScope ? managedOrganization?.data.nameZh : managementOrgId ? '管理组织已失效' : '随人员所属部门';
             return commit(before, [...before], user, existing ? 'account.update' : 'account.create', [next.personId], randomUUID(), `${existing ? '调整' : '创建'}账号${next.username}，角色${next.role}${managesOrganization ? `，管理范围：${scope}` : ''}，${next.active ? '启用' : '停用'}${expiresAt ? `，授权截止${shanghaiDateTime(expiresAt)}` : ''}`);
           });
           return send(existing ? 200 : 201, { ...result, account: store.accounts().find(account => account.username === next.username) });
