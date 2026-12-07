@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Pencil, Sparkles, Trash2 } from 'lucide-react';
-import { api, dateText } from '../api.js';
+import { api, dateText } from '../api/api.js';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import './personal-memory.css';
 

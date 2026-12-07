@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { openSidebarItem } from '../sidebar.mjs';
+import { openSidebarItem } from '../fixtures/sidebar.mjs';
 import { createApp } from '../../../server/index.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
 import { progressKey } from '../../../src/onboarding/progress.ts';
 
 const graphPage = 'ontology/graph';

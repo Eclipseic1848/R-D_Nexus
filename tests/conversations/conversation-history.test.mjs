@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { createApp } from '../../server/index.mjs';
-import { seedRecords } from '../../server/seed.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
 
 test('工作台重登后可以续谈，只有本人能删除，迟到回复不能恢复会话', async t => {
   const password = randomBytes(18).toString('base64url');

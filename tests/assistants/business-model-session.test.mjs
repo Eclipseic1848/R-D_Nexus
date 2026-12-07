@@ -9,8 +9,8 @@ import { runCoreMindJson } from '../../server/assistants/coremind-runtime.mjs';
 import { createApp } from '../../server/index.mjs';
 import { generateProjectPlan } from '../../server/projects/project-planning.mjs';
 import { createProjectPlanningWorkspace } from '../../server/projects/project-planning-workspace.mjs';
-import { seedRecords } from '../../server/seed.mjs';
-import { openStore } from '../../server/store.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
+import { openStore } from '../../server/storage/store.mjs';
 import { readAssistantStream } from '../../src/assistants/assistant-stream.mjs';
 
 test('需求分析和项目计划的追问仅携带已保存的业务历史', async t => {

@@ -4,7 +4,7 @@ import { useContext, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowUpRight, SendHorizontal } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
-import { api } from '../api.js';
+import { api } from '../api/api.js';
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import AssistantReplyActions, { type ReplyMeta } from '../assistants/AssistantReplyActions.tsx';
 import ConversationHistory from '../conversations/ConversationHistory.tsx';

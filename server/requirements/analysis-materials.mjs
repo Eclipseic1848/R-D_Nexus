@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { extname } from 'node:path';
-import { MAX_BUSINESS_SPREADSHEET_BYTES } from '../../shared/business-import.mjs';
+import { MAX_BUSINESS_SPREADSHEET_BYTES } from '../../shared/imports/business-import.mjs';
 
 export const MAX_ANALYSIS_MATERIAL_BYTES = 5 * 1024 * 1024;
 const MAX_TEXT_LENGTH = 40_000;

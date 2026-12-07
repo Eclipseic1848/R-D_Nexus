@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from './assistant-purpose.js';
-import { api, isA, titleOf } from '../api';
+import { api, isA, titleOf } from '../api/api';
 
 export function FeedbackAnalysis({ record, records, catalog, navigate, refresh }) {
   const [selected, setSelected] = useState([record.id]);

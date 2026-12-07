@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assistantReply, visibleThread } from '../../server/assistants/assistant.mjs';
-import { shanghaiDate } from '../../server/time.mjs';
+import { shanghaiDate } from '../../shared/time/time.mjs';
 import { readApplicationDeadlines } from '../../server/applications/application-discussion.mjs';
 
 const user = { id: 'ip', role: 'manager', personId: 'PERSON-IP', managementOrgId: 'ORG-IP' };

@@ -1,9 +1,9 @@
 import { defineTool } from 'coremind-ai';
 import type { CoreMindToolDefinition } from 'coremind-ai';
 import { businessModules } from '../../src/management/management.js';
-import { catalog, isA } from '../catalog.mjs';
+import { catalog, isA } from '../ontology/catalog.mjs';
 import { isSensitivePersonnelRecord } from '../organization/organization-access.ts';
-import { validCalendarDate } from '../time.mjs';
+import { validCalendarDate } from '../../shared/time/time.mjs';
 import { schedulingTools } from './workbench-scheduling.ts';
 import type { SchedulingQueries } from './workbench-scheduling.ts';
 import type { WorkReportView } from '../work-reports/work-report.ts';

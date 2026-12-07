@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, ChevronLeft, ChevronRight, Plus, Sparkles } from 'lucide-react';
 import { diffChars, type Change } from 'diff';
-import { api, dateText, newRequestId } from '../api.js';
+import { api, dateText, newRequestId } from '../api/api.js';
 import { useConversationDraft, type ConversationDrafts } from '../conversations/conversation-drafts.ts';
 import { RecordAttachments } from '../records/RecordAttachments.jsx';
 import { knowledgeBodyParts, knowledgeMatch } from '../../shared/knowledge/knowledge-passages.mjs';

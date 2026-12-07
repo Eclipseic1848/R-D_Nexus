@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createApp } from '../../server/index.mjs';
-import { seedRecords } from '../../server/seed.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
 
 const fixturePassword = randomBytes(18).toString('base64url');
 const rawFile = Buffer.from('5 人时，400 元/人时', 'utf8');

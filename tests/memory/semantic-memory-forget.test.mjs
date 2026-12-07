@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { openStore } from '../../server/store.mjs';
-import { seedRecords } from '../../server/seed.mjs';
+import { openStore } from '../../server/storage/store.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
 import { createPersonalMemory } from '../../server/memory/personal-memory.ts';
 import { memoryTestBackend } from '../fixtures/memory-backend.mjs';
 

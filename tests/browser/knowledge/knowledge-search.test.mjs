@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { closeBrowserApp } from '../close-app.mjs';
+import { closeBrowserApp } from '../fixtures/close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { returningUserPage } from '../returning-user.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { createApp } from '../../../server/index.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
 import { answerFromRetrievedPassage } from './knowledge-model.mjs';
 
 test('只读员工从知识列表和详情检索，刷新后返回原列表或原记录', { timeout: 45_000 }, async t => {

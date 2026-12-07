@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../../server/index.mjs';
-import { nextCalendarDate, shanghaiDate } from '../../server/time.mjs';
+import { nextCalendarDate, shanghaiDate } from '../../shared/time/time.mjs';
 
 const day = '2026-11-20';
 const selectedDay = `?date=${day}`;

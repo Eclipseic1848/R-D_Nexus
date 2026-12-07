@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { seedRecords } from '../../server/seed.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
 
 export const families = ['归档', '巡查', '投产', '交接', '回归', '核价', '迁移', '签收'];
 export const key = (type, i) => `EVAL-${type}-${i}`;

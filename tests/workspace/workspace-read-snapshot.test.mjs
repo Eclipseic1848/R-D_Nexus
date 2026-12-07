@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { inspectionRectificationFindingIds } from '../../server/quality/inspection-rectification.mjs';
-import { seedRecords } from '../../server/seed.mjs';
-import { inboxItem, inboxItems } from '../../server/workflows.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
+import { inboxItem, inboxItems } from '../../server/workflows/workflows.mjs';
 
 test('同一批巡检发现共用权限查询，下一次刷新重新核对负责人和项目权限', () => {
   const findings = Array.from({ length: 12 }, (_, i) => ({ id: 'f' + i, type: 'InspectionFinding', data: { foundDuring: 'inspection' } }));

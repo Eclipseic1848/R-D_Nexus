@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { returningUserPage } from '../returning-user.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { createApp } from '../../../server/index.mjs';
 import { currentAssistantStream } from '../../../server/assistants/assistant-stream.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
 
 test('工作台在输入框预测一个追问，支持 Tab、触屏采用和自由输入', { timeout: 45_000 }, async t => {
   const password = randomBytes(18).toString('base64url');

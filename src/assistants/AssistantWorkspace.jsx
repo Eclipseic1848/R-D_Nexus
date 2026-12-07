@@ -3,7 +3,7 @@ import { FollowUpInput } from './FollowUpInput.tsx';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronRight, ClipboardList, FileText, FolderOpen, LoaderCircle, MessageSquare, Plus, RefreshCw, SendHorizontal, SlidersHorizontal, Sparkles, X } from 'lucide-react';
-import { api, dateText, isA, shanghaiDate, titleOf } from '../api';
+import { api, dateText, isA, shanghaiDate, titleOf } from '../api/api';
 import { contractCounterparts } from '../../shared/sales/contract-comparison.ts';
 import { discussionCapabilities } from '../../shared/assistants/discussion-capabilities.mjs';
 import { verifiedCaseEvidence } from '../../shared/quality/test-design-coverage.ts';

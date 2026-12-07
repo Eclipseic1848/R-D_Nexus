@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { catalog } from '../../server/catalog.mjs';
+import { catalog } from '../../server/ontology/catalog.mjs';
 import { buildOntologyGraph } from '../../src/ontology/ontologyGraphModel.ts';
 
 test('模型图覆盖完整类型目录，并分别索引继承和对象关系', () => {

@@ -1,5 +1,5 @@
-import { isManagedOrganization } from '../../shared/account-roles.mjs';
-import { shanghaiDate } from '../time.mjs';
+import { isManagedOrganization } from '../../shared/organization/account-roles.mjs';
+import { shanghaiDate } from '../../shared/time/time.mjs';
 
 type RecordRow = {
   id: string;

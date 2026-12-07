@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { catalog, isA } from '../catalog.mjs';
+import { catalog, isA } from '../ontology/catalog.mjs';
 import { amountInCents, quoteLineAmount, quoteNumber } from '../finance/money.ts';
-import { nextCalendarDate, validCalendarDate } from '../time.mjs';
+import { nextCalendarDate, validCalendarDate } from '../../shared/time/time.mjs';
 
 type QuoteRecord = {
   id: string;

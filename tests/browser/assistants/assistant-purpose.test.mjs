@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { closeBrowserApp } from '../close-app.mjs';
+import { closeBrowserApp } from '../fixtures/close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { returningUserPage } from '../returning-user.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { createApp } from '../../../server/index.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
 
 test('同一助手在列表、记录和详情说明一致，键盘和窄屏滚动均可办理', { timeout: 45_000 }, async t => {
   const password = randomBytes(18).toString('base64url');

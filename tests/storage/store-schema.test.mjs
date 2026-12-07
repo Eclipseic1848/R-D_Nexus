@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict';
+import { randomBytes, scryptSync } from 'node:crypto';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { migrateStoreSchema } from '../../server/storage/store-schema.ts';
+import { openStore } from '../../server/storage/store.mjs';
+
+const password = randomBytes(18).toString('base64url');
+const schemaVersion = db => db.prepare('PRAGMA user_version').get().user_version;
+const columns = (db, table) => db.prepare(`PRAGMA table_info(${table})`).all().map(item => item.name);
+
+async function legacyPath(t) {
+  const parent = await realpath(tmpdir());
+  const directory = await mkdtemp(join(parent, 'rd-nexus-schema-'));
+  t.after(async () => {
+    const path = await realpath(directory);
+    assert.equal(dirname(path), parent);
+    assert.match(basename(path), /^rd-nexus-schema-/u);
+    await rm(path, { recursive: true, force: true });
+  });
+  return join(directory, 'work.sqlite');
+}
+
+test('全新工作库记录迁移版本，真实附件查询和查重均可使用索引', async () => {
+  const store = openStore(':memory:', undefined, password, { username: 'qa.admin', name: '验收管理员' });
+  try {
+    assert.equal(schemaVersion(store.db), 4);
+    assert.equal((await store.authenticate('qa.admin', password)).role, 'admin');
+    for (const [filter, bindings] of [
+      ['recordId=?', ['FILE-RECORD']],
+      ['recordId=? AND sha256=?', ['FILE-RECORD', 'FILE-HASH']],
+    ]) {
+      const plan = store.db.prepare(`EXPLAIN QUERY PLAN SELECT id FROM files WHERE ${filter}`).all(...bindings);
+      assert.match(plan.map(row => row.detail).join('\n'), /SEARCH files USING INDEX files_record_id \(recordId=\?\)/u);
+    }
+  } finally {
+    store.close();
+  }
+});
+
+test('版本三会话库升级后使用历史索引，保留旧会话的账号隔离和游标顺序', () => {
+  const store = openStore(':memory:', undefined, password, { username: 'qa.admin', name: '验收管理员' });
+  try {
+    const { db } = store;
+    db.exec(`DROP INDEX assistant_threads_history_order; PRAGMA user_version=3;
+      INSERT INTO users(username) VALUES ('other.member');`);
+    const before = { id: 'THREAD-B', updatedAt: '2026-10-02T00:00:00.000Z' };
+    store.saveThread('qa.admin', { id: 'THREAD-A', updatedAt: '2026-10-01T00:00:00.000Z' });
+    store.saveThread('qa.admin', before);
+    store.saveThread('qa.admin', { ...before, id: 'THREAD-C', kind: 'workflow' });
+    store.saveThread('qa.admin', { ...before, id: 'OTHER-KIND', kind: 'workbench' });
+    store.saveThread('other.member', { ...before, id: 'OTHER-USER' });
+    const queryPlan = () => db.prepare(`EXPLAIN QUERY PLAN SELECT json FROM assistant_threads
+      WHERE username=? AND COALESCE(json_extract(json, '$.kind'), 'workflow')=?
+      ORDER BY updatedAt DESC, id DESC LIMIT ?`).all('qa.admin', 'workflow', 2).map(row => row.detail).join('\n');
+    assert.match(queryPlan(), /SCAN assistant_threads.*USE TEMP B-TREE FOR ORDER BY/su);
+
+    migrateStoreSchema(db);
+
+    assert.equal(schemaVersion(db), 4);
+    assert.match(queryPlan(), /SEARCH assistant_threads USING INDEX assistant_threads_history_order/u);
+    assert.doesNotMatch(queryPlan(), /TEMP B-TREE/u);
+    assert.deepEqual(store.threads('qa.admin', 'workflow', null, null, { limit: 2 }).map(row => row.id), ['THREAD-C', 'THREAD-B']);
+    assert.deepEqual(store.threads('qa.admin', 'workflow', null, null, { before, limit: 2 }).map(row => row.id), ['THREAD-A']);
+  } finally {
+    store.close();
+  }
+});
+
+test('旧库升级和再次打开保留账户授权、附件内容、审计及幂等回执', async t => {
+  const filename = await legacyPath(t);
+  const old = new DatabaseSync(filename);
+  const expiry = Date.now() + 86400000;
+  const expiresAt = new Date(expiry).toISOString();
+  const time = '2023-01-01T00:00:00.000Z';
+  const file = Buffer.from('附件原始内容', 'utf8');
+  const response = JSON.stringify({ id: 'RECORD-1', message: '已保存' });
+  const record = { id: 'RECORD-1', type: 'Task', data: { nameZh: '旧任务' } };
+  const salt = randomBytes(16).toString('hex');
+  const hash = scryptSync(password, salt, 64).toString('hex');
+  try {
+    old.exec(`CREATE TABLE records(id TEXT PRIMARY KEY, json TEXT NOT NULL);
+      CREATE TABLE users(username TEXT PRIMARY KEY,name TEXT,role TEXT,personId TEXT,salt TEXT,hash TEXT,active INTEGER NOT NULL DEFAULT 1,expiresAt INTEGER,managementOrgId TEXT);
+      CREATE TABLE requests(id TEXT PRIMARY KEY,username TEXT,fingerprint TEXT,response TEXT);
+      CREATE TABLE audit(id INTEGER PRIMARY KEY AUTOINCREMENT,at TEXT,actor TEXT,action TEXT,subject TEXT,result TEXT,detail TEXT);
+      CREATE TABLE files(id TEXT PRIMARY KEY,recordId TEXT REFERENCES records(id),name TEXT,mediaType TEXT,size INTEGER,sha256 TEXT,createdAt TEXT,createdBy TEXT,content BLOB);`);
+    old.prepare('INSERT INTO records VALUES(?,?)').run(record.id, JSON.stringify(record));
+    const addUser = old.prepare('INSERT INTO users VALUES(?,?,?,?,?,?,?,?,?)');
+    addUser.run('old.manager', '旧经理', 'manager', 'PERSON-1', salt, hash, 1, expiry, 'ORG-1');
+    addUser.run('old.disabled', '停用账号', 'member', 'PERSON-2', salt, hash, 0, null, null);
+    old.prepare('INSERT INTO requests VALUES(?,?,?,?)').run('request-1', 'old.manager', 'original-fingerprint', response);
+    const addAudit = old.prepare('INSERT INTO audit(at,actor,action,subject,result,detail) VALUES(?,?,?,?,?,?)');
+    old.exec('BEGIN');
+    addAudit.run(time, 'old.manager', 'record.update', record.id, '成功', '旧审计依据');
+    const recent = new Date().toISOString();
+    for (let index = 0; index < 300; index += 1) addAudit.run(recent, 'old.manager', 'record.update', record.id, '成功', '近日办理');
+    old.exec('COMMIT');
+    old.prepare('INSERT INTO files VALUES(?,?,?,?,?,?,?,?,?)').run('FILE-1', record.id, '旧附件.txt', 'text/plain', file.length, 'old-hash', time, 'old.manager', file);
+    assert.equal(schemaVersion(old), 0);
+  } finally {
+    old.close();
+  }
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const store = openStore(filename);
+    try {
+      assert.equal(schemaVersion(store.db), 4);
+      assert.equal(store.db.prepare("SELECT COUNT(*) AS count FROM sqlite_schema WHERE name='files_record_id'").get().count, 1);
+      assert.deepEqual(store.records(), [record]);
+      assert.deepEqual(await store.authenticate('old.manager', password), { id: 'old.manager', name: '旧经理', role: 'manager', personId: 'PERSON-1', expiresAt, managementOrgId: 'ORG-1' });
+      assert.equal(await store.authenticate('old.disabled', password), null);
+      assert.deepEqual(Buffer.from(store.db.prepare('SELECT content FROM files WHERE id=?').get('FILE-1').content), file);
+      assert.deepEqual({ ...store.db.prepare('SELECT fingerprint,response FROM requests WHERE id=?').get('request-1') }, { fingerprint: 'original-fingerprint', response });
+      assert.equal(store.audits().length, 300);
+      assert.equal(store.db.prepare('SELECT count(*) AS count FROM audit').get().count, 301);
+      assert.equal(store.db.prepare('SELECT detail FROM audit WHERE id=1').get().detail, '旧审计依据');
+      assert.equal(store.db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+    } finally {
+      store.close();
+    }
+  }
+});
+
+test('索引创建失败会回滚已执行的建表和补列，改正旧库后可以重试', async t => {
+  const filename = await legacyPath(t);
+  const old = new DatabaseSync(filename);
+  try {
+    old.exec(`CREATE TABLE users(username TEXT PRIMARY KEY,name TEXT,role TEXT,personId TEXT,salt TEXT,hash TEXT);
+      CREATE TABLE files(id TEXT PRIMARY KEY);
+      INSERT INTO users(username,name,role,personId) VALUES('legacy.user','旧经办人','manager','PERSON-1');`);
+  } finally {
+    old.close();
+  }
+  assert.throws(() => {
+    const unexpected = openStore(filename);
+    unexpected.close();
+  }, /no such column: recordId/u);
+  const after = new DatabaseSync(filename);
+  try {
+    assert.equal(schemaVersion(after), 0);
+    assert.deepEqual(columns(after, 'users'), ['username', 'name', 'role', 'personId', 'salt', 'hash']);
+    assert.equal(after.prepare('SELECT name FROM users WHERE username=?').get('legacy.user').name, '旧经办人');
+    assert.equal(after.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='records'").get(), undefined);
+    assert.equal(after.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+    after.exec('DROP TABLE files');
+  } finally {
+    after.close();
+  }
+  const retried = openStore(filename);
+  try {
+    assert.equal(schemaVersion(retried.db), 4);
+    assert.deepEqual(columns(retried.db, 'users').slice(-3), ['active', 'expiresAt', 'managementOrgId']);
+    assert.equal(retried.accounts()[0].name, '旧经办人');
+    assert.equal(retried.accounts()[0].active, true);
+  } finally {
+    retried.close();
+  }
+});

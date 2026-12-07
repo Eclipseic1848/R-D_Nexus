@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { returningUserPage } from '../returning-user.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { createApp } from '../../../server/index.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
 
 test('档案页签支持点击和键盘切换，刷新保留页签，返回列表可继续筛选', { timeout: 45_000 }, async () => {
   const password = randomBytes(18).toString('base64url');

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { MAX_ANALYSIS_MATERIAL_BYTES, parseAnalysisMaterial } from '../../server/requirements/analysis-materials.mjs';
 import { knowledgeAttachmentReader } from '../../server/knowledge/knowledge-attachments.ts';
 import { searchKnowledgePassages } from '../../server/knowledge/knowledge-search.mjs';
-import { migrateStoreSchema } from '../../server/store-schema.ts';
+import { migrateStoreSchema } from '../../server/storage/store-schema.ts';
 
 test('从 UTF-8 和 GB18030 资料提取带行号的内容', async () => {
   const first = await parseAnalysisMaterial({ name: '需求笔记.md', content: Buffer.from('范围为两类图片\r\n要求提供批量检查', 'utf8').toString('base64') });

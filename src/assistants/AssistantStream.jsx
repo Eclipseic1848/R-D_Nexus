@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { streamApi } from '../api.js';
+import { streamApi } from '../api/api.js';
 import AssistantReplyBody from './AssistantReplyBody.tsx';
 import './assistant-stream.css';
 

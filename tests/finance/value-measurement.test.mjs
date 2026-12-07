@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { seedRecords } from '../../server/seed.mjs';
-import { validateAll } from '../../server/validate.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
+import { validateAll } from '../../server/ontology/validate.mjs';
 import { previewValueMeasurement, valueMeasurement } from '../../server/finance/value-measurement.ts';
-import { runAction } from '../../server/workflows.mjs';
+import { runAction } from '../../server/workflows/workflows.mjs';
 import { readFormEvidence } from '../../server/assistants/business-discussion.mjs';
 
 function workspace() {

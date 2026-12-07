@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { closeBrowserApp } from '../close-app.mjs';
+import { closeBrowserApp } from '../fixtures/close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { openSidebarItem } from '../sidebar.mjs';
-import { returningUserPage } from '../returning-user.mjs';
+import { openSidebarItem } from '../fixtures/sidebar.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { createApp } from '../../../server/index.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
-import { shanghaiDate } from '../../../server/time.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
+import { shanghaiDate } from '../../../shared/time/time.mjs';
 import { currentAssistantStream } from '../../../server/assistants/assistant-stream.mjs';
 
 test('经营问数的所选期间、依据和提问在失败重试及打开历史时保持一致', { timeout: 45_000 }, async t => {

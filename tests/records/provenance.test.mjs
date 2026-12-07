@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isBuiltInSourceChannel, isRegisteredRecordSource, recordDataForImportComparison, registerRecordSources } from '../../server/records/provenance.ts';
-import { validateAll } from '../../server/validate.mjs';
-import { runAction } from '../../server/workflows.mjs';
+import { validateAll } from '../../server/ontology/validate.mjs';
+import { runAction } from '../../server/workflows/workflows.mjs';
 
 const at = '2026-11-18T08:00:00Z';
 const user = { id: 'li.yan', name: '李岩', role: 'manager', personId: 'PERSON-LI' };

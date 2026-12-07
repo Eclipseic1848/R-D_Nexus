@@ -1,7 +1,7 @@
-import { isManagementRole } from '../../shared/account-roles.mjs';
+import { isManagementRole } from '../../shared/organization/account-roles.mjs';
 import { projectPlanReplyText } from '../../shared/assistants/planning-reply-text.mjs';
 import { randomUUID } from 'node:crypto';
-import { isA } from '../catalog.mjs';
+import { isA } from '../ontology/catalog.mjs';
 import { currentAssistantStream } from '../assistants/assistant-stream.mjs';
 import { generateProjectPlan, prepareProjectPlan } from './project-planning.mjs';
 import { conversationPage, conversationPageSize } from '../conversations/conversation-page.mjs';

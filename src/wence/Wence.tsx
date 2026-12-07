@@ -1,7 +1,7 @@
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Send } from 'lucide-react';
-import { api, newRequestId } from '../api.js';
+import { api, newRequestId } from '../api/api.js';
 import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import OlderConversations, { mergeConversations } from '../conversations/OlderConversations.tsx';

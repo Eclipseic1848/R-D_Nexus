@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { deliveryObligations, formalDeliveryAcceptance, getActions } from '../workflows.mjs';
+import { deliveryObligations, formalDeliveryAcceptance, getActions } from '../workflows/workflows.mjs';
 import { decimalNumber } from '../finance/money.ts';
 
 type DeliveryRecord = {

@@ -1,6 +1,6 @@
-import { isA } from '../catalog.mjs';
+import { isA } from '../ontology/catalog.mjs';
 import { runCoreMindJson } from '../assistants/coremind-runtime.mjs';
-import { validCalendarDate } from '../time.mjs';
+import { validCalendarDate } from '../../shared/time/time.mjs';
 
 type ApplicationRecord = {
   id: string;

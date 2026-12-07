@@ -4,8 +4,8 @@ import { build } from 'esbuild';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createRequire } from 'node:module';
-import { catalog } from '../../server/catalog.mjs';
-import { seedRecords } from '../../server/seed.mjs';
+import { catalog } from '../../server/ontology/catalog.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
 import { businessModules, formProfiles, homeRouteFor } from '../../src/management/management.js';
 
 const records = seedRecords();

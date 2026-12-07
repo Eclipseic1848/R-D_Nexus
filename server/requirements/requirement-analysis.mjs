@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
-import { catalog } from '../catalog.mjs';
+import { catalog } from '../ontology/catalog.mjs';
 import { coreMindModel, modelReplyExample, runCoreMindJson } from '../assistants/coremind-runtime.mjs';
 
 const estimateFields = ['people', 'hours', 'cost'];

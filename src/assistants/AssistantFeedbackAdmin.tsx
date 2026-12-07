@@ -1,7 +1,7 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { useEffect, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { api, dateText } from '../api.js';
+import { api, dateText } from '../api/api.js';
 import './assistant-feedback.css';
 
 type Entry = {

@@ -1,6 +1,6 @@
-import { isManagementRole } from '../../shared/account-roles.mjs';
-import { isA } from '../catalog.mjs';
-import { nextCalendarDate, validCalendarDate } from '../time.mjs';
+import { isManagementRole } from '../../shared/organization/account-roles.mjs';
+import { isA } from '../ontology/catalog.mjs';
+import { nextCalendarDate, validCalendarDate } from '../../shared/time/time.mjs';
 
 type ResourceRecord = {
   id: string;

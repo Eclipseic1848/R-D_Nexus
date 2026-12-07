@@ -4,9 +4,9 @@ import { build } from 'esbuild';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { createRequire } from 'node:module';
-import { catalog } from '../../server/catalog.mjs';
-import { seedRecords } from '../../server/seed.mjs';
-import { workflowCatalog } from '../../server/workflows.mjs';
+import { catalog } from '../../server/ontology/catalog.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
+import { workflowCatalog } from '../../server/workflows/workflows.mjs';
 import { formProfiles } from '../../src/management/management.js';
 
 test('全部160类档案与全部流程表单可渲染，关系和必填输入可维护', async () => {

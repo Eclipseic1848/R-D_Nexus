@@ -31,7 +31,7 @@ test('检索返回稳定的真实段落，未命中与不可读的知识不列�
 
 test('从运维手册查上线前备份位置，可定位相邻说明与实际路径', async () => {
   const name = '研枢服务器部署与协同开发简明手册.docx';
-  const content = await readFile(new URL('../../docs/' + name, import.meta.url));
+  const content = await readFile(new URL('../../docs/deployment/' + name, import.meta.url));
   const parsed = await parseAnalysisMaterial({ name, content });
   const files = [
     { ...parsed, name, recordId: 'K-EXCEL', id: 'file-manual' },

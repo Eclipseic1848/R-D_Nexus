@@ -5,7 +5,7 @@ import { currentAssistantStream } from './assistant-stream.mjs';
 import { visibleThread } from './assistant.mjs';
 import { procurementEvidence } from '../procurement/procurement-preparation.ts';
 import { valueMeasurement, previewValueMeasurement } from '../finance/value-measurement.ts';
-import { validCalendarDate } from '../time.mjs';
+import { validCalendarDate } from '../../shared/time/time.mjs';
 
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const text = value => typeof value === 'string' ? value.trim() : '';

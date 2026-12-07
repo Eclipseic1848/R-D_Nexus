@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
-import { closeBrowserApp } from '../close-app.mjs';
+import { closeBrowserApp } from '../fixtures/close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { openSidebarItem } from '../sidebar.mjs';
-import { returningUserPage } from '../returning-user.mjs';
+import { openSidebarItem } from '../fixtures/sidebar.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { createApp } from '../../../server/index.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
-import { passwordCredentials } from '../../../server/store.mjs';
-import { shanghaiDate } from '../../../server/time.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
+import { passwordCredentials } from '../../../server/storage/store.mjs';
+import { shanghaiDate } from '../../../shared/time/time.mjs';
 
 test('合同经办人登记原件价格，只读员工核对报价差额并从申报详情回查通知期限', { timeout: 75_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
@@ -96,7 +96,7 @@ test('合同经办人登记原件价格，只读员工核对报价差额并从�
   await page.getByRole('tab', { name: '证据附件' }).click();
   const chooser = page.waitForEvent('filechooser');
   await button('上传文件').click();
-  await (await chooser).setFiles(resolve('docs', filename));
+  await (await chooser).setFiles(resolve('docs/sales', filename));
   await page.getByRole('link', { name: '下载 ' + filename, exact: true }).waitFor();
   for (const item of items) {
     await openSidebarItem(page, '经营管理', '客户经营');
@@ -142,7 +142,7 @@ test('合同经办人登记原件价格，只读员工核对报价差额并从�
   await page.getByRole('tab', { name: '证据附件' }).click();
   const downloaded = page.waitForEvent('download');
   await page.getByRole('link', { name: '下载 ' + filename, exact: true }).click();
-  assert.deepEqual(await readFile(await (await downloaded).path()), await readFile(resolve('docs', filename)));
+  assert.deepEqual(await readFile(await (await downloaded).path()), await readFile(resolve('docs/sales', filename)));
   await page.goBack();
   await page.getByRole('heading', { name: '核对合同与报价' }).waitFor();
   await button('返回报价').click();

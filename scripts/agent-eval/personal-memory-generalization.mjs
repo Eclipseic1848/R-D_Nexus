@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HindsightClient } from '@vectorize-io/hindsight-client';
 import { createApp } from '../../server/index.mjs';
-import { seedRecords } from '../../server/seed.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
 import { createHindsightMemory } from '../../server/memory/hindsight-memory.ts';
 import { scenarios } from './personal-memory-cases.mjs';
 

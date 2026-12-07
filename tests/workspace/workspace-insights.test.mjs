@@ -4,11 +4,11 @@ import { createRequire } from 'node:module';
 import { build } from 'esbuild';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
-import { catalog } from '../../server/catalog.mjs';
-import { seedRecords } from '../../server/seed.mjs';
+import { catalog } from '../../server/ontology/catalog.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
 
 const bundled = await build({
-  stdin: { contents: 'export { DomainInsights } from "./src/records/DomainInsights.jsx"; export { BusinessDetail } from "./src/records/BusinessDetail.jsx"; export { Badge } from "./src/Badge.jsx";', resolveDir: process.cwd() },
+  stdin: { contents: 'export { DomainInsights } from "./src/records/DomainInsights.jsx"; export { BusinessDetail } from "./src/records/BusinessDetail.jsx"; export { Badge } from "./src/components/Badge.jsx";', resolveDir: process.cwd() },
   bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic', external: ['react'], loader: { '.css': 'empty' },
 });
 const module = { exports: {} };

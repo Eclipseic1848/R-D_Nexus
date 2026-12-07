@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { closeBrowserApp } from '../close-app.mjs';
+import { closeBrowserApp } from '../fixtures/close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { openSidebarItem } from '../sidebar.mjs';
+import { openSidebarItem } from '../fixtures/sidebar.mjs';
 import { createApp } from '../../../server/index.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
 import { assistantRecordTabs, businessModules } from '../../../src/management/management.js';
 import { pageTourContext } from '../../../src/onboarding/page-context.js';
 import { businessTourSteps } from '../../../src/onboarding/businessTours.ts';

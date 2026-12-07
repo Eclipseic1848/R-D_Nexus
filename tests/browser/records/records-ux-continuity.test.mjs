@@ -3,11 +3,11 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { closeBrowserApp } from '../close-app.mjs';
+import { closeBrowserApp } from '../fixtures/close-app.mjs';
 import { createApp } from '../../../server/index.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
-import { returningUserPage } from '../returning-user.mjs';
-import { openSidebarItem } from '../sidebar.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
+import { openSidebarItem } from '../fixtures/sidebar.mjs';
 
 async function workspace(t, run) {
   const password = randomBytes(18).toString('base64url');

@@ -1,8 +1,8 @@
 import { assistantReply } from './assistant.mjs';
 import { readApplicationDeadlines } from '../applications/application-discussion.mjs';
-import { catalog } from '../catalog.mjs';
+import { catalog } from '../ontology/catalog.mjs';
 import { readOperationsBrief, selectedBriefObservation } from '../operations/operations-brief-discussion.mjs';
-import { validCalendarDate } from '../time.mjs';
+import { validCalendarDate } from '../../shared/time/time.mjs';
 
 export const replayCapabilities = new Set(['ops.brief', 'cost.period', 'requirement.impact', 'application.deadlines', 'version.check']);
 const isFingerprint = value => typeof value === 'string' && /^[0-9a-f]{64}$/u.test(value);

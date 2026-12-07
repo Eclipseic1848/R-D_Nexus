@@ -1,5 +1,5 @@
 import { governanceReview } from './governance-review.ts';
-import { catalog } from '../catalog.mjs';
+import { catalog } from '../ontology/catalog.mjs';
 
 export function governanceScope({ contextId, catalogKind, catalogId, candidate }, digest) {
   if (candidate || catalogKind || catalogId) return `governance:${digest({ contextId, catalogKind, catalogId, candidate })}`;

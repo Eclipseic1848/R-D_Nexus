@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { createApp } from '../../server/index.mjs';
-import { nextCalendarDate, shanghaiDate } from '../../server/time.mjs';
+import { nextCalendarDate, shanghaiDate } from '../../shared/time/time.mjs';
 
 test('项目周报沿用验收和日报依据，部门及中心投入按权限和状态独立计算', async () => {
   const password = randomBytes(18).toString('base64url');

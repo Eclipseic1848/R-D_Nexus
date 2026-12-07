@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { openSidebarItem } from '../sidebar.mjs';
-import { returningUserPage } from '../returning-user.mjs';
+import { openSidebarItem } from '../fixtures/sidebar.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { createApp } from '../../../server/index.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
-import { shanghaiDate } from '../../../src/api.js';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
+import { shanghaiDate } from '../../../src/api/api.js';
 
 test('业务列表按类显示结论、金额、预约和工时，手机保留决定所需的信息', { timeout: 45_000 }, async () => {
   const password = randomBytes(18).toString('base64url');

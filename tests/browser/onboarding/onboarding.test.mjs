@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { closeBrowserApp } from '../close-app.mjs';
+import { closeBrowserApp } from '../fixtures/close-app.mjs';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { createApp } from '../../../server/index.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
 import { progressKey } from '../../../src/onboarding/progress.ts';
 
 test('首访、重播、跳过全部和变更岗位分别保留正确进度', { timeout: 90_000 }, async t => {

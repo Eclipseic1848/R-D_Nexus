@@ -3,8 +3,8 @@ import { access, chmod, chown, readdir, realpath, rename, stat } from 'node:fs/p
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { deploymentHoldPath } from '../server/deployment-hold.mjs';
-import { restoreWork } from './work-backup.mjs';
+import { deploymentHoldPath } from '../server/deployment/deployment-hold.mjs';
+import { restoreWork } from './backup/work-backup.mjs';
 
 function databaseVersion(directory) {
   const db = new DatabaseSync(resolve(directory, 'work.sqlite'), { readOnly: true });

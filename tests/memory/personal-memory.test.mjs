@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomBytes } from 'node:crypto';
 import { createApp } from '../../server/index.mjs';
-import { seedRecords } from '../../server/seed.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
 
 test('个人记忆服从明确指令，跨登录沿用，账号隔离，可纠正与忘却', async t => {
   const password = randomBytes(18).toString('base64url');

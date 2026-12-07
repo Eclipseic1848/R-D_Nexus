@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { streamApi } from '../../src/api.js';
+import { streamApi } from '../../src/api/api.js';
 import { readAssistantStream } from '../../src/assistants/assistant-stream.mjs';
 
 const encode = text => new TextEncoder().encode(text);

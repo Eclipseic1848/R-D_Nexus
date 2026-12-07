@@ -7,9 +7,9 @@ import { generateProjectPlan, prepareProjectPlan } from '../../server/projects/p
 import { createProjectPlanningWorkspace } from '../../server/projects/project-planning-workspace.mjs';
 import { createProductVersionPlanningWorkspace } from '../../server/products/product-version-planning.mjs';
 import { serveAssistantStream } from '../../server/assistants/assistant-stream.mjs';
-import { seedRecords } from '../../server/seed.mjs';
-import { openStore } from '../../server/store.mjs';
-import { validateAll } from '../../server/validate.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
+import { openStore } from '../../server/storage/store.mjs';
+import { validateAll } from '../../server/ontology/validate.mjs';
 
 test('可用的已批准修订可独立开启项目计划和版本核对', async t => {
   const store = openStore(':memory:', seedRecords);

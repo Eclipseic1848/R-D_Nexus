@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { openSidebarItem } from '../sidebar.mjs';
-import { returningUserPage } from '../returning-user.mjs';
+import { openSidebarItem } from '../fixtures/sidebar.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { createApp } from '../../../server/index.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
-import { nextCalendarDate } from '../../../server/time.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
+import { nextCalendarDate } from '../../../shared/time/time.mjs';
 import { currentAssistantStream } from '../../../server/assistants/assistant-stream.mjs';
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });

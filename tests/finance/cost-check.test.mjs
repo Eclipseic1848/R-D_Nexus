@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { costCheckCandidates, reviewCost } from '../../server/finance/cost-check.ts';
 import { recordAssistantEntries } from '../../src/management/management.js';
-import { catalog } from '../../server/catalog.mjs';
+import { catalog } from '../../server/ontology/catalog.mjs';
 
 const record = (id, type, data = {}, frozen = false) => ({ id, type, version: 1, data: { nameZh: id, ...data }, frozen });
 const confirmed = { currentStatus: 'confirmed' };

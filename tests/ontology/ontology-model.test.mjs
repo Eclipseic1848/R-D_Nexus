@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { catalog, isA } from '../../server/catalog.mjs';
-import { seedRecords } from '../../server/seed.mjs';
-import { validateAll, validateRecord } from '../../server/validate.mjs';
+import { catalog, isA } from '../../server/ontology/catalog.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
+import { validateAll, validateRecord } from '../../server/ontology/validate.mjs';
 
 const get = (records, type) => records.find((item) => item.type === type);
 const rejects = (code, change) => {

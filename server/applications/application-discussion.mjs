@@ -1,7 +1,7 @@
 import { assistantReply } from '../assistants/assistant.mjs';
 import { applicationPreparation } from './application-preparation.ts';
 import { applicationReminders } from './application-reminders.ts';
-import { getActions } from '../workflows.mjs';
+import { getActions } from '../workflows/workflows.mjs';
 
 export function readApplicationDeadlines(user, records, fields, canRead, canWrite, contextId, asOf) {
   const caseId = contextId || fields.caseId;

@@ -1,14 +1,14 @@
 # 研枢工程交接
 
-2026-12-02（洛杉矶）的助手复验覆盖 34 项任务、1,429 个受控用例。正式历史、带回执的重算、SDK 轨迹和重复真实模型采样分别计分。最新逐题成绩、失败原因和后续问题见[助手系统评测](docs/助手系统评测-20261202.md)，新增任务及一键复跑方式见[任务与扩展](docs/助手任务类型与扩展.md)。
+2026-12-02（洛杉矶）的助手复验覆盖 34 项任务、1,429 个受控用例。正式历史、带回执的重算、SDK 轨迹和重复真实模型采样分别计分。最新逐题成绩、失败原因和后续问题见[助手系统评测](docs/agent-eval/助手系统评测-20261202.md)，新增任务及一键复跑方式见[任务与扩展](docs/assistants/助手任务类型与扩展.md)。
 
-下文记录 2026-12-01（洛杉矶）的交接状态。业务助手已适配 CoreMind 2.4.0，入口、模型调用和验收范围见 [CoreMind 接入审阅](docs/CoreMind接入审阅.md)。正式服务器的备份目录使用服务器日期，业务日期按上海时间计算。
+下文记录 2026-12-01（洛杉矶）的交接状态。业务助手已适配 CoreMind 2.4.0，入口、模型调用和验收范围见 [CoreMind 接入审阅](docs/assistants/CoreMind接入审阅.md)。正式服务器的备份目录使用服务器日期，业务日期按上海时间计算。
 
-**接手结论。** 研枢是华苏研发中心的内网管理平台。#236 与 #259–#272 已关闭。助手评测覆盖 34 组、1,324 个受控变体。经营简报、期间成本和需求关联的新运行可按原日期与权限重放。真实模型按 30 个独立业务场景各跑 3 次，87/90 通过，28/30 个场景三次均通过。原有四项正式业务验收仍按第 3 节推进。[评测报告](docs/助手泛化评测.md) · [历史数据](docs/助手评测数据-20261201.json) · [任务参数与扩展](docs/助手任务类型与扩展.md)
+**接手结论。** 研枢是华苏研发中心的内网管理平台。#236 与 #259–#272 已关闭。助手评测覆盖 34 组、1,324 个受控变体。经营简报、期间成本和需求关联的新运行可按原日期与权限重放。真实模型按 30 个独立业务场景各跑 3 次，87/90 通过，28/30 个场景三次均通过。原有四项正式业务验收仍按第 3 节推进。[评测报告](docs/agent-eval/助手泛化评测.md) · [历史数据](docs/agent-eval/助手评测数据-20261201.json) · [任务参数与扩展](docs/assistants/助手任务类型与扩展.md)
 
 正式站已从两个岗位复验。部门经理从需求详情查询到 31 项关联，并打开原件核对了标题和对象类型。总监从经营问数查到十一月巡检工单按时关单率为 90%（9/10），并打开原工单核对了日期。经营简报、期间成本和需求关联各新增一轮正式查询，三轮均按原岗位和上海业务日重放一致。#275 至 #278 已关闭。[需求关联回执](https://github.com/Eclipseic1848/R-D_Nexus/issues/275#issuecomment-7335291254) · [经营问数回执](https://github.com/Eclipseic1848/R-D_Nexus/issues/276#issuecomment-7335203966) · [历史重放回执](https://github.com/Eclipseic1848/R-D_Nexus/issues/278#issuecomment-7335722232)
 
-正式站已复验知识两轮并从引用定位原段、问策核实实际草稿合同状态、测试经理按正式修订拟订 3 条待确认用例并回看验收条件。重复采样有两次测试设计组合覆盖不足和一次知识模型格式失败，按题保留结果。[评测和正式复验](docs/助手泛化评测.md#8-真实模型重复采样) · [语义评测 #279](https://github.com/Eclipseic1848/R-D_Nexus/issues/279)
+正式站已复验知识两轮并从引用定位原段、问策核实实际草稿合同状态、测试经理按正式修订拟订 3 条待确认用例并回看验收条件。重复采样有两次测试设计组合覆盖不足和一次知识模型格式失败，按题保留结果。[评测和正式复验](docs/agent-eval/助手泛化评测.md#8-真实模型重复采样) · [语义评测 #279](https://github.com/Eclipseic1848/R-D_Nexus/issues/279)
 
 ## 1. 先找到工程和运行版本
 
@@ -20,7 +20,7 @@
 | 工作库和备份 | 工作库在 `/var/lib/rd-nexus/work`，正式配置在 `/etc/rd-nexus/work.env`。此次切换前的备份为 `/srv/rd-nexus/backups/20261202-135539` |
 | 本机材料 | 保留未跟踪的 `outputs/` 和 `docs/问策Agent管理岗位授权方案.md`。其中有验收样表、截图、审阅结果和岗位方案。当前代码和正式状态以 Git 提交、服务及 Issue 回执核对 |
 
-仓库 `main` 保留[本体模型图实施方案](docs/本体模型图实施方案.md)和[知识库、个人记忆、会话历史与问策Agent产品规格](docs/知识库、个人记忆、会话历史与问策Agent产品规格.md)。正式应用版本见上表。
+仓库 `main` 保留[本体模型图实施方案](docs/ontology/本体模型图实施方案.md)和[知识库、个人记忆、会话历史与问策Agent产品规格](docs/knowledge/知识库、个人记忆、会话历史与问策Agent产品规格.md)。正式应用版本见上表。
 
 换会话先运行以下只读检查。有新的提交、开放事项或未提交改动时，以当时的结果为准。
 
@@ -35,8 +35,8 @@ gh issue list --state open --limit 100
 - **业务主线。** 客户原话或附件进入需求分析，经办人确认后入池。需求可关联产品、项目、任务、工时、测试、交付和经营指标；记录保留修订、确认人及来源。业务全景和各模块的建设记录见 [项目路线图](README.md#路线图)。早期助手试点 [#53](https://github.com/Eclipseic1848/R-D_Nexus/issues/53) 已按用户认可的模拟验收标准关闭；这项结论不能代替正式财务凭证。
 - **知识、个人记忆与助手。** 知识库从「平台能力」进入，业务记录可直接检索知识。助手从业务入口默认开始新对话，历史默认展开，可继续或删除本人会话。已采纳的业务依据随业务记录保存。CoreMind 已升级为 2.4.0。正文增量、结构化答复复制及适用助手的 Tab 采纳已从正式站复验。[会话验收 #207](https://github.com/Eclipseic1848/R-D_Nexus/issues/207) · [逐入口联验 #236](https://github.com/Eclipseic1848/R-D_Nexus/issues/236)
 - **问策权限。** 李鹏博和指定系统管理员使用中心视角；八个点名账号获岗位视角。王计斌查知识治理，李开婧查知识产权，崔丽敏查测试，李毅查算法，霍永章和李媛媛按各自负责或共管的产品查询，余健和张帆按各自部门排期及本人负责项目查询。授权依赖人员绑定及职责，问题示例、工具、原件和历史均须按范围核对。反馈管理仅对指定系统管理员开放。[分岗交付 #238](https://github.com/Eclipseic1848/R-D_Nexus/issues/238) · [岗位联验 #246](https://github.com/Eclipseic1848/R-D_Nexus/issues/246)
-- **新手引导。** 管理员、部门经理、成员和访客只看到当前可用操作。按账号、角色及页面记忆进度，支持手动重播；反馈处理后也可重播。[岗位教程](docs/按岗位的新手引导.md) · [实站验收 #250](https://github.com/Eclipseic1848/R-D_Nexus/issues/250) · [反馈详情 #251](https://github.com/Eclipseic1848/R-D_Nexus/issues/251)
-- **本体中心。** [#253 至 #258](https://github.com/Eclipseic1848/R-D_Nexus/issues/253) 已全部关闭。当前目录有 160 类、159 条直接继承、189 种对象关系，展开后为 332 条类型间有向连接。「全部类型」底部共 13 个页签（全部领域、11 个业务领域、基础对象），「业务场景」有 9 个页签。选中项在刷新后保留。领域总览与详细图分别加载，使用原生 SVG。[模型图实施与选型](docs/本体模型图实施方案.md)
+- **新手引导。** 管理员、部门经理、成员和访客只看到当前可用操作。按账号、角色及页面记忆进度，支持手动重播；反馈处理后也可重播。[岗位教程](docs/onboarding/按岗位的新手引导.md) · [实站验收 #250](https://github.com/Eclipseic1848/R-D_Nexus/issues/250) · [反馈详情 #251](https://github.com/Eclipseic1848/R-D_Nexus/issues/251)
+- **本体中心。** [#253 至 #258](https://github.com/Eclipseic1848/R-D_Nexus/issues/253) 已全部关闭。当前目录有 160 类、159 条直接继承、189 种对象关系，展开后为 332 条类型间有向连接。「全部类型」底部共 13 个页签（全部领域、11 个业务领域、基础对象），「业务场景」有 9 个页签。选中项在刷新后保留。领域总览与详细图分别加载，使用原生 SVG。[模型图实施与选型](docs/ontology/本体模型图实施方案.md)
 
 ### 本体模型图正式站验收
 
@@ -80,11 +80,11 @@ gh issue list --state open --limit 100
 
 ## 5. 从哪里改、怎样验证和发布
 
-- **技术栈。** React 19、Vite 6、TypeScript/JavaScript、Node.js（22.19 以上的 22.x 或 24 以上）、SQLite 和 CoreMind。前端入口在 `src/`，业务 API、权限及工作库在 `server/`，前后端共用定义在 `shared/`。[开发与运行](docs/开发与运行.md)
+- **技术栈。** React 19、Vite 6、TypeScript/JavaScript、Node.js（22.19 以上的 22.x 或 24 以上）、SQLite 和 CoreMind。前端入口在 `src/`，业务 API、权限及工作库在 `server/`，前后端共用定义在 `shared/`。[开发与运行](docs/development/开发与运行.md)
 - **模型图。** [页面及视图状态](src/ontology/OntologyGraph.tsx)、[模型投影](src/ontology/ontologyGraphModel.ts)、[总览](src/ontology/OntologyGraphOverview.tsx)、[详细图及连线](src/ontology/OntologyGraphCanvas.tsx)。目录语义测试在 [模型测试](tests/ontology/ontology-graph-model.test.mjs)，实际入口在 [浏览器回归](tests/browser/ontology/ontology-graph.test.mjs)。
-- **问策和助手。** [问策账号和职责](server/wence/wence-scope.ts)、[工具与字段范围](server/wence/wence-role-policy.ts)、[岗位示例](shared/wence/wence-profiles.ts)、[CoreMind 运行时](server/assistants/coremind-runtime.mjs)。会话与知识的产品约定见 [四项能力规格](docs/知识库、个人记忆、会话历史与问策Agent产品规格.md)。
+- **问策和助手。** [问策账号和职责](server/wence/wence-scope.ts)、[工具与字段范围](server/wence/wence-role-policy.ts)、[岗位示例](shared/wence/wence-profiles.ts)、[CoreMind 运行时](server/assistants/coremind-runtime.mjs)。会话与知识的产品约定见 [四项能力规格](docs/knowledge/知识库、个人记忆、会话历史与问策Agent产品规格.md)。
 - **本地验证。** 在唯一根目录运行 `npm run build`（含类型检查）、`npm test`、`npm run test:sites`。UI 改动运行相关浏览器测试；全量命令为 `npm run test:browser`。本机可用 Edge，PowerShell 设 `$env:RD_NEXUS_BROWSER_CHANNEL='msedge'`。开发服务用 `npm run dev`，本地测试使用独立库和测试账号。
-- **正式发布。** 本机将目标提交同步 GitHub，制作含 `refs/heads/main` 的完整 Git bundle。核对连接为 `192.168.131.111`，上传至 `/home/opsuser/rd-main.bundle`。服务器运行 `bash /srv/rd-nexus/current/scripts/deploy-8080.sh <完整40位提交号>`。脚本先构建测试，再进入维护、停服、备份和切换。完成后核对 `readlink -f /srv/rd-nexus/current`、服务 active、健康 200、维护解除及首页资源，最后按岗位从正式业务入口操作。8080 使用生产构建，开发服务器使用 Vite 热更新。[发布脚本](scripts/deploy-8080.sh) · [Linux 运维手册第 7.3 节](docs/服务器部署与协同开发.md)
+- **正式发布。** 本机将目标提交同步 GitHub，制作含 `refs/heads/main` 的完整 Git bundle。核对连接为 `192.168.131.111`，上传至 `/home/opsuser/rd-main.bundle`。服务器运行 `bash /srv/rd-nexus/current/scripts/deploy-8080.sh <完整40位提交号>`。脚本先构建测试，再进入维护、停服、备份和切换。完成后核对 `readlink -f /srv/rd-nexus/current`、服务 active、健康 200、维护解除及首页资源，最后按岗位从正式业务入口操作。8080 使用生产构建，开发服务器使用 Vite 热更新。[发布脚本](scripts/deploy-8080.sh) · [Linux 运维手册第 7.3 节](docs/deployment/服务器部署与协同开发.md)
 
 ## 6. 踩过的坑
 

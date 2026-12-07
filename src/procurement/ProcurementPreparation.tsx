@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowUpRight, Plus, X } from 'lucide-react';
 import type {
   ProcurementDraftInput, ProcurementEvidence, ProcurementLineInput, ProcurementOptions,
 } from '../../server/procurement/procurement-preparation.ts';
-import { api, newRequestId } from '../api.js';
+import { api, newRequestId } from '../api/api.js';
 import FormDiscussion from '../assistants/FormDiscussion.tsx';
 import './procurement-preparation.css';
 

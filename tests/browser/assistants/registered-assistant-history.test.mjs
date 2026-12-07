@@ -3,10 +3,10 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { returningUserPage } from '../returning-user.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { createApp } from '../../../server/index.mjs';
 import { saveAssistantRun } from '../../../server/conversations/conversation-history.mjs';
-import { seedRecords } from '../../../server/seed.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
 import { assistantWorkspaces } from '../../../src/management/management.js';
 import { currentAssistantStream } from '../../../server/assistants/assistant-stream.mjs';
 

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { openStore } from '../../server/store.mjs';
-import { seedRecords } from '../../server/seed.mjs';
-import { validateAll } from '../../server/validate.mjs';
+import { openStore } from '../../server/storage/store.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
+import { validateAll } from '../../server/ontology/validate.mjs';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from '../../server/products/product-version-planning.mjs';
 
 function fixture(t) {

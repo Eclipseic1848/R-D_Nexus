@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, CheckCircle2, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import type { ResourceSchedule, ResourceScheduleQuery, ResourceSchedulingOptions } from '../../server/organization/resource-scheduling.ts';
-import { api, newRequestId } from '../api.js';
+import { api, newRequestId } from '../api/api.js';
 import './resource-scheduling.css';
 
 type Props = {

@@ -4,7 +4,7 @@ import { ArrowLeft, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
-import { api } from '../api.js';
+import { api } from '../api/api.js';
 import { readDraft, writeDraft } from '../work-reports/report-draft.ts';
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import './WeeklyReview.css';

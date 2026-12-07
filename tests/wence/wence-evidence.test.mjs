@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { createApp } from '../../server/index.mjs';
-import { passwordCredentials } from '../../server/store.mjs';
+import { passwordCredentials } from '../../server/storage/store.mjs';
 
 const row = (id, type, data) => ({ id, type, version: 1, data: { entityId: id, nameZh: id, ...data } });
 const parentTitle = '提交回执原件';

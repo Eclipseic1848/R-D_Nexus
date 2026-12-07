@@ -3,7 +3,7 @@ import type { RefObject } from 'react';
 import { ArrowLeft, Plus, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import type { WorkReportRow, WorkReportView } from '../../server/work-reports/work-report.ts';
-import { api, newRequestId, shanghaiDate } from '../api.js';
+import { api, newRequestId, shanghaiDate } from '../api/api.js';
 import { readDraft, resolveWorkReportDate, writeDraft } from './report-draft.ts';
 import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import './WorkReport.css';

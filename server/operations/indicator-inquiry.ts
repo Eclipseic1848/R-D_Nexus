@@ -1,4 +1,4 @@
-import { shanghaiDate, validCalendarDate } from '../time.mjs';
+import { shanghaiDate, validCalendarDate } from '../../shared/time/time.mjs';
 
 type IndicatorRecord = {
   id: string;

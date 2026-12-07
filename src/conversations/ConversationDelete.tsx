@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
-import { api } from '../api.js';
+import { api } from '../api/api.js';
 import './conversation-history.css';
 
 export default function ConversationDelete({ threadId, title, icon = false, disabled, onDeleted }: {

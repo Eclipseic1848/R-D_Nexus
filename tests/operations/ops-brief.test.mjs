@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assistantReply, visibleThread } from '../../server/assistants/assistant.mjs';
-import { shanghaiDate } from '../../server/time.mjs';
+import { shanghaiDate } from '../../shared/time/time.mjs';
 import { indicatorInquiry } from '../../server/operations/indicator-inquiry.ts';
 import { readOperationsBrief } from '../../server/operations/operations-brief-discussion.mjs';
 import { discussBusiness } from '../../server/assistants/business-discussion.mjs';

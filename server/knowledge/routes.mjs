@@ -1,5 +1,5 @@
 import { readKnowledgeLibrary, writeKnowledgeLibrary } from './knowledge-library.ts';
-import { sendWorkspaceJson } from '../static-response.ts';
+import { sendWorkspaceJson } from '../http/static-response.ts';
 
 export async function handleKnowledgeLibrary(
   { req, res, requestUrl, user, token, send, elapsed },

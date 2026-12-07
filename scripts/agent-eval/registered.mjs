@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import archivedEvaluation from '../../docs/助手评测数据-20261201.json' with { type: 'json' };
+import archivedEvaluation from '../../docs/agent-eval/助手评测数据-20261201.json' with { type: 'json' };
 import { createApp } from '../../server/index.mjs';
 import { discussionCapabilities } from '../../shared/assistants/discussion-capabilities.mjs';
 import { checkReply, example, families, key, modelResponse, registeredContexts, seedRegistered } from './registered-fixtures.mjs';
