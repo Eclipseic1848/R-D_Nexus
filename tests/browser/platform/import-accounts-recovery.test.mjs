@@ -199,3 +199,49 @@ test('账户编辑在窄屏可见，写入后的读取失败可单独重试', { 
     await app.close();
   }
 });
+
+test('账户编辑保留失效的管理组织，管理员可重新选择范围', { timeout: 45_000 }, async t => {
+  const password = randomBytes(20).toString('base64url');
+  const app = createApp({ filename: ':memory:', initialPassword: password, initialAdmin: { username: 'rd.admin', name: '管理员' } });
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  t.after(async () => { await browser.close(); await app.close(); });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${app.server.address().port}`;
+  const page = await returningUserPage(browser, app);
+  await page.goto(url + '/#accounts');
+  await page.getByLabel('账号', { exact: true }).fill('rd.admin');
+  await page.getByLabel('密码', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await page.getByRole('heading', { name: '账户与授权', exact: true }).waitFor();
+  const create = async (type, data) => {
+    const result = await page.request.post(url + '/api/records', { data: { type, data } });
+    assert.equal(result.status(), 201, await result.text());
+    return (await result.json()).record;
+  };
+  const department = await create('OrganizationalUnit', { nameZh: '本部' });
+  const other = await create('OrganizationalUnit', { nameZh: '外部' });
+  const team = await create('Team', { nameZh: '组别', orgUnitOf: department.id });
+  const person = await create('Person', { nameZh: '小组负责人', belongsToOrg: [department.id] });
+  const created = await page.request.post(url + '/api/accounts', { data: {
+    username: 'rd.team-lead', name: '小组负责人', personId: person.id, role: 'manager', managementOrgId: team.id, password,
+  } });
+  assert.equal(created.status(), 201, await created.text());
+  const moved = await page.request.put(url + '/api/records/' + team.id, { data: { version: team.version, data: { ...team.data, orgUnitOf: other.id } } });
+  assert.equal(moved.status(), 200, await moved.text());
+  await page.reload();
+  const row = page.locator('.account-list article').filter({ hasText: 'rd.team-lead' });
+  await row.getByText(/管理组织已失效/u).waitFor();
+  await row.getByRole('button', { name: '编辑', exact: true }).click();
+  const scope = page.getByLabel('管理组织', { exact: true });
+  assert.equal(await scope.inputValue(), team.id);
+  await page.getByLabel('姓名', { exact: true }).fill('负责人新显示名');
+  await page.getByRole('button', { name: '保存授权', exact: true }).click();
+  await row.getByText('负责人新显示名', { exact: true }).waitFor();
+  const currentAccount = () => app.store.accounts().find(account => account.username === 'rd.team-lead');
+  assert.equal(currentAccount().managementOrgId, team.id);
+  await row.getByRole('button', { name: '编辑', exact: true }).click();
+  await scope.selectOption(department.id);
+  await page.getByRole('button', { name: '保存授权', exact: true }).click();
+  await row.getByText(/本部及下级组织/u).waitFor();
+  assert.equal(currentAccount().managementOrgId, department.id);
+});

@@ -45,8 +45,8 @@ test('正式库按中心总监和部门经理的管理组织办理业务', async
       if (managementOrgId) assert.equal(account.managementOrgId, managementOrgId);
       return { person, client: await login(username) };
     };
-    const { client: lead } = await open('rd.lead', '研发一部经理', 'manager', first);
-    const { client: leadB } = await open('rd.lead-b', '研发二部经理', 'manager', second, secondTeam.id);
+    let { client: lead } = await open('rd.lead', '研发一部经理', 'manager', first);
+    let { person: leadBPerson, client: leadB } = await open('rd.lead-b', '研发二部经理', 'manager', second, secondTeam.id);
     const { person: directorPerson, client: originalOfficeLead } = await open('rd.director', '张明', 'manager', office);
     const position = await create('Position', { nameZh: '研发中心总监' });
     await create('Employment', {
@@ -90,10 +90,17 @@ test('正式库按中心总监和部门经理的管理组织办理业务', async
     const rename = (client, record, nameZh, expected = 200) => client(path(record), expected, 'PUT', {
       version: record.version, data: { ...record.data, nameZh },
     });
-    // 旧数据可能已把上级组织直接授予部门经理，读取时仍按有效直属组织计算权限。
+    const firstDepartmentRequirement = await create('Requirement', { nameZh: '一部范围决策', belongsToOrg: [first.id] });
+    assert.equal((await lead(path(firstDepartmentRequirement))).record.canEdit, true);
+    // 存量上级绑定需要重新授权，但账号仍可维护本人负责的项目。
     app.store.db.prepare('UPDATE users SET managementOrgId=? WHERE username=?').run(center.id, 'rd.lead');
     assert.equal((await lead(path(projectB))).record.canEdit, false);
     await rename(lead, projectB, '修改其他部门项目', 403);
+    assert.equal((await lead(path(firstDepartmentRequirement))).record.canEdit, false);
+    assert.equal((await lead(path(projectA))).record.canEdit, true);
+    await update('rd.lead', 200, { managementOrgId: null });
+    lead = await login('rd.lead');
+    assert.equal((await lead(path(firstDepartmentRequirement))).record.canEdit, true);
     assert.equal((await director(path(outsideProject))).record.canEdit, false);
     await rename(director, outsideProject, '修改外部中心项目', 403);
     await rename(lead, developerA, '修改人员档案', 403);
@@ -197,6 +204,40 @@ test('正式库按中心总监和部门经理的管理组织办理业务', async
     await officeLead(path(logB), 404);
     await update('rd.director', 200, { role: 'member' });
     assert.equal((await officeLead('/api/session')).user, null);
+
+    const departmentRequirement = await create('Requirement', { nameZh: '二部交付需求', belongsToOrg: [second.id] });
+    const ownRequirement = await create('Requirement', { nameZh: '经办人自己的需求', ownedBy: leadBPerson.id });
+    const knowledge = (body, client = leadB) => client('/api/knowledge-library', 200, 'POST', body);
+    const { item: draft } = await knowledge({ action: 'save', scope: 'department', organizationId: second.id,
+      title: '二部交付核对说明', body: '交付前核对需求版本。' });
+    const { item: submitted } = await knowledge({ action: 'submit', id: draft.id, version: draft.version });
+    const knowledgePath = `/api/knowledge-library?entry=${submitted.id}`;
+    const canHandleDepartment = async expected => {
+      assert.equal((await leadB(path(departmentRequirement))).record.canEdit, expected);
+      assert.equal((await leadB(knowledgePath)).item.canPublish, expected);
+    };
+    await canHandleDepartment(false);
+
+    await admin(path(secondTeam), 200, 'PUT', {
+      version: secondTeam.version, data: { ...secondTeam.data, orgUnitOf: first.id },
+    });
+    await canHandleDepartment(false);
+    assert.equal((await leadB(path(requirementB))).record.canEdit, false);
+    assert.equal((await leadB(path(ownRequirement))).record.canEdit, true);
+    const { account: correctedName } = await update('rd.lead-b', 200, { name: '调整显示姓名' });
+    assert.equal(correctedName.managementOrgId, secondTeam.id);
+    leadB = await login('rd.lead-b');
+    await canHandleDepartment(false);
+
+    await update('rd.lead-b', 200, { managementOrgId: second.id });
+    leadB = await login('rd.lead-b');
+    await canHandleDepartment(true);
+    await admin(path(leadBPerson), 200, 'PUT', {
+      version: leadBPerson.version, data: { ...leadBPerson.data, belongsToOrg: [first.id] },
+    });
+    await canHandleDepartment(false);
+    assert.equal((await leadB(path(firstDepartmentRequirement))).record.canEdit, false);
+    assert.equal((await leadB(path(ownRequirement))).record.canEdit, true);
 
     const { audit, records } = await admin('/api/state');
     const accountActions = new Set(['account.create', 'account.update']);

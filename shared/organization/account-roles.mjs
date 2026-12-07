@@ -40,7 +40,9 @@ export function canChooseManagementOrganization(role, personId, scopeId, records
 }
 
 export function effectiveManagementOrganizationId(user, records) {
-  if (canChooseManagementOrganization(user.role, user.personId, user.managementOrgId, records)) return user.managementOrgId;
+  if (user.managementOrgId != null) {
+    return canChooseManagementOrganization(user.role, user.personId, user.managementOrgId, records) ? user.managementOrgId : null;
+  }
   if (user.role !== 'manager') return null;
   const direct = directOrganizations(user.personId, records)
     .filter(id => records.some(record => record.id === id && record.type !== 'Organization'));

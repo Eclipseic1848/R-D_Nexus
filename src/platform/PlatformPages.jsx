@@ -202,10 +202,12 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
   const managementOptions = state.workDatabase && isManagementRole(form.role)
     ? organizations.filter(record => canChooseManagementOrganization(form.role, form.personId, record.id, records))
     : [];
-  const selectedManagementOrgId = managementOptions.some(record => record.id === form.managementOrgId) ? form.managementOrgId : '';
+  const selectedManagementOrgId = form.managementOrgId;
+  const invalidManagementOrg = selectedManagementOrgId && !managementOptions.some(record => record.id === selectedManagementOrgId);
   const managementScope = account => {
     const organization = orgById.get(effectiveManagementOrganizationId(account, records));
-    return organization ? `${titleOf(organization)}及下级组织、本人负责的项目` : '本人事项及本人负责的项目';
+    if (organization) return `${titleOf(organization)}及下级组织、本人负责的项目`;
+    return account.managementOrgId ? '管理组织已失效，请重新选择。可办理本人事项和本人负责的项目' : '本人事项及本人负责的项目';
   };
   const createPerson = () => create('Person', { nameZh: form.name }, person => {
     setForm(current => ({ ...current, personId: person.id, name: titleOf(person), managementOrgId: '' }));
@@ -357,6 +359,7 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
         <label htmlFor="account-management-org">{form.role === 'director' ? '管理中心' : '管理组织'}</label>
         <select id="account-management-org" value={selectedManagementOrgId} required={form.role === 'director'} disabled={busy} aria-describedby="account-management-scope" onChange={event => change('managementOrgId', event.target.value)}>
           <option value="">{form.role === 'director' ? '选择管理中心' : '沿用人员所属组织'}</option>
+          {invalidManagementOrg && <option value={selectedManagementOrgId} disabled>原管理组织已失效</option>}
           {managementOptions.map(record => <option key={record.id} value={record.id}>{titleOf(record)}</option>)}
         </select>
         <small id="account-management-scope">管理范围 · {managementScope({ ...form, managementOrgId: selectedManagementOrgId })}</small>
