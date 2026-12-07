@@ -81,8 +81,8 @@ gh issue list --state open --limit 100
 ## 5. 从哪里改、怎样验证和发布
 
 - **技术栈。** React 19、Vite 6、TypeScript/JavaScript、Node.js（22.19 以上的 22.x 或 24 以上）、SQLite 和 CoreMind。前端入口在 `src/`，业务 API、权限及工作库在 `server/`，前后端共用定义在 `shared/`。[开发与运行](docs/开发与运行.md)
-- **模型图。** [页面及视图状态](src/OntologyGraph.tsx)、[模型投影](src/ontologyGraphModel.ts)、[总览](src/OntologyGraphOverview.tsx)、[详细图及连线](src/OntologyGraphCanvas.tsx)。目录语义测试在 [模型测试](tests/ontology-graph-model.test.mjs)，实际入口在 [浏览器回归](tests/browser/ontology-graph.test.mjs)。
-- **问策和助手。** [问策账号和职责](server/wence-scope.ts)、[工具与字段范围](server/wence-role-policy.ts)、[岗位示例](shared/wence-profiles.ts)、[CoreMind 运行时](server/coremind-runtime.mjs)。会话与知识的产品约定见 [四项能力规格](docs/知识库、个人记忆、会话历史与问策Agent产品规格.md)。
+- **模型图。** [页面及视图状态](src/ontology/OntologyGraph.tsx)、[模型投影](src/ontology/ontologyGraphModel.ts)、[总览](src/ontology/OntologyGraphOverview.tsx)、[详细图及连线](src/ontology/OntologyGraphCanvas.tsx)。目录语义测试在 [模型测试](tests/ontology/ontology-graph-model.test.mjs)，实际入口在 [浏览器回归](tests/browser/ontology/ontology-graph.test.mjs)。
+- **问策和助手。** [问策账号和职责](server/wence/wence-scope.ts)、[工具与字段范围](server/wence/wence-role-policy.ts)、[岗位示例](shared/wence/wence-profiles.ts)、[CoreMind 运行时](server/assistants/coremind-runtime.mjs)。会话与知识的产品约定见 [四项能力规格](docs/知识库、个人记忆、会话历史与问策Agent产品规格.md)。
 - **本地验证。** 在唯一根目录运行 `npm run build`（含类型检查）、`npm test`、`npm run test:sites`。UI 改动运行相关浏览器测试；全量命令为 `npm run test:browser`。本机可用 Edge，PowerShell 设 `$env:RD_NEXUS_BROWSER_CHANNEL='msedge'`。开发服务用 `npm run dev`，本地测试使用独立库和测试账号。
 - **正式发布。** 本机将目标提交同步 GitHub，制作含 `refs/heads/main` 的完整 Git bundle。核对连接为 `192.168.131.111`，上传至 `/home/opsuser/rd-main.bundle`。服务器运行 `bash /srv/rd-nexus/current/scripts/deploy-8080.sh <完整40位提交号>`。脚本先构建测试，再进入维护、停服、备份和切换。完成后核对 `readlink -f /srv/rd-nexus/current`、服务 active、健康 200、维护解除及首页资源，最后按岗位从正式业务入口操作。8080 使用生产构建，开发服务器使用 Vite 热更新。[发布脚本](scripts/deploy-8080.sh) · [Linux 运维手册第 7.3 节](docs/服务器部署与协同开发.md)
 

@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { redactSensitiveText } from 'coremind-ai/internal';
 import { createApp } from '../../server/index.mjs';
 import { passwordCredentials } from '../../server/store.mjs';
-import { readAssistantStream } from '../../src/assistant-stream.mjs';
+import { readAssistantStream } from '../../src/assistants/assistant-stream.mjs';
 import { storedFailureClass } from './model-audit.mjs';
 import { evaluateTaskDateAnswer } from './wence-date-score.mjs';
 

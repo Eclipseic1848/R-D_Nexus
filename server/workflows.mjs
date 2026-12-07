@@ -1,16 +1,16 @@
 import { catalog, isA } from './catalog.mjs';
 import { nextCalendarDate, shanghaiDate as today, validCalendarDate } from './time.mjs';
-import { testCaseDescriptionForRevision } from './test-design.mjs';
-import { isRegisteredRecordSource } from './provenance.ts';
-import { knowledgeReadGrant } from './knowledge-access.ts';
-import { resourceReservationCheck } from './resource-scheduling.ts';
-import { isApplicationFollowUp } from './application-preparation.ts';
+import { testCaseDescriptionForRevision } from './quality/test-design.mjs';
+import { isRegisteredRecordSource } from './records/provenance.ts';
+import { knowledgeReadGrant } from './knowledge/knowledge-access.ts';
+import { resourceReservationCheck } from './organization/resource-scheduling.ts';
+import { isApplicationFollowUp } from './applications/application-preparation.ts';
 import { managementRoles } from '../shared/account-roles.mjs';
-import { isSignedPrice, signedPriceScope } from './signed-price.ts';
-import { amountInCents, decimalNumber, decimalProduct, decimalSum, quoteLineAmount, quoteNumber } from './money.ts';
-import { testRequestMaterials, testRequestProgress } from '../shared/test-request.ts';
-import { directorCanReviewPersonnel, isSensitivePersonnelRecord } from './organization-access.ts';
-import { effortHours, isExpectedAttendance } from './wence-metrics.ts';
+import { isSignedPrice, signedPriceScope } from './sales/signed-price.ts';
+import { amountInCents, decimalNumber, decimalProduct, decimalSum, quoteLineAmount, quoteNumber } from './finance/money.ts';
+import { testRequestMaterials, testRequestProgress } from '../shared/quality/test-request.ts';
+import { directorCanReviewPersonnel, isSensitivePersonnelRecord } from './organization/organization-access.ts';
+import { effortHours, isExpectedAttendance } from './wence/wence-metrics.ts';
 
 const manage = managementRoles;
 const work = ['admin', ...managementRoles, 'member'];

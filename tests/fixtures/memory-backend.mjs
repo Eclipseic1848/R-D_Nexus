@@ -1,4 +1,4 @@
-import { createHindsightMemory } from '../../server/hindsight-memory.ts';
+import { createHindsightMemory } from '../../server/memory/hindsight-memory.ts';
 
 export function memoryTestBackend() {
   const live = createHindsightMemory();

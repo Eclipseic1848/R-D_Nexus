@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { HindsightClient } from '@vectorize-io/hindsight-client';
-import { createHindsightMemory } from '../server/hindsight-memory.ts';
+import { createHindsightMemory } from '../server/memory/hindsight-memory.ts';
 
 const backend = createHindsightMemory();
 assert.ok(backend, '请配置 RD_NEXUS_HINDSIGHT_URL 和 RD_NEXUS_HINDSIGHT_NAMESPACE');

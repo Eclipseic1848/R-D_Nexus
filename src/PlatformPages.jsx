@@ -1,16 +1,16 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Download, FileJson, Layers, Network, Plus, Search, ShieldCheck, Sparkles, Upload } from 'lucide-react';
-import { assistantPurposeProps } from './assistant-purpose.js';
+import { assistantPurposeProps } from './assistants/assistant-purpose.js';
 import { accountRoleNames, canChooseManagementOrganization, effectiveManagementOrganizationId, isManagementRole } from '../shared/account-roles.mjs';
 import { MAX_BUSINESS_SPREADSHEET_BYTES } from '../shared/business-import.mjs';
 import { api, download, dateText, shanghaiDate, shanghaiDateTime, shanghaiInstant, titleOf } from './api';
-import { rosterPreviewKey } from './roster-preview-storage.js';
+import { rosterPreviewKey } from './organization/roster-preview-storage.js';
 import { auditActionName } from './audit-action.js';
-import { WorkspaceTabs } from './WorkspaceTabs';
-import { businessModules } from './management';
+import { WorkspaceTabs } from './workspace/WorkspaceTabs';
+import { businessModules } from './management/management';
 
-const GovernanceReview = lazy(() => import('./GovernanceReview'));
-const OntologyGraph = lazy(() => import('./OntologyGraph.tsx'));
+const GovernanceReview = lazy(() => import('./governance/GovernanceReview'));
+const OntologyGraph = lazy(() => import('./ontology/OntologyGraph.tsx'));
 
 const list = value => value == null ? [] : Array.isArray(value) ? value : [value];
 const contains = (value, query) => String(value || '').toLowerCase().includes(query.trim().toLowerCase());

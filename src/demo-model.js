@@ -1,4 +1,4 @@
-import ontology from './ontology.json' with { type: 'json' };
+import ontology from './ontology/ontology.json' with { type: 'json' };
 
 const TODAY = '2026-11-10';
 const node = (state, id) => state.nodes.find(item => item.id === id);

@@ -1,7 +1,7 @@
 import { auditActionName } from '../src/audit-action.js';
 import { createServer as httpServer } from 'node:http';
-import { currentAssistantStream, isAssistantInteraction, previewVersionReader, serveAssistantStream, wantsAssistantStream, withAssistantUsage } from './assistant-stream.mjs';
-import { createFeedback, feedbackAdmin } from './assistant-feedback.mjs';
+import { currentAssistantStream, isAssistantInteraction, previewVersionReader, serveAssistantStream, wantsAssistantStream, withAssistantUsage } from './assistants/assistant-stream.mjs';
+import { createFeedback, feedbackAdmin } from './assistants/assistant-feedback.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
@@ -13,65 +13,66 @@ import { validateAll, validDateTime } from './validate.mjs';
 import { seedRecords } from './seed.mjs';
 import { workflowCatalog, getActions, runAction, openFollowUp, inboxItems, linkInspectionRectification } from './workflows.mjs';
 import { openStore, passwordCredentials } from './store.mjs';
-import { assistantCapabilities, assistantDraftType, assistantReply, composeDailyReply, dailyTaskIds, usesRecordHistory, visibleThread } from './assistant.mjs';
-import { createAnalysisWorkspace } from './analysis-workspace.mjs';
-import { analysisSourceAccess } from './analysis-source-access.mjs';
-import { attachFeedback, feedbackSources, prepareFeedbackThread } from './feedback-analysis.mjs';
-import { businessSpreadsheetTemplate, parseBusinessSpreadsheet, parseRosterSpreadsheet } from './analysis-materials.mjs';
-import { knowledgeAttachmentReader } from './knowledge-attachments.ts';
-import { chatWithKnowledge } from './knowledge-agent.mjs';
-import { continueReview } from './review-dialogue.mjs';
-import { discussBusiness, readFormEvidence } from './business-discussion.mjs';
-import { makeReplayReceipt, readDiscussionBasis, replayCapabilities, replayFields } from './assistant-replay.mjs';
-import { discussionCapabilities } from '../shared/discussion-capabilities.mjs';
-import { canReadSharedKnowledge, knowledgeReadGrant } from './knowledge-access.ts';
-import { isSignedPrice, signedPriceOptions } from './signed-price.ts';
-import { previewRoster } from './roster-preview.ts';
-import { prepareAnalysisConfirmation } from './analysis-confirmation.mjs';
-import { createAnalysisLearning } from './analysis-learning.mjs';
-import { createProjectPlanningWorkspace } from './project-planning-workspace.mjs';
-import { generateProjectPlan } from './project-planning.mjs';
-import { prepareProjectFollowUp, projectExecutionCandidates, projectExecutionCapability, reviewProjectExecution } from './project-execution.mjs';
-import { changeImpactCapability, prepareChangeFollowUp, reviewRequirementChange } from './requirement-change-impact.mjs';
-import { generateTestDesign, prepareTestDesign, testDesignCapability, testDesignRevisionIds } from './test-design.mjs';
-import { inspectionRectificationCapability, inspectionRectificationFindingIds, prepareInspectionRectification, reviewInspectionRectification } from './inspection-rectification.mjs';
-import { deliveryCheckCapability, deliveryCheckCandidates, reviewDelivery } from './delivery-check.ts';
-import { costCheckCapability, costCheckCandidates, reviewCost } from './cost-check.ts';
-import { valueMeasurement, previewValueMeasurement } from './value-measurement.ts';
-import { staffingMatch, staffingTasks } from './staffing-match.ts';
-import { reservableResource, resourceSchedule, resourceSchedulingOptions, resourceWindow, schedulableReservation } from './resource-scheduling.ts';
-import { canPrepareProcurement, procurementEvidence, procurementOptions } from './procurement-preparation.ts';
-import { applicationPreparation, applicationFollowUpBasis, draftApplicationFollowUp, applicationFollowUpKind } from './application-preparation.ts';
-import { applicationReminders } from './application-reminders.ts';
-import { answerWorkbench, workbenchData } from './workbench.ts';
-import { createWorkbenchTools } from './workbench-tools.ts';
-import { canViewWenceTurn, createWence } from './wence.ts';
-import { wenceProfile } from './wence-scope.ts';
-import { canPublishKnowledge, canRestoreKnowledgeDraft, checkKnowledgeDraftRestore, knowledgeLibraryAccess, knowledgeLibraryWritable, ordinaryKnowledgeSources, readKnowledgeLibrary, writeKnowledgeLibrary } from './knowledge-library.ts';
-import { distinctKnowledgeHits, recordPassages, searchKnowledgePassages } from './knowledge-search.mjs';
-import { createPersonalMemory } from './personal-memory.ts';
-import { createHindsightMemory } from './hindsight-memory.ts';
-import { createSharedMemory } from './shared-memory.ts';
-import { createWeKnoraClient } from './weknora.ts';
-import { createWeKnoraLibrary } from './weknora-library.ts';
-import { createKnowledgeReview } from './knowledge-review.ts';
-import { handleConversationHistory, saveAssistantRun } from './conversation-history.mjs';
-import { conversationCursor, conversationPage, conversationPageSize } from './conversation-page.mjs';
-import { quotePreparation, parseQuoteDraft } from './quote-preparation.ts';
-import { textRevision, revisionPrompt, revisedText } from './business-text-revision.mjs';
-import { indicatorInquiry, indicatorSourceDetails } from './indicator-inquiry.ts';
-import { answerIndicatorInquiry, indicatorInquiryRefs } from './indicator-answer.ts';
-import { governanceEvidenceName, governanceEvidenceNames, governanceReview } from './governance-review.ts';
-import { governanceFacts, governanceScope } from './governance-discussion.mjs';
-import { runCoreMindJson } from './coremind-runtime.mjs';
-import { createWorkReportWorkspace } from './work-report.mjs';
-import { applyWeeklyEdits, departmentWeeklyView, personWeeklyView, projectWeeklyEvidence, projectWeeklyReportKind, projectWeeklyView } from './weekly-review.ts';
-import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './product-version-planning.mjs';
+import { assistantCapabilities, assistantDraftType, assistantReply, composeDailyReply, dailyTaskIds, usesRecordHistory, visibleThread } from './assistants/assistant.mjs';
+import { createAnalysisWorkspace } from './requirements/analysis-workspace.mjs';
+import { analysisSourceAccess } from './requirements/analysis-source-access.mjs';
+import { attachFeedback, feedbackSources, prepareFeedbackThread } from './assistants/feedback-analysis.mjs';
+import { businessSpreadsheetTemplate, parseBusinessSpreadsheet, parseRosterSpreadsheet } from './requirements/analysis-materials.mjs';
+import { knowledgeAttachmentReader } from './knowledge/knowledge-attachments.ts';
+import { chatWithKnowledge } from './knowledge/knowledge-agent.mjs';
+import { continueReview } from './assistants/review-dialogue.mjs';
+import { discussBusiness, readFormEvidence } from './assistants/business-discussion.mjs';
+import { makeReplayReceipt, readDiscussionBasis, replayCapabilities, replayFields } from './assistants/assistant-replay.mjs';
+import { discussionCapabilities } from '../shared/assistants/discussion-capabilities.mjs';
+import { canReadSharedKnowledge, knowledgeReadGrant } from './knowledge/knowledge-access.ts';
+import { isSignedPrice, signedPriceOptions } from './sales/signed-price.ts';
+import { previewRoster } from './organization/roster-preview.ts';
+import { prepareAnalysisConfirmation } from './requirements/analysis-confirmation.mjs';
+import { createAnalysisLearning } from './requirements/analysis-learning.mjs';
+import { createProjectPlanningWorkspace } from './projects/project-planning-workspace.mjs';
+import { generateProjectPlan } from './projects/project-planning.mjs';
+import { prepareProjectFollowUp, projectExecutionCandidates, projectExecutionCapability, reviewProjectExecution } from './projects/project-execution.mjs';
+import { changeImpactCapability, prepareChangeFollowUp, reviewRequirementChange } from './requirements/requirement-change-impact.mjs';
+import { generateTestDesign, prepareTestDesign, testDesignCapability, testDesignRevisionIds } from './quality/test-design.mjs';
+import { inspectionRectificationCapability, inspectionRectificationFindingIds, prepareInspectionRectification, reviewInspectionRectification } from './quality/inspection-rectification.mjs';
+import { deliveryCheckCapability, deliveryCheckCandidates, reviewDelivery } from './quality/delivery-check.ts';
+import { costCheckCapability, costCheckCandidates, reviewCost } from './finance/cost-check.ts';
+import { valueMeasurement, previewValueMeasurement } from './finance/value-measurement.ts';
+import { staffingMatch, staffingTasks } from './organization/staffing-match.ts';
+import { reservableResource, resourceSchedule, resourceSchedulingOptions, resourceWindow, schedulableReservation } from './organization/resource-scheduling.ts';
+import { canPrepareProcurement, procurementEvidence, procurementOptions } from './procurement/procurement-preparation.ts';
+import { applicationPreparation, applicationFollowUpBasis, draftApplicationFollowUp, applicationFollowUpKind } from './applications/application-preparation.ts';
+import { applicationReminders } from './applications/application-reminders.ts';
+import { answerWorkbench, workbenchData } from './workbench/workbench.ts';
+import { createWorkbenchTools } from './workbench/workbench-tools.ts';
+import { canViewWenceTurn, createWence } from './wence/wence.ts';
+import { wenceProfile } from './wence/wence-scope.ts';
+import { handleKnowledgeLibrary } from './knowledge/routes.mjs';
+import { canPublishKnowledge, canRestoreKnowledgeDraft, checkKnowledgeDraftRestore, knowledgeLibraryAccess, knowledgeLibraryWritable, ordinaryKnowledgeSources, writeKnowledgeLibrary } from './knowledge/knowledge-library.ts';
+import { distinctKnowledgeHits, recordPassages, searchKnowledgePassages } from './knowledge/knowledge-search.mjs';
+import { createPersonalMemory } from './memory/personal-memory.ts';
+import { createHindsightMemory } from './memory/hindsight-memory.ts';
+import { createSharedMemory } from './memory/shared-memory.ts';
+import { createWeKnoraClient } from './knowledge/weknora.ts';
+import { createWeKnoraLibrary } from './knowledge/weknora-library.ts';
+import { createKnowledgeReview } from './knowledge/knowledge-review.ts';
+import { handleConversationHistory, saveAssistantRun } from './conversations/conversation-history.mjs';
+import { conversationCursor, conversationPage, conversationPageSize } from './conversations/conversation-page.mjs';
+import { quotePreparation, parseQuoteDraft } from './sales/quote-preparation.ts';
+import { textRevision, revisionPrompt, revisedText } from './assistants/business-text-revision.mjs';
+import { indicatorInquiry, indicatorSourceDetails } from './operations/indicator-inquiry.ts';
+import { answerIndicatorInquiry, indicatorInquiryRefs } from './operations/indicator-answer.ts';
+import { governanceEvidenceName, governanceEvidenceNames, governanceReview } from './governance/governance-review.ts';
+import { governanceFacts, governanceScope } from './governance/governance-discussion.mjs';
+import { runCoreMindJson } from './assistants/coremind-runtime.mjs';
+import { createWorkReportWorkspace } from './work-reports/work-report.mjs';
+import { applyWeeklyEdits, departmentWeeklyView, personWeeklyView, projectWeeklyEvidence, projectWeeklyReportKind, projectWeeklyView } from './operations/weekly-review.ts';
+import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './products/product-version-planning.mjs';
 import { nextCalendarDate, shanghaiDate, shanghaiDateTime, validCalendarDate } from './time.mjs';
 import { accountUsernamePattern } from './work-database.ts';
-import { directorCanReviewPersonnel, isAssignedTo, isOrganizationAuthority, isPersonalBusinessRecord, isSensitivePersonnelRecord, managerCanMaintain } from './organization-access.ts';
+import { directorCanReviewPersonnel, isAssignedTo, isOrganizationAuthority, isPersonalBusinessRecord, isSensitivePersonnelRecord, managerCanMaintain } from './organization/organization-access.ts';
 import { accountRoleNames, canChooseManagementOrganization, containsOrganization, isManagedOrganization, isManagementRole } from '../shared/account-roles.mjs';
-import { isBuiltInSourceChannel, isRegisteredRecordSource, recordDataForImportComparison, registerRecordSources } from './provenance.ts';
+import { isBuiltInSourceChannel, isRegisteredRecordSource, recordDataForImportComparison, registerRecordSources } from './records/provenance.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const systemRecords = new Set(['ActionExecution', 'AuditRecord', 'StateRecord', 'Approval', 'Decision']);
@@ -1087,101 +1088,12 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       }
       if (route === '/api/catalog' && req.method === 'GET') return await sendWorkspaceJson(req, res, catalogJson, elapsed, catalogEtag);
       if (route === '/api/knowledge-library' && ['GET', 'POST'].includes(req.method)) {
-        if (req.method === 'GET') {
-          let result = readKnowledgeLibrary(libraryContext(user), requestUrl.searchParams);
-          if (weknora && result.item?.managed) {
-            const before = result.item;
-            if (before.canEdit || before.canPublish || before.active) void syncKnowledgeFiles(before.id);
-            const documents = await weknora.list(before.id);
-            let comparisonText;
-            if (weknoraClient.chunks && requestUrl.searchParams.get('compare') === '1') {
-              const parts = await Promise.all(documents.filter(file => file.documentId && file.status === 'ready').map(async file => {
-                const chunks = await weknoraClient.chunks(file.documentId).catch(() => []);
-                return chunks.length ? [file.name, ...chunks.map(chunk => chunk.text)].join('\n') : '';
-              }));
-              comparisonText = [before.body, ...parts].filter(Boolean).join('\n\n');
-            }
-            const actor = store.session(token) || fail(401, '请重新登录');
-            result = readKnowledgeLibrary(libraryContext(actor), requestUrl.searchParams);
-            if (result.item) {
-              const attached = new Set(filesForRecord(result.item.id).map(file => file.id));
-              result.item.documents = documents.filter(file => attached.has(file.fileId)).map(({ fileId, status, message }) => ({ fileId, status,
-                ...(result.item.canEdit && { message }) }));
-              if (comparisonText && result.item.version === before.version && documents.every(file => attached.has(file.fileId))) {
-                result.item.comparisonText = comparisonText;
-              }
-            }
-          }
-          if (result.item?.managed) result.item.review = describeKnowledgeReview(store.session(token) || fail(401, '请重新登录'), result.item, undefined, true);
-          const response = JSON.stringify(result);
-          return await sendWorkspaceJson(req, res, response, elapsed);
-        }
-        const input = await bodyOf(req);
-        let actor = store.session(token);
-        if (!actor) fail(401, '请重新登录');
-        if (['giveFeedback', 'setReviewDate', 'completeReview', 'transferReview'].includes(input?.action)) {
-          if (typeof input.id !== 'string') fail(400, '请选择知识记录');
-          const params = new URLSearchParams({ entry: input.id });
-          const { item } = readKnowledgeLibrary(libraryContext(actor), params);
-          if (!item?.managed) fail(404, '知识记录不存在或无查看权限');
-          const records = store.records(), row = recordById(records, input.id), subject = reviewSubject(row);
-          const rights = describeKnowledgeReview(actor, item, records, input.action === 'transferReview');
-          if (input.action !== 'giveFeedback') checkVersion(row, input.version);
-          const audit = subjectId => store.audit(actor.id, 'knowledge.review.' + input.action, item.id, '成功', subjectId);
-          if (input.action === 'completeReview' && input.decision === 'revise') {
-            if (!item.active || !rights.canManage) fail(403, '请由知识负责人办理复审');
-            const result = writeKnowledgeLibrary({ ...libraryContext(actor), input: { ...input, action: 'revise' },
-              reviewMaintainer: knowledgeReview.currentOwner(subject), onRevision: revisionId => {
-                audit(knowledgeReview.complete(subject, actor.id, input.decision, input.reason, undefined, revisionId).id);
-              } });
-            void syncKnowledgeFiles(result.item.id);
-            return send(200, result);
-          }
-          store.transaction(() => {
-            if (input.action === 'giveFeedback') {
-              if (!rights.canGiveFeedback) fail(409, '请从当前生效的知识版本提交反馈');
-              audit(knowledgeReview.feedback(subject, actor.id, input.content, input.location).id);
-            } else if (input.action === 'setReviewDate') {
-              if (!rights.canSetReview) fail(403, '请由知识负责人设置复审日期');
-              knowledgeReview.setDate(subject, input.dueOn);
-              audit('已更新复审日期');
-            } else if (input.action === 'completeReview') {
-              if (!item.active || !rights.canManage) fail(403, '请由知识负责人办理复审');
-              audit(knowledgeReview.complete(subject, actor.id, input.decision, input.reason, input.dueOn).id);
-            } else {
-              if (!rights.canTransfer) fail(403, '请由发布负责人办理交接');
-              if (!rights.owners?.some(owner => owner.id === input.ownerId)) fail(422, '请选择适用组织的在岗人员');
-              knowledgeReview.transfer(subject, actor.id, input.ownerId);
-              audit(input.ownerId);
-            }
-          });
-          item.review = describeKnowledgeReview(actor, item, undefined, true);
-          return send(200, { item });
-        }
-        let documentReady = false;
-        if (weknora && typeof input?.id === 'string' && ['retryDocument', 'submit', 'publish'].includes(input.action)) {
-          const { item } = readKnowledgeLibrary(libraryContext(actor), new URLSearchParams({ entry: input.id }));
-          if (input.action === 'retryDocument') {
-            if (!item?.canEdit) fail(403, '请由起草人重新处理原件');
-            if (typeof input.fileId !== 'string' || !await weknora.retry(input.id, input.fileId)) fail(404, '知识原件不存在');
-            const currentActor = store.session(token) || fail(401, '请重新登录');
-            const current = readKnowledgeLibrary(libraryContext(currentActor), new URLSearchParams({ entry: input.id }));
-            return send(200, current);
-          }
-          if (!item?.body && (input.action === 'submit' ? item?.canEdit : item?.canPublish)) {
-            documentReady = (await weknora.list(input.id)).some(file => file.status === 'ready');
-            actor = store.session(token) || fail(401, '请重新登录');
-          }
-        }
-        const result = writeKnowledgeLibrary({ ...libraryContext(actor), input, documentReady });
-        if (input.action === 'revise' || input.action === 'publish') void syncKnowledgeFiles(result.item.id);
-        if (weknora && ['withdraw', 'archive'].includes(input.action)) void weknora.prune(retiredKnowledge).catch(() => {});
-        if (weknora && input.action === 'removeAttachment') void weknora.prune().catch(() => {});
-        if (sharedMemory && ['publish', 'withdraw'].includes(input.action)) {
-          const { pending } = await sharedMemory.sync();
-          if (pending) return send(200, { ...result, memorySyncPending: true });
-        }
-        return send(200, result);
+        return await handleKnowledgeLibrary(
+          { req, res, requestUrl, user, token, send, elapsed },
+          { store, libraryContext, weknora, weknoraClient, filesForRecord, sharedMemory,
+            syncKnowledgeFiles, retiredKnowledge, describeKnowledgeReview, knowledgeReview,
+            reviewSubject, recordById, checkVersion, fail, bodyOf },
+        );
       }
       if (route === '/api/personal-memory' && ['GET', 'POST'].includes(req.method)) {
         if (req.method === 'GET') return send(200, { memories: personalMemory.list(user.id) });

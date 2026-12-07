@@ -1,11 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseModelContent } from '../../server/coremind-runtime.mjs';
-import { fromModelRefText, mapJsonRefs } from '../../server/coremind-record-refs.mjs';
-import { changeMarkdownField, restoreModelText, streamedFields } from '../../server/model-stream.mjs';
-import { analyzeRequirement } from '../../server/requirement-analysis.mjs';
-import { verifiedCaseEvidence } from '../../shared/test-design-coverage.ts';
+import { parseModelContent } from '../../server/assistants/coremind-runtime.mjs';
+import { fromModelRefText, mapJsonRefs } from '../../server/assistants/coremind-record-refs.mjs';
+import { changeMarkdownField, restoreModelText, streamedFields } from '../../server/assistants/model-stream.mjs';
+import { analyzeRequirement } from '../../server/requirements/requirement-analysis.mjs';
+import { verifiedCaseEvidence } from '../../shared/quality/test-design-coverage.ts';
 import { comparePlanDraft, compareTestDraft, planSources } from './draft-outcomes.mjs';
 import { draftReader } from './draft-scope.mjs';
 

@@ -1,6 +1,6 @@
 # 研枢 CoreMind 接入审阅
 
-源码核对以研枢 `8ee5e08` 的业务入口和本轮升级工作区为基础。16 项通用注册能力和 18 项专用功能或转入入口合计 34 项。打开同一助手的列表、详情、快捷入口和历史链接合并计算。表中同时列出模型生成、业务规则和人工确认各自负责的内容。[业务入口](../src/management.js) · [页面路由](../src/App.jsx) · [通用能力注册](../server/assistant.mjs) · [业务接口](../server/index.mjs)
+源码核对以研枢 `8ee5e08` 的业务入口和本轮升级工作区为基础。16 项通用注册能力和 18 项专用功能或转入入口合计 34 项。打开同一助手的列表、详情、快捷入口和历史链接合并计算。表中同时列出模型生成、业务规则和人工确认各自负责的内容。[业务入口](../src/management/management.js) · [页面路由](../src/App.jsx) · [通用能力注册](../server/assistants/assistant.mjs) · [业务接口](../server/index.mjs)
 
 ## 从 2.2.0 升到 2.4.0
 
@@ -31,7 +31,7 @@
 | 15 | 项目或符合条件的预算 → 核对投入成本 | 规则核对投入、预算和差异。模型可按明细解释，保存核对报告需人员确认。 |
 | 16 | 任务详情 → 查看日报整理记录 | 日常入口回看旧记录。兼容接口在指定整理动作下可调用模型润色进展和阻塞，新填报走第 23 项。 |
 
-第 2–5、10、12、14、15 项的普通核对按规则完成，填写「业务问题」才进入共用的 CoreMind 对话。第 9、11、13 项区分首轮拟稿和基于原稿继续问答，替换待办草稿时保留原提案状态。[工作区提交条件](../src/AssistantWorkspace.jsx) · [8 项核对能力](../shared/discussion-capabilities.mjs) · [核对问答与取数](../server/business-discussion.mjs) · [草稿追问](../server/review-dialogue.mjs) · [知识助手](../server/knowledge-agent.mjs)
+第 2–5、10、12、14、15 项的普通核对按规则完成，填写「业务问题」才进入共用的 CoreMind 对话。第 9、11、13 项区分首轮拟稿和基于原稿继续问答，替换待办草稿时保留原提案状态。[工作区提交条件](../src/assistants/AssistantWorkspace.jsx) · [8 项核对能力](../shared/assistants/discussion-capabilities.mjs) · [核对问答与取数](../server/assistants/business-discussion.mjs) · [草稿追问](../server/assistants/review-dialogue.mjs) · [知识助手](../server/knowledge/knowledge-agent.mjs)
 
 ## 专用功能与转入入口
 
@@ -56,15 +56,15 @@
 | 33 | 本体中心、治理记录、数据管理或导入预检 → 核对治理影响 | 规则定位冲突。治理问答可据同一范围和历史追问。「拟订说明」可生成及局部修改核对稿，保存或更新映射另行确认。 |
 | 34 | 客户反馈 → 从反馈整理需求 | 可关联已有需求，也可将原话、附件转到第 19 项。原反馈的转入动作不产生一次独立模型调用。 |
 
-[工作台工具](../server/workbench-tools.ts) · [任务和资源排程工具](../server/workbench-scheduling.ts) · [问策范围](../server/wence-scope.ts) · [学习和修订](../server/analysis-learning.mjs) · [经营问数](../server/indicator-answer.ts) · [采购及价值问答](../src/FormDiscussion.tsx) · [治理问答](../src/GovernanceConversation.tsx)
+[工作台工具](../server/workbench/workbench-tools.ts) · [任务和资源排程工具](../server/workbench/workbench-scheduling.ts) · [问策范围](../server/wence/wence-scope.ts) · [学习和修订](../server/requirements/analysis-learning.mjs) · [经营问数](../server/operations/indicator-answer.ts) · [采购及价值问答](../src/assistants/FormDiscussion.tsx) · [治理问答](../src/governance/GovernanceConversation.tsx)
 
 ## 共同依赖与验收边界
 
 | 依赖面 | 升级时要核对的行为 | 可重复检查 |
 | --- | --- | --- |
-| 模型与工具 | 业务模块通过同一个运行入口创建 CoreMind 会话。模型实际使用的只读工具受业务范围限制，获准的 Skill 按版本加载。正式业务写入走服务端确认接口。 | [运行入口](../server/coremind-runtime.mjs) · [工具往返](../tests/workbench-runtime.test.mjs) · [知识原文校准](../tests/knowledge-citation-repair.test.mjs) |
-| 正文、预测与用量 | SSE 需要在模型完成前出现实际正文，终稿与原文依据一致。预测随本轮答复，在空输入框按 Tab 采纳后仍可编辑。复制、评价和实际用量绑定原回复。 | [模型事件与正文](../tests/model-stream.test.mjs) · [SSE 权限和断开](../tests/assistant-stream-http.test.mjs) · [输入预测](../tests/browser/follow-up-input.test.mjs) · [回复评价](../tests/assistant-feedback.test.mjs) |
-| 业务历史与个人记忆 | 续问使用账号可见、业务已接受的历史。个人记忆的确认、忘记、删除有独立业务记录。问策的岗位取数、历史和引用受同一可见范围约束。 | [逐入口历史回归](../tests/browser/registered-assistant-history.test.mjs) · [个人记忆](../server/personal-memory.ts) · [问策岗位](../tests/wence-roles.test.mjs) |
+| 模型与工具 | 业务模块通过同一个运行入口创建 CoreMind 会话。模型实际使用的只读工具受业务范围限制，获准的 Skill 按版本加载。正式业务写入走服务端确认接口。 | [运行入口](../server/assistants/coremind-runtime.mjs) · [工具往返](../tests/workbench/workbench-runtime.test.mjs) · [知识原文校准](../tests/knowledge/knowledge-citation-repair.test.mjs) |
+| 正文、预测与用量 | SSE 需要在模型完成前出现实际正文，终稿与原文依据一致。预测随本轮答复，在空输入框按 Tab 采纳后仍可编辑。复制、评价和实际用量绑定原回复。 | [模型事件与正文](../tests/assistants/model-stream.test.mjs) · [SSE 权限和断开](../tests/assistants/assistant-stream-http.test.mjs) · [输入预测](../tests/browser/assistants/follow-up-input.test.mjs) · [回复评价](../tests/assistants/assistant-feedback.test.mjs) |
+| 业务历史与个人记忆 | 续问使用账号可见、业务已接受的历史。个人记忆的确认、忘记、删除有独立业务记录。问策的岗位取数、历史和引用受同一可见范围约束。 | [逐入口历史回归](../tests/browser/assistants/registered-assistant-history.test.mjs) · [个人记忆](../server/memory/personal-memory.ts) · [问策岗位](../tests/wence/wence-roles.test.mjs) |
 | 运行证据与恢复 | 从实际模型运行回执核对框架版本、模型和运行编号。工作库和运行目录通过备份与恢复流程核验，升级后仍须能回查原业务会话及来源。 | [接口与审计](../server/index.mjs) · [工作库备份与恢复](../tests/work-backup.test.mjs) · [部署恢复](../tests/deploy-workspace.test.mjs) |
 
 源码和本地自动化可证明调用路径、权限与交互契约。SDK 搭配本地兼容供应商可以检查工具及事件往返，正式模型的回答质量、正式账号的数据范围和每个入口的流式正文需要分别实测。已有需求分析、测试设计、工作台等分项回执。项目计划、知识检索、经营问数及单次生成等入口按岗位逐项复验，进度见[助手逐入口联验 #236](https://github.com/Eclipseic1848/R-D_Nexus/issues/236)。

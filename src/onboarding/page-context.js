@@ -1,4 +1,4 @@
-import { assistantRecordTabs, assistantWorkspaces, businessModules, recordAssistantEntries } from '../management.js';
+import { assistantRecordTabs, assistantWorkspaces, businessModules, recordAssistantEntries } from '../management/management.js';
 import { isManagementRole } from '../../shared/account-roles.mjs';
 
 export function pageTourContext({ route, title, state, catalog, byId, record, tab, modal, focusedCapability }) {

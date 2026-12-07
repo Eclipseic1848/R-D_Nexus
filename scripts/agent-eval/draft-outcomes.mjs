@@ -1,4 +1,4 @@
-import { verifiedCaseEvidence } from '../../shared/test-design-coverage.ts';
+import { verifiedCaseEvidence } from '../../shared/quality/test-design-coverage.ts';
 
 const list = value => Array.isArray(value) ? value : [];
 const clean = value => typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : '';

@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { createAnalysisLearning } from '../../server/analysis-learning.mjs';
-import { answerIndicatorInquiry } from '../../server/indicator-answer.ts';
-import { createProductVersionPlanningWorkspace } from '../../server/product-version-planning.mjs';
-import { generateProjectPlan } from '../../server/project-planning.mjs';
-import { analyzeRequirement } from '../../server/requirement-analysis.mjs';
+import { createAnalysisLearning } from '../../server/requirements/analysis-learning.mjs';
+import { answerIndicatorInquiry } from '../../server/operations/indicator-answer.ts';
+import { createProductVersionPlanningWorkspace } from '../../server/products/product-version-planning.mjs';
+import { generateProjectPlan } from '../../server/projects/project-planning.mjs';
+import { analyzeRequirement } from '../../server/requirements/requirement-analysis.mjs';
 import { seedRecords } from '../../server/seed.mjs';
 import { openStore } from '../../server/store.mjs';
-import { createWence } from '../../server/wence.ts';
-import { createWorkReportWorkspace } from '../../server/work-report.mjs';
-import { answerWorkbench } from '../../server/workbench.ts';
-import { createWorkbenchTools } from '../../server/workbench-tools.ts';
+import { createWence } from '../../server/wence/wence.ts';
+import { createWorkReportWorkspace } from '../../server/work-reports/work-report.mjs';
+import { answerWorkbench } from '../../server/workbench/workbench.ts';
+import { createWorkbenchTools } from '../../server/workbench/workbench-tools.ts';
 
 const manager = { id: 'manager', role: 'manager', personId: 'PERSON-ZHOU' };
 const row = (id, type, data = {}) => ({ id, type, version: 1, data: { entityId: id, nameZh: id, ...data } });

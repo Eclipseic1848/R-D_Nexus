@@ -62,10 +62,10 @@ if (liveRepeats) {
 }
 if (values.all) {
   const suites = [
-    ['业务回归', ['--test', '--test-reporter=tap', 'tests/*.test.mjs']],
+    ['业务回归', ['--test', '--test-reporter=tap', 'tests/{*.test.mjs,!(browser|sites)/**/*.test.mjs}']],
     ['Sites', ['--test', '--test-reporter=tap', 'tests/sites-worker.test.mjs', 'tests/sites/*.test.mjs']],
     ['构建', [process.env.npm_execpath, 'run', 'build']],
-    ['浏览器回归', ['--test', '--test-concurrency=3', '--test-reporter=tap', 'tests/browser/*.test.mjs']],
+    ['浏览器回归', ['--test', '--test-concurrency=3', '--test-reporter=tap', 'tests/browser/**/*.test.mjs']],
   ];
   for (const [name, args] of suites) {
     if (!args[0]) throw new Error('全量模式请通过 npm run eval:agents:all 启动');
