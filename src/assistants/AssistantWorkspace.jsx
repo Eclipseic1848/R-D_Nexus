@@ -6,6 +6,7 @@ import { ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronRight, ClipboardL
 import { api, dateText, isA, shanghaiDate, titleOf } from '../api/api';
 import { contractCounterparts } from '../../shared/sales/contract-comparison.ts';
 import { discussionCapabilities } from '../../shared/assistants/discussion-capabilities.mjs';
+import { projectTaskTitles } from '../../shared/projects/project-task-titles.mjs';
 import { verifiedCaseEvidence } from '../../shared/quality/test-design-coverage.ts';
 import { CostCheck, CostCheckInput } from '../finance/CostCheck.tsx';
 import { DeliveryAcceptance, DeliveryCheckInputs } from '../quality/DeliveryAcceptance.tsx';
@@ -124,7 +125,7 @@ export function prepareAssistantRequest(capability, contextId, message, fields, 
     if (blockers) data.blockers = blockers;
   }
   if (capability.id === 'project.tasks') {
-    const titles = String(data.taskTitles || '').split(/\r?\n/).map(line => line.trim().replace(/^(?:[-*•]\s+|\d+[.)、]\s*)/, '')).filter(Boolean);
+    const titles = projectTaskTitles(String(data.taskTitles || ''));
     if (!titles.length || titles.length > 20 || titles.some(title => title.length > 120)) throw new Error('每行填写一项任务，一次1至20项，每项名称不超过120字。');
     if (new Set(titles).size !== titles.length) throw new Error('任务名称存在重复，请先核对逐行任务清单。');
   }
