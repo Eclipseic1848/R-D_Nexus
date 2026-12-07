@@ -582,3 +582,22 @@ test('同一用例覆盖多个需求修订时报告按用例去重', () => {
   const result = act(ready(records), 'VER-012', 'version.review', { reason: '按用例修订去重核对两条需求的共同证据。' });
   assert.equal(state(result.records, 'VER-012'), '待批准');
 });
+
+test('同日小数工时恰好24可提交，超过上限仍拒绝', () => {
+  let records = seedRecords();
+  const task = add(records, 'Task', 'DECIMAL-DAILY-TASK', { taskInProject: 'PRJ-A', ownedBy: member.personId });
+  const newLog = (id, effortValue) => add(records, 'WorkLog', id, {
+    workAssignee: member.personId, workFor: task.id, effortValue, effortUnit: 'person-hour',
+    reportedDate: '2026-11-12', description: '完成联调并核对日报工时。',
+  });
+  for (const [id, hours] of [['DLOG-1', 12.8], ['DLOG-2', 9.9]]) {
+    newLog(id, hours);
+    records = act(records, id, 'worklog.submit', {}, member).records;
+  }
+  const boundary = newLog('DLOG-3', 1.299);
+  assert.equal(state(act(records, boundary.id, 'worklog.submit', {}, member).records, boundary.id), '已提交');
+  boundary.data.effortValue = 1.301;
+  assert.throws(() => runAction(records, boundary.id, 'worklog.submit', {}, member), /当日累计工时不得超过24小时/u);
+  boundary.data.effortValue = 1.3;
+  assert.equal(state(act(records, boundary.id, 'worklog.submit', {}, member).records, boundary.id), '已提交');
+});
