@@ -12,7 +12,7 @@ function libraryFixture(t) {
   const remove = db.prepare('DELETE FROM files WHERE id=?');
   const documents = new Map(), published = new Map();
   const uploads = [], searches = [], repairs = [], removed = [];
-  let onSearch = () => {}, unavailable = false;
+  let onSearch = () => {}, onDocument = () => {}, unavailable = false, textReads = 0;
   const library = createWeKnoraLibrary(db, {
     async upload(name, bytes) {
       uploads.push(name);
@@ -22,6 +22,7 @@ function libraryFixture(t) {
       return documents.get(id);
     },
     async document(id) {
+      await onDocument(id);
       if (!documents.has(id)) throw new WeKnoraError(404);
       return documents.get(id);
     },
@@ -31,7 +32,7 @@ function libraryFixture(t) {
     },
     async search(query, ids) {
       searches.push({ query, ids });
-      onSearch();
+      await onSearch();
       return [...ids, '上游意外返回的文档'].map(id => ({
         id: '片段-' + id, documentId: id, content: '提交测试用例清单', locations: [{ label: '第 2 页', page: 2 }],
       }));
@@ -40,9 +41,13 @@ function libraryFixture(t) {
       removed.push(id);
       documents.delete(id);
     },
-  }, recordId => published.get(recordId));
+  }, ids => {
+    textReads++;
+    return new Map(ids.filter(id => published.has(id)).map(id => [id, published.get(id)]));
+  });
   return {
     library, uploads, searches, repairs, removed,
+    textReads: () => textReads,
     add: (id, recordId, bytes, name = '版本提测材料清单.pdf') => put.run(id, recordId, name, bytes, Buffer.from(bytes)),
     remove: id => remove.run(id),
     fileIds: id => db.prepare('SELECT id FROM files WHERE recordId=? ORDER BY rowid').all(id).map(file => file.id),
@@ -51,6 +56,7 @@ function libraryFixture(t) {
     status: (id, status, message) => documents.set(id, { id, status, message }),
     forget: id => documents.delete(id),
     onSearch: fn => { onSearch = fn; },
+    onDocument: fn => { onDocument = fn; },
     setUnavailable: value => { unavailable = value; },
   };
 }
@@ -142,6 +148,23 @@ test('WeKnora 只索引生效的纯正文，修订后的引用指向新业务版
   assert.deepEqual(answers.map(hit => hit.recordId), ['新版']);
   await f.library.prune();
   assert.deepEqual(f.removed, ['文档-V1 版本提测材料清单']);
+});
+
+test('知识正文检索每轮只读取一次，异步查询后仍核对授权和正文变更', async t => {
+  const f = libraryFixture(t);
+  const ids = Array.from({ length: 12 }, (_, index) => '清单-' + index);
+  for (const id of ids) f.publish(id, id + '原文');
+  await f.library.sync(ids);
+  for (const id of ids) f.status('文档-' + id + '原文', 'completed');
+  let visible = ids;
+  f.onSearch(() => { visible = ids.slice(1); });
+  f.onDocument(() => { f.publish(ids[1], ids[1] + '新内容'); });
+
+  const before = f.textReads();
+  const hits = await f.library.search('送测前交什么？', () => visible);
+  assert.equal(f.textReads() - before, 3);
+  assert.deepEqual(new Set(hits.map(hit => hit.recordId)), new Set(ids.slice(2)));
+  assert.equal(f.searches[0].ids.length, 12);
 });
 
 test('索引回执合计附件和正文，修复运行后重新解析失败和已取消的文档', async t => {

@@ -622,10 +622,15 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
   const knowledgeReview = createKnowledgeReview(store.db);
   const personalMemory = createPersonalMemory(store.db, memoryBackend);
   const sharedMemory = memoryBackend && createSharedMemory(store, memoryBackend);
-  const weknora = weknoraClient && createWeKnoraLibrary(store.db, weknoraClient, id => {
-    const item = ordinaryKnowledgeSources(store.records()).find(row => row.id === id && row.knowledgeLibrary);
-    const body = item?.data.answerText;
-    if (typeof body === 'string' && body.trim()) return [item.data.nameZh, body].join('\n\n');
+  const weknora = weknoraClient && createWeKnoraLibrary(store.db, weknoraClient, recordIds => {
+    const selected = new Set(recordIds), texts = new Map();
+    for (const item of ordinaryKnowledgeSources(store.records())) {
+      const body = item.data.answerText;
+      if (selected.has(item.id) && item.knowledgeLibrary && typeof body === 'string' && body.trim()) {
+        texts.set(item.id, [item.data.nameZh, body].join('\n\n'));
+      }
+    }
+    return texts;
   });
   const retiredKnowledge = () => store.records().filter(row => row.knowledgeLibrary?.status === 'withdrawn'
     || row.knowledgeLibrary?.archive).map(row => row.id);
