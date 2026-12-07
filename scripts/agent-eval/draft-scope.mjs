@@ -1,7 +1,7 @@
-import { visibleThread } from '../../server/assistant.mjs';
-import { analysisSourceAccess } from '../../server/analysis-source-access.mjs';
+import { visibleThread } from '../../server/assistants/assistant.mjs';
+import { analysisSourceAccess } from '../../server/requirements/analysis-source-access.mjs';
 import { canRead, canWrite, digest } from '../../server/index.mjs';
-import { createProjectPlanningWorkspace } from '../../server/project-planning-workspace.mjs';
+import { createProjectPlanningWorkspace } from '../../server/projects/project-planning-workspace.mjs';
 
 // 只投影该原经办人今天能从正常历史入口回查的草稿；所有内容只在服务器进程内用于匹配。
 export function draftReader(db) {

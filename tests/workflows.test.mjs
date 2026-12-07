@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { seedRecords } from '../server/seed.mjs';
 import { validateAll } from '../server/validate.mjs';
 import { isA } from '../server/catalog.mjs';
-import { reviewDelivery } from '../server/delivery-check.ts';
+import { reviewDelivery } from '../server/quality/delivery-check.ts';
 import { formalDeliveryAcceptance, workflowCatalog, getActions, runAction, versionReleaseCheck } from '../server/workflows.mjs';
 
 const manager = { id: 'manager', name: '周经理', role: 'manager', personId: 'PERSON-ZHOU' };

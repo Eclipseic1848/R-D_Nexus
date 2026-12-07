@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { createHash, randomBytes, randomUUID, scrypt, scryptSync, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { migrateStoreSchema } from './store-schema.ts';
-import { replyMetadata } from './assistant-feedback.mjs';
+import { replyMetadata } from './assistants/assistant-feedback.mjs';
 import { shanghaiDateTime } from './time.mjs';
 import { workDatabaseBootstrap } from './work-database.ts';
 

@@ -3,11 +3,11 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { analyzeRequirement } from '../../server/requirement-analysis.mjs';
-import { generateProjectPlan } from '../../server/project-planning.mjs';
-import { runCoreMindJson } from '../../server/coremind-runtime.mjs';
-import { answerWorkbench } from '../../server/workbench.ts';
-import { createWorkbenchTools } from '../../server/workbench-tools.ts';
+import { analyzeRequirement } from '../../server/requirements/requirement-analysis.mjs';
+import { generateProjectPlan } from '../../server/projects/project-planning.mjs';
+import { runCoreMindJson } from '../../server/assistants/coremind-runtime.mjs';
+import { answerWorkbench } from '../../server/workbench/workbench.ts';
+import { createWorkbenchTools } from '../../server/workbench/workbench-tools.ts';
 import { assessEvidence } from './live-evidence.mjs';
 
 function requireFact(condition, reason, classification = '业务预期不符') {

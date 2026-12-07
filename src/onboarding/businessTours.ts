@@ -1,4 +1,4 @@
-import { assistantPurposes } from '../assistant-purpose.js';
+import { assistantPurposes } from '../assistants/assistant-purpose.js';
 import type { TourContext, TourStep } from './types.ts';
 
 const step = (target: string, title: string, body: string): TourStep => ({ target, title, body });

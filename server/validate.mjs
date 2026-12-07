@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 import { catalog, isA } from './catalog.mjs';
-import { isRegisteredSourceCatalog } from './provenance.ts';
+import { isRegisteredSourceCatalog } from './records/provenance.ts';
 import { nextCalendarDate, validCalendarDate } from './time.mjs';
 
 const values = (row, key) => row[key] == null ? [] : Array.isArray(row[key]) ? row[key] : [row[key]];

@@ -4,13 +4,13 @@ import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs, isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { assistantCapabilities, assistantReply } from '../../server/assistant.mjs';
-import { replayCapabilities, replayRecordedTurn } from '../../server/assistant-replay.mjs';
-import { assistantRunFingerprint } from '../../server/conversation-history.mjs';
-import { applicationPreparation } from '../../server/application-preparation.ts';
+import { assistantCapabilities, assistantReply } from '../../server/assistants/assistant.mjs';
+import { replayCapabilities, replayRecordedTurn } from '../../server/assistants/assistant-replay.mjs';
+import { assistantRunFingerprint } from '../../server/conversations/conversation-history.mjs';
+import { applicationPreparation } from '../../server/applications/application-preparation.ts';
 import { canRead, canWrite, digest } from '../../server/index.mjs';
 import { shanghaiDate } from '../../server/time.mjs';
-import { projectWeeklyView } from '../../server/weekly-review.ts';
+import { projectWeeklyView } from '../../server/operations/weekly-review.ts';
 import { storedFailureClass } from './model-audit.mjs';
 
 const capabilities = new Set([...assistantCapabilities({ role: 'manager' }).map(row => row.id),

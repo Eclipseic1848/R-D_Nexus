@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { applicationFollowUpBasis, draftApplicationFollowUp } from '../../server/application-preparation.ts';
-import { feedbackSources, attachFeedback } from '../../server/feedback-analysis.mjs';
-import { governanceFacts } from '../../server/governance-discussion.mjs';
-import { procurementEvidence } from '../../server/procurement-preparation.ts';
-import { parseQuoteDraft } from '../../server/quote-preparation.ts';
-import { resourceReservationCheck } from '../../server/resource-scheduling.ts';
-import { staffingMatch } from '../../server/staffing-match.ts';
-import { valueMeasurement } from '../../server/value-measurement.ts';
-import { departmentWeeklyView, applyWeeklyEdits } from '../../server/weekly-review.ts';
+import { applicationFollowUpBasis, draftApplicationFollowUp } from '../../server/applications/application-preparation.ts';
+import { feedbackSources, attachFeedback } from '../../server/assistants/feedback-analysis.mjs';
+import { governanceFacts } from '../../server/governance/governance-discussion.mjs';
+import { procurementEvidence } from '../../server/procurement/procurement-preparation.ts';
+import { parseQuoteDraft } from '../../server/sales/quote-preparation.ts';
+import { resourceReservationCheck } from '../../server/organization/resource-scheduling.ts';
+import { staffingMatch } from '../../server/organization/staffing-match.ts';
+import { valueMeasurement } from '../../server/finance/value-measurement.ts';
+import { departmentWeeklyView, applyWeeklyEdits } from '../../server/operations/weekly-review.ts';
 
 const row = (id, type, data = {}, flags = {}) => ({ id, type, version: 1, data: { nameZh: id, ...data }, ...flags });
 const leader = { id: 'owner', role: 'manager', personId: 'person', managementOrgId: 'department' };

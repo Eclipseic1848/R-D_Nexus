@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { basename } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createWeKnoraClient } from '../server/weknora.ts';
+import { createWeKnoraClient } from '../server/knowledge/weknora.ts';
 
 const [sample, query, expectedClause] = process.argv.slice(2);
 assert(sample && /\.pdf$/iu.test(sample) && query?.trim() && expectedClause?.trim(),

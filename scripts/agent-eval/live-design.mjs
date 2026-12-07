@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
-import { readAssistantStream } from '../../src/assistant-stream.mjs';
+import { readAssistantStream } from '../../src/assistants/assistant-stream.mjs';
 
 const taskTitle = '整理盐雾复核清单';
 const projectBasis = '整理盐雾复核清单预计14人时，交付盐雾校验清单。';

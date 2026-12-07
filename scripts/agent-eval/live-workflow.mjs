@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { redactSensitiveText } from 'coremind-ai/internal';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/seed.mjs';
-import { readAssistantStream } from '../../src/assistant-stream.mjs';
+import { readAssistantStream } from '../../src/assistants/assistant-stream.mjs';
 
 const reference = 'VER-012', target = 'VER-EVAL-NEXT', req = 'REQ-017';
 const versionText = '已发布版本尚未提供盐雾回执归档。';

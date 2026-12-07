@@ -1,4 +1,4 @@
-import { registerRecordSources } from './provenance.ts';
+import { registerRecordSources } from './records/provenance.ts';
 import { validateAll } from './validate.mjs';
 
 type InitialAdmin = { username?: string; name?: string };

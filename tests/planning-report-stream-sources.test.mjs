@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
-import { currentAssistantStream, serveAssistantStream } from '../server/assistant-stream.mjs';
-import { createProductVersionPlanningWorkspace } from '../server/product-version-planning.mjs';
-import { createProjectPlanningWorkspace } from '../server/project-planning-workspace.mjs';
+import { currentAssistantStream, serveAssistantStream } from '../server/assistants/assistant-stream.mjs';
+import { createProductVersionPlanningWorkspace } from '../server/products/product-version-planning.mjs';
+import { createProjectPlanningWorkspace } from '../server/projects/project-planning-workspace.mjs';
 import { seedRecords } from '../server/seed.mjs';
 import { openStore } from '../server/store.mjs';
-import { createWorkReportWorkspace } from '../server/work-report.mjs';
+import { createWorkReportWorkspace } from '../server/work-reports/work-report.mjs';
 
 test('计划与日报的正文可跨无关更新继续，依据更新后停止发送旧正文', async t => {
   for (const flow of ['项目计划', '产品版本计划', '工作填报']) {
