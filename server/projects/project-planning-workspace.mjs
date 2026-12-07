@@ -3,7 +3,7 @@ import { projectPlanReplyText } from '../../shared/assistants/planning-reply-tex
 import { randomUUID } from 'node:crypto';
 import { isA } from '../ontology/catalog.mjs';
 import { currentAssistantStream } from '../assistants/assistant-stream.mjs';
-import { generateProjectPlan, prepareProjectPlan } from './project-planning.mjs';
+import { generateProjectPlan, planningBasis, prepareProjectPlan } from './project-planning.mjs';
 import { conversationPage, conversationPageSize } from '../conversations/conversation-page.mjs';
 
 const titleOf = record => record.data.nameZh || record.id;
@@ -138,6 +138,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
         const messages = [...thread.messages, { id: randomUUID(), role: 'user', content: message, createdAt: time() }];
         if (input.targetKey && ![...(thread.plan?.tasks || []), ...(thread.plan?.milestones || [])].some(item => item.key === input.targetKey))
           fail(400, '请选择当前草稿中要调整的安排');
+        const requirementBasis = source.project ? undefined : digest(planningBasis(source));
         const review = () => {
           const latestUser = currentUser();
           if (latestUser?.id !== user.id) fail(401, '请重新登录后拟订计划');
@@ -145,6 +146,9 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
           if (source.project && latest.fingerprint !== fingerprint) fail(409, '项目依据已更新，请重新拟订计划');
           if (latest.revisionOnly && (!revisionOnly || latest.source.revision.id !== source.revision.id)) {
             fail(409, '需求依据已更新，请从当前修订重新拟订');
+          }
+          if (requirementBasis && digest(planningBasis(latest.source)) !== requirementBasis) {
+            fail(409, '需求依据已更新，请重新拟订计划');
           }
           return latest;
         };
