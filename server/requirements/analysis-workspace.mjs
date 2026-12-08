@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { analyzeRequirement } from './requirement-analysis.mjs';
 import { parseAnalysisMaterial } from './analysis-materials.mjs';
 import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
+import { runCoreMindJson } from '../assistants/coremind-runtime.mjs';
 import { conversationPage, conversationPageSize } from '../conversations/conversation-page.mjs';
 import { requirementReplyText } from '../../shared/assistants/planning-reply-text.mjs';
 
@@ -14,6 +15,25 @@ const confirmedFields = [
 
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
+}
+
+async function applicableSkills(candidates, message, history, materials, { run = runCoreMindJson, ...options } = {}) {
+  if (!candidates.length) return [];
+  const { value } = await run({
+    assistantId: 'requirement-skill-selection',
+    systemPrompt: '判断本轮需求要做的业务与各项办理方法的适用范围。先确定用户本轮要交付的事项，只有该方法能帮助完成其中一项才选用。'
+      + '区分被明确排除、仅用于对比的事项，以及用户真正要求处理的问题。未完成、异常或否定判断也可能正是要办理的业务。'
+      + '本轮和新材料优先，上文只用于识别指代和续办事项。按候选顺序返回 JSON 对象 {"uses":[true,false]}，每项一个布尔值。',
+    input: { question: message, history: history.filter(item => typeof item.content === 'string').slice(-4)
+      .map(({ role, content }) => ({ role, content: content.slice(0, 800) })),
+      materials: materials.map(({ name, excerpts }) => ({ name, text: excerpts.map(item => item.text).join('\n').slice(0, 800) })),
+      candidates: candidates.map(({ name, description }) => ({ name: name.slice(0, 200), description: description.slice(0, 1000) })) },
+    previewText: () => undefined,
+  }, options);
+  if (!Array.isArray(value?.uses) || value.uses.length !== candidates.length || !value.uses.every(flag => typeof flag === 'boolean')) {
+    fail(502, '暂时无法判断办理方法的适用范围，请重试');
+  }
+  return candidates.filter((_, index) => value.uses[index]).map(item => item.id);
 }
 
 function view(store, thread) {
@@ -127,7 +147,11 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
         const { skills: learned, knowledge } = learning.retrieve(user, topics);
         const nativeSkills = learned.filter(skill => !claimed(skill.recordId));
         const selectedSkill = platformSkills ? input.skill ?? thread.selectedSkill ?? '' : '';
-        const skills = platformSkills ? await platformSkills(user, selectedSkill, nativeSkills, message || topics) : nativeSkills;
+        const skills = platformSkills ? await platformSkills(user, selectedSkill, nativeSkills, message || topics,
+          candidates => applicableSkills(candidates, message, thread.messages,
+            addedMaterials.length ? addedMaterials : materials.slice(-2), runtimeOptions)) : nativeSkills;
+        const selectedId = Number(selectedSkill.split('/')[0]);
+        const preferred = selectedId && skills.find(skill => skill.id.startsWith('skillhub-' + selectedId + '-'));
         const priorDependencies = [...dependencies(thread), ...knowledge.map(entry => entry.recordId),
           ...nativeSkills.map(entry => entry.recordId), ...sources.filter(entry => entry.sourceType === 'confirmed-assessment').map(entry => entry.id.slice('confirmed-'.length))];
         const candidateDependencies = [...new Set([...priorDependencies, ...skills.map(entry => entry.recordId)].filter(Boolean))];
@@ -151,7 +175,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
         });
         const { reply, analysis, model, runtime } = await analyzeRequirement({
           messages, materials: sources, previousAnalysis: thread.analysis,
-          sessionId: userMessage.id, skills, knowledge, ...(selectedSkill && { preferredSkillId: skills[0]?.id }),
+          sessionId: userMessage.id, skills, knowledge, ...(preferred && { preferredSkillId: preferred.id }),
         }, runtimeOptions);
         const cited = new Set(analysis.requirements.flatMap(item => item.evidence.map(evidence => evidence.sourceId)));
         const reuse = {
