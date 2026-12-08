@@ -7,6 +7,8 @@ export type SkillHubSkill = {
   version: string;
   versionId: number;
   canManageLifecycle?: boolean;
+  visibility?: string;
+  ownerDisplayName?: string;
 };
 
 export class SkillHubError extends Error {
@@ -47,6 +49,8 @@ function published(value: unknown, detail: boolean): SkillHubSkill | null {
     id: value.id, namespace: value.namespace, slug: value.slug, displayName: value.displayName,
     summary: value.summary ?? '', version: version.version, versionId: version.id,
     ...(detail && typeof value.canManageLifecycle === 'boolean' && { canManageLifecycle: value.canManageLifecycle }),
+    ...(typeof value.visibility === 'string' && { visibility: value.visibility }),
+    ...(typeof value.ownerDisplayName === 'string' && { ownerDisplayName: value.ownerDisplayName }),
   };
 }
 
@@ -57,10 +61,10 @@ export function createSkillHubClient(baseUrl: string, fetcher: typeof fetch = fe
   }
   const root = base.href.replace(/\/$/u, '');
 
-  async function request(path: string, token: string) {
+  async function request(path: string, token: string, method = 'GET') {
     if (!token?.trim() || /[\r\n]/u.test(token)) throw new SkillHubError(401);
     const response = await fetcher(root + path, {
-      headers: { Authorization: 'Bearer ' + token }, redirect: 'error', signal: AbortSignal.timeout(8_000),
+      method, headers: { Authorization: 'Bearer ' + token }, redirect: 'error', signal: AbortSignal.timeout(8_000),
     }).catch(() => { throw new SkillHubError(503); });
     if (!response.ok) {
       await response.body?.cancel();
@@ -69,8 +73,8 @@ export function createSkillHubClient(baseUrl: string, fetcher: typeof fetch = fe
     return response;
   }
 
-  async function json(path: string, token: string): Promise<unknown> {
-    const response = await request(path, token);
+  async function json(path: string, token: string, method?: string): Promise<unknown> {
+    const response = await request(path, token, method);
     const result: unknown = await response.json().catch(() => { throw new SkillHubError(502); });
     if (!record(result) || result.code !== 0 || !('data' in result)) throw new SkillHubError(502);
     return result.data;
@@ -92,6 +96,14 @@ export function createSkillHubClient(baseUrl: string, fetcher: typeof fetch = fe
     }
   }
 
+  async function searchPage(query: string, token: string, namespace?: string, size = 20, page = 0) {
+    const data = await json('/api/web/skills?' + new URLSearchParams({ q: query, size: String(size), page: String(page),
+      ...(namespace && { namespace }) }), token);
+    if (!record(data) || !Array.isArray(data.items)) throw new SkillHubError(502);
+    return { skills: data.items.map(item => published(item, false)).filter(item => item !== null),
+      more: typeof data.total === 'number' && data.total > (page + 1) * size };
+  }
+
   return {
     async whoami(token: string) {
       const user = await json('/api/cli/v1/auth/whoami', token);
@@ -101,11 +113,21 @@ export function createSkillHubClient(baseUrl: string, fetcher: typeof fetch = fe
       return { userId: user.handle, displayName: user.displayName,
         ...(Array.isArray(user.capabilities) && { canImport: user.capabilities.includes('skill:submit') }) };
     },
-    async search(query: string, token: string, namespace?: string, size = 20): Promise<SkillHubSkill[]> {
-      const data = await json('/api/web/skills?' + new URLSearchParams({ q: query, size: String(size), ...(namespace && { namespace }) }), token);
-      if (!record(data) || !Array.isArray(data.items)) throw new SkillHubError(502);
-      return data.items.map(item => published(item, false)).filter(item => item !== null);
+    async manages(namespace: string, token: string) {
+      const rows = await json('/api/v1/me/namespaces', token);
+      return Array.isArray(rows) && rows.some(row => record(row) && row.slug === namespace && row.status === 'ACTIVE'
+        && ['OWNER', 'ADMIN'].includes(String(row.currentUserRole)));
     },
+    async star(id: number, token: string, method: 'GET' | 'PUT' | 'DELETE' = 'GET') {
+      if (!validId(id)) throw new SkillHubError(400);
+      const data = await json('/api/v1/skills/' + id + '/star', token, method);
+      if (typeof data !== 'boolean') throw new SkillHubError(502);
+      return data;
+    },
+    async search(query: string, token: string, namespace?: string, size = 20): Promise<SkillHubSkill[]> {
+      return (await searchPage(query, token, namespace, size)).skills;
+    },
+    searchPage,
     get,
     async loadPublished(namespace: string, slug: string, token: string, skillId?: number) {
       const skill = await get(namespace, slug, token, skillId);

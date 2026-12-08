@@ -62,9 +62,11 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
       ];
     case 'skill-center':
       return [
-        step('[data-tour="skill-center-account"]', '关联你的 SkillHub 账户', '从 SkillHub 生成个人令牌，关联后可以查看你的团队已发布的办理方法。'),
+        step('[data-tour="skill-center-account"]', '管理你的 SkillHub 账户', '在这里关联账户或更新个人令牌。'),
+        step('[data-tour="skill-center-views"]', '打开你的收藏和办理记录', '在技能广场查找方法，点「我的技能」查看收藏和近期使用，回到对应的对话。'),
         step('[data-tour="skill-center-search"]', '查找办理方法', '按名称或适用场景搜索已发布的方法。'),
         step('[data-tour="skill-center-use"]', '用到需求分析', '打开需求分析后，这项方法会成为本次会话的优先选择。'),
+        step('[data-tour="skill-center-maintenance"]', '办理方法维护', '从维护管理查看当前岗位可办理的技能事项。'),
       ];
     case 'knowledge-library':
       return [

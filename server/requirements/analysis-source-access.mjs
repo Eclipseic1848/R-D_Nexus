@@ -1,6 +1,6 @@
 const values = value => Array.isArray(value) ? value : value == null ? [] : [value];
 
-export function analysisSourceAccess(store, canReadRecord) {
+export function analysisSourceAccess(store, canReadRecord, resolveSkillSource = () => null) {
   function dependencies(value, visited = new Set()) {
     const ids = new Set(values(value?.knowledgeDependencies));
     const add = id => { ids.add(typeof id === 'string' && id ? id : null); };
@@ -21,6 +21,17 @@ export function analysisSourceAccess(store, canReadRecord) {
       }
     }
     for (const entry of values(value?.reuse?.knowledge)) add(entry.recordId || store.analysisKnowledgeRecordId(entry.id?.slice('knowledge-'.length)));
+    const loads = values(value?.messages).filter(message => message?.role === 'assistant')
+      .flatMap(message => values(message.skillLoads)).concat(values(value?.reuse?.skills));
+    const skillIds = new Set();
+    for (const load of loads) {
+      const match = typeof load?.id === 'string' && /^skillhub-(\d+)-\d+$/u.exec(load.id);
+      if (match) skillIds.add(match[1]);
+    }
+    for (const skillId of skillIds) {
+      const sourceId = resolveSkillSource(skillId);
+      if (sourceId) add(sourceId);
+    }
     const assessments = [...values(value?.analysis?.requirements), ...values(value?.assessment)];
     for (const assessment of assessments) for (const reference of values(assessment.evidence)) fromEvidence(reference);
     return [...ids];

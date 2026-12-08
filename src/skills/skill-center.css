@@ -7,8 +7,15 @@
 .skill-center-account-form p { flex-basis: 100%; }
 .skill-search { margin-bottom: 16px; }
 .skill-results { list-style: none; padding: 0; margin: 0; }
-.skill-results li { padding: 16px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
-.skill-results li:last-child { padding-bottom: 0; }
+.skill-results > li { padding: 16px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.skill-results > li:last-child { padding-bottom: 0; }
 .skill-result-heading h3 { margin: 0; }
 .skill-result-heading span { font-size: 12px; }
 .skill-results .skill-hub-links { margin-top: 10px; }
+.skill-detail { margin-top: 14px; padding: 14px 18px; border-left: 3px solid var(--border); }
+.skill-detail-meta, .skill-lifecycle { display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: end; }
+.skill-detail-meta { margin: 0 0 12px; }
+.skill-detail-meta dt { font-size: 12px; color: var(--muted); }
+.skill-detail-meta dd { margin: 3px 0 0; }
+.skill-detail .assistant-reply-body { margin-bottom: 12px; }
+.skill-lifecycle { margin-top: 12px; gap: 8px; }

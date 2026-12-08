@@ -151,7 +151,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
         });
         const { reply, analysis, model, runtime } = await analyzeRequirement({
           messages, materials: sources, previousAnalysis: thread.analysis,
-          sessionId: userMessage.id, skills, knowledge, ...(selectedSkill && { preferredSkill: skills[0]?.name }),
+          sessionId: userMessage.id, skills, knowledge, ...(selectedSkill && { preferredSkillId: skills[0]?.id }),
         }, runtimeOptions);
         const cited = new Set(analysis.requirements.flatMap(item => item.evidence.map(evidence => evidence.sourceId)));
         const reuse = {

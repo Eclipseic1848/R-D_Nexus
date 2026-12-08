@@ -878,6 +878,7 @@ export function App() {
   </Suspense> : <Empty text="当前账号无法打开此页面" />)}
   {route === 'skill-center' && (state.canUseSkillHub ? <Suspense fallback={<p role="status">正在打开 Skill 中心…</p>}>
     <SkillCenter key={JSON.stringify([state.user.id, params.get('source')])} sourceRecordId={params.get('source') || ''} query={params.get('q') || ''} search={q => updateParams({ q })}
+      favorites={params.get('favorite') === '1'} showFavorites={active => updateParams({ favorite: active ? '1' : '' })}
       openRecord={open} useSkill={skill => navigate(workspaceRoute('analysis', { skill, draft: newRequestId() }))} />
   </Suspense> : <Empty text="当前账号无法打开此页面" />)}
   {route === 'personal-memory' && <Suspense fallback={<p role="status">正在打开我的记忆…</p>}>

@@ -119,6 +119,7 @@ export function parseModelContent(content, markdownField) {
 /**
  * @param {{assistantId: string, sessionId?: string, systemPrompt: string, input: unknown,
  *   skills?: {id: string, name: string, description: string, body: string, version: string}[],
+ *   preferredSkillId?: string,
  *   tools?: import('coremind-ai').CoreMindToolDefinition[],
  *   previewText?: (value: Record<string, any>) => string | undefined}} request
  * @param {{apiKey?: string, baseUrl?: string, dataRoot?: string}} [options]
@@ -148,7 +149,7 @@ export async function runCoreMindJson(request, options = {}) {
 
 async function runCoreMindAttempt({
   assistantId, sessionId, systemPrompt, input, skills = [], tools = /** @type {import('coremind-ai').CoreMindToolDefinition[]} */ ([]),
-  previewText = /** @type {((value: Record<string, any>) => string | undefined) | undefined} */ (undefined),
+  preferredSkillId, previewText = /** @type {((value: Record<string, any>) => string | undefined) | undefined} */ (undefined),
 }, { apiKey = process.env.DEEPSEEK_API_KEY, baseUrl, dataRoot = stateRoot() }, runTimeoutMs) {
   const stream = currentAssistantStream();
   const meter = currentAssistantUsage();
@@ -166,6 +167,8 @@ async function runCoreMindAttempt({
   let instructions = systemPrompt;
   if (selectedSkills.size) {
     instructions += '\n已授权的办理方法通过 load_skill 按需读取。适用时必须先读取对应 Skill，再按其步骤办理。';
+    const preferred = [...selectedSkills].find(([, skill]) => skill.id === preferredSkillId);
+    if (preferred) instructions += '\n本会话优先选用 id 为 ' + preferred[0] + ' 的办理方法。本轮问题适用时，先加载这项方法。';
     if (!markdownField) instructions += '最终回复只返回一个 JSON 对象。';
   }
   const fields = streamedFields(assistantId, previewText, input);

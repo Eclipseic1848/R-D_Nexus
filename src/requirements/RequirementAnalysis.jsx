@@ -187,6 +187,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
   }, [canUseSkillHub, user?.id]);
   const skillOptions = (skillCatalog?.skills || []).map(item => ({
     value: `${item.id}/${item.namespace}/${item.slug}`, name: item.displayName, version: item.version,
+    code: item.namespace + '/' + item.slug,
   }));
   const editing = thread?.analysis?.requirements?.find(item => item.id === editingId);
   const messages = thread?.messages || [];
@@ -395,7 +396,9 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
           }}>
             <option value="">自动选择</option>
             {skill && !skillOptions.some(item => item.value === skill) && <option value={skill}>当前选用的方法</option>}
-            {skillOptions.map(item => <option key={item.value} value={item.value}>{item.name} · {item.version}</option>)}
+            {skillOptions.map(item => <option key={item.value} value={item.value}>{item.name} · {item.version}
+              {skillOptions.some(other => other.value !== item.value && other.name === item.name) && ' · ' + item.code}
+            </option>)}
           </select>
         </label>}
         {materials.length > 0 && <div className="rna-attachments" aria-label="待发送资料">

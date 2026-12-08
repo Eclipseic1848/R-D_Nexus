@@ -17,25 +17,33 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
     id: index + 1, namespace: 'delivery', slug: 'method-' + (index + 1), displayName, summary: displayName,
     status: 'ACTIVE', hidden: false, publishedVersion: { id: index + 11, version: '1.0.0', status: 'PUBLISHED' },
   }));
-  const target = catalog[3], picked = '4/delivery/method-4', question = '请核对这条需求的验收条件';
+  const target = catalog[3], question = '请核对这条需求的验收条件';
+  const protectedSkill = { ...target, id: 5, namespace: 'restricted', slug: 'acceptance-with-source', visibility: 'NAMESPACE_ONLY',
+    publishedVersion: { id: 15, version: '1.0.0', status: 'PUBLISHED' } };
+  const picked = '5/restricted/acceptance-with-source';
   const searches = [], contentReads = [];
   let searchMatches = true;
   const hub = createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const user = req.headers.authorization === 'Bearer owner-test' ? owner
-      : req.headers.authorization === 'Bearer member-test' ? member : null;
+      : req.headers.authorization === 'Bearer member-test' ? member
+        : req.headers.authorization === 'Bearer service-reader' ? { id: 'source-service' } : null;
     if (!user) return res.writeHead(401).end();
     const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ code: 0, data }));
     if (url.pathname === '/api/cli/v1/auth/whoami') return json({ handle: user.id, displayName: user.id });
+    if (url.pathname === '/api/v1/me/namespaces') return json(user.id === owner.id ?
+      ['delivery', 'restricted'].map(slug => ({ slug, currentUserRole: 'ADMIN', status: 'ACTIVE' })) : []);
     if (url.pathname === '/api/web/skills') {
       const query = url.searchParams.get('q');
       searches.push(query);
+      if (url.searchParams.get('namespace') === 'restricted') return json({ items: user.id === member.id ? [] : [protectedSkill] });
       if (url.searchParams.get('namespace') !== 'delivery') return json({ items: [] });
       return json({ items: query ? (searchMatches && query.includes('验收') ? [target] : []) : catalog });
     }
-    const skill = catalog.find(item => item.id === Number(url.searchParams.get('skillId')));
+    const skill = [...catalog, protectedSkill].find(item => item.id === Number(url.searchParams.get('skillId')));
     if (!skill) return res.writeHead(404).end();
-    const detail = '/api/v1/skills/delivery/' + skill.slug;
+    if (skill.id === protectedSkill.id && user.id === member.id) return res.writeHead(403).end();
+    const detail = '/api/v1/skills/' + skill.namespace + '/' + skill.slug;
     if (url.pathname === detail) return json({ ...skill, canManageLifecycle: user.id === owner.id });
     const version = skill.publishedVersion.version;
     if (url.pathname === detail + '/versions/' + version + '/file' && url.searchParams.get('path') === 'SKILL.md') {
@@ -49,22 +57,26 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
   t.after(() => new Promise(resolve => { hub.closeAllConnections(); hub.close(resolve); }));
   const center = createSkillCenter(store, {
     url: 'http://127.0.0.1:' + hub.address().port, namespace: 'delivery', tokenKey: '72'.repeat(32),
+    sourceNamespace: 'restricted', sourceToken: 'service-reader',
   }, {
     canReadSource: (user, id) => user.id === owner.id && id === recordId,
     canClaim: (user, id, entry) => user.id === owner.id && id === recordId && entry.skill.id === 'native-1',
   });
   await center.connect(owner, 'owner-test', () => owner);
   await center.connect(member, 'member-test', () => member);
+  await assert.rejects(center.saveDraft(owner, {
+    markdown: '---\nname: acceptance-check\ndescription: 验收核对\n---\n按[核对步骤](<references/验收 要点.md>)办理。',
+  }, {}), error => error.status === 400 && error.message.includes('references/验收 要点.md'));
   assert.ok((await center.list(member, '')).skills.some(skill => skill.id === target.id));
+  await assert.rejects(center.claim(owner, '4/delivery/method-4', recordId, () => owner), { status: 409 });
   await assert.rejects(center.claim(member, picked, recordId, () => member), { status: 403 });
-  await center.claim(owner, picked, recordId, () => owner);
 
   searches.length = 0;
   const [matched] = await center.forTurn(owner, '', [], question);
   assert.deepEqual(searches.length, 1);
   assert.match(searches[0], /验收/u);
-  assert.deepEqual([matched.id, matched.version, matched.body, matched.recordId],
-    ['skillhub-4-14', '1.0.0', '需求验收条件核对 1.0.0', recordId]);
+  assert.deepEqual([matched.id, matched.version, matched.body],
+    ['skillhub-4-14', '1.0.0', '需求验收条件核对 1.0.0']);
   searches.length = 0;
   searchMatches = false;
   const ranked = await center.forTurn(owner, '', [], question);
@@ -72,18 +84,31 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
   assert.equal(searches[1], '');
   assert.equal(ranked[0].id, matched.id);
 
-  assert.ok(!(await center.list(member, '')).skills.some(skill => skill.id === target.id));
+  await center.claim(owner, picked, recordId, () => owner);
+  assert.ok(!(await center.list(member, '')).skills.some(skill => skill.id === protectedSkill.id));
   await assert.rejects(center.forTurn(member, picked, [], question), { status: 404 });
-  assert.ok(!(await center.forTurn(member, '', [], question)).some(skill => skill.name === target.displayName));
-  assert.ok(!contentReads.some(read => read.user === member.id && read.id === target.id));
+  await assert.rejects(center.detail(member, picked), { status: 404 });
+  assert.ok(!(await center.forTurn(member, '', [], question)).some(skill => skill.id === 'skillhub-5-15'));
+  assert.ok(!contentReads.some(read => read.user === member.id && read.id === protectedSkill.id));
+  assert.equal((await center.detail(owner, picked)).skill.sourceRecordId, recordId);
+  assert.deepEqual(await center.star(owner, picked, 'PUT'), { starred: true });
+  assert.deepEqual(await center.star(owner, picked, 'DELETE'), { starred: false });
 
-  target.publishedVersion = { id: 45, version: '2.0.0', status: 'PUBLISHED' };
-  const [latest] = await center.forTurn(owner, picked, [], question);
-  assert.deepEqual([latest.id, latest.version, latest.body], ['skillhub-4-45', '2.0.0', '需求验收条件核对 2.0.0']);
-  assert.deepEqual(contentReads.at(-1), { user: owner.id, id: target.id, version: '2.0.0' });
-  const targetReads = contentReads.filter(read => read.id === target.id).length;
-  target.publishedVersion.status = 'YANKED';
+  protectedSkill.publishedVersion = { id: 45, version: '2.0.0', status: 'PUBLISHED' };
+  searchMatches = true;
+  const [latest, automatic, ...rest] = await center.forTurn(owner, picked, [], question);
+  assert.deepEqual([latest.id, latest.version, latest.body, latest.recordId], ['skillhub-5-45', '2.0.0', '需求验收条件核对 2.0.0', recordId]);
+  assert.equal(automatic.id, matched.id);
+  assert.deepEqual(rest, []);
+  assert.ok(contentReads.some(read => read.user === 'source-service' && read.id === protectedSkill.id && read.version === '2.0.0'));
+  const targetReads = contentReads.filter(read => read.id === protectedSkill.id).length;
+  await assert.rejects(center.change(member, picked, 'pause', '试验', () => member), { status: 403 });
+  await center.change(owner, picked, 'pause', '调整验收范围', () => owner);
   await assert.rejects(center.forTurn(owner, picked, [], question), { status: 404 });
   assert.ok(!(await center.forTurn(owner, '', [], question)).some(skill => skill.id === latest.id));
-  assert.equal(contentReads.filter(read => read.id === target.id).length, targetReads);
+  await center.change(owner, picked, 'resume', '', () => owner);
+  protectedSkill.publishedVersion.status = 'YANKED';
+  await assert.rejects(center.forTurn(owner, picked, [], question), { status: 404 });
+  assert.ok(!(await center.forTurn(owner, '', [], question)).some(skill => skill.id === latest.id));
+  assert.equal(contentReads.filter(read => read.id === protectedSkill.id).length, targetReads);
 });
