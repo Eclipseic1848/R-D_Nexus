@@ -228,6 +228,24 @@ test('调整方案还原明确业务字段，不依赖自然语言推断或丢�
   assert.match(html, /<button type="submit" form="worklog-/);
 });
 
+test('三类草稿从登记的回填规则回到同一业务输入', () => {
+  for (const [id, contextId, message, fields] of [
+    ['project.tasks', 'PRJ-A', '1. 核对零件\n2. 登记批次', {}],
+    ['requirement.draft', 'PRJ-A', '核对零件', { acceptanceCriteria: '可找到该批次' }],
+    ['daily.compose', 'TASK-031', '核对零件', { effortValue: 2.25, reportedDate: '2024-02-29' }],
+  ]) {
+    const request = prepareAssistantRequest(capability(id), contextId, message, fields, records, catalog);
+    const original = reply(id, contextId, request.message, request.fields).proposal;
+    const restored = proposalAdjustment(original);
+    const updated = prepareAssistantRequest(capability(id), restored.contextId, restored.message, restored.fields, records, catalog);
+    const replacement = reply(id, contextId, updated.message, updated.fields).proposal;
+    assert.equal(restored.capabilityId, id);
+    assert.deepEqual(replacement.preconditions, original.preconditions);
+    assert.deepEqual(replacement.operations.map(item => [item.type, item.data.nameZh, item.data.effortValue, item.data.acceptanceCriteria]),
+      original.operations.map(item => [item.type, item.data.nameZh, item.data.effortValue, item.data.acceptanceCriteria]));
+  }
+});
+
 test('消息展示业务结果和资料引用，历史处理步骤收录在记录中', () => {
   const result = reply('version.check', 'VER-012', '核对当前进展', {});
   const html = render(AssistantMessage, { message: { ...result, id: 'READ-1', role: 'assistant', createdAt: '2026-11-11T10:00:00Z' }, proposalHandlers: {} });

@@ -1,3 +1,4 @@
+import { assistantDraftForms, restoreAssistantDraft } from '../../shared/assistants/draft-forms.mjs';
 import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { FollowUpInput } from './FollowUpInput.tsx';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -105,8 +106,10 @@ export function prepareAssistantRequest(capability, contextId, message, fields, 
   if (!contextId && !capability.optionalContext) throw new Error(daily ? '请选择填报任务。' : '请选择业务对象。');
   if (contextId && !assistantContexts(capability, records, catalog).some(record => record.id === contextId)) throw new Error('请从列表重新选择适用的业务对象。');
   const data = {};
+  const messageField = assistantDraftForms[capability.id]?.messageField;
   for (const field of capability.fields || []) {
-    const value = daily && field.key === 'reportedDate' ? fields.reportedDate || shanghaiDate() : fields[field.key];
+    let value = daily && field.key === 'reportedDate' ? fields.reportedDate || shanghaiDate() : fields[field.key];
+    if (field.key === messageField && (value == null || value === '')) value = content;
     if (value == null || String(value).trim() === '') {
       if (field.required) throw new Error(`请填写${field.label}。`);
       continue;
@@ -159,16 +162,7 @@ export function assistantProposalFields(operation, catalog) {
   return Object.entries(operation.data || {}).filter(([key, value]) => !hidden.includes(key) && value != null).sort(([left], [right]) => (order.includes(left) ? order.indexOf(left) : 99) - (order.includes(right) ? order.indexOf(right) : 99)).map(([key, value]) => ({ key, label: fieldLabels[key] || catalog.attributes[key]?.name || catalog.relations[key]?.name || '补充信息', value, reference: Boolean(catalog.relations[key]) }));
 }
 
-export function proposalAdjustment(proposal, priorMessage = '') {
-  const operations = proposal.operations || [];
-  const first = operations[0]?.data || {};
-  if (operations.length && operations.every(item => item.type === 'Task')) return { capabilityId: 'project.tasks', contextId: proposal.contextId || first.taskInProject || '', message: '', fields: { taskTitles: operations.map(item => item.data.nameZh).join('\n') } };
-  if (operations[0]?.type === 'Requirement') return { capabilityId: 'requirement.draft', contextId: proposal.contextId || '', message: first.description || priorMessage, fields: { nameZh: first.nameZh || '', acceptanceCriteria: first.acceptanceCriteria || '' } };
-  if (operations[0]?.type === 'WorkLog') return { capabilityId: 'daily.compose', contextId: proposal.contextId || first.workFor || '',
-    message: proposal.original?.progress ?? (first.description || priorMessage), fields: { effortValue: first.effortValue ?? '',
-      reportedDate: first.reportedDate || '', ...(proposal.original?.blockers && { blockers: proposal.original.blockers }) } };
-  return null;
-}
+export { restoreAssistantDraft as proposalAdjustment };
 
 function ExecutionEvidence({ execution, findings, open }) {
   if (!execution.risks.length && !execution.milestones.length) return null;
@@ -842,7 +836,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   const adjust = proposal => {
     const index = thread.messages.findIndex(item => item.proposal?.id === proposal.id);
     const prior = thread.messages.slice(0, index).reverse().find(item => item.role === 'user')?.content || '';
-    const input = proposalAdjustment(proposal, prior);
+    const input = restoreAssistantDraft(proposal, prior);
     if (!input || !capabilities.some(item => item.id === input.capabilityId)) return;
     if (proposal.id === adjustingProposalId) { inputRef.current?.focus(); return; }
     setCapabilityId(input.capabilityId); setSelectedContext(input.contextId); setMessage(input.message); setFields(input.fields);
