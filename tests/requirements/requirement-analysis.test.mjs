@@ -10,7 +10,7 @@ import { defineTool } from 'coremind-ai';
 import manifest from '../../package.json' with { type: 'json' };
 import { runCoreMindJson } from '../../server/assistants/coremind-runtime.mjs';
 import { analyzeRequirement } from '../../server/requirements/requirement-analysis.mjs';
-import { serveAssistantStream } from '../../server/assistants/assistant-stream.mjs';
+import { currentAssistantUsage, serveAssistantStream, withAssistantUsage } from '../../server/assistants/assistant-stream.mjs';
 
 function completion(requirements) {
   return { value: { reply: '请确认验收方式。', analysis: { summary: '已经核对一期范围。', requirements } } };
@@ -166,7 +166,13 @@ test('CoreMind 保留工具结果和会话，并在本轮恢复不完整的 JSON
     assistantId: 'coremind-fixture', sessionId: 'test-user:test-thread',
     systemPrompt: '调用指定工具，输出 JSON。', input: { message: '第一轮' }, skills: [skill], tools: [tool],
   };
-  const first = await runCoreMindJson(request, options);
+  const first = await withAssistantUsage(async () => {
+    const value = await runCoreMindJson(request, options);
+    const reads = currentAssistantUsage().trace.filter(step => step.message === '已读取适用的办理方法');
+    assert.equal(reads.length, 1);
+    assert.equal(reads[0].details.source, '已发布的办理方法「确认需求范围」（版本 v1）');
+    return value;
+  });
   const second = await runCoreMindJson({ ...request, input: { message: '第二轮' } }, options);
   assert.equal(first.value.reply, '继续分析');
   assert.equal(first.runtime.framework, 'CoreMind');

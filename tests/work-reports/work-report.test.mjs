@@ -165,6 +165,10 @@ test('整理多条只采原文实际工时，返回可编辑建议，模型等�
     assert.match(audit.detail, /CoreMind test-version，模型 test-model，运行编号 test-run/u);
     assert.ok(!audit.detail.includes(source.sourceText));
     assert.deepEqual(organize.rows.map(item => [item.workId, item.hours]), [[task.id, 3], [training.id, 2], [null, null], [null, null]]);
+    const check = organize.replyMeta.trace.find(step => step.message === '已逐条核对工作归属和工时');
+    assert.equal(check.details.path, '工作条目 → 当天可填报的工作');
+    assert.equal(check.details.result, '整理出 4 条，2 条待选归属，2 条待填工时。');
+    assert.ok(!JSON.stringify(check).includes(source.sourceText));
     assert.equal((await owner.http(workspace + selectedDay)).draft.version, 0);
     assert.deepEqual(await owner.http(workspace + '/organize', 'POST', source), organize);
     const historyUrl = '/api/assistant/run-history?capabilityId=work-report.organize&contextId=' + day;

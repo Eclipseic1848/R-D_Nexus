@@ -139,6 +139,11 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           return actor;
         }
         currentAssistantStream()?.setPreviewCheck(() => Boolean(checkSources()));
+        currentAssistantUsage()?.recordStep('已整理需求分析的依据', {
+          source: '本轮及此前的需求原话、资料摘录、已确认的评估和已发布的知识',
+          action: '保留当前账号能查看的依据，用最近的需求描述和新材料查找相关知识和办理方法',
+          result: `本轮新增 ${addedMaterials.length} 份材料，可用的材料段落和历史评估共 ${sources.length} 条。找到 ${knowledge.length} 条知识、${skills.length} 项办理方法。`,
+        });
         const { reply, analysis, model, runtime } = await analyzeRequirement({
           messages, materials: sources, previousAnalysis: thread.analysis,
           sessionId: userMessage.id, skills, knowledge,
@@ -160,6 +165,10 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
         };
         const actor = checkSources();
         if (!canReadSources(actor, updated)) fail(403, '来源权限已更新，请重新分析');
+        currentAssistantUsage()?.recordStep('已核对需求分析的出处', {
+          source: '本轮分析结果和仍可查看的原始依据', action: '按每项需求核对引用，并确认来源权限及版本',
+          result: `整理了 ${analysis.requirements.length} 项需求，引用了 ${cited.size} 处不同来源，其中有 ${reuse.knowledge.length} 条已发布知识。`,
+        });
         store.transaction(() => {
           store.saveThread(username, updated);
           addedMaterials.forEach((material, index) => store.saveAnalysisMaterial(

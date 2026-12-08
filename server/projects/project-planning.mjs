@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { shanghaiDate } from '../../shared/time/time.mjs';
+import { currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 
 const maxTasks = 20;
 const maxMilestones = 12;
@@ -182,11 +183,19 @@ export async function generateProjectPlan({ source, thread, sessionId, targetKey
     parameters: { type: 'object', properties: source.project ? { query: { type: 'string' }, offset: { type: 'integer', minimum: 0 } } : {}, additionalProperties: false },
     effect: { operations: ['read'], reversible: true },
     execute: async ({ query, offset } = {}) => {
-      if (!source.project) return { requirementId, revisionId, documents };
+      if (!source.project) {
+        currentAssistantUsage()?.recordStep('已读取拟订计划的需求依据', { source: '适用的需求评估、修订、验收条件及可用材料',
+          action: '汇集计划任务可以引用的文段', result: `本次提供 ${documents.length} 段可核对的计划依据。` });
+        return { requirementId, revisionId, documents };
+      }
       const matched = documents.filter(item => !query || [item.id, item.sourceName, item.text].some(field => field.includes(query)));
       const start = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
+      const page = matched.slice(start, start + 20);
+      currentAssistantUsage()?.recordStep('已检索项目计划依据', { source: '当前项目及其关联任务、里程碑、目标或交付物的资料',
+        action: query ? '用关键词检索资料并返回本次所需的一页' : '按页浏览当前可用的项目资料',
+        result: `可查 ${documents.length} 段，匹配 ${matched.length} 段，本次返回 ${page.length} 段。` });
       return { projectId: source.project.id, availableCount: documents.length, matchedCount: matched.length,
-        nextOffset: start + 20 < matched.length ? start + 20 : null, documents: matched.slice(start, start + 20) };
+        nextOffset: start + 20 < matched.length ? start + 20 : null, documents: page };
     },
   });
   const { value, runtime } = await execute({
@@ -200,7 +209,7 @@ export async function generateProjectPlan({ source, thread, sessionId, targetKey
       turns: list(thread.messages).slice(-20).map(item => ({ id: item.id, role: item.role, content: text(item.content, 4000) })),
       previousPlan: thread.plan,
     },
-    tools: [readSource],
+    tools: [{ ...readSource, reportsProgress: true }],
   });
   const reply = text(value?.reply, 4000);
   if (!reply || !Array.isArray(value?.plan?.tasks) || !Array.isArray(value?.plan?.milestones)) {

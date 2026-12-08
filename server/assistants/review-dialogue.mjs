@@ -5,7 +5,7 @@ import { changeImpactRevision } from '../requirements/requirement-change-impact.
 import { inspectionRevision } from '../quality/inspection-rectification.mjs';
 import { testDesignRevision } from '../quality/test-design.mjs';
 import { modelReplyExample } from './coremind-runtime.mjs';
-import { currentAssistantStream } from './assistant-stream.mjs';
+import { currentAssistantStream, currentAssistantUsage } from './assistant-stream.mjs';
 import { makeBusinessReplay, noteBusinessReplayEdit } from './business-replay.mjs';
 
 const reviewers = new Map([
@@ -54,6 +54,11 @@ export async function continueReview(input, { store, currentUser, canRead, canWr
   const draft = prepare(start, visibleSource, input.reviewFields);
   for (const id of draft.sourceIds || []) dependencies.add(id);
   const versions = new Map([...dependencies].map(id => [id, start.byId.get(id)?.version]));
+  const progress = currentAssistantUsage();
+  progress?.recordStep('已找到本次要复核的草稿和依据', {
+    source: '原业务对话、当前草稿和仍可查看的依据', action: '核对办理范围、草稿状态和原记录版本',
+    result: `本轮接续 ${history.length} 条可见消息，登记 ${versions.size} 条需要复核的业务依据`,
+  });
   function recheck() {
     const live = current();
     for (const [id, version] of versions) if (!live.allowed(id) || live.byId.get(id).version !== version)
@@ -146,6 +151,10 @@ export async function continueReview(input, { store, currentUser, canRead, canWr
   }
   if (kind === 'requirement.change-impact' || kind === 'inspection.rectify') reply.businessReplay = makeBusinessReplay({
     capability: kind, user: live.user, reply, records: live.records, sourceIds: [input.contextId, ...businessReadIds], digest,
+  });
+  progress?.recordStep('已核对追问答复和本次修改', {
+    source: '当前草稿、经办人本轮意见和引用记录', action: '重新核对依据版本和答复出处，并检查修改内容是否可应用',
+    result: `本轮保留 ${reply.references.length} 条出处。${update ? '形成一份新的待确认草稿' : '本轮仅答复问题，原草稿未作修改'}`,
   });
   latest.thread.messages.push({ id: randomUUID(), role: 'user', content: question, references: [], steps: [], businessReadIds, createdAt: at }, reply);
   latest.thread.updatedAt = at;

@@ -3,6 +3,8 @@ import { defineTool } from 'coremind-ai';
 import type { CoreMindToolDefinition } from 'coremind-ai';
 import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { toolProgress, withRecordedProgress } from '../assistants/processing-progress.mjs';
+import { wenceQueryEvidence } from './query-evidence.mjs';
+import { queryOutcome, scopedQueryPreview } from '../assistants/query-evidence.mjs';
 import { catalog, isA } from '../ontology/catalog.mjs';
 import { applicationReminders } from '../applications/application-reminders.ts';
 import { testRequestProgress } from '../../shared/quality/test-request.ts';
@@ -397,24 +399,39 @@ export function createWence(context: Custody) {
         .map(item => ({ ...item, reportsProgress: true, execute: async (...args: Parameters<CoreMindToolDefinition['execute']>) => {
           const live = toolsFor(context.user(), context, message);
           const authorized = live.tools.find(tool => tool.name === item.name);
-          if (!authorized) fail(409, '当前职责已有变化，请重新打开问策Agent');
+          if (!authorized) {
+            currentAssistantUsage()?.recordStep('本次查询未办理', { source: '当前账号的岗位授权', action: '查询前重新核对岗位范围。', result: '岗位范围已变化，未读取业务资料。' });
+            fail(409, '当前职责已有变化，请重新打开问策Agent');
+          }
+          const meter = currentAssistantUsage();
+          const title = toolProgress(item.name, args[0]);
+          const step = meter?.status(title, true);
+          const complete = (result: unknown) => {
+            if (!meter) return;
+            const details = wenceQueryEvidence(item.name, args[0], result, live.visible, (id: string) => scope.dependencies.add(id), actor.profile.organizationId ?? live.center?.id);
+            const preview = centerAccess ? undefined : scopedQueryPreview(item.name, result, details);
+            meter.recordStep(queryOutcome(title, result), details, step, preview);
+          };
+          const invalid = (error: string) => { complete({ error }); return { error }; };
           if (item.name === 'read_center_staffing') {
             const { usePreviousPeriod, from, through } = args[0];
             if (usePreviousPeriod !== undefined && typeof usePreviousPeriod !== 'boolean')
-              return { error: '请明确是否沿用上轮人员统计区间' };
-            if (usePreviousPeriod && !previousPeriod) return { error: '没有可沿用的人员统计区间，请指定起止日期' };
+              return invalid('请明确是否沿用上轮人员统计区间');
+            if (usePreviousPeriod && !previousPeriod) return invalid('没有可沿用的人员统计区间，请指定起止日期');
             if (usePreviousPeriod && (from !== undefined || through !== undefined))
-              return { error: '沿用上轮人员统计区间时无需另填起止日期' };
+              return invalid('沿用上轮人员统计区间时无需另填起止日期');
             // 兼容未传区间选项的旧调用，明确指定的新日期由本轮工具决定。
             if (previousPeriod && (usePreviousPeriod || (usePreviousPeriod === undefined && samePeriod && !newPeriod)))
               args[0] = { ...args[0], ...previousPeriod };
           }
-          currentAssistantUsage()?.status(toolProgress(item.name, args[0]), true);
-          const result = await authorized.execute(...args);
+          let result;
+          try { result = await authorized.execute(...args); }
+          catch (error) { complete(null); throw error; }
           for (const reference of live.citations.values()) scope.keepCitation(reference);
           for (const id of live.dependencies) scope.dependencies.add(id);
           for (const id of live.taskSources) scope.taskSources.add(id);
           reads.push({ name: item.name, args, result: JSON.stringify(result) });
+          complete(result);
           return result;
         } }));
       const systemPrompt = [
@@ -483,7 +500,8 @@ export function createWence(context: Custody) {
       const latest = context.user();
       if (latest.user.id !== actor.user.id) fail(401, '请重新登录后继续');
       const live = toolsFor(latest, context, message);
-      if (reads.length) currentAssistantUsage()?.status('正在复核答复用到的业务记录');
+      const meter = currentAssistantUsage();
+      const verification = reads.length ? meter?.status('正在复核答复用到的业务记录', true) : undefined;
       await verifySources(latest, live);
       // 模型执行后再次检查会话是否被删除或已收到另一轮答复。
       const current = context.store.thread(actor.user.id, id);
@@ -530,6 +548,10 @@ export function createWence(context: Custody) {
       const access = accessStamp(actor.profile, dependencies, scope.visible);
       if (access !== accessStamp(latest.profile, dependencies, live.visible) || dependencies.some(id => !live.visible.has(id)))
         fail(409, '对话依据的访问范围已有变化，请重新发送');
+      if (verification) meter.recordStep('已复核答复所用资料', {
+        source: '本轮查询记录和答复引用的出处', action: '按当前岗位重新核对了 ' + reads.length + ' 次查询的结果。',
+        result: unique.length ? '查询结果一致，答复附有 ' + unique.length + ' 处可回查的出处。' : '查询结果一致，本轮没有附带出处。',
+      }, verification);
       const item: Thread = { id, kind: 'wence', updatedAt: new Date().toISOString(), title: previous?.title || message.slice(0, 45), requestId: input.requestId,
         messages: [...(previous?.messages || []), { id: randomUUID(), role: 'user', message, dependencies, access, compensation, ...(command && {personalCommand: true}) },
           { id: randomUUID(), role: 'assistant', message: answer, references: unique, dependencies, access, compensation,

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
 import { modelReplyExample } from './coremind-runtime.mjs';
-import { currentAssistantStream } from './assistant-stream.mjs';
+import { currentAssistantStream, currentAssistantUsage } from './assistant-stream.mjs';
+import { recordReviewChecks } from './workflow-progress.mjs';
 import { visibleThread } from './assistant.mjs';
 import { procurementEvidence } from '../procurement/procurement-preparation.ts';
 import { valueMeasurement, previewValueMeasurement } from '../finance/value-measurement.ts';
@@ -39,6 +40,19 @@ export function readFormEvidence(capabilityId, scope, fields) {
     for (const child of Object.values(value)) collect(child);
   }
   collect(evidence);
+  if (capabilityId === 'procurement.prepare') {
+    const { inventory, prices, conditions } = evidence;
+    scope.progress?.recordStep('已核对采购物料的库存和询价', {
+      source: '所选物料、库存记录、供应商询价和有效期', action: '对照库存与询价记录，筛出当前可用价格和需要补齐的条件',
+      result: `找到 ${inventory.length} 条库存记录、${prices.length} 条询价，其中 ${prices.filter(price => price.usable).length} 条价格可用，${conditions.length} 项仍待核对`,
+    });
+  } else if (capabilityId === 'value.measure') {
+    const { inputs, usages, claims, preview } = evidence;
+    scope.progress?.recordStep('已核对价值测算的计价和使用依据', {
+      source: '测算记录、关联输入、版本使用实录和价值主张', action: '核对计价口径、使用期间和所依据的业务记录',
+      result: `找到 ${inputs.length} 项测算输入、${usages.length} 条版本使用实录和 ${claims.length} 条成果主张${preview ? '，并按本次填写的参数完成试算' : ''}`,
+    });
+  }
   return { evidence, references: [...references.values()] };
 }
 
@@ -63,7 +77,9 @@ export async function discussBusiness(input, { store, currentUser, canRead, read
   const readVersions = replay && new Map(historyVersions);
   function consult(fields) {
     const rows = store.records();
-    const result = read(currentUser(), rows, fields);
+    const progress = currentAssistantUsage();
+    const receipts = [];
+    const result = read(currentUser(), rows, fields, progress && { recordStep: (...args) => receipts.push(args) });
     const key = JSON.stringify(fields), fingerprint = digest(result);
     const existing = reads.get(key);
     if (existing && existing.fingerprint !== fingerprint) fail(409, '办理依据已更新，请重新提问');
@@ -77,10 +93,27 @@ export async function discussBusiness(input, { store, currentUser, canRead, read
       references.set(ref.id, ref);
     }
     reads.set(key, { result, fingerprint, fields: replay?.fields(fields, result.references, result) });
+    // 本次读取的全部来源都纳入权限复核后，再推送核对结果。
+    for (const receipt of receipts) progress.recordStep(...receipt);
+    if (capabilityId === 'ops.brief' && result.本月指标) {
+      progress?.recordStep('已查看当月经营观测', { source: '当月指标与原始业务记录', action: '汇总当月观测，并整理可回查的依据', result: `读取 ${result.本月指标.length} 项指标，找到 ${result.references.length} 条关联依据` });
+    } else if (capabilityId === 'ops.brief' && result.原始依据) {
+      progress?.recordStep('已核对选定指标的计算依据', { source: '指标观测、统计对象、期间和原始依据', action: '核对当期读数并检查是否存在可比较的上一期间', result: `有 ${result.原始依据.length} 条原始依据，${result.最近可比期间 ? '找到可比期间' : '暂无可比期间'}` });
+    } else if (capabilityId === 'application.deadlines') {
+      progress?.recordStep('已查看本次申报提醒的依据', { source: '本次可查看的申报记录与办理提醒', action: '按本轮所选范围查找申报事项和对应依据', result: `本次查询提供 ${result.references.length} 条可回查记录` });
+    } else if (capabilityId === 'governance.review') {
+      progress?.recordStep('已核对本次治理范围', {
+        source: '所选本体条目或业务记录，以及本次治理核对发现',
+        action: '检查所选范围，核对发现涉及的字段和记录',
+        ...(result.核对发现?.some(item => item.字段.length && item.记录.length) && { path: '治理发现 → 受影响字段和业务记录' }),
+        result: result.冲突判定 ? `有 ${result.冲突判定.待核对项数} 项待核对发现、${result.references.length} 条可查记录` : '指定内容不在本次治理发现及相关记录中',
+      });
+    } else {
+      recordReviewChecks(progress, result);
+    }
     return result;
   }
   const fields = input.fields || {};
-  const current = consult(fields);
   function recheck() {
     const actor = currentUser(), latest = store.records();
     for (const [key, { fingerprint }] of reads) {
@@ -100,6 +133,7 @@ export async function discussBusiness(input, { store, currentUser, canRead, read
     return [...historyVersions].every(([id, version]) => byId.get(id)?.version === version)
       && (!prior || digest(dialogue(recent(store.thread(user.id, prior.id), latest, actor))) === digest(dialogue(history)));
   });
+  const current = consult(fields);
   const periods = capabilityId === 'cost.period';
   const properties = periods ? { periodStart: { type: 'string' }, periodEnd: { type: 'string' } }
     : capabilityId === 'ops.brief' ? { observationId: { type: 'string' } }
@@ -143,6 +177,10 @@ export async function discussBusiness(input, { store, currentUser, canRead, read
   const answer = replyText(value);
   const { actor, latest, sourceIds } = recheck();
   const answerReferences = [...new Set(value.sourceIds)].map(id => references.get(id));
+  currentAssistantUsage()?.recordStep('已核实本轮答复引用的出处', {
+    source: '本轮实际查阅的业务资料', action: '在返回前重新检查来源可见性，并逐一核对答复所引用的记录',
+    result: `本轮查询涉及 ${references.size} 条可引用记录，最终答复引用其中 ${answerReferences.length} 条`,
+  });
   const receipt = replay?.complete({ actor, reads: [...reads.values()].map(({ fields, fingerprint }) => ({ fields, fingerprint })),
     sourceIds, latest, answer, references: answerReferences, runtime });
   const at = new Date().toISOString();

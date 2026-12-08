@@ -103,6 +103,7 @@ test('个人记忆服从明确指令，跨登录沿用，账号隔离，可纠�
   const { payload: { thread: forgotten } } = await request('/assistant/chat', me,
     { capabilityId: 'knowledge.search', threadId: knowledge.id, message: '忘掉看项目时先展示本月里程碑这个习惯' });
   assert.match(forgotten.messages.at(-1).content, /已忘掉/u);
+  assert.ok(forgotten.messages.at(-1).trace.some(step => step.details?.result === '找到 1 条匹配的偏好。'));
   await ask(me, '总结一下我的项目');
   assert.doesNotMatch(prompts.at(-1), /先展示本月里程碑/u);
   assert.deepEqual(await read(me), []);
@@ -122,12 +123,15 @@ test('个人记忆服从明确指令，跨登录沿用，账号隔离，可纠�
   assert.equal(temporary.messages.at(-1).memorySuggestion, undefined);
   const proposed = await continueWork(first.id, '这种按部门看成本的方式很合我的习惯');
   assert.equal(proposed.messages.at(-1).memorySuggestion, '按部门看成本');
+  const hasOffer = message => (message.trace ?? message.replyMeta?.trace)?.some(step => step.message === '已列出待确认的个人偏好') ?? false;
+  assert.ok(hasOffer(proposed.messages.at(-1)));
   await ask(me, '就照你说的办，以后都用');
   assert.deepEqual(await read(me), []);
   const rejected = await continueWork(first.id, '不用了，这回这样就好');
   assert.match(rejected.messages.at(-1).message, /只用于本次/u);
   const repeated = await continueWork(first.id, '这种按部门看成本的方式很合我的习惯');
   assert.equal(repeated.messages.at(-1).memorySuggestion, undefined);
+  assert.equal(hasOffer(repeated.messages.at(-1)), false);
   const suggested = await continueWork(undefined, '我喜欢先看成本超预算的项目');
   const accepted = await continueWork(suggested.id, '就照你说的办，以后都用');
   assert.match(accepted.messages.at(-1).message, /已记住「先看成本超预算的项目」/u);

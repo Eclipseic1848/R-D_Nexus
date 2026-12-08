@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { createAnalysisLearning } from '../../server/requirements/analysis-learning.mjs';
+import { withAssistantUsage } from '../../server/assistants/assistant-stream.mjs';
 
 const owner = { id: 'manager' };
 const reviewer = { id: 'reviewer' };
@@ -71,7 +72,8 @@ function result() {
 
 test('草稿经确认才可复用，经办保留原文和版本记录', async t => {
   const { service, audits } = fixture(t, result());
-  const draft = await service.draft(owner, originRef);
+  const draft = await withAssistantUsage(() => service.draft(owner, originRef));
+  assert.match(draft.replyMeta.trace.at(-1).details.result, /3 条可用来源中核对出 1 条有效引用/u);
   assert.equal(service.latestDraft(owner, originRef).id, draft.id);
   assert.equal(service.latestDraft(reviewer, originRef), null);
   assert.deepEqual(service.retrieve(owner, query), { knowledge: [], skills: [] });
@@ -95,7 +97,8 @@ test('草稿经确认才可复用，经办保留原文和版本记录', async t 
   assert.equal(service.retrieve(reviewer, query).knowledge[0].sourceName, '视频标注批次抽检');
   assert.equal(service.retrieve(reviewer, query).skills[0].body, result().skill.body);
 
-  const later = await service.draft(owner, { ...originRef, basedOnId: published.id });
+  const later = await withAssistantUsage(() => service.draft(owner, { ...originRef, basedOnId: published.id }));
+  assert.match(later.replyMeta.trace.at(-1).details.action, /回查上一版/u);
   assert.equal(later.knowledge.title, published.knowledge.title);
   assert.equal(later.basedOnVersion, 1);
   const updated = service.publish(owner, { ...result(), draftId: later.id });

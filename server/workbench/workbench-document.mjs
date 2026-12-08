@@ -1,4 +1,5 @@
 import { claimsPersonalMemory } from '../assistants/model-stream.mjs';
+import { currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 
 const layoutPrompt = [
   '你在为本轮实际要交付的文稿规划格式。本人偏好是 Hindsight 召回的候选，逐条判断是否适用于本轮的文种及场景。同一偏好可能同时规定栏目命名和分条，两者要各自落实。本轮明确要求优先；替换整篇主标题并不会取消原来的栏目或分条规则。',
@@ -89,6 +90,9 @@ function documentText(value, preview = false, documentTitle, layout) {
 export async function composeWorkbenchDocument(request, { run, dataRoot, documentTitle = /** @type {string | undefined} */ (undefined), preferences = /** @type {string[]} */ ([]) }) {
   const input = documentTitle ? { ...request, 本轮指定的主标题: documentTitle } : request;
   const layout = preferences.length ? await planLayout(input, preferences, run, dataRoot) : undefined;
+  if (layout) currentAssistantUsage()?.recordStep('已核对本轮文稿的排版要求', { source: '本轮写作要求和召回的个人偏好',
+    action: '按文稿用途筛选偏好，核对指定的主标题、栏目和分条方式。',
+    result: `本轮采用 ${layout.preferences.length} 条偏好，排版计划中有 ${layout.headings.length} 个栏目。` });
   const prompt = {
     assistantId: 'workbench-compose', input: layout?.preferences.length || layout?.title || layout?.headings.length || (layout && layout.list !== 'none')
       ? { ...input, 本轮写作排版: { 主标题: documentTitle || layout.title, 栏目顺序: layout.headings, 条目形式: layout.list }, 适用的个人偏好: layout.preferences } : input,
@@ -109,5 +113,7 @@ export async function composeWorkbenchDocument(request, { run, dataRoot, documen
     message = documentText(corrected.value, false, documentTitle, layout);
   }
   if (!message) throw Object.assign(new Error('本轮文稿未完成，请重试。'), { status: 502 });
+  currentAssistantUsage()?.recordStep('已整理出本轮文稿', { source: '本轮提供的材料和对话上文',
+    action: '根据写作要求组织正文，核对文稿是否完整。', result: '已生成可供本人核对和复制的文稿。' });
   return { message, itemIds: [], items: [], links: [] };
 }

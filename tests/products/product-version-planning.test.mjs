@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { openStore } from '../../server/storage/store.mjs';
+import { withAssistantUsage } from '../../server/assistants/assistant-stream.mjs';
 import { seedRecords } from '../../server/fixtures/seed.mjs';
 import { validateAll } from '../../server/ontology/validate.mjs';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from '../../server/products/product-version-planning.mjs';
@@ -77,7 +78,8 @@ test('按对照版本核对证据，确认后保存拟纳入范围并沿用审�
   assert.equal(context.canConfirm, true);
   await assert.rejects(workspace.chat(manager, requirementId, { ...selection, targetVersionId: selection.referenceVersionId,
     message: '核对导出能力' }), { status: 409 });
-  const first = await workspace.chat(manager, requirementId, { ...selection, message: '核对导出能力' });
+  const first = await withAssistantUsage(() => workspace.chat(manager, requirementId, { ...selection, message: '核对导出能力' }));
+  assert.match(first.messages.at(-1).replyMeta.trace.at(-1).details.result, /3 个范围事项，其中 1 个建议本版补齐，1 个建议核实/u);
   const restored = workspace.get(manager, requirementId).threads.find(item => item.id === first.id);
   const thread = await workspace.chat(manager, requirementId, { ...restored.selection, threadId: restored.id, message: '刚提到的导出能力还缺什么？' });
   assert.equal(thread.id, first.id);

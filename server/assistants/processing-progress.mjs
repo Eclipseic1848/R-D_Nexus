@@ -77,24 +77,6 @@ export function modelProgress(assistantId) {
   return Object.hasOwn(modelActions, assistantId) ? '正在' + modelActions[assistantId] : '正在梳理你的问题';
 }
 
-const checkedActions = {
-  'requirement.draft': '已把需求描述和验收条件整理成草稿',
-  'project.tasks': '已把填写的任务整理成项目任务草稿',
-  'daily.compose': '已把工作进展和工时整理成日报草稿',
-  'version.check': '已核对关联需求、测试结果和发布条件',
-  'requirement.impact': '已查找需求和修订的上下游记录',
-  'ops.brief': '已汇总本月指标和项目概况',
-  'application.deadlines': '已核对在办申报和办理期限',
-  'cost.period': '已按所选期间核对预算和已确认成本',
-  'contract.quote-diff': '已查找可用于比对的合同和报价',
-  'delivery.check': '已核对交付批次、合同义务和签收依据',
-  'cost.check': '已核对投入成本和计算依据',
-};
-
-export function checkedProgress(capability) {
-  return Object.hasOwn(checkedActions, capability) ? checkedActions[capability] : undefined;
-}
-
 const completedSteps = new Map([
   ['核对角色与业务范围', '已核对你的岗位和办理范围'],
   ['读取当前业务记录', '已查看本次办理使用的业务记录'],

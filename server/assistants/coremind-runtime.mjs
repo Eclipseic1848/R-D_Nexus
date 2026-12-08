@@ -221,7 +221,7 @@ async function runCoreMindAttempt({
     });
     resumed = runtime.resumedContextLength > 0;
     const session = new ChatSession(runtime, assistantId);
-    if (meter) subscription = subscribeModelStream(session, stream, { assistantId, input, previewText, tools }, meter);
+    if (meter) subscription = subscribeModelStream(session, stream, { assistantId, input, previewText, tools, selectedSkills }, meter);
     for (const message of [
       JSON.stringify(mapJsonRefs(input, toModelRefText)),
       markdownField ? '请按原请求的分段格式重新输出本轮答复。补全标记、实际出处和正文，末尾 [办理结果] 段须为完整 JSON 对象。'

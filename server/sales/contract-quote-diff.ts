@@ -85,7 +85,9 @@ export function compareContractQuote(context: BusinessRecord, visible: BusinessR
       : candidates.length
       ? `请选择本次要核对的${otherType}：\n` + candidates.map(item => label(item)).join('\n')
       : `未找到与${label(context)}同一客户的可见${otherType}，无法比对。`;
-    return { content, records: [context, ...candidates, ...origins([context, ...candidates])] };
+    const summary = !customer.ids.length ? '当前单据尚未确定客户'
+      : candidates.length ? `有 ${candidates.length} 份可选${otherType}，需先选定一份再比对` : `未找到同一客户的可见${otherType}`;
+    return { content, summary, records: [context, ...candidates, ...origins([context, ...candidates])] };
   }
 
   const [quote, contract] = context.type === 'Quote' ? [context, other] : [other, context];
@@ -96,7 +98,7 @@ export function compareContractQuote(context: BusinessRecord, visible: BusinessR
   const header = `本次核对 1 份报价、1 份合同：报价${label(quote)}，合同${label(contract)}。\n可见报价行 ${lines.length} 条，合同义务 ${obligations.length} 条。`;
   if (!lines.length || !obligations.length) {
     const missing = [!lines.length && '报价明细', !obligations.length && '合同义务'].filter(Boolean).join('和');
-    return { content: header + `\n缺少可核对的${missing}，请核对单据明细后再比较。`, records };
+    return { content: header + `\n缺少可核对的${missing}，请核对单据明细后再比较。`, summary: `缺少${missing}，暂时无法逐项比对`, records };
   }
 
   const signed = quote.frozen && contract.frozen && statusName(quote) === '已批准' && statusName(contract) === '已生效';
@@ -165,5 +167,6 @@ export function compareContractQuote(context: BusinessRecord, visible: BusinessR
     const covered = fields.map(([, label]) => label).filter(label => compared.has(label));
     sections.push(`已逐行核对双方均已填写的字段（${covered.join('、')}），相应内容一致。`);
   }
-  return { content: sections.join('\n'), records };
+  return { content: sections.join('\n'), records,
+    summary: `核对 ${lines.length} 条报价明细、${obligations.length} 项合同义务，发现 ${differences.length} 项差异、${pending.length} 项待核对` };
 }

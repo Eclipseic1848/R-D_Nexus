@@ -1,5 +1,6 @@
 import { defineTool } from 'coremind-ai';
 import { modelReplyExample, runCoreMindJson } from '../assistants/coremind-runtime.mjs';
+import { currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { formatIndicatorValue as valueText } from '../../shared/operations/indicator-format.mjs';
 import type { IndicatorFacts, IndicatorInquiry, IndicatorReference, indicatorSourceDetails } from './indicator-inquiry.ts';
 
@@ -63,6 +64,9 @@ export async function answerIndicatorInquiry(question: string, history: Indicato
     const readings = { 本期: displayed(value), 目标: target && (value !== null && target.delta === null ? target.value : displayed(target.value)),
       对目标差异: displayed(target?.delta, true), 可比期: displayed(previous?.value), 对可比期差异: displayed(previous?.delta, true) };
     for (const value of Object.values(readings)) for (const number of eachNumber(String(value))) authorizedNumbers.add(number.key);
+    currentAssistantUsage()?.recordStep('已读取指标读数和样本', { source: `当前指标在 ${facts.period.start} 至 ${facts.period.end} 的观测及原始记录`,
+      path: shown.length ? '指标观测 → 计算样本' : undefined, action: '选取本页样本，回查原件，并分别核对本期、目标和可比期的读数',
+      result: `状态为“${facts.status}”；${rows.length} 条样本中，本页提供 ${shown.length} 条，回查到 ${originals.length} 条原件。${previous ? '找到同口径可比期。' : '未找到同口径可比期。'}` });
     return { ...rest, readings, target, previous, sourceCount: rows.length, sources: shown.map(item => ({ ...item, ...dates.get(item.id) })), nextOffset: offset + shown.length < rows.length ? offset + shown.length : null };
   }
   const knownPeriods = new Set(sources.view.periods.map(period => period.id));
@@ -77,18 +81,25 @@ export async function answerIndicatorInquiry(question: string, history: Indicato
         const terms = string(query).trim().split(/\s+/);
         const matched = sources.periods().filter(period => terms.every(term => [period.title, period.start, period.end].some(item => item.includes(term))));
         const start = pageOffset(offset), periods = matched.slice(start, start + 20);
+        currentAssistantUsage()?.recordStep('已查找匹配的统计期间', { source: '本指标可查询的统计期间',
+          action: '按名称、开始日期或结束日期匹配查询条件，再取本页结果', result: `匹配 ${matched.length} 个期间，本次返回 ${periods.length} 个。` });
         remember(periods);
         return { periods, total: matched.length, nextOffset: start + periods.length < matched.length ? start + periods.length : null };
       } }),
     defineTool<Record<string, unknown>>({ name: 'read_indicator_period', description: '读取所选指标及对象在指定期间的正式读数、样本、目标和口径。comparisonPeriodId 可指定较早的对照期间，无同口径已发布结果时 previous 为空。offset 翻页查看样本。', effect: readOnly,
       parameters: schema({ periodId: textArg, comparisonPeriodId: textArg, offset: offsetArg }), execute: ({ periodId, comparisonPeriodId, offset }) => {
         const facts = periodFacts(periodId, comparisonPeriodId);
+        if (!facts) currentAssistantUsage()?.recordStep('未找到可用的指标期间', { source: '本指标和对象可查询的统计期间',
+          action: '核对所选期间及可比期是否可用', result: '没有可供本次读取的期间数据。' });
         return facts ? readFacts(facts, pageOffset(offset)) : { error: '请选择可查看的统计期间' };
       } }),
     defineTool<Record<string, unknown>>({ name: 'read_indicator_source', description: '从指定期间的指标样本读取原记录，核对工单、计划与实际日期、执行结果或成本。优先返回计算时保存的版本。', effect: readOnly,
       parameters: schema({ periodId: textArg, sourceId: textArg }, ['sourceId']), execute: ({ periodId, sourceId }) => {
         const facts = periodFacts(periodId);
         const source = facts && sources.originals(facts, [string(sourceId)])[0];
+        currentAssistantUsage()?.recordStep('已回查指标样本的原始记录', { source: '所选期间的指标样本及其计算依据',
+          path: source ? '指标观测 → 计算依据 → 样本原件' : undefined, action: '按所选样本定位计算时留存的版本或可见原始记录',
+          result: source ? '找到对应样本原件。' : '本期没有可查看的对应样本原件。' });
         if (!source) return { error: '该期间没有这条可查看的样本' };
         remember([source.source, facts.period, ...(facts.snapshot ? [facts.snapshot] : [])]);
         return source;
@@ -97,7 +108,7 @@ export async function answerIndicatorInquiry(question: string, history: Indicato
   const validCitations = (ids: unknown): ids is string[] => Array.isArray(ids) && ids.every(id => typeof id === 'string' && available.has(id));
   const validNumbers = (answer: string) => eachNumber(answer).every(({ key, opposite }) =>
     authorizedNumbers.has(key) || (opposite !== undefined && authorizedNumbers.has(opposite)));
-  const { value } = await run({ assistantId: 'indicator-inquiry', sessionId: undefined, systemPrompt: prompt(), tools,
+  const { value } = await run({ assistantId: 'indicator-inquiry', sessionId: undefined, systemPrompt: prompt(), tools: tools.map(tool => ({ ...tool, reportsProgress: true })),
     previewText: partial => {
       const complete = string(partial.answer).match(/^[\s\S]*[。！？；\n]/u)?.[0];
       return complete && validCitations(partial.citations) && validNumbers(complete) ? complete : undefined;

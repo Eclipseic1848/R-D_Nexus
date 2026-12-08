@@ -51,7 +51,9 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
         || (record.type === 'Milestone' && record.data.milestoneOf === project.id)
         || (['Objective', 'BusinessGoal', 'Deliverable'].includes(record.type) && [record.data.aboutEntity, record.data.deliverableOf].flat().includes(project.id)));
       const source = { project: describe(project), records: related.map(describe) };
-      return { source, fingerprint: digest(source), projects: [{ id: project.id, title: titleOf(project) }], people };
+      const relationNames = { Milestone: '里程碑', Objective: '目标', BusinessGoal: '业务目标', Deliverable: '交付物' };
+      const tracePath = [...new Set(related.map(record => '项目 → ' + (relationNames[record.type] || '所属任务')))].join('；');
+      return { source, tracePath, fingerprint: digest(source), projects: [{ id: project.id, title: titleOf(project) }], people };
     }
     const requirement = readable.find(record => record.id === requirementId && isA(record.type, 'Requirement'));
     if (!requirement) fail(404, '没有找到可以访问的需求');
@@ -96,8 +98,10 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       ],
     };
     const choices = records => records.map(record => ({ id: record.id, title: titleOf(record) }));
+    const versionFrom = versionPlan ? '需求 → 版本规划' : revisionOnly || revision?.data.targetsVersion?.length ? '需求 → 已批准修订' : '需求';
     return {
       source,
+      tracePath: [revision && '需求 → 已批准修订', source.versions.length && (versionFrom + ' → 目标版本')].filter(Boolean).join('；'),
       revisionOnly,
       fingerprint: digest(versionPlan || source),
       ...(planningHold && { planningHold }),
@@ -115,7 +119,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
         && (revisions.has(record.id) || origins.has(record.id))).map(record => record.id);
     },
     get(user, requirementId, before) {
-      const { fingerprint, ...data } = context(user, requirementId, store.records());
+      const { fingerprint, tracePath, ...data } = context(user, requirementId, store.records());
       const page = history(user, requirementId, data, before);
       return { ...data, thread: page.threads[0] || null, ...page, canConfirm: canConfirm(user),
         canEditDraft: Boolean(data.source.versionPlan) && user.role !== 'viewer' };
@@ -123,7 +127,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
     async chat(user, requirementId, input, currentUser = () => user) {
       const message = typeof input.message === 'string' ? input.message.trim() : '';
       if (!message || message.length > 16_000) fail(400, '请输入计划问题或补充的交付条件');
-      const { source, fingerprint, revisionOnly, people } = context(user, requirementId, store.records());
+      const { source, fingerprint, tracePath, revisionOnly, people } = context(user, requirementId, store.records());
       const data = { source, revisionOnly };
       const previous = input.threadId ? usableThread(store.thread(user.id, input.threadId), requirementId, data) : null;
       const thread = previous || {
@@ -160,11 +164,19 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
             return digest({ source: latest.source, people: latest.people }) === previewFingerprint;
           });
         }
+        currentAssistantUsage()?.recordStep('已核对拟订计划可用的资料', source.project
+          ? { source: '当前项目及可查看的关联记录', path: tracePath,
+            action: '按项目归属筛选有效且可见的记录', result: `找到 ${source.records.length} 条关联记录。` }
+          : { source: '当前需求及可查看的修订、版本和材料', path: tracePath,
+            action: '核对适用的计划依据', result: `${source.revision ? '有适用的需求修订' : '没有适用的需求修订'}，关联 ${source.versions.length} 个可见版本、${source.attachments.length} 份材料。` });
         const { reply, plan, runtime } = await generate({
           source, people, thread: { ...thread, messages }, targetKey: input.targetKey, sessionId: messages.at(-1).id,
         }, user);
         currentAssistantUsage()?.status('正在复核计划所用的业务依据');
         review();
+        currentAssistantUsage()?.recordStep('已整理项目计划草稿', { source: '本轮计划建议及经复核的项目或需求依据',
+          action: '整理任务、里程碑和仍需确认的事项',
+          result: `草稿有 ${plan.tasks.length} 项任务、${plan.milestones.length} 个里程碑和 ${plan.openQuestions?.length ?? 0} 项待确认事项。` });
         const updatedAt = time();
         const updated = {
           ...thread, sourceFingerprint: fingerprint, revisionOnly, basisRevisionId: source.revision?.id,

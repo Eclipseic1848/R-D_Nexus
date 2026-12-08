@@ -12,7 +12,7 @@ function parseEvent(frame) {
     if (field === 'event') name = content;
     if (field === 'data') lines.push(content);
   }
-  if (!['status', 'delta', 'reset', 'result', 'error'].includes(name)) return;
+  if (!['status', 'step', 'delta', 'reset', 'result', 'error'].includes(name)) return;
   try {
     return { name, data: JSON.parse(lines.join('\n')) };
   } catch {
@@ -20,7 +20,7 @@ function parseEvent(frame) {
   }
 }
 
-export async function readAssistantStream(body, { onStatus, onDelta, onReset, signal }) {
+export async function readAssistantStream(body, { onStatus, onStep, onDelta, onReset, signal }) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -54,9 +54,10 @@ export async function readAssistantStream(body, { onStatus, onDelta, onReset, si
           throw Object.assign(new Error(data?.message || '助手暂时无法回复，请重试。'), { status: data?.status, details: data?.details });
         }
         if (name === 'result' && data && Object.hasOwn(data, 'value')) return data.value;
-        if (name === 'status' && typeof data?.message === 'string') onStatus?.(data.message, data.at);
+        if (name === 'status' && typeof data?.message === 'string') onStatus?.(data.message, data.at, data.stepId);
+        else if (name === 'step' && Number.isInteger(data?.stepId) && typeof data.message === 'string' && data.details) onStep?.(data);
         else if (name === 'delta' && typeof data?.text === 'string') onDelta?.(data.text);
-        else if (name === 'reset') onReset?.();
+        else if (name === 'reset') onReset?.(data?.withdrawDetails === true);
         else throw new Error(invalidEvent);
       }
     }

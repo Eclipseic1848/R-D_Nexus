@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { replyMetadata } from '../assistants/assistant-feedback.mjs';
 import { defineTool } from 'coremind-ai';
 import { modelReplyExample, runCoreMindJson } from '../assistants/coremind-runtime.mjs';
-import { currentAssistantStream } from '../assistants/assistant-stream.mjs';
+import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { revisedText } from '../assistants/business-text-revision.mjs';
 
 const instructions = () => `
@@ -184,9 +184,14 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
       });
       const content = contentOf(value, 502);
       const evidence = evidenceOf(value?.knowledge?.evidence, sources);
+      checkOrigin();
+      currentAssistantUsage()?.recordStep('已核对知识草稿引用的原文', {
+        source: '已确认的需求评估、客户原话和留存摘录', path: '需求 → 已确认的评估 → 原文依据',
+        action: base ? '回查上一版知识引用的原句是否仍然存在' : '逐条比对草稿引用与对应来源中的连续原文',
+        result: `从 ${sources.length} 条可用来源中核对出 ${evidence.length} 条有效引用。`,
+      });
       if (base && evidence.length !== base.knowledge.evidence.length) fail(409, '原版依据已更新，请根据最新需求重新提炼');
       if (!evidence.length) fail(502, '本次没有提炼出能核对原文的知识草稿，请重试');
-      checkOrigin();
       const entry = {
         id, threadId, recordId, owner: user.id, createdAt: new Date().toISOString(),
         originStamp: origin.fingerprint || origin.confirmedAt,
@@ -197,7 +202,7 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
         knowledge: { ...content.knowledge, evidence },
         runId: runtime?.runId,
       };
-      replyMetadata(entry, !base);
+      replyMetadata(entry, true);
       db.prepare('INSERT INTO analysis_learning(id,owner,threadId,recordId,status,version,updatedAt,json) VALUES(?,?,?,?,?,?,?,?)')
         .run(id, user.id, threadId, recordId, 'draft', 0, entry.createdAt, JSON.stringify(entry));
       return entry;
@@ -220,10 +225,13 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
         effect: { operations: ['read'], reversible: true }, execute: ({ query }) => {
           check(currentUser());
           const term = text(query, 500);
-          return { passages: term ? sources.filter(source => source.id === term || [source.sourceName, source.text].some(value => value.includes(term)))
-            .slice(0, 8).map(source => ({ ...source, text: source.text.slice(0, 2500) })) : [] };
+          const passages = term ? sources.filter(source => source.id === term || [source.sourceName, source.text].some(value => value.includes(term)))
+            .slice(0, 8).map(source => ({ ...source, text: source.text.slice(0, 2500) })) : [];
+          currentAssistantUsage()?.recordStep('已查找需求确认时的原文', { source: '这项需求留存的材料段落和评估摘录',
+            action: '按指定段落或关键词查找可用原文', result: passages.length ? `找到 ${passages.length} 段可引用原文。` : '没有找到匹配的段落。' });
+          return { passages };
         } });
-      const { value } = await model({ assistantId: 'analysis-learning-review', sessionId: randomUUID(), tools: [read],
+      const { value } = await model({ assistantId: 'analysis-learning-review', sessionId: randomUUID(), tools: [{ ...read, reportsProgress: true }],
         systemPrompt: '你与经办人一起修改已确认需求的可复用知识和办理方法。current 是经办人正在编辑的原稿。只修改意见指定的原句或某一步，保留其他人工编辑。知识事实以 sources 原文为依据，修改建议不能当作已确认事实。引用原文连续片段。field 可取 knowledge.title、knowledge.body、knowledge.scope、skill.name、skill.description、skill.body。追问或需要澄清时 changes 可为空。按以下格式输出 JSON：\n{\n"answer":'
           + modelReplyExample('先回答经办人的问题。', '接着说明原文依据。', '有修改时说明改了哪一步。')
           + ',\n"changes":[{"field":"skill.body","original":"待修改的唯一连续原文","replacement":"新文字"}],\n"evidence":[{"sourceId":"实际来源编号","quote":"原文"}]\n}',
@@ -246,6 +254,9 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
       if (groups.size && !value.evidence.length) fail(502, '此次修改缺少原文依据，请重试');
       const evidence = referencesFor({ knowledge: { evidence: existing } }, value.evidence, sources, 502);
       const content = contentOf(current, 502), answer = text(value.answer, 3000);
+      currentAssistantUsage()?.recordStep('已核对本轮知识草稿的修改', { source: '当前知识草稿、办理方法和原文依据',
+        action: '在原稿中定位修改位置，并校验保留或新增的原文引用',
+        result: groups.size ? `修改涉及 ${groups.size} 个字段，保留 ${evidence.length} 条原文依据。` : '本轮没有改动草稿。' });
       const turn = { id: randomUUID(), instruction, answer };
       if (groups.size) turn.copyText = [
         answer,

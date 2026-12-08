@@ -59,8 +59,12 @@ export function personalMemoryIndex(db: DatabaseSync, backend?: MemoryBackend) {
     if (!backend || !query) return [];
     const ids = (byOwner.all(owner) as {id: string}[]).map(row => row.id);
     if (!ids.length) return [];
-    currentAssistantUsage()?.status('正在查找和这次问题有关的个人偏好');
-    const hits = await backend.recall(backend.bank('personal', owner), query, ids).catch(() => []);
+    const progress = currentAssistantUsage()?.status('正在查找和这次问题有关的个人偏好', true);
+    const hits = await backend.recall(backend.bank('personal', owner), query, ids).catch(() => null);
+    if (!hits) {
+      currentAssistantUsage()?.recordStep('个人偏好暂未取回', { source: '你的个人记忆', action: '按本轮问题查找已同步的偏好', result: '未收到检索结果，本次未带入个人偏好。' }, progress);
+      return [];
+    }
     const selected = new Map<string, Entry>();
     for (const hit of hits) {
       const row = rowById.get(owner, hit.id) as Entry | undefined;
@@ -68,7 +72,11 @@ export function personalMemoryIndex(db: DatabaseSync, backend?: MemoryBackend) {
       if (row && state?.synced && state.version === hit.version && versionOf(row) === hit.version)
         selected.set(row.id, row);
     }
-    return [...selected.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 5);
+    const matches = [...selected.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 5);
+    currentAssistantUsage()?.recordStep('已核对本轮可用的个人偏好', { source: '你的个人记忆',
+      action: '按本轮问题检索，再与已保存的版本核对，优先选取最近更新的偏好。',
+      result: matches.length ? `选出 ${matches.length} 条仍然有效的偏好，供本轮使用。` : '未找到与本轮问题相符且仍有效的偏好。' }, progress);
+    return matches;
   }
   const state = (owner: string, id: string) => receipt.get(owner, id) as Receipt | undefined;
   return { inOrder, requireBackend, write, sync, select, state };

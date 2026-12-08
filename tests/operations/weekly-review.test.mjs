@@ -128,6 +128,10 @@ test('项目周报沿用验收和日报依据，部门及中心投入按权限�
     const fresh = await a.client(base);
     const organized = await a.client(base + '/organize', 200, { date: current, basisToken: fresh.basisToken });
     assert.match(organized.description, /已按验收记录完成接口联调/);
+    const trace = organized.replyMeta.trace.filter(step => step.details);
+    assert.ok(trace.some(step => step.details.source.includes(fresh.period.start)
+      && step.details.result === `有 ${fresh.facts.length} 条事实可用于本周报告。`));
+    assert.match(trace.at(-1).details.result, /\d+ 条采用整理后的表述，\d+ 条沿用原文/u);
     assert.equal(modelCalls, 1);
     const modelAudits = app.store.audits().filter(audit => audit.action === 'assistant.model.run');
     assert.deepEqual(modelAudits.map(({ actor, subject, result }) => [actor, subject, result]),

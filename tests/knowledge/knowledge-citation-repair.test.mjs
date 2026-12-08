@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { runCoreMindJson } from '../../server/assistants/coremind-runtime.mjs';
 import { chatWithKnowledge } from '../../server/knowledge/knowledge-agent.mjs';
+import { currentAssistantUsage, serveAssistantStream, withAssistantUsage } from '../../server/assistants/assistant-stream.mjs';
 
 const record = { id: 'manual', type: 'KnowledgeItem', version: 1, data: { nameZh: '部署手册' } };
 const file = { id: 'linux', recordId: record.id, name: 'Linux 备份说明.md', excerpts: Array.from({ length: 14 }, (_, i) =>
@@ -29,8 +31,40 @@ test('资料助手重新读取 PDF 原件时保留可点击页码', async () => 
     const { passages } = await tools.find(tool => tool.name === 'read_knowledge_source').execute({ recordId: record.id, fileId: source.id });
     return { value: { status: 'answered', answer: passages[0].excerpt, sourceIds: [passages[0].id] } };
   }, () => true, source);
-  const { thread } = await ask('送测前要提交什么？');
-  assert.equal(thread.messages.at(-1).knowledgeCitations[0].page, 2);
+  const frames = [];
+  const response = Object.assign(new EventEmitter(), { writeHead() {}, write: frame => frames.push(frame) });
+  await serveAssistantStream(response, '/api/assistant/chat', check => !check || check(), async () => {
+    const { thread } = await ask('送测前要提交什么？');
+    assert.equal(thread.messages.at(-1).knowledgeCitations[0].page, 2);
+    const trace = currentAssistantUsage().trace;
+    const read = trace.find(step => step.message === '已打开原件核对相关段落');
+    assert.equal(read.details.source, '《提测清单.pdf》');
+    assert.match(read.details.result, /读到 1 个段落.*第 2 页/u);
+    assert.equal(trace.at(-1).details.source, '《提测清单.pdf》第 2 页');
+    assert.match(trace.at(-1).details.result, /1 份知识记录中的 1 个片段/u);
+    assert.doesNotMatch(JSON.stringify(trace), /提交测试用例清单|read_knowledge_source|本体|关系图/u);
+  });
+  assert.match(frames.join(''), /已打开原件核对相关段落/u);
+  assert.doesNotMatch(frames.join(''), /提测清单|第 2 页|部署手册/u);
+});
+
+test('知识办理记录说明空查询和未匹配原件，只列本次可见的出处', async () => {
+  const { ask } = setup(async ({ tools }) => {
+    assert.deepEqual(await tools[0].execute({ query: '' }), { passages: [] });
+    assert.deepEqual(await tools[1].execute({ recordId: '未授权原件标题' }), { found: false });
+    await tools[0].execute({ query: '完全无匹配的虚构关键词' });
+    return { value: { status: 'not_found', answer: '没有找到相关原文。', sourceIds: [] } };
+  }, () => false);
+  await withAssistantUsage(async () => {
+    await ask();
+    const trace = currentAssistantUsage().trace;
+    const results = trace.map(step => step.details?.result);
+    assert.ok(results.includes('检索词为空，本次未查询原文'));
+    assert.ok(results.includes('在本次可查范围内没有找到对应原件'));
+    assert.ok(results.includes('本次没有找到匹配的原文片段'));
+    assert.ok(results.includes('本次未找到足以回答问题的原文'));
+    assert.doesNotMatch(JSON.stringify(trace), /未授权原件标题|部署手册|Linux 备份说明/u);
+  });
 });
 
 test('知识原件在办理中被换下时，请经办人重新查询', async () => {

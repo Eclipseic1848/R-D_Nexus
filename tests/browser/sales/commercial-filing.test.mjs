@@ -200,7 +200,7 @@ test('合同经办人登记原件价格，只读员工核对报价差额并从�
   await button('成果奖励申请').click();
   await button('查看申报期限').click();
   await button('查询期限').click();
-  await answer.getByText(/批次.*截止/u).first().waitFor();
+  await answer.getByText(/批次.*截止/u).filter({ visible: true }).first().waitFor();
   assert.match(await answer.innerText(), new RegExp(today, 'u'));
   await answer.getByRole('button', { name: /技术成果申报批次/u }).click();
   await page.getByRole('heading', { name: '技术成果申报批次', exact: true }).waitFor();

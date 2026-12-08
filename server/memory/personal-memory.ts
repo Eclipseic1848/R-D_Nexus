@@ -54,8 +54,11 @@ export function createPersonalMemory(db: DatabaseSync, backend?: MemoryBackend) 
     const state = index.state(owner, id);
     if (!findByOwner.get(owner, id) && !(state && !state.synced && state.version === null)) fail(404, '这条记忆已不存在。');
     index.requireBackend();
+    const progress = currentAssistantUsage()?.status('正在移除你指定的个人记忆', true);
     removeByOwner.run(owner, id);
     await index.write(owner, id);
+    currentAssistantUsage()?.recordStep('已移除指定的个人记忆', { source: '你的个人记忆',
+      action: '按选定的条目移除本地记录，并同步到个人记忆库。', result: '这条偏好已移除，后续答复不再引用。' }, progress);
   }
   async function apply(owner: string, input: unknown) {
     if (typeof input !== 'object' || !input) fail(400, '请选择要更正或删除的记忆。');
@@ -79,13 +82,16 @@ export function createPersonalMemory(db: DatabaseSync, backend?: MemoryBackend) 
 
   function savePreference(owner: string, preference: string): Promise<CommandReply> {
     const value = textValue(preference);
-    currentAssistantUsage()?.status('正在保存你确认的个人偏好');
+    const progress = currentAssistantUsage()?.status('正在保存你确认的个人偏好', true);
     return index.inOrder(owner, async () => {
       index.requireBackend();
       const previous = findByKey.get(owner, value.matchKey)?.id as string | undefined;
       const id = previous ?? randomUUID();
       if (!previous) addByOwner.run(id, owner, value.text, value.matchKey, new Date().toISOString());
       await index.write(owner, id);
+      currentAssistantUsage()?.recordStep('已核对并保存个人偏好', { source: '本轮确认的要求和你的个人记忆',
+        action: '按本人账号检查有无相同偏好，再核对同步结果。',
+        result: previous ? '已有相同偏好，沿用原条目。' : '新增 1 条个人偏好，可在「我的记忆」查看。' }, progress);
       return { savedPreferenceId: id, message: '已记住「' + (list(owner).find(memory => memory.id === id)?.text ?? value.text) + '」。', links: [memoryLink] };
     });
   }
@@ -95,7 +101,6 @@ export function createPersonalMemory(db: DatabaseSync, backend?: MemoryBackend) 
       const row = findByOwner.get(owner, id);
       if (!row) fail(404, '这条记忆已不存在。');
       if (row.text !== expectedText) fail(409, '这条记忆已更正，请核对后再忘掉。');
-      currentAssistantUsage()?.status('正在移除你指定的个人记忆');
       await remove(owner, id);
       return { message: '已忘掉「' + expectedText + '」。', links: [memoryLink] };
     });
@@ -105,7 +110,11 @@ export function createPersonalMemory(db: DatabaseSync, backend?: MemoryBackend) 
     const { text: candidate, matchKey } = textValue(preference);
     if (findByKey.get(owner, matchKey)) return;
     const fingerprint = createHash('sha256').update(matchKey, 'utf8').digest('hex');
-    if (offerOnce.run(owner, fingerprint).changes) return candidate;
+    if (offerOnce.run(owner, fingerprint).changes) {
+      currentAssistantUsage()?.recordStep('已列出待确认的个人偏好', { source: '你在对话中提到的使用习惯和个人记忆',
+        action: '检查有无相同偏好，以及此前是否已经征询过。', result: '列出 1 条候选偏好，等你确认后才会保存。' });
+      return candidate;
+    }
   }
 
   async function command(owner: string, message: unknown, createDraft?: DraftWriter, parsePreference = true): Promise<CommandReply | null> {
@@ -117,8 +126,10 @@ export function createPersonalMemory(db: DatabaseSync, backend?: MemoryBackend) 
       if (!createDraft) return null;
       const body = tidy(center ? input.slice(0, center.index) : input);
       if (!body) return { message: '请告诉我需要全中心统一执行的具体要求。', links: [] };
-      currentAssistantUsage()?.status('正在把这项要求整理成待提交的知识草稿');
+      const progress = currentAssistantUsage()?.status('正在把这项要求整理成待提交的知识草稿', true);
       const item = createDraft({ title: body.slice(0, 36), body });
+      currentAssistantUsage()?.recordStep('已起草中心知识条目', { source: '你在本轮提出的中心统一要求',
+        action: '把要求整理成标题和正文，写入知识库草稿。', result: '已生成 1 份待提交的草稿，发布范围和内容仍需经办人确认。' }, progress);
       return { message: `已起草《${item.title}》，打开草稿即可提交确认。`,
         links: [{ id: item.id, label: '打开待提交的知识草稿', route: 'knowledge-library?entry=' + encodeURIComponent(item.id) }] };
     }
@@ -128,9 +139,9 @@ export function createPersonalMemory(db: DatabaseSync, backend?: MemoryBackend) 
       const named = tidy(forget[1]).replace(/(?:这个习惯|这条记忆|这个偏好)$/u, '');
       const target = key(tidy(named));
       return index.inOrder(owner, async () => {
-        currentAssistantUsage()?.status('正在查找你指定的个人记忆');
+      const meter = currentAssistantUsage();
+      const started = meter?.status('正在查找你指定的个人记忆', true);
         const memories = list(owner);
-        if (!memories.length) return { message: '你还没有保存个人偏好。', links: [] };
         const matches = target ? memories.filter(memory => key(memory.text) === target) : [];
         if (!matches.length && target.length >= 4) {
           matches.push(...memories.filter(memory => key(memory.text).includes(target)));
@@ -139,9 +150,12 @@ export function createPersonalMemory(db: DatabaseSync, backend?: MemoryBackend) 
           const terms = target.match(/.{3}/gu) || [];
           matches.push(...memories.filter(memory => terms.length > 1 && terms.every(term => key(memory.text).includes(term))));
         }
-        if (matches.length !== 1) return { message: '请到「我的记忆」选定你要忘掉的偏好。', links: [memoryLink] };
+      meter?.recordStep('已查找你指定的个人记忆', { source: '你已保存的个人偏好',
+        action: '用本轮提到的内容查找对应条目。', result: !matches.length ? '没有找到匹配的偏好。'
+          : matches.length === 1 ? '找到 1 条匹配的偏好。' : '找到 ' + matches.length + ' 条可能匹配的偏好，需要你选定。' }, started);
+      if (!memories.length) return { message: '你还没有保存个人偏好。', links: [] };
+      if (matches.length !== 1) return { message: '请到「我的记忆」选定你要忘掉的偏好。', links: [memoryLink] };
         const [memory] = matches;
-        currentAssistantUsage()?.status('正在移除你指定的个人记忆');
         await remove(owner, memory.id);
         return { message: `已忘掉「${memory.text}」。`, links: [memoryLink] };
       });

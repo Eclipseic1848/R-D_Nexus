@@ -75,7 +75,15 @@ test('问策按登录身份流式回复，正文早于终稿，变更或断开�
     const [event, data] = frame.split('\n');
     return { event, data: JSON.parse(data.slice('data: '.length)) };
   });
-  const trace = events.filter(item => item.event === 'event: status').map(item => item.data);
+  const trace = [];
+  for (const { event, data } of events) {
+    if (event === 'event: status') trace.push(data);
+    if (event === 'event: step') {
+      const started = trace.findIndex(step => step.stepId === data.stepId);
+      if (started < 0) trace.push(data);
+      else trace[started] = data;
+    }
+  }
   assert.equal(trace.filter(step => step.message === '正在查看项目计划').length, 1);
   assert.ok(trace.every(step => new Date(step.at).toISOString() === step.at));
   const thread = events.find(item => item.event === 'event: result').data.value.thread;

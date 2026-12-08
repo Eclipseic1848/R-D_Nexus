@@ -70,6 +70,11 @@
 }
 
 .assistant-process-trace time { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.assistant-step-content { min-width: 0; }
+.assistant-step-content dl { margin: 4px 0 7px; font-size: 13px; }
+.assistant-step-content dl > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; margin: 2px 0; }
+.assistant-step-content dt { color: var(--muted); font-weight: 500; }
+.assistant-step-content dd { margin: 0; color: var(--ink-soft); white-space: pre-line; }
 
 .assistant-stream-dot {
   flex: none;

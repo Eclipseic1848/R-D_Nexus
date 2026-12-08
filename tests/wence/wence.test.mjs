@@ -103,7 +103,15 @@ test('问策同一周换人时沿用上轮统计区间，明确延长时计入�
   }
   const first = await ask('核对周宁 2026 年 11 月 23 日到 27 日的人员负荷。');
   assert.match(first.messages.at(-1).message, /2026-11-27.*24 人时/u);
-  assert.equal(first.messages.at(-1).replyMeta.trace.filter(step => step.message === '正在核对这位同事的排期和关联项目').length, 1);
+  const lookups = first.messages.at(-1).replyMeta.trace.filter(step => step.message === '已核对这位同事的排期和关联项目');
+  assert.equal(lookups.length, 1);
+  assert.match(lookups[0].details.action, /2026-11-23 至 2026-11-27.*在「研发中心」核对「周宁」的排期（任职部门为「排期核对组」）/u);
+  assert.match(lookups[0].details.path, /从工作安排查到工作「接口联验」，再查到所属项目「排期核对项目」/u);
+  assert.match(lookups[0].details.result, /占用 24 人时.*应出勤 40 人时.*填报 6.5 人时.*空档为 16 人时/u);
+  const checked = first.messages.at(-1).replyMeta.trace.at(-1);
+  assert.equal(checked.message, '已复核答复所用资料');
+  assert.match(checked.details.action, /核对了 1 次查询/u);
+  assert.match(checked.details.result, new RegExp('答复附有 ' + first.messages.at(-1).references.length + ' 处可回查的出处。', 'u'));
   await t.test('旧版排期回执可从问策历史读取，不显示没有记录的步骤或时间', async () => {
     const old = app.store.thread('admin', first.id);
     old.id = randomUUID();
@@ -117,6 +125,8 @@ test('问策同一周换人时沿用上轮统计区间，明确延长时计入�
   });
   const follow = await ask('同一周再看排期核对组的赵晴，培训和客户支持合计多少人时？', first.id);
   assert.match(follow.messages.at(-1).message, /2026-11-27.*5 人时/u);
+  const unverified = follow.messages.at(-1).replyMeta.trace.find(step => step.details?.source.includes('出勤日历'));
+  assert.match(unverified.details.result, /占用 5 人时.*没有完整的应出勤工时.*空档暂不能确认/u);
   const extended = await ask('同一周也把截止日期延长到周日，再查赵晴。', first.id);
   assert.match(extended.messages.at(-1).message, /2026-11-29.*7 人时/u);
 
@@ -337,6 +347,9 @@ test('问策面向两个指定账号，统计按研发中心范围计算，历�
   const { result: followed } = await request('/wence/chat', reopened, payload);
   assert.match(JSON.stringify(calls.at(-1).对话), /当日在岗1人/u);
   assert.deepEqual(followed.thread.messages.at(-1).references.map(item => item.id), ['in', 'out', 'rd-out']);
+  const financeStep = followed.thread.messages.at(-1).replyMeta.trace.find(step => step.details?.source.includes('分摊'));
+  assert.match(financeStep.details.result, /账面结余 100000.00 人民币元/u);
+  assert.doesNotMatch(JSON.stringify(financeStep), /outside-cost|外部员工/u);
   assert.equal((await request('/wence/chat', reopened, payload)).result.thread.messages.length, 4);
   assert.equal(calls.length, 2);
   await request('/assistant/history/' + thread.id, reopened, {}, 200, 'DELETE');
@@ -345,8 +358,12 @@ test('问策面向两个指定账号，统计按研发中心范围计算，历�
   assert.equal(signed.result.thread.messages.at(-1).references[0].id, 'order');
   const grouped = await request('/wence/chat', admin, { message: '查中心薪酬汇总', requestId: randomUUID() });
   assert.equal(grouped.result.thread.messages.at(-1).references.length, 0);
+  assert.match(JSON.stringify(grouped.result.thread.messages.at(-1).replyMeta.trace), /未能在本轮明确指定并获准的范围内核对/u);
   const detail = await request('/wence/chat', admin, { message: '查内组员工的个人薪酬', requestId: randomUUID() });
   assert.equal(detail.result.thread.messages.at(-1).references[0].id, 'pay');
+  const compensation = detail.result.thread.messages.at(-1).replyMeta.trace.find(step => step.details?.source.includes('薪酬'));
+  assert.match(compensation.details.result, /查到可核对的记录/u);
+  assert.doesNotMatch(JSON.stringify(compensation), /内组员工|13500|employee|CNY/u);
   const broad = await request('/wence/chat', admin, { message: '哪些交付需要协调？', requestId: randomUUID() });
   assert.equal(broad.result.thread.messages.length, 2);
   assert.deepEqual(broad.result.thread.messages[1].references.map(item => item.id), ['project']);
