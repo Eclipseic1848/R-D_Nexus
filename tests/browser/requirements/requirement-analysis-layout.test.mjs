@@ -6,6 +6,50 @@ import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { createApp } from '../../../server/index.mjs';
 import { seedRecords } from '../../../server/fixtures/seed.mjs';
 
+test('同一历史会话续问后更新当前技能版本，目录暂不可读时保留上次结果', { timeout: 35_000 }, async t => {
+  const password = randomBytes(18).toString('base64url');
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password,
+    skillHub: { url: 'http://127.0.0.1:1', namespace: 'delivery', tokenKey: randomBytes(32).toString('hex') } });
+  const skill = { id: 14, namespace: 'delivery', slug: 'check', displayName: '验收核对' };
+  const first = { id: randomUUID(), title: '巡检用例核对', kind: 'requirement-analysis', updatedAt: new Date().toISOString(),
+    selectedSkill: '14/delivery/check', messages: [{ id: randomUUID(), role: 'assistant', content: '已核对第一版。' }], materials: [] };
+  const second = { ...first, id: randomUUID(), title: '交付用例核对' };
+  for (const thread of [first, second]) app.store.saveThread('manager', thread);
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  t.after(async () => { await browser.close(); await app.close(); });
+  const page = await returningUserPage(browser, app);
+  page.setDefaultTimeout(5_000);
+  let version = '1.0.0';
+  await page.route('**/api/skill-center', route => route.fulfill({ json: { account: { userId: 'manager' },
+    skills: version ? [{ ...skill, version }] : [], ...(!version && { issue: '暂时无法读取 SkillHub' }) } }));
+  await page.route('**/api/requirement-analysis/chat', route => {
+    const { threadId, skill: selected, message } = route.request().postDataJSON();
+    assert.deepEqual([threadId, selected], [first.id, first.selectedSkill]);
+    const thread = { ...first, messages: [...first.messages, { id: randomUUID(), role: 'user', content: message },
+      { id: randomUUID(), role: 'assistant', content: '已核对修订版。' }] };
+    return route.fulfill({ contentType: 'text/event-stream', body: 'event: result\ndata: ' + JSON.stringify({ value: { thread } }) + '\n\n' });
+  });
+  await page.goto('http://127.0.0.1:' + app.server.address().port + '/#analysis/' + first.id);
+  await page.getByLabel('账号', { exact: true }).fill('manager');
+  await page.getByLabel('密码', { exact: true }).fill(password);
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  const picker = page.getByRole('combobox', { name: '办理方法' });
+  const visibleVersion = value => picker.getByRole('option', { name: '验收核对 · ' + value, selected: true }).waitFor({ state: 'attached' });
+  await visibleVersion('1.0.0');
+  version = '1.1.0';
+  await page.getByRole('textbox', { name: '需求或追问' }).fill('请按新版核对验收清单。');
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  await page.getByText('已核对修订版。', { exact: true }).waitFor();
+  await visibleVersion('1.1.0');
+  version = '';
+  await Promise.all([page.waitForResponse('**/api/skill-center'), page.getByRole('button', { name: /^交付用例核对/u }).click()]);
+  await visibleVersion('1.1.0');
+  version = '1.2.0';
+  await page.getByRole('button', { name: /^巡检用例核对/u }).click();
+  await visibleVersion('1.2.0');
+});
+
 test('需求池进入空白分析，长历史独立于对话，电脑与手机均可切换并找回草稿', { timeout: 50_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
   const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password });

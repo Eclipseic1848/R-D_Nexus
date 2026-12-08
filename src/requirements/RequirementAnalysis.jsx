@@ -178,13 +178,15 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
   const thread = threads.find(item => item.id === activeId);
   const { message = '', materials = [], skill = thread ? thread.selectedSkill || '' : initialSkill } = composers.get(composerKey) || {};
   const [skillCatalog, setSkillCatalog] = useState(null);
+  const messageCount = thread?.messages?.length;
   useEffect(() => {
-    if (!canUseSkillHub) return;
+    if (!canUseSkillHub || (activeId && messageCount === undefined)) return;
     let active = true;
-    api('/skill-center').then(result => { if (active) setSkillCatalog(result); })
-      .catch(() => { if (active) setSkillCatalog({ skills: [], issue: '暂时无法读取办理方法' }); });
+    api('/skill-center').then(result => {
+      if (active) setSkillCatalog(previous => result.issue && previous ? previous : result);
+    }).catch(() => { if (active) setSkillCatalog(previous => previous ?? { skills: [], issue: '暂时无法读取办理方法' }); });
     return () => { active = false; };
-  }, [canUseSkillHub, user?.id]);
+  }, [canUseSkillHub, user?.id, activeId, messageCount]);
   const skillOptions = (skillCatalog?.skills || []).filter(item => !item.lifecycle).map(item => ({
     value: `${item.id}/${item.namespace}/${item.slug}`, name: item.displayName, version: item.version,
     code: item.namespace + '/' + item.slug,
