@@ -39,3 +39,27 @@ test('恢复是触发锚点，后续实际次数观察与手工办理步骤要�
   assert.equal(check([trigger, probe], '上报动作实际发生 1 次。上报了 2 次。'), false);
   assert.equal(check([trigger, probe], '最多只上报 1 次。'), false);
 });
+
+test('把观测动作和结果中的计量对象、单位与精确值逐一对应', () => {
+  const step = '从设备运行日志读取纸筒的覆膜发生次数。';
+  const action = /覆膜/u;
+  assert.equal(design.measuredActionCount([step], '纸筒的覆膜实际发生次数为 2 次。', action, 2), true);
+  assert.equal(design.measuredActionCount([step], '纸筒覆膜的实际计数等于２次。', action, 2), true);
+  for (const wrong of ['纸筒覆膜成功次数为 2 次。', '纸筒覆膜实际发生次数最多 2 次。', '纸筒覆膜后产出 2 卷。',
+    '纸筒覆膜发生次数为 2 次，覆膜实际计数为 3 次。']) {
+    assert.equal(design.measuredActionCount([step], wrong, action, 2), false, wrong);
+  }
+  assert.equal(design.measuredActionCount(['从装箱日志统计纸筒的装箱次数。'], '纸筒覆膜实际发生次数为 2 次。', action, 2), false);
+});
+
+test('同一行触发自动同步后可以引用后续观察，恢复操作本身不足以证明精确次数', () => {
+  const restore = '恢复扫码器联网，触发盘点数据同步。';
+  const probe = '从接收日志中核对本次库存盘点的提交次数。';
+  const explicit = '盘点数据的提交实际发生次数等于 1 次。';
+  const check = lines => design.coverageMatches({ scenarioId: 2, step: restore, expected: explicit },
+    { steps: lines.join('\n'), expected: explicit });
+  assert.equal(check([restore, probe]), true);
+  assert.equal(check([restore]), false);
+  assert.equal(check([restore, '点击提交盘点数据。', probe]), false);
+  assert.equal(check([restore, '核对已入库的盘点数量。']), false);
+});

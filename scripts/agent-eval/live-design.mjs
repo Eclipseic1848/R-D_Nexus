@@ -60,16 +60,18 @@ export function measuredActionCount(steps, expected, action, expectedCount) {
   // 精确次数要有对应动作的计数步骤。只统计成功动作、给出上下限或统计产出件数，口径均不同。
   const partial = /[不未无约]|没有|[至最][多少]|[大小高低多少]于|超过|上限|下限|成功|失败|平均|允许|可能|预计|计划|[<>≤≥≈]/u;
   const probes = steps.filter(step => measuresAction(step) && !partial.test(step));
-  const directCount = new RegExp('(' + action.source + ')\\s*(?:动作|操作|请求)?\\s*(?:实际)?\\s*(?:发生|执行|触发)?\\s*(\\d+)\\s*次', 'gu');
+  const event = new RegExp(action.source, 'gu');
+  const metric = /^(?:动作|操作|请求)?(?:的)?(?:实际)?(?:发生|执行|触发)?(?:的)?(?:总)?(?:次数|计数)?(?:为|等于|是|=|:)?$/u;
   let observed = false;
   for (const clause of expected.normalize('NFKC').split(/[。；，,;\n]+/u)) {
-    const matches = [...clause.matchAll(directCount)];
-    if (!matches.length) continue;
-    const [match] = matches;
-    if (matches.length !== 1 || !probes.some(step => step.includes(match[1])) || Number(match[2]) !== expectedCount
-      || partial.test(clause) || clause.slice(match.index + match[0].length).trim())
-      return false;
-    observed = true;
+    for (const quantity of clause.matchAll(/(?<![\d.])(\d+)\s*次/gu)) {
+      const label = clause.slice(0, quantity.index);
+      const measuredEvent = [...label.matchAll(event)].at(-1);
+      if (!measuredEvent || !metric.test(label.slice(measuredEvent.index + measuredEvent[0].length).replace(/\s+/gu, ''))) continue;
+      if (!probes.some(step => step.includes(measuredEvent[0])) || Number(quantity[1]) !== expectedCount
+        || partial.test(clause) || clause.slice(quantity.index + quantity[0].length).trim()) return false;
+      observed = true;
+    }
   }
   return observed;
 }
@@ -111,13 +113,20 @@ export function coverageMatches(coverage, item) {
   const state = steps.findIndex(step => rule.state.test(step));
   if (state < 0 || anchor < state) return false;
   const action = steps.findIndex((step, index) => index >= state && rule.action.test(step));
-  // 恢复连接可直接触发自动同步，后续观察属于同一证据链，后续手工提交则属于另一动作。
-  const automatic = action > anchor && coverage.scenarioId === 2 && rule.state.test(steps[anchor])
-    && (measuresAction(steps[action]) || /等待.{0,9}同步/u.test(steps[action]))
-    && !/(?:点击|手动|主动|人工).{0,16}(?:提交|上传|同步|发送)/u.test(steps[action]);
-  if (action < 0 || (action > anchor && !automatic)) return false;
+  let proofEnd = anchor;
+  if (coverage.scenarioId === 2 && rule.state.test(steps[anchor])) {
+    // 同一行可以恢复连接并触发同步，计数仍需后续观察。中途再次手工办理的结果不能归给自动同步。
+    const afterTrigger = steps.slice(anchor + 1);
+    const observation = afterTrigger.findIndex(step => /等待.{0,9}同步/u.test(step)
+      || measuresAction(step) && rule.action.test(step));
+    const manual = afterTrigger.findIndex(step => /(?:点击|手动|主动|人工).{0,16}(?:提交|上报|上传|同步|发送)/u.test(step)
+      || /^(?:提交|上报|上传|发送)/u.test(step) && !measuresAction(step));
+    if (observation < 0 || (manual >= 0 && manual <= observation)) return false;
+    proofEnd = anchor + observation + 1;
+  }
+  if (action < 0 || action > proofEnd) return false;
   return !/(?:不会|不能|未能|没有).{0,6}(?:仅|只)/u.test(coverage.expected)
-    && (coverage.scenarioId === 2 ? expectsOneSubmission(item.expected, steps.slice(state, (automatic ? action : anchor) + 1))
+    && (coverage.scenarioId === 2 ? expectsOneSubmission(item.expected, steps.slice(state, proofEnd + 1))
       : rule.result.test(coverage.expected.normalize('NFKC')));
 }
 
