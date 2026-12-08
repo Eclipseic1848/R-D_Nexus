@@ -10,6 +10,8 @@ import { ChatSession, defineTool } from 'coremind-ai';
 import manifest from '../../package.json' with { type: 'json' };
 import { runCoreMindJson } from '../../server/assistants/coremind-runtime.mjs';
 import { analyzeRequirement } from '../../server/requirements/requirement-analysis.mjs';
+import { createAnalysisWorkspace } from '../../server/requirements/analysis-workspace.mjs';
+import { openStore } from '../../server/storage/store.mjs';
 import { currentAssistantUsage, serveAssistantStream, withAssistantUsage } from '../../server/assistants/assistant-stream.mjs';
 
 function completion(requirements) {
@@ -125,6 +127,74 @@ test('模型返回数值时保留有依据的估算，并根据原文补充明�
   assert.deepEqual([internal.people, internal.hours, internal.cost], ['1 人', '8 人时', '1600 人民币元']);
   assert.equal(outsourced.cost, '400 美元');
   assert.equal(ambiguous.cost, null);
+});
+
+test('本轮明确排除的手选方法不会加载，续问重新适用时沿用原选择，分类只计用量', async t => {
+  const user = { id: 'manager' };
+  const store = openStore(':memory:', undefined, 'skill-selection-test', { username: user.id, name: '经办人' });
+  t.after(() => store.close());
+  const dataRoot = await mkdtemp(join(tmpdir(), 'rd-demand-skills-'));
+  t.after(async () => {
+    assert.equal(dirname(resolve(dataRoot)), resolve(tmpdir()));
+    assert.match(basename(dataRoot), /^rd-demand-skills-/u);
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+  let decisions = [false, true];
+  const provider = createServer((request, response) => {
+    request.resume();
+    const content = JSON.stringify({ uses: decisions, reply: '内部分类结果' });
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    response.end('data: ' + JSON.stringify({ id: 'scope', model: 'deepseek-flash', choices: [
+      { index: 0, delta: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { prompt_tokens: 30, completion_tokens: 8, total_tokens: 38 } })
+      + '\n\ndata: [DONE]\n\n');
+  });
+  await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { provider.closeAllConnections(); provider.close(resolve); }));
+  const selected = '7/delivery/inspection';
+  const catalog = [{ id: 7, name: '设备巡检关单', description: '核对巡检工单', selected: true },
+    { id: 8, name: '工时填报', description: '核对月度工时', selected: false }];
+  const center = async (actor, picked, native, query, choose) => {
+    assert.equal(picked, selected);
+    const allowed = await choose(catalog);
+    return catalog.filter(item => allowed.includes(item.id)).reverse().map(item =>
+      ({ id: 'skillhub-' + item.id + '-10', name: item.name, description: item.description, version: '1.0.0', body: item.description }));
+  };
+  const workspace = createAnalysisWorkspace(store, { retrieve: () => ({ skills: [], knowledge: [] }) }, undefined, undefined, center);
+  const checks = [], replies = [];
+  const run = async (request, options) => {
+    if (request.assistantId === 'requirement-skill-selection') {
+      checks.push(request);
+      return runCoreMindJson(request, options);
+    }
+    replies.push(request);
+    return { ...completion([]), runtime: { skillLoads: request.skills.map(({ id, name, version }) => ({ id, name, version })) } };
+  };
+  const options = { run, dataRoot, baseUrl: 'http://127.0.0.1:' + provider.address().port + '/v1', apiKey: '' };
+  let output = '';
+  const res = Object.assign(new EventEmitter(), { headersSent: true, write: frame => { output += frame; } });
+  const question = '月度工时填报增加可选备注字段，不涉及设备巡检或工单关单。';
+  const first = await serveAssistantStream(res, '/api/requirement-analysis/chat', () => true, async stream => {
+    const thread = await workspace.chat(user, { skill: selected, message: question, materials: [
+      { name: '备注说明.txt', content: Buffer.from('备注由填报人自行决定是否填写。', 'utf8').toString('base64') }] }, options);
+    assert.equal(stream.measuredUsage()?.calls, 1);
+    return thread;
+  });
+  assert.equal(checks[0].input.question, question);
+  assert.match(checks[0].input.materials[0].text, /填报人/u);
+  assert.deepEqual(checks[0].input.candidates, catalog.map(({ name, description }) => ({ name, description })));
+  assert.doesNotMatch(output, /event: delta|内部分类结果/u);
+  assert.equal(replies[0].preferredSkillId, undefined);
+  assert.equal(first.selectedSkill, selected);
+  assert.deepEqual(first.messages.at(-1).skillLoads.map(item => item.id), ['skillhub-8-10']);
+
+  decisions = [true, true];
+  const next = await workspace.chat(user, { threadId: first.id, message: '沿用上轮的工时要求，补查巡检工单尚未关单的原因。' }, options);
+  assert.ok(checks[1].input.history.some(item => item.content === question));
+  assert.deepEqual(replies[1].skills.map(item => item.id), ['skillhub-8-10', 'skillhub-7-10']);
+  assert.equal(replies[1].preferredSkillId, 'skillhub-7-10');
+  decisions = [];
+  await assert.rejects(workspace.chat(user, { threadId: first.id, message: '继续核对' }, options), { status: 502 });
+  assert.deepEqual(store.thread(user.id, first.id).messages, next.messages);
 });
 
 test('CoreMind 保留工具结果和会话，并在本轮恢复不完整的 JSON', async t => {

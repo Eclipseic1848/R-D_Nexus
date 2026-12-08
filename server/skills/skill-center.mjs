@@ -71,6 +71,16 @@ export function createSkillCenter(store, { url, publicUrl = url, namespace, toke
     return (await Promise.all([released, linked])).flat();
   }
 
+  async function relatedForTurn(user, query, token) {
+    const terms = Array.from(new Intl.Segmenter('zh', { granularity: 'word' }).segment(query.slice(0, 1000)))
+      .filter(term => term.isWordLike && term.segment.length >= 2).map(term => term.segment);
+    const found = await lookup(user, [...new Set(terms)].slice(-6).join(' '), token);
+    const score = skill => new Set(terms.filter(term => (skill.displayName + ' ' + skill.summary).includes(term))).size;
+    return (found.length ? found : await lookup(user, '', token, 60))
+      .filter(skill => visible(user, skill)).map(skill => ({ skill, score: score(skill) }))
+      .sort((a, b) => b.score - a.score).slice(0, 3).map(row => row.skill);
+  }
+
   async function targetOf(user, target, token, includePaused = false) {
     const source = scopedSource(user, target);
     if (source === null) return null;
@@ -292,34 +302,50 @@ export function createSkillCenter(store, { url, publicUrl = url, namespace, toke
       return { lifecycle: lifecycle.change({ registry, skillHubId: target.id, versionId: result.skill.versionId,
         action, actor: user.id, reason }) };
     },
-    async forTurn(user, selected, available, query) {
-      const picked = selected && selection(selected);
+    /** @param {(metadata: {id: number, name: string, description: string, selected: boolean}[]) => number[] | Promise<number[]>} [choose] */
+    async forTurn(user, selected, available, query, choose) {
+      const picked = selected ? selection(selected) : null;
+      const unavailable = () => fail(404, '当前办理方法已停用或不在你的使用范围内，请重新选用');
       try {
         const token = picked ? requireToken(user) : accounts.token(user.id);
         if (!token) return available;
-        const terms = Array.from(new Intl.Segmenter('zh', { granularity: 'word' }).segment(query.slice(0, 1000)))
-          .filter(term => term.isWordLike && term.segment.length >= 2).map(term => term.segment);
-        const found = await lookup(user, [...new Set(terms)].slice(-6).join(' '), token);
-        const score = skill => new Set(terms.filter(term => (skill.displayName + ' ' + skill.summary).includes(term))).size;
-        const matches = (found.length ? found : await lookup(user, '', token, 60))
-          .filter(skill => visible(user, skill)).map(skill => ({ skill, score: score(skill) }))
-          .sort((a, b) => b.score - a.score).slice(0, 3).map(row => row.skill);
-        const candidates = picked ? [picked, ...matches.filter(skill => skill.id !== picked.id)] : matches;
-        const actual = await Promise.all(candidates.map(async (target, index) => {
-          const source = scopedSource(user, target);
-          if (source === null || lifecycle.get(registry, target.id)) return null;
-          const published = await hub.loadPublished(target.namespace, target.slug, source ? sourceToken : token, target.id).catch(error => {
-            if ((!picked || index > 0) && error instanceof SkillHubError && [400, 403, 404].includes(error.status)) return null;
+        const candidates = new Map();
+        if (picked) {
+          if (picked.namespace === sourceNamespace) {
+            const profile = await hub.whoami(token);
+            if (profile.userId !== accounts.profile(user.id)?.userId) fail(403, '请重新关联你的 SkillHub 账号');
+          }
+          const current = await targetOf(user, picked, token).catch(error => {
+            if (error instanceof SkillHubError && error.status === 403) return null;
             throw error;
           });
+          if (!current) unavailable();
+          candidates.set(picked.id, current.skill);
+        }
+        const matches = await relatedForTurn(user, query, token).catch(error => {
+          if (picked && error instanceof SkillHubError) return [];
+          throw error;
+        });
+        for (const skill of matches) if (!candidates.has(skill.id)) candidates.set(skill.id, skill);
+        if (!candidates.size) return available;
+        const metadata = [...candidates.values()].map(skill => ({
+          id: skill.id, name: skill.displayName, description: skill.summary, selected: skill.id === picked?.id,
+        }));
+        const allowed = choose ? new Set(await choose(metadata)) : new Set(candidates.keys());
+        const actual = await Promise.all([...candidates.values()].filter(target => allowed.has(target.id)).map(async target => {
+          const source = scopedSource(user, target);
+          if (source === null || lifecycle.get(registry, target.id)) return target.id === picked?.id ? unavailable() : null;
+          const published = await hub.loadPublished(target.namespace, target.slug, source ? sourceToken : token, target.id)
+            .catch(error => {
+              if (error instanceof SkillHubError && (target.id !== picked?.id || error.status === 403)) return null;
+              throw error;
+            });
           const item = visible(user, published);
-          if (!item) return null;
-          const body = skillBody(item.markdown);
-          if (!body) return null;
+          const body = item && skillBody(item.markdown);
+          if (!body) return target.id === picked?.id ? unavailable() : null;
           return { id: 'skillhub-' + item.id + '-' + item.versionId, name: item.displayName, description: item.summary,
             version: item.version, body, ...(item.sourceRecordId && { recordId: item.sourceRecordId }) };
         }));
-        if (picked && !actual[0]) fail(404, '当前办理方法已停用或不在你的使用范围内，请重新选用');
         return [...actual.filter(Boolean), ...available];
       } catch (error) {
         if (!picked && (error instanceof SkillHubError || error.status === 409)) return available;

@@ -23,7 +23,7 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
   const picked = '5/restricted/acceptance-with-source';
   const searches = [], contentReads = [];
   const sourceReaders = new Set([owner.id]), memberHiddenIds = new Set();
-  let searchMatches = true, serviceAccess = true;
+  let searchMatches = true, serviceAccess = true, searchUnavailable = false, brokenFileId;
   const hub = createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const user = req.headers.authorization === 'Bearer owner-test' ? owner
@@ -35,6 +35,7 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
     if (url.pathname === '/api/v1/me/namespaces') return json(user.id === owner.id ?
       ['delivery', 'restricted'].map(slug => ({ slug, currentUserRole: 'ADMIN', status: 'ACTIVE' })) : []);
     if (url.pathname === '/api/web/skills') {
+      if (searchUnavailable) return res.writeHead(503).end();
       const query = url.searchParams.get('q');
       searches.push(query);
       if (url.searchParams.get('namespace') === 'restricted') return json({ items: user.id === member.id ? [] : [protectedSkill] });
@@ -49,6 +50,7 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
     if (url.pathname === detail) return json({ ...skill, canManageLifecycle: user.id === owner.id });
     const version = skill.publishedVersion.version;
     if (url.pathname === detail + '/versions/' + version + '/file' && url.searchParams.get('path') === 'SKILL.md') {
+      if (skill.id === brokenFileId) return res.writeHead(503).end();
       contentReads.push({ user: user.id, id: skill.id, version });
       return res.writeHead(200, { 'Content-Type': 'application/octet-stream' })
         .end('---\nname: ' + skill.slug + '\n---\n' + skill.displayName + ' ' + version);
@@ -98,6 +100,33 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
 
   protectedSkill.publishedVersion = { id: 45, version: '2.0.0', status: 'PUBLISHED' };
   searchMatches = true;
+  await t.test('先按手选和自动召回的元数据筛选，只读本轮适用的正文', async () => {
+    const available = [{ id: 'native-2', name: '此前确认的办理方法' }];
+    for (const selected of [picked, '']) {
+      let decisions = 0;
+      const before = contentReads.length;
+      const result = await center.forTurn(owner, selected, available, question, metadata => {
+        decisions++;
+        assert.deepEqual(metadata.filter(row => row.id === protectedSkill.id), [{
+          id: protectedSkill.id, name: protectedSkill.displayName, description: protectedSkill.summary, selected: Boolean(selected),
+        }]);
+        assert.ok(metadata.some(row => row.id === target.id && !row.selected));
+        return [];
+      });
+      assert.equal(decisions, 1);
+      assert.deepEqual(result, available);
+      assert.equal(contentReads.length, before);
+    }
+    const onlyAuto = await center.forTurn(owner, picked, [], question, () => [target.id, 9999]);
+    assert.deepEqual(onlyAuto.map(row => row.id), [matched.id]);
+    searchUnavailable = true;
+    const onlySelected = await center.forTurn(owner, picked, [], question, rows => rows.map(row => row.id));
+    assert.deepEqual(onlySelected.map(row => row.id), ['skillhub-5-45']);
+    searchUnavailable = false;
+    brokenFileId = target.id;
+    assert.deepEqual((await center.forTurn(owner, picked, [], question)).map(row => row.id), ['skillhub-5-45']);
+    brokenFileId = undefined;
+  });
   const [latest, automatic, ...rest] = await center.forTurn(owner, picked, [], question);
   assert.deepEqual([latest.id, latest.version, latest.body, latest.recordId], ['skillhub-5-45', '2.0.0', '需求验收条件核对 2.0.0', recordId]);
   assert.equal(automatic.id, matched.id);
@@ -106,7 +135,7 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
   const targetReads = contentReads.filter(read => read.id === protectedSkill.id).length;
   await assert.rejects(center.change(member, picked, 'pause', '试验', () => member), { status: 403 });
   await center.change(owner, picked, 'pause', '调整验收范围', () => owner);
-  await assert.rejects(center.forTurn(owner, picked, [], question), { status: 404 });
+  await assert.rejects(center.forTurn(owner, picked, [], question, () => assert.fail('停用技能不可进入适用性判断')), { status: 404 });
   assert.ok(!(await center.forTurn(owner, '', [], question)).some(skill => skill.id === latest.id));
   await center.change(owner, picked, 'resume', '', () => owner);
   protectedSkill.publishedVersion.status = 'YANKED';
