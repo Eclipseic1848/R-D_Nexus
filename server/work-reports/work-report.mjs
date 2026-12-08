@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from '../ontology/catalog.mjs';
-import { currentAssistantStream } from '../assistants/assistant-stream.mjs';
+import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { dailyTaskIds } from '../assistants/assistant.mjs';
 import { runCoreMindJson } from '../assistants/coremind-runtime.mjs';
 import { shanghaiDate, validCalendarDate } from '../../shared/time/time.mjs';
@@ -144,6 +144,9 @@ export function createWorkReportWorkspace({ store, canRead, canWrite, submitWork
       return latest.candidates;
     };
     currentAssistantStream()?.setPreviewCheck(() => JSON.stringify(review()) === JSON.stringify(candidates));
+    currentAssistantUsage()?.recordStep('已查找当天可以填报的工作', { source: `${date} 的本人工作和本次填写的原文`,
+      path: candidates.length ? '本人 → 当天可填报的活动' : undefined,
+      action: '按本人在这一天可填报的范围筛选归属', result: candidates.length ? `有 ${candidates.length} 项工作可供匹配。` : '没有可匹配的工作归属。' });
     const { value } = await execute({ assistantId: 'employee-work-report', sessionId: randomUUID(),
       systemPrompt: '把员工的原始工作记录按不同工作整理成可核对的中文条目，保留原文里的进度、待办和阻塞。只返回 JSON 对象 {"rows":[{"workId":可选归属ID或null,"description":"正文","sourceQuote":"包含该项实际工作的连续原文","duration":"原文的实际时长表达或空字符串"}]}。归属仅从已给候选选，不能确定或名称重合时给 null。没有注明单项实际工时、只说上午下午、预计或合计时，duration 为空。不要拆分或推算工时，原文片段须逐字引用。每条只包含该项内容，最多30条。',
       input: { sourceText: source, candidates, preferredWorkId: preferred?.id ?? null },
@@ -155,12 +158,18 @@ export function createWorkReportWorkspace({ store, canRead, canWrite, submitWork
       fail(502, '本次未整理出可核对的工作条目，请保留原文后重试');
     }
     const used = new Set();
-    return { rows: value.rows.map(item => {
+    const rows = value.rows.map(item => {
       const candidate = latest.find(row => row.id === item.workId);
       const unique = candidate && (candidate.id === preferred?.id || latest.filter(row => row.name === candidate.name).length === 1);
       return { id: randomUUID(), workId: unique ? candidate.id : null, description: item.description.trim(),
         hours: sourcedHours(source, item.sourceQuote, item.duration, used) };
-    }) };
+    });
+    currentAssistantUsage()?.recordStep('已逐条核对工作归属和工时', {
+      source: '本人工作原文和当天可填报的工作', path: rows.some(row => row.workId) ? '工作条目 → 当天可填报的工作' : undefined,
+      action: '核对每条描述引用的原句；按已选或唯一匹配的工作确定归属，仅从原句换算明确时长',
+      result: `整理出 ${rows.length} 条，${rows.filter(row => !row.workId).length} 条待选归属，${rows.filter(row => row.hours === null).length} 条待填工时。`,
+    });
+    return { rows };
   }
 
   function submit(user, input) {

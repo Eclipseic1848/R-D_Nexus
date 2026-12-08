@@ -42,17 +42,37 @@ export function previewVersionReader(db) {
     FROM assistant_preview_version, pragma_data_version`);
 }
 
-function createMeter(onStatus) {
+function createMeter(onStatus, onRecord) {
   const usage = [];
   const trace = [];
+  function publicDetails(details) {
+    const picked = {};
+    for (const key of ['source', 'action', 'path', 'result']) {
+      if (typeof details?.[key] === 'string' && details[key].trim()) picked[key] = details[key].trim();
+    }
+    return picked;
+  }
   return {
     prediction: '',
     trace,
     status(message, newAction = false) {
       if (!message || (!newAction && trace.at(-1)?.message === message)) return;
-      const step = { message, at: new Date().toISOString() };
+      const step = { message, at: new Date().toISOString(), ...(newAction && { stepId: trace.length + 1 }) };
       trace.push(step);
       onStatus?.(step);
+      return step;
+    },
+    recordStep(message, details, started = undefined, previewDetails = undefined) {
+      const picked = publicDetails(details);
+      if (!message || !Object.keys(picked).length) return;
+      const now = new Date().toISOString();
+      const index = started ? trace.indexOf(started) : -1;
+      const step = index < 0 ? { stepId: trace.length + 1, at: now, message, details: picked }
+        : { ...started, message, completedAt: now, details: picked };
+      if (index < 0) trace.push(step);
+      else trace[index] = step;
+      // 归属可能转交的业务记录，在终稿复核通过后才展示具体名称。
+      onRecord?.(previewDetails ? { ...step, details: publicDetails(previewDetails) } : step);
     },
     usage: entry => usage.push(entry),
     measuredUsage() {
@@ -73,7 +93,7 @@ export function withAssistantUsage(handle) {
 export function serveAssistantStream(res, route, canPreview, handle) {
   const controller = new AbortController();
   res.once('close', () => { if (!res.writableEnded) controller.abort(); });
-  let preview = false, generation = 0, queued, checkPreview;
+  let preview = false, detailsShown = false, generation = 0, queued, checkPreview;
   function emit(event, data) {
     if (res.destroyed || res.writableEnded) return;
     if (!res.headersSent) res.writeHead(200, {
@@ -81,9 +101,10 @@ export function serveAssistantStream(res, route, canPreview, handle) {
     });
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   }
-  function reset() {
+  function reset(withdrawDetails = false) {
     generation += 1;
-    if (preview) emit('reset', {});
+    if (preview || (withdrawDetails && detailsShown)) emit('reset', withdrawDetails && detailsShown ? { withdrawDetails: true } : {});
+    if (withdrawDetails) detailsShown = false;
     preview = false;
   }
   function enqueue(action) {
@@ -92,8 +113,21 @@ export function serveAssistantStream(res, route, canPreview, handle) {
     queued = next;
     void next.then(() => { if (queued === next) queued = undefined; });
   }
+  function withPreviewPermission(send) {
+    // 重查权限可能再次读取同一份资料，不计作用户新发起的查询。
+    const allowed = canPreview(checkPreview && (() => requests.run(undefined, checkPreview)));
+    return typeof allowed === 'boolean' ? send(allowed) : allowed.then(send);
+  }
   const stream = {
-    route, signal: controller.signal, canPreview, reset, ...createMeter(step => emit('status', step)),
+    route, signal: controller.signal, canPreview, reset,
+    ...createMeter(step => enqueue(() => emit('status', step)), step => enqueue(() => {
+      if (res.destroyed || res.writableEnded) return;
+      return withPreviewPermission(allowed => {
+        if (!allowed) return reset(true);
+        emit('step', step);
+        detailsShown = true;
+      });
+    })),
     setPreviewCheck(check) { checkPreview = check; },
     delta(text) {
       if (!text || controller.signal.aborted) return;
@@ -102,18 +136,17 @@ export function serveAssistantStream(res, route, canPreview, handle) {
         if (at !== generation || res.destroyed || res.writableEnded) return;
         const send = allowed => {
           if (at !== generation || res.destroyed || res.writableEnded) return;
-          if (!allowed) return reset();
+          if (!allowed) return reset(true);
           emit('delta', { text });
           preview = true;
         };
-        const allowed = canPreview(checkPreview);
-        return typeof allowed === 'boolean' ? send(allowed) : allowed.then(send);
+        return withPreviewPermission(send);
       });
     },
     finish(status, data) {
       if (!res.headersSent && status >= 400) return false;
       if (status >= 400) {
-        reset();
+        reset([401, 403, 404, 409].includes(status));
         emit('error', { status, message: data.error, ...(data.details && { details: data.details }) });
       }
       else {

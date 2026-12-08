@@ -49,7 +49,8 @@ test('业务成员从工作台记住偏好，再从个人入口更正和忘掉',
   const trace = savedReply.locator('.assistant-process-trace');
   assert.equal(await trace.getAttribute('open'), null);
   await trace.locator('summary').press('Enter');
-  await trace.getByRole('list', { name: '本轮处理步骤' }).getByText('正在保存你确认的个人偏好', { exact: true }).waitFor();
+  await trace.getByRole('list', { name: '本轮处理步骤' }).getByText('已核对并保存个人偏好', { exact: true }).waitFor();
+  await trace.getByText('新增 1 条个人偏好，可在「我的记忆」查看。', { exact: true }).waitFor();
   assert.equal(await savedReply.getByRole('button', { name: '点赞', exact: true }).count(), 0);
   await openSidebarItem(page, '我的账户', '我的记忆');
   const memory = page.getByRole('article', { name: preferred, exact: true });

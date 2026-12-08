@@ -6,7 +6,7 @@ import { createApp } from '../../server/index.mjs';
 import { generateProjectPlan, prepareProjectPlan } from '../../server/projects/project-planning.mjs';
 import { createProjectPlanningWorkspace } from '../../server/projects/project-planning-workspace.mjs';
 import { createProductVersionPlanningWorkspace } from '../../server/products/product-version-planning.mjs';
-import { serveAssistantStream } from '../../server/assistants/assistant-stream.mjs';
+import { currentAssistantUsage, serveAssistantStream, withAssistantUsage } from '../../server/assistants/assistant-stream.mjs';
 import { seedRecords } from '../../server/fixtures/seed.mjs';
 import { openStore } from '../../server/storage/store.mjs';
 import { validateAll } from '../../server/ontology/validate.mjs';
@@ -60,7 +60,11 @@ test('可用的已批准修订可独立开启项目计划和版本核对', async
   assert.equal(versions.get(user, requirementId).latestPlan, null);
   assert.throws(() => projects.confirm(user, requirementId, { threadId: oldThread.id }), { status: 404 });
   assert.throws(() => versions.confirm(user, requirementId, { threadId: oldVersionThread.id }), { status: 404 });
-  const draft = await projects.chat(user, requirementId, { message: '按独立修订拟订任务' });
+  const draft = await withAssistantUsage(async () => {
+    const reply = await projects.chat(user, requirementId, { message: '按独立修订拟订任务' });
+    assert.match(currentAssistantUsage().trace[0].details.path, /需求 → 已批准修订 → 目标版本/u);
+    return reply;
+  });
   assert.notEqual(draft.id, oldThread.id);
   assert.deepEqual(projects.get(user, requirementId).thread, draft);
   const another = await projects.chat(user, requirementId, { message: '从当前修订另外安排测试工作' });
@@ -91,6 +95,23 @@ const source = {
   attachments: [{ id: 'a-1', title: '确认说明', excerpts: [{ id: 'e-1', location: '第 1 页', text: '验收仅涵盖原尺寸图像预览。' }] }],
 };
 const thread = { id: 'plan-1', messages: [{ id: 'm-1', role: 'user', content: '交付日期为 2026-12-01。' }] };
+
+test('项目计划只记录本次实际查到的项目关系', async t => {
+  const store = openStore(':memory:', seedRecords);
+  t.after(() => store.close());
+  const user = { id: 'manager', role: 'manager' };
+  const projectId = 'PRJ-A';
+  const visible = new Set([projectId]);
+  const workspace = createProjectPlanningWorkspace({ store, canRead: (_, row) => visible.has(row.id), canWrite: () => true,
+    digest: JSON.stringify, generate: async () => ({ reply: '已整理', plan: { tasks: [], milestones: [] } }) });
+  const readPath = () => withAssistantUsage(async () => {
+    await workspace.chat(user, projectId, { message: '按项目依据拟订安排' });
+    return currentAssistantUsage().trace[0].details.path;
+  });
+  assert.equal(await readPath(), undefined);
+  visible.add(store.records().find(row => row.type === 'Task' && row.data.taskInProject === projectId).id);
+  assert.equal(await readPath(), '项目 → 所属任务');
+});
 
 test('同事更新需求后，项目计划助手拒绝保存过期答复', async t => {
   const store = openStore(':memory:', seedRecords);
@@ -361,6 +382,9 @@ test('从版本规划先拟任务，正式纳入后保存原草稿', async t => 
   const reply = await inProgress;
   assert.equal(reply.status, 200, JSON.stringify(reply.data));
   assert.equal(reply.data.thread.messages.at(-1).content, '已核对本版范围。');
+  const planSteps = reply.data.thread.messages.at(-1).replyMeta.trace;
+  assert.ok(planSteps.some(step => step.details?.action === '核对适用的计划依据'));
+  assert.match(planSteps.at(-1).details.result, /0 项任务、0 个里程碑/u);
   assert.equal((await request(endpoint)).data.planningHold, undefined);
   const saved = await request(endpoint + '/confirm', confirmation);
   assert.equal(saved.status, 200, JSON.stringify(saved.data));

@@ -41,9 +41,18 @@ export function useAssistantStream(scopeKey = '', finishOnLeave = false) {
     try {
       const result = await streamApi(path, body, {
         signal: controller.signal,
-        onStatus: (message, at) => update(view => ({ ...view, status: message, trace: [...view.trace, { message, at }] })),
+        onStatus: (message, at, stepId) => update(view => ({ ...view, status: message, trace: [...view.trace, { message, at, stepId }] })),
+        onStep: step => update(view => {
+          const index = view.trace.findIndex(item => item.stepId === step.stepId);
+          const trace = index < 0 ? [...view.trace, step] : view.trace.map((item, i) => i === index ? step : item);
+          return { ...view, status: step.message, trace };
+        }),
         onDelta: delta => update(view => ({ ...view, status: view.trace.length ? view.status : '正在接收答复', text: view.text + delta })),
-        onReset: () => update(view => ({ ...view, text: '' })),
+        onReset: withdrawDetails => update(view => {
+          if (!withdrawDetails) return { ...view, text: '' };
+          const trace = view.trace.filter(step => !step.details);
+          return { ...view, text: '', trace, status: trace.at(-1)?.message || '正在复核资料的查看范围' };
+        }),
       });
       controller.signal.throwIfAborted();
       update(idle);

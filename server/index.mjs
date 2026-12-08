@@ -1,7 +1,9 @@
 import { auditActionName } from '../shared/audit/audit-action.js';
 import { createServer as httpServer } from 'node:http';
 import { currentAssistantStream, currentAssistantUsage, isAssistantInteraction, previewVersionReader, serveAssistantStream, wantsAssistantStream, withAssistantUsage } from './assistants/assistant-stream.mjs';
-import { checkedProgress, modelProgress, toolProgress } from './assistants/processing-progress.mjs';
+import { modelProgress, toolProgress } from './assistants/processing-progress.mjs';
+import { queryOutcome, scopedQueryPreview } from './assistants/query-evidence.mjs';
+import { workbenchQueryEvidence } from './workbench/query-evidence.mjs';
 import { createFeedback, feedbackAdmin } from './assistants/assistant-feedback.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +25,7 @@ import { knowledgeAttachmentReader } from './knowledge/knowledge-attachments.ts'
 import { chatWithKnowledge } from './knowledge/knowledge-agent.mjs';
 import { continueReview } from './assistants/review-dialogue.mjs';
 import { discussBusiness, readFormEvidence } from './assistants/business-discussion.mjs';
+import { recordReviewChecks, recordReviewSources } from './assistants/workflow-progress.mjs';
 import { makeReplayReceipt, readDiscussionBasis, replayCapabilities, replayFields } from './assistants/assistant-replay.mjs';
 import { makeBusinessReplay } from './assistants/business-replay.mjs';
 import { discussionCapabilities } from '../shared/assistants/discussion-capabilities.mjs';
@@ -69,7 +72,7 @@ import { governanceEvidenceName, governanceEvidenceNames, governanceReview } fro
 import { governanceFacts, governanceScope } from './governance/governance-discussion.mjs';
 import { modelParseAudit, runCoreMindJson } from './assistants/coremind-runtime.mjs';
 import { createWorkReportWorkspace } from './work-reports/work-report.mjs';
-import { applyWeeklyEdits, departmentWeeklyView, personWeeklyView, projectWeeklyEvidence, projectWeeklyReportKind, projectWeeklyView } from './operations/weekly-review.ts';
+import { applyWeeklyEdits, departmentWeeklyView, personWeeklyView, projectWeeklyEvidence, projectWeeklyReportKind, projectWeeklyView, weeklyFactPath } from './operations/weekly-review.ts';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './products/product-version-planning.mjs';
 import { nextCalendarDate, shanghaiDate, shanghaiDateTime, validCalendarDate } from '../shared/time/time.mjs';
 import { accountUsernamePattern } from './storage/work-database.ts';
@@ -894,13 +897,28 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       const workspace = readWorkbench(user);
       const live = toolScope(user, workspace);
       const tool = live.tools.find(item => item.name === definition.name);
-      if (!tool) fail(403, '当前账号无法查询这项业务。');
-      currentAssistantUsage()?.status(toolProgress(tool.name, args[0]), true);
-      const result = await tool.execute(...args);
+      const meter = currentAssistantUsage();
+      if (!tool) {
+        meter?.recordStep('本次查询未办理', { source: '当前账号的业务权限', action: '查询前重新核对可办事项。', result: '当前无权查询，未读取业务资料。' });
+        fail(403, '当前账号无法查询这项业务。');
+      }
+      const title = toolProgress(tool.name, args[0]);
+      const step = meter?.status(title, true);
+      const visible = new Map(workspace.records.map(row => [row.id, row]));
+      const complete = result => {
+        if (!meter) return;
+        const details = workbenchQueryEvidence(tool.name, args[0], result, visible, id => historySourceIds.add(id));
+        const preview = !['admin', 'director'].includes(user.role) ? scopedQueryPreview(tool.name, result, details) : undefined;
+        meter.recordStep(queryOutcome(title, result), details, step, preview);
+      };
+      let result;
+      try { result = await tool.execute(...args); }
+      catch (error) { complete(null); throw error; }
       for (const [id, item] of live.items) scope.items.set(id, item);
       for (const [id, link] of live.links) scope.links.set(id, link);
-      collectSources(result, new Set(workspace.records.map(row => row.id)));
+      collectSources(result, visible);
       reads.push({ name: tool.name, args, fingerprint: digest(result) });
+      complete(result);
       return result;
     } }));
     const memoryReply = await memoryCommand(actor, input?.message, input?.requestId, false);
@@ -919,8 +937,13 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     const user = currentUser();
     // 回复正文也会引用业务事实，发回前核对模型实际读取的内容。
     if (reads.length) {
-      currentAssistantUsage()?.status('正在复核答复用到的业务记录');
+      const meter = currentAssistantUsage();
+      const verification = meter?.status('正在复核答复用到的业务记录', true);
       if (!await toolReadsStillMatch(user, readWorkbench(user))) fail(409, '相关业务记录已更新，请重新提问。');
+      meter?.recordStep('已复核答复所用资料', {
+        source: '本轮查询记录和答复所附资料', action: '按当前账号的权限重新核对了 ' + reads.length + ' 次查询的结果。',
+        result: reply.items.length ? '查询结果一致，答复附有 ' + reply.items.length + ' 条可打开的业务记录。' : '查询结果一致，本轮没有附带业务记录。',
+      }, verification);
     }
     if (reply.memoryDecision?.action === 'forget') {
       const target = preferences.find(item => item.id === reply.memoryDecision.id);
@@ -1360,6 +1383,11 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           return fresh;
         };
         stream?.setPreviewCheck(() => Boolean(reviewedView()));
+        if (['revise', 'organize'].includes(weeklyProject[2])) currentAssistantUsage()?.recordStep('已查阅本周项目事实', {
+          source: `所选项目在 ${view.period.start} 至 ${view.period.end} 的业务记录`, path: weeklyFactPath(view.facts),
+          action: '按项目和周次汇总验收产出、里程碑偏差、阻塞及待协调事项',
+          result: view.facts.length ? `有 ${view.facts.length} 条事实可用于本周报告。` : '这一周没有可用于整理的项目事实。',
+        });
         if (weeklyProject[2] === 'revise') {
           const question = businessText(input.question, '周报调整要求'), draft = input.description;
           if (typeof draft !== 'string' || !draft.trim() || draft.length > 6000) fail(422, '请先填写或整理周报正文');
@@ -1370,7 +1398,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           })) : [];
           const run = withModelAudit(user, 'project-weekly-review', weeklyReportRuntimeOptions?.run);
           const { value } = await run({ assistantId: 'project-weekly-review', sessionId: undefined,
-            tools: [projectWeeklyEvidence(() => reviewedView().facts)],
+            tools: [{ ...projectWeeklyEvidence(() => reviewedView().facts), reportsProgress: true }],
             systemPrompt: '你是项目周报助手。根据实际项目事实、对话和经办人当前的正文回答问题。需要调整时，只改用户要求的段落，保留其他手工编辑。没有查实的原因写待核对。返回 JSON {"answer":"简短回复","changes":[{"original":"逐字复制需要替换的原文","replacement":"修订的文字"}]}。每个 original 在正文中必须唯一；有选择原文时仅在所选范围内修改。仅解释时 changes 为空。',
             input: { project: view.project.title, period: view.period, question, history, draft, selection,
               facts: view.facts.slice(0, 20).map(fact => ({ category: fact.category, text: fact.text, sources: fact.references.map(ref => ref.title) })), totalFacts: view.facts.length },
@@ -1380,6 +1408,9 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           if (inspect().view.basisToken !== view.basisToken) fail(409, '周报的业务依据已更新，请重新核对');
           if (typeof value?.answer !== 'string' || !value.answer.trim()) fail(502, '周报调整未完成，请重试');
           const result = { answer: value.answer.trim(), description: applyWeeklyEdits(draft, value.changes, selection) };
+          currentAssistantUsage()?.recordStep('已核对周报修改位置', { source: selection ? '经办人选中的周报原文' : '当前周报正文',
+            action: '逐处确认替换位置唯一且在本次修改范围内',
+            result: value.changes.length ? `已对照原文处理 ${value.changes.length} 处替换。` : '本轮只回复问题，正文未改动。' });
           const runRecord = saveAssistantRun(store, user, 'project-weekly-review', projectId + ':' + view.period.start, '调整周报',
             { text: question, draft, selection, history, basisToken: view.basisToken }, result, [projectId, ...view.facts.flatMap(fact => fact.references.map(ref => ref.id))]);
           return send(200, runRecord.result);
@@ -1411,6 +1442,9 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
               ...(omitted > 0 ? ['另有 ' + omitted + ' 条原始记录可回查。'] : [])].join('\n');
           }).join('\n\n');
           const result = { description };
+          currentAssistantUsage()?.recordStep('已按业务事项整理周报正文', { source: '本周项目事实及其对应出处',
+            action: '将有效改写对回原始事实，其余使用原记录，按周报四类事项归类',
+            result: `${edited.size} 条采用整理后的表述，${view.facts.length - edited.size} 条沿用原文；每类正文最多列出五条。` });
           const runRecord = saveAssistantRun(store, user, 'project-weekly-review', projectId + ':' + view.period.start, '整理周报',
             { text: '根据本周项目事实整理周报', basisToken: view.basisToken }, result, [projectId, ...view.facts.flatMap(fact => fact.references.map(ref => ref.id))]);
           return send(200, runRecord.result);
@@ -1530,6 +1564,11 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
             && checks.every(({ hash, read }) => hash === digest(read(visible)));
         };
         stream?.setPreviewCheck(verifyInquirySources);
+        currentAssistantUsage()?.recordStep('已查阅所选期间的指标依据', {
+          source: `所选指标、统计对象及 ${facts.period.start} 至 ${facts.period.end} 的统计记录`,
+          path: facts.observation ? '指标 → 所选对象和期间的观测记录' : undefined, action: '按指标、对象及期间匹配读数，并核对目标和可见来源',
+          result: `当前状态为“${facts.status}”，有 ${facts.sources.length} 条可见来源；${facts.target ? '查到对应目标' : '未找到对应目标'}。`,
+        });
         const result = await answerIndicatorInquiry(question, turns, { view,
           periods: checkRead(visible => indicatorInquiry({ ...bound, records: visible }).periods),
           read: checkRead((visible, periodId, comparisonPeriodId) => indicatorInquiry({ ...bound, periodId, comparisonPeriodId,
@@ -1549,6 +1588,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         if (previous && (store.thread(user.id, previous.id)?.response.turns?.length || 1) !== turns.length)
           fail(409, '会话已有新回答，请从最近问数重新打开');
         const askedAt = date(), turn = { question, askedAt, answer: result.answer, citations: result.citations };
+        currentAssistantUsage()?.recordStep('已复核问数答复的引用', { source: '本轮使用的指标读数、查询结果和原始依据',
+          action: '按最新权限和本轮读取时的记录重新比对', result: `本轮答复列出 ${result.citations.length} 条引用。` });
         const response = { id: thread.id, ...turn, facts, turns: [...turns, turn], selection: bound };
         store.saveThread(user.id, { ...thread, updatedAt: askedAt, response });
         return send(200, response);
@@ -1612,6 +1653,9 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           review(store.records());
           const current = store.session(token);
           if (current?.role !== 'admin') fail(403, '当前授权已更新，请重新打开治理档案');
+          currentAssistantUsage()?.recordStep('已整理治理核对说明', { source: '当前本体目录、核对发现和受影响范围',
+            path: view.findings.some(finding => finding.records.length) ? '治理发现 → 涉及的业务记录' : undefined, action: revision ? '将修改建议逐处匹配至治理说明原文' : '按冲突和影响范围起草说明，并复核本体和记录版本',
+            result: `本次有 ${view.findings.length} 项发现，涉及 ${view.affected.length} 类影响对象；说明已拟好，等待经办人复核。` });
           const scope = input.candidate ? governanceScope(input, digest)
             : contextId || (input.catalogKind && input.catalogId ? input.catalogKind + ':' + input.catalogId : 'data');
           const runRecord = saveAssistantRun(store, current, 'governance.note', scope, '拟订治理说明',
@@ -1674,6 +1718,10 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         if (applicationRoute[2] === 'suggest') {
           const { view, basis } = review(store.records());
           stream?.setPreviewCheck(() => Boolean(review(store.records(), readCurrentUser())));
+          currentAssistantUsage()?.recordStep('已核对申报要求与材料', { source: '本案适用要求、经办人所选材料、审查轮次和期限',
+            path: basis.selections.size ? '申报事项 → 适用要求 → 所选材料' : basis.rules.length ? '申报事项 → 适用要求' : undefined,
+            action: '逐项匹配已选择的要求与本案材料，汇集相关办理期限',
+            result: `本次核对 ${basis.rules.length} 项要求，${basis.selections.size} 项已选材料，${basis.rules.length - basis.selections.size} 项待补材料；有 ${basis.deadlineNotes.length} 条期限信息。` });
           const draft = await draftApplicationFollowUp(view, basis, {
             ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...applicationPreparationRuntimeOptions,
             run: withModelAudit(user, 'application.note', applicationPreparationRuntimeOptions?.run),
@@ -1682,6 +1730,9 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           review(store.records());
           const current = store.session(token);
           if (!current) fail(401, '请重新登录');
+          currentAssistantUsage()?.recordStep('已整理申报待办草稿', { source: '本轮选用的申报要求与材料依据',
+            action: input.revision ? '按经办人意见修订现有待办草稿并复核材料版本' : '拟订待办标题和办理说明，再核对材料和期限是否仍有效',
+            result: '已整理待办标题和说明，等待经办人核对保存。' });
           const runRecord = saveAssistantRun(store, current, 'application.note', caseId, '拟订申报待办',
             { text: input.revision?.instruction || '根据申报要求拟订待办', basisToken: input.basisToken, revision: input.revision, sourceIds: basis.sourceIds },
             draft, [caseId, ...basis.sourceIds]);
@@ -1736,6 +1787,10 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           const view = review(store.records());
           stream?.setPreviewCheck(() => Boolean(review(store.records(), readCurrentUser())));
           const revision = textRevision(input.revision);
+          currentAssistantUsage()?.recordStep('已核对报价说明的依据', { source: '所选商机、关联客户、客户需求和技术资料',
+            path: [view.opportunity.customers.length && '商机 → 关联客户', view.requirements.length && '商机 → 需求或客户沟通记录',
+              view.plans.length && '商机及关联业务 → 技术资料'].filter(Boolean).join('；'), action: '按当前商机筛选可见依据，提取交付范围和待确认项所需资料',
+            result: `关联 ${view.opportunity.customers.length} 个客户，找到 ${view.requirements.length} 条需求、${view.plans.length} 份技术资料。` });
           const { run = runCoreMindJson, ...runtimeOptions } = quotePreparationRuntimeOptions || {};
           const source = item => ({ title: item.title, ...(item.revision && { 修订: item.revision }), description: item.description });
           const { value } = await withModelAudit(user, 'quote-preparation', run)({ assistantId: 'quote-preparation', sessionId: undefined,
@@ -1747,6 +1802,9 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           if (!description.trim() || description.length > 6000) fail(502, '报价说明未整理完整，请重新拟订');
           const current = store.session(token) || fail(401, '请重新登录');
           review(store.records(), current);
+          currentAssistantUsage()?.recordStep('已整理报价说明草稿', { source: revision ? '经办人当前的报价说明及修改意见' : '已核对的商机依据',
+            action: revision ? '将修订定位到原文并复核报价依据版本' : '起草交付范围说明并复核报价依据版本',
+            result: '已形成供经办人复核的说明，未写入正式报价。' });
           const runRecord = saveAssistantRun(store, current, 'quote.note', quoteId || opportunityId, '拟订报价说明',
             { text: revision?.修改意见 || '根据商机、客户需求和技术资料拟订报价说明', revision, basisToken: view.basisToken }, { description },
             [opportunityId, quoteId, ...view.opportunity.customers.map(item => item.id),
@@ -2071,8 +2129,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         }
         if (input.discuss === true && [...discussionCapabilities, 'procurement.prepare', 'value.measure'].includes(input.capabilityId)) {
           const asOf = replayCapabilities.has(input.capabilityId) ? shanghaiDate() : undefined;
-          const read = (actor, records, fields) => {
-            const args = { records, fields, user: actor, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, canRead, canWrite, asOf };
+          const read = (actor, records, fields, progress) => {
+            const args = { records, fields, user: actor, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, canRead, canWrite, asOf, progress };
             if (asOf) return readDiscussionBasis(args);
             if (['procurement.prepare', 'value.measure'].includes(input.capabilityId)) return readFormEvidence(input.capabilityId, { ...args, filesForRecord }, fields);
             const result = input.capabilityId === 'cost.check' ? reviewCost(costCheckAccess(args))
@@ -2143,10 +2201,17 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           && (previous.capabilityId !== input.capabilityId || (previous.contextId || null) !== (input.contextId || null));
         let thread = previous && !changedRecordContext ? previous : { id: randomUUID(), title: '', messages: [], createdAt: date() };
         const asOf = replayCapabilities.has(input.capabilityId) ? shanghaiDate() : undefined;
-        const args = { records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, canRead, canWrite, asOf };
-        const modelForCapability = options => ({ run: withModelAudit(user, input.capabilityId, options?.run),
-          currentArgs: () => ({ ...args, user: readCurrentUser() || fail(401, '请重新登录'), records: store.records() }),
-        });
+        const args = { records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, canRead, canWrite, asOf, progress: currentAssistantUsage() };
+        const modelForCapability = options => {
+          const run = withModelAudit(user, input.capabilityId, options?.run);
+          return {
+            run: (request, ...settings) => {
+              recordReviewSources(args.progress, request);
+              return run(request, ...settings);
+            },
+            currentArgs: () => ({ ...args, user: readCurrentUser() || fail(401, '请重新登录'), records: store.records() }),
+          };
+        };
         const daily = input.capabilityId === 'daily.compose' && input.compose === true ? await composeDailyReply(args, modelForCapability(dailyRuntimeOptions)) : null;
         const priorRisk = input.capabilityId === projectExecutionCapability.id && previous?.capabilityId === input.capabilityId && previous.contextId === input.contextId
           && previous.messages.findLast(item => item.execution)?.execution.risks[0]?.id === input.fields?.taskId ? previous : null;
@@ -2194,8 +2259,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         }
         const focused = daily || execution || change || design || rectification;
         const reply = daily?.reply ?? execution ?? change ?? design ?? rectification ?? delivery ?? cost ?? assistantReply(args);
-        const checked = checkedProgress(input.capabilityId);
-        if (checked) currentAssistantUsage()?.status(checked);
+        recordReviewChecks(args.progress, reply);
         const reviewLabel = execution ? '核对项目进展与风险' : change ? '核对需求变更影响' : design ? '拟订测试用例'
           : rectification ? '拟订整改与复验' : delivery ? '核对交付验收' : cost ? '核对投入成本' : '';
         const original = (execution && input.message?.trim()) || reviewLabel || (daily?.originalContent ?? input.message.trim());

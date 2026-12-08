@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
 import { catalog } from '../ontology/catalog.mjs';
 import { coreMindModel, modelReplyExample, runCoreMindJson } from '../assistants/coremind-runtime.mjs';
+import { currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 
 const estimateFields = ['people', 'hours', 'cost'];
 const evidenceFields = new Set(['description', 'scope', 'acceptanceCriteria', 'capability', 'feasibility', ...estimateFields]);
@@ -147,11 +148,20 @@ export async function analyzeRequirement({
       additionalProperties: false,
     },
     effect: { operations: ['read'], reversible: true },
-    execute: async ({ sourceId }) => sourceId ? sources.get(sourceId) || { found: false }
-      : allSources.map(({ id, sourceName, locator }) => ({ id, sourceName, locator })),
+    execute: async ({ sourceId }) => {
+      if (sourceId) {
+        const found = sources.get(sourceId);
+        currentAssistantUsage()?.recordStep('已回查需求分析材料', { source: '本轮可引用的对话、附件摘录和知识',
+          action: '按引用位置查找对应原文', result: found ? '找到了对应原文。' : '可用材料中没有找到这个位置。' });
+        return found || { found: false };
+      }
+      currentAssistantUsage()?.recordStep('已查看需求资料目录', { source: '本轮可引用的对话、附件摘录和知识',
+        action: '列出可供分析的来源及其位置', result: `本轮有 ${allSources.length} 条来源可查。` });
+      return allSources.map(({ id, sourceName, locator }) => ({ id, sourceName, locator }));
+    },
   });
   const { value, runtime } = await run({
-    assistantId: 'requirement-analysis', sessionId, skills, tools: [readSources],
+    assistantId: 'requirement-analysis', sessionId, skills, tools: [{ ...readSources, reportsProgress: true }],
     systemPrompt: `${instructions()}\n本体业务定义：${JSON.stringify(ontology)}`,
     input,
   }, runtimeOptions);

@@ -171,11 +171,12 @@ function draftStatus(assistantId, value) {
   return '';
 }
 
-export function subscribeModelStream(session, stream, { assistantId, input, previewText, tools = [] }, meter = stream) {
+export function subscribeModelStream(session, stream, { assistantId, input, previewText, tools = [], selectedSkills }, meter = stream) {
   const fields = streamedFields(assistantId, previewText, input);
   const markdownField = changeMarkdownField(assistantId);
   const original = revisionOriginal(assistantId, input);
   const selfReporting = new Set(tools.filter(tool => tool.reportsProgress).map(tool => tool.name));
+  const skillCalls = new Map();
   const internalResult = ['workbench-memory-intent', 'workbench-document-layout', 'test-design-coverage'].includes(assistantId);
   let source = '', sent = '', timer, lastFlush = 0, stage = '';
   let pendingRequest, shownAnswer = false, queried = false, started = false;
@@ -261,10 +262,24 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
     if (event.type === 'tool_call') {
       reset();
       // 工作台和问策在获准执行时记录；其余工具由此记录每次调用，包括连续查询同一工具。
-      if (!selfReporting.has(event.tool)) meter?.status?.(toolProgress(event.tool, event.args), true);
+      if (!selfReporting.has(event.tool)) {
+        const started = meter?.status?.(toolProgress(event.tool, event.args), true);
+        if (event.tool === 'load_skill') skillCalls.set(event.callId, { started, skill: selectedSkills?.get(event.args?.id) });
+      }
     } else if (event.type === 'tool_result') {
       queried = true;
-      if (event.isError) status('这次查询未能完成');
+      const load = event.tool === 'load_skill' && skillCalls.get(event.callId);
+      if (load) {
+        skillCalls.delete(event.callId);
+        const received = !event.isError && load.skill;
+        const details = { source: '本次业务可使用的已发布办理方法', action: '查找选定的版本并读取办理步骤。',
+          result: received ? '已取得办理步骤，供本轮参考。' : '未取得可用的办理步骤。' };
+        const name = received && load.skill.name;
+        const version = received && /^v?\d+(\.\d+){0,3}$/iu.test(load.skill.version) ? '（版本 ' + load.skill.version + '）' : '';
+        const source = typeof name === 'string' && !/[\r\n<>{}`]/u.test(name) && redactSensitiveText(name) === name
+          ? '已发布的办理方法「' + name + '」' + version : details.source;
+        meter?.recordStep?.(received ? '已读取适用的办理方法' : '未能读取选定的办理方法', { ...details, source }, load.started, details);
+      } else if (event.isError) status('这次查询未能完成');
     } else if (event.type === 'text_delta') {
       if (!stream) return;
       source += event.delta;

@@ -49,33 +49,48 @@ const text = (value, label, required = true, maximum = 6000) => {
 const reference = record => ({ id: record.id, name: name(record), type: record.type });
 export const assistantDraftType = id => registrations.find(item => item.id === id)?.draftType;
 
-function draftRequirement({ fields, messageText, context, draft }) {
+function draftRequirement({ fields, messageText, context, draft, progress }) {
   const title = text(fields.nameZh, '需求名称', false, 120) || messageText.split(/\r?\n/)[0].slice(0, 120);
   const acceptanceCriteria = text(fields.acceptanceCriteria, '验收条件');
+  progress?.recordStep('已整理需求内容和验收条件', {
+    source: '本次填写的需求描述、名称和验收条件',
+    action: '校验验收条件，并确定草稿标题',
+    result: fields.nameZh?.trim() ? '采用填写的名称，生成 1 份待确认的需求草稿' : '采用描述首行作为名称，生成 1 份待确认的需求草稿',
+  });
   return {
     summary: '需求草稿', content: `已整理「${title}」的需求内容和验收条件。`,
     operations: [draft({ nameZh: title, description: messageText, acceptanceCriteria, ...(context ? { aboutEntity: [context.id] } : {}) })],
   };
 }
 
-function draftProjectTasks({ fields, messageText, context, draft }) {
+function draftProjectTasks({ fields, messageText, context, draft, progress }) {
   const provided = fields[assistantDraftForms['project.tasks'].messageField];
   const titles = provided == null || provided === '' ? messageText : provided;
   const lines = projectTaskTitles(text(titles, '任务名称'));
   if (!lines.length || lines.length > 20 || lines.some(line => line.length > 120)) error(400, '一次可编排1至20项任务，每个名称不超过120个字符');
   if (new Set(lines).size !== lines.length) error(400, '任务名称有重复，请先核对逐行任务清单');
+  progress?.recordStep('已按项目拆分任务草稿', {
+    source: provided ? '任务名称栏和当前项目' : '本轮消息和当前项目',
+    action: '逐行整理任务名称，检查数量、长度和重复项',
+    result: `生成 ${lines.length} 项待确认任务，均归入当前项目`,
+  });
   return {
     summary: `${lines.length} 项任务草稿`, content: `已为「${name(context)}」整理 ${lines.length} 项任务草稿。`,
     operations: lines.map(title => draft({ nameZh: title, taskInProject: context.id, description: `项目任务：${title}` })),
   };
 }
 
-function draftDailyLog({ fields, messageText, context, user, draft }) {
+function draftDailyLog({ fields, messageText, context, user, draft, progress }) {
   const inputEffort = fields.effortValue;
   const effort = typeof inputEffort === 'number' || typeof inputEffort === 'string' ? Number(inputEffort) : NaN;
   if (!Number.isFinite(effort) || effort <= 0 || effort > 24) error(400, '实际投入须为大于0且不超过24的小时数');
   const reportedDate = fields.reportedDate == null || fields.reportedDate === '' ? shanghaiDate() : fields.reportedDate;
   if (!validCalendarDate(reportedDate)) error(400, '工作日期无效');
+  progress?.recordStep('已核对日报的任务、日期和工时', {
+    source: '所选任务和本轮填报',
+    action: '核对工作日期和工时范围，并把日报草稿关联到任务',
+    result: '记录了 1 份待本人确认的日报草稿',
+  });
   return {
     summary: '日报草稿', content: `已整理「${name(context)}」${reportedDate} 的工作日报，实际投入 ${effort} 小时。`,
     operations: [draft({ nameZh: `${reportedDate} · ${name(context)}`, description: messageText,
@@ -125,12 +140,14 @@ export async function composeDailyReply(args, { run, currentArgs } = {}) {
   if ((original.progress && !progress) || (original.blockers && !blockers) || description.length > 6000) error(502, '日报正文未整理完成，请重新整理');
   reply.proposal.operations[0].data.description = description;
   reply.proposal.original = original;
+  args.progress?.recordStep('已整理本轮日报正文', { source: '本人填写的进展和阻塞说明', action: '逐项保留已填写的内容，并核对整理后的正文',
+    result: `已整理 ${[progress, blockers].filter(Boolean).length} 项填报内容，留待本人确认` });
   reply.runtime = runtime;
   reply.steps = [{ label: '已整理日报正文', status: 'completed' }, { label: '待核对日报内容', status: 'pending' }];
   return { reply, originalContent: dailyContent(original) };
 }
 
-export function assistantReply({ records, user, capabilityId, contextId, message, fields = {}, canRead, canWrite, includeCostLedger = false, asOf }) {
+export function assistantReply({ records, user, capabilityId, contextId, message, fields = {}, canRead, canWrite, includeCostLedger = false, asOf, progress }) {
   const capability = registrations.find(item => item.id === capabilityId);
   if (!capability || (!capability.readOnly && user.role === 'viewer')) error(403, '请选择当前账号可以办理的事项');
   if (!fields || typeof fields !== 'object' || Array.isArray(fields)) error(400, '办理字段格式无效');
@@ -146,7 +163,7 @@ export function assistantReply({ records, user, capabilityId, contextId, message
   if (capability.execute) {
     const type = capability.draftType;
     const draft = data => ({ kind: 'create', type, data: { entityId: `${type}-${randomUUID()}`, ownedBy: user.personId, ...data } });
-    ({ content, summary, operations } = capability.execute({ fields, messageText, context, user, draft }));
+    ({ content, summary, operations } = capability.execute({ fields, messageText, context, user, draft, progress }));
   } else if (capabilityId === 'version.check') {
     const has = (record, field, value) => list(record.data[field]).includes(value);
     const revisions = visible.filter(item => item.type === 'RequirementRevision' && has(item, 'targetsVersion', context.id));
@@ -162,6 +179,12 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     const release = versionReleaseCheck(context, records, user, canRead, canWrite);
     versionRelease = release.versionRelease;
     references.push(...release.references);
+    progress?.recordStep('已核对版本关联和测试结果', {
+      source: '可查看的需求修订、测试计划、执行记录和缺陷',
+      action: '从目标版本找到测试执行，再按执行记录核对测试结果',
+      ...(results.length && { path: '产品版本 → 针对该版本的测试执行 → 对应测试结果' }),
+      result: `关联 ${requirements.length} 项需求、${plans.length} 份测试计划。${executions.length} 次执行产生 ${results.length} 条已登记结果，另有 ${blockers.length} 项相关缺陷尚未关闭`,
+    });
     content = `「${name(context)}」当前状态：${status(context)}。\n关联需求 ${requirements.length} 项、测试计划 ${plans.length} 项、测试执行 ${executions.length} 次、历次测试结果 ${results.length} 条、未关闭的相关缺陷 ${blockers.length} 项、实施任务 ${tasks.length} 项。${rows.length > 40 ? '\n下方列出前 40 条关联记录。' : ''}`;
   } else if (capabilityId === 'ops.brief') {
     const today = asOf ?? shanghaiDate();
@@ -185,6 +208,11 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     operationsBrief = { overview, rows, goals };
     content = [overview, rows.length ? rows.map(row => `• ${row.text}`).join('\n') : '本月暂无指标观测。', goals].filter(Boolean).join('\n');
     for (const source of new Set([...observations.flatMap(item => item.references), ...objectives, ...activeProjects])) references.push(reference(source));
+    progress?.recordStep('已汇总本月指标和项目概况', {
+      source: '本月指标观测、目标和项目状态',
+      action: '区分已发布和待核实的指标，并按状态统计在管项目',
+      result: `已发布指标 ${published.length} 项，暂无正式值 ${pending.length} 项。目标 ${objectives.length} 项，在管项目 ${activeProjects.length} 项`,
+    });
   } else if (capabilityId === 'application.deadlines') {
     const today = asOf ?? shanghaiDate();
     const day = date => {
@@ -243,6 +271,12 @@ export function assistantReply({ records, user, capabilityId, contextId, message
           return `• ${name(application)} · ${label}：${round.data.replyDueOn}，${remainingText(remaining)}`;
         }).join('\n');
     }
+    progress?.recordStep('已核对申报期限与待答复事项', {
+      source: '在办申报、关联批次、办理回执和审查轮次',
+      action: '分别计算内部截止、批次截止和审查答复期限',
+      ...(replies.length && { path: '申报案件 → 属于该案的审查轮次 → 答复截止日' }),
+      result: `内部逾期 ${overdue.length} 案、30 天内到期 ${upcoming.length} 案。列出 ${filingDates.length} 个批次截止事项、${replies.length} 个待答复轮次`,
+    });
   } else if (capabilityId === 'cost.period') {
     const start = fields.periodStart, end = fields.periodEnd;
     if (!validCalendarDate(start) || !validCalendarDate(end) || start > end) error(400, '请选择有效的期间开始和结束日期');
@@ -302,12 +336,23 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     content = costs.length || allocations.length || budgets.length
       ? `「${name(context)}」${start} 至 ${end} 的期间成本：\n${lines.join('\n')}\n成本记录 ${costs.length} 条、分摊 ${allocations.length} 条、已确认预算 ${budgets.length} 条。`
       : `「${name(context)}」在 ${start} 至 ${end} ${pending.length ? '暂无可计入本期的成本和预算' : '没有已确认的成本或预算记录'}。`;
+    progress?.recordStep('已按期间核算成本和预算', {
+      source: '本项目的已确认成本、分摊、预算和统计期间',
+      action: '按日期归期，排除成本已计入的重复分摊，再按币种比较预算',
+      ...(budgets.length && { path: '项目 → 归属于项目的预算 → 预算关联的统计期间' }),
+      result: `计入 ${costs.length} 条成本、${allocations.length} 条分摊和 ${budgets.length} 条预算。${pending.length} 条预算的归属期间待核对`,
+    });
     if (partialBudgetPeriod) content += '\n预算按相交统计期间的全额列示。';
     if (pending.length) content += '\n预算归属期间待核对：' + pending.map(name).join('、') + '。请核对每项预算关联的统计期间及起止日期。';
   } else if (capabilityId === 'contract.quote-diff') {
     const comparison = compareContractQuote(context, visible, fields.counterpartId);
     content = comparison.content;
     references.push(...comparison.records.map(reference));
+    progress?.recordStep('已查找同一客户的合同比对依据', {
+      source: '所选单据和同一客户下可查看的报价、合同',
+      action: '按客户关联查找对应单据，提取可用于比对的明细',
+      result: comparison.summary,
+    });
   } else if (capabilityId === 'requirement.impact') {
     const byId = new Map(visible.map(item => [item.id, item]));
     const edges = visible.flatMap(item => Object.entries(item.data).flatMap(([key, value]) => catalog.relations[key] ? list(value).filter(id => byId.has(id)).map(id => ({ from: item.id, to: id, label: catalog.relations[key].name })) : []));
@@ -318,10 +363,22 @@ export function assistantReply({ records, user, capabilityId, contextId, message
         const id = edge.from === current.id ? edge.to : edge.from;
         if (seen.has(id) || paths.length >= 30) continue;
         seen.add(id); const path = [...current.path, `${edge.from === current.id ? '正向' : '反向'}·${edge.label}`];
-        paths.push({ id, path }); queue.push({ id, path, depth: current.depth + 1 });
+        paths.push({ id, path, via: current.id }); queue.push({ id, path, depth: current.depth + 1 });
       }
     }
     references.push(...paths.map(item => reference(byId.get(item.id))));
+    const example = paths.find(item => item.path.length === 2) ?? paths[0];
+    if (progress) {
+      const kind = id => catalog.classes[byId.get(id).type]?.name || '业务记录';
+      const relation = label => label.startsWith('反向·') ? '反查“' + label.slice(3) + '”' : '沿“' + label.slice(3) + '”';
+      const route = example && [kind(context.id), relation(example.path[0]),
+        ...(example.path.length === 2 ? [kind(example.via), relation(example.path[1])] : []), kind(example.id)];
+      const direct = paths.filter(item => item.path.length === 1).length;
+      progress.recordStep('已沿业务关联查找需求的影响范围', {
+        source: '所选需求或修订，以及你可查看的业务记录', action: '先找直接关联，再查下一层。同一记录只计一次',
+        ...(route && { path: route.join(' → ') }), result: `列出 ${direct} 条直接关联和 ${paths.length - direct} 条第二层关联`,
+      });
+    }
     content = paths.length
       ? `「${name(context)}」两层内的关联记录如下，下方提供 ${paths.length} 条记录的入口。\n${paths.slice(0, 12).map(item => `• ${name(byId.get(item.id))}：${item.path.join(' → ')}`).join('\n')}`
       : `「${name(context)}」暂无关联记录。`;

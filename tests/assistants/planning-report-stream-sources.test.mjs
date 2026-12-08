@@ -59,7 +59,7 @@ test('计划与日报的正文可跨无关更新继续，依据更新后停止�
         }, handle);
         if (flow === '工作填报') await output;
         else await assert.rejects(output, { status: 409 });
-        const preview = writes.filter(chunk => !chunk.startsWith('event: status\n'));
+        const preview = writes.filter(chunk => !/^event: (status|step)\n/u.test(chunk));
         assert.deepEqual(preview.map(chunk => chunk.split('\n')[0]), ['event: delta', 'event: delta', 'event: reset']);
         assert.match(preview[1], /无关更新后的正文/u);
         assert.ok(writes.every(chunk => !chunk.includes('更新前的旧正文')));

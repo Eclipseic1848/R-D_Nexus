@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { createApp } from '../../server/index.mjs';
+import { serveAssistantStream } from '../../server/assistants/assistant-stream.mjs';
+import { discussBusiness } from '../../server/assistants/business-discussion.mjs';
 import { seedRecords } from '../../server/fixtures/seed.mjs';
 import { shanghaiDate } from '../../shared/time/time.mjs';
 import { evaluateHistory } from '../../scripts/agent-eval/history.mjs';
@@ -29,6 +32,29 @@ async function login(client, username) { assert.equal((await client('/login', { 
 const proposalOf = result => result.body.thread.messages.findLast(message => message.proposal)?.proposal;
 const draftInput = { capabilityId: 'requirement.draft', contextId: 'PRJ-A', message: '统一记录客户提出的验收条件\n保留评审原文及修订记录', fields: { acceptanceCriteria: '需求有负责人、可定位来源及确定验收条件' } };
 
+test('业务讨论首次查阅的来源移出可见范围时，处理记录也不发送该来源的明细', async () => {
+  const events = [];
+  const response = Object.assign(new EventEmitter(), { writeHead() {}, write: chunk => events.push(chunk) });
+  const row = { id: 'source', version: 1, type: 'Project', data: { nameZh: '范围变更的项目' } };
+  let allowed = true;
+  const result = serveAssistantStream(response, '/api/assistant/chat', check => {
+    try { return check ? check() : true; } catch { return false; }
+  }, () => discussBusiness({ capabilityId: 'ops.brief', message: '本月的指标如何？' }, {
+    store: { records: () => [row] }, currentUser: () => ({ id: 'member' }), canRead: () => allowed, digest: JSON.stringify,
+    read(_actor, _rows, _fields, progress) {
+      const references = allowed ? [{ id: row.id, name: row.data.nameZh, type: row.type }] : [];
+      if (progress) {
+        progress.recordStep('已读取来源', { source: row.data.nameZh, result: '读到 2 笔项目预算' });
+        allowed = false;
+      }
+      return { references };
+    },
+    run: async () => ({ value: { answer: '已核对', sourceIds: [row.id] } }),
+  }));
+  await assert.rejects(result, { status: 409 });
+  assert.doesNotMatch(events.join(''), /范围变更的项目|2 笔项目预算/u);
+});
+
 test('同一份助手历史可核对规则结果和模型依据，并随当前权限与会话删除生效', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'rd-replay-http-'));
   const filename = join(dir, 'isolated.sqlite');
@@ -52,6 +78,13 @@ test('同一份助手历史可核对规则结果和模型依据，并随当前�
     const { status, body } = await owner('/assistant/chat', { ...question, message: '按原业务记录核对' });
     assert.equal(status, 200, JSON.stringify(body));
     const { id } = body.thread;
+    const trace = body.thread.messages.at(-1).replyMeta.trace;
+    if (question.capabilityId === 'requirement.impact') {
+      const step = trace.find(item => item.message === '已沿业务关联查找需求的影响范围');
+      assert.match(step.details.path, /^需求 → (沿|反查)“/u);
+      assert.match(step.details.result, /条直接关联和 \d+ 条第二层关联/u);
+    }
+    if (question.discuss) assert.equal(trace.filter(item => item.message === '已按期间核算成本和预算').length, 2);
     threads.push(id);
     assert.ok(!Object.hasOwn(body.thread.messages.at(-1), 'replay'));
     const receipt = app.store.thread('admin', id).messages.at(-1).replay;
@@ -247,6 +280,7 @@ test('知识问答核对文件出处、承接原件追问，拒绝过期会话�
     const [citation] = reply.knowledgeCitations;
     assert.equal(citation.excerpt, fileText);
     assert.match(citation.location, /第 1 行/u);
+    assert.match(reply.replyMeta.trace.find(step => step.message === '已核实最终答复采用的知识出处').details.source, /发布规程\.txt.*第 1 行/u);
     assert.equal((await viewer('/files/' + citation.fileId)).body, fileText);
     const follow = { threadId: first.body.thread.id, previousMessageId: reply.id };
     const entered = Promise.withResolvers(), finish = Promise.withResolvers();
@@ -275,6 +309,7 @@ test('知识问答核对文件出处、承接原件追问，拒绝过期会话�
     const history = (await viewer('/assistant?capabilityId=knowledge.search')).body.threads[0];
     assert.equal(history.messages.length, 4);
     assert.doesNotMatch(JSON.stringify(history), /srv\/platform|发布规程|KB-RELEASE/u);
+    assert.ok(history.messages.every(turn => !turn.replyMeta?.trace && !turn.trace));
     respond = async () => ({ value: { status: 'answered', answer: '一个虚构出处', sourceIds: ['不存在'] } });
     assert.equal((await ask('从哪里看？')).status, 502);
   } finally { await app.close(); }
@@ -871,6 +906,8 @@ test('测试经办人从已确认修订核对原文、编辑用例并保持适�
     assert.equal(result.status, 200, JSON.stringify(result.body));
     const { id: threadId, messages } = result.body.thread;
     const { testDesign, proposal, references, runtime } = messages.at(-1);
+    const coverageReceipt = messages.at(-1).replyMeta.trace.find(step => step.message === '已将测试用例逐项对回验收条件');
+    assert.match(coverageReceipt.details.result, /生成 2 条用例草稿/u);
     assert.equal(runtime.sessionId, 'test-design-fixture');
     assert.deepEqual(testDesign.cases.map(item => item.quote), [quote, '保留修订依据']);
     assert.deepEqual(references.map(item => item.id), ['REQ-017', 'REV-017-2']);

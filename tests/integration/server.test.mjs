@@ -1126,6 +1126,10 @@ test('经营问数沿已发布快照回查原记录，来源撤权后同步收�
     assert.equal(follow.body.id, reply.body.id);
     assert.deepEqual(follow.body.turns.map(turn => turn.question), ['本期比目标差多少？', '那条没完成的任务具体哪天到期？']);
     assert.deepEqual(follow.body.citations.map(item => item.id), ['INQUIRY-OPEN']);
+    const sampleReads = follow.body.turns.at(-1).replyMeta.trace.filter(step => step.message === '已回查指标样本的原始记录');
+    assert.deepEqual(sampleReads.map(step => step.details.result), ['找到对应样本原件。', '本期没有可查看的对应样本原件。']);
+    assert.equal(sampleReads[0].details.path, '指标观测 → 计算依据 → 样本原件');
+    assert.equal(sampleReads[1].details.path, undefined);
     assert.equal((await viewer(endpoint, 'POST', { threadId: reply.body.id, turnCount: 1, question: '旧标签页追问' })).status, 409);
     for (const question of ['异常数值', '错误出处']) {
       assert.equal((await viewer(endpoint, 'POST', { metricId, scopeId, periodId, question })).status, 502);

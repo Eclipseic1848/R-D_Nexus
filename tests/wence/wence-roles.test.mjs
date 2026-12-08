@@ -268,6 +268,16 @@ test('问策入口按十个指定账号与当前任职授权，中心知识发�
   const algorithm = requests.get('A12719');
   const { thread: datedTasks } = await algorithm('wence/chat', { body: { message: algorithmDueQuestion, requestId: randomUUID() } });
   assert.deepEqual(datedTasks.messages.at(-1).references.map(item => item.id), ['fixture-algorithm-task', 'fixture-algorithm-project']);
+  const receipts = datedTasks.messages.at(-1).replyMeta.trace.filter(step => step.details).map(step => step.details);
+  const filtered = receipts.find(step => step.action.includes('2026-11-30'));
+  assert.match(filtered.path, /从「评测复核」查到所属项目「算法标注项目」/u);
+  const task = receipts.find(step => step.action.includes('打开「评测复核」'));
+  assert.match(task.path, /沿“[^”]+”找到「算法标注项目」/u);
+  assert.match(task.path, /沿“[^”]+”找到「隔离验收人员 A12719」/u);
+  const project = receipts.find(step => step.action.includes('打开「算法标注项目」'));
+  assert.match(project.path, /反查“[^”]+”找到「评测复核」（这一类共 2 条）/u);
+  assert.ok(receipts.some(step => step.result === '没有找到可查看的记录。'));
+  assert.doesNotMatch(JSON.stringify(receipts), /外组交付安排|fixture-|仅供项目负责人的详情/u);
   const { thread: namedTask } = await algorithm('wence/chat', { body: { message: algorithmKeywordQuestion, requestId: randomUUID() } });
   assert.deepEqual(namedTask.messages.at(-1).references.map(item => item.id), ['fixture-algorithm-task', 'fixture-algorithm-project']);
   assert.doesNotMatch(JSON.stringify(await algorithm('wence?evidenceId=fixture-algorithm-project')), /仅供项目负责人的详情/u);

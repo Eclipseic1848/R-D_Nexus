@@ -1,6 +1,7 @@
 import { containsOrganization, effectiveManagementOrganizationId, isManagedOrganization, isManagementRole } from '../../shared/organization/account-roles.mjs';
 import { isA } from '../ontology/catalog.mjs';
 import { defineTool } from 'coremind-ai';
+import { currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { shanghaiDate, validCalendarDate } from '../../shared/time/time.mjs';
 
 type RecordEntry = { id: string; type: string; version: number; updatedAt?: string;
@@ -202,13 +203,31 @@ function weeklyPeople({ records, get, status, projectFor, period, within }: Retu
 export type ProjectWeeklyView = ReturnType<typeof projectWeeklyView> & { basisToken: string };
 export type DepartmentWeeklyView = ReturnType<typeof departmentWeeklyView>;
 
+export function weeklyFactPath(facts: WeeklyFact[]) {
+  const paths = new Set<string>();
+  for (const fact of facts) {
+    const type = fact.references[0]?.type;
+    if (!type) continue;
+    if (isA(type, 'Task')) paths.add('项目 → 所属任务');
+    else if (type === 'Milestone') paths.add('项目 → 里程碑');
+    else if (type === 'Deliverable') paths.add('项目 → 交付物');
+    else if (type === 'DeliveryBatch') paths.add('项目 → 交付物 → 交付批次');
+    else if (['Risk', 'Issue', 'Defect'].includes(type)) paths.add('项目或项目事项 → 影响它的问题或风险');
+  }
+  return [...paths].join('；');
+}
+
 export function projectWeeklyEvidence(read: () => WeeklyFact[]) {
   return defineTool<Record<string, unknown>>({ name: 'read_project_weekly_facts', description: '按类别或业务记录名称查当前项目本周的真实进展与出处，offset 可翻页。',
     parameters: { type: 'object', properties: { query: { type: 'string' }, offset: { type: 'integer', minimum: 0 } }, additionalProperties: false },
     effect: { operations: ['read'], reversible: true }, execute: ({ query, offset }) => {
       const facts = read().filter(fact => [fact.category, fact.text, ...fact.references.map(ref => ref.title)].some(value => value.includes(text(query).trim())));
       const start = typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
-      return { total: facts.length, facts: facts.slice(start, start + 15) };
+      const page = facts.slice(start, start + 15);
+      currentAssistantUsage()?.recordStep('已查找周报所需的项目事实', { source: '本周项目事实及各条记录的业务出处',
+        path: weeklyFactPath(page), action: '按类别、原文或来源名称查找，分批返回匹配记录',
+        result: `匹配 ${facts.length} 条事实，本次提供 ${page.length} 条。` });
+      return { total: facts.length, facts: page };
     } });
 }
 

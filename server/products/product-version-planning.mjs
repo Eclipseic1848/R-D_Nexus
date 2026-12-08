@@ -283,21 +283,33 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
         for (const turn of turns.filter(item => item.role === 'user').slice(-12)) {
           documents.push({ id: turn.id, title: '经办人补充', text: text(turn.content, 4000), proof: 'statement' });
         }
+        currentAssistantUsage()?.recordStep('已整理对照版本可用的资料', { source: '所选产品的对照版本、版本关联记录、附件和经办人补充',
+          path: '产品 → 对照版本及拟纳入版本', action: '核对两个版本的归属，读取可解析的附件及对照记录',
+          result: `整理了 ${sources.length} 条版本依据，${files.length} 份附件中有 ${unreadable.length} 份未能读取。` });
         const readEvidence = defineTool({
           name: 'read_version_evidence', description: '读取对照版本的资料、测试和经办人核对结论',
           parameters: { type: 'object', properties: {}, additionalProperties: false },
           effect: { operations: ['read'], reversible: true },
-          execute: async () => ({ documents, unreadable }),
+          execute: async () => {
+            const tests = sources.filter(item => item.record.type === 'TestResult').length;
+            currentAssistantUsage()?.recordStep('已读取版本范围的对照依据', { source: '版本关联记录、可读取的附件段落和经办人补充',
+              path: tests ? '产品 → 对照版本 → 测试执行 → 测试结果' : '产品 → 对照版本', action: '汇集当前对照版本的证据，标出未能读取的附件',
+              result: `提供 ${documents.length} 条可引用材料，其中 ${tests} 条为测试结果；${unreadable.length} 份附件无法读取。` });
+            return { documents, unreadable };
+          },
         });
         const { value, runtime } = await execute({ assistantId: kind, systemPrompt: instructions(),
           input: { source: current.source, reference: titleOf(chosen.reference), target: titleOf(chosen.target),
             turns: turns.slice(-16).map(({ id, role, content, createdAt }) => ({ id, role, content, createdAt })),
-            ...(sameReference && { previous: previous.items }) }, tools: [readEvidence] });
+            ...(sameReference && { previous: previous.items }) }, tools: [{ ...readEvidence, reportsProgress: true }] });
         currentAssistantUsage()?.status('正在核对版本范围所用的资料');
         review();
         const reply = text(value?.reply, 4000);
         if (!reply) fail(502, '本轮未返回版本核对结果，请再发送一次');
         const items = draftItems(value.items, documents);
+        currentAssistantUsage()?.recordStep('已核对版本范围建议', { source: '本轮范围建议、版本证据和经办人补充',
+          action: '把引用与原文比对，证据不足的事项保留待核实状态',
+          result: `整理了 ${items.length} 个范围事项，其中 ${items.filter(item => item.disposition === 'include').length} 个建议本版补齐，${items.filter(item => item.disposition === 'verify').length} 个建议核实。` });
         const updatedAt = new Date().toISOString();
         const replyMessage = { id: randomUUID(), role: 'assistant', content: reply,
           copyText: versionPlanReplyText(reply, items), createdAt: updatedAt };

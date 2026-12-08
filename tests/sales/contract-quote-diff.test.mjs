@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assistantReply, visibleThread } from '../../server/assistants/assistant.mjs';
+import { compareContractQuote } from '../../server/sales/contract-quote-diff.ts';
 
 const user = { id: 'sales', role: 'manager', personId: 'PERSON-SALES', managementOrgId: 'ORG-SALES' };
 const record = (id, type, data) => ({ id, type, version: 1, frozen: true, data: { entityId: id, nameZh: id, ...data } });
@@ -23,6 +24,7 @@ test('同一客户的报价行与合同义务逐项比对差异', () => {
   assert.match(reply.content, /数量不一致：服务器/u);
   assert.match(reply.content, /合同未列：实施服务/u);
   assert.match(reply.content, /报价未列：培训服务/u);
+  assert.equal(compareContractQuote(records[0], records).summary, '核对 2 条报价明细、2 项合同义务，发现 3 项差异、0 项待核对');
   assert.deepEqual(new Set(reply.references.map(item => item.id)), new Set(['Q-1', 'K-1', 'L-1', 'L-2', 'O-1', 'O-2']));
 });
 
@@ -56,6 +58,7 @@ test('同客多份合同先选对方单据，选定后只比所选合同且前�
     record('O-3', 'ContractObligation', { nameZh: '服务器', quantity: 9, obligationOf: 'K-3' })];
   const pending = ask('Q-1', undefined, source);
   assert.match(pending.content, /选择.*合同/u);
+  assert.equal(compareContractQuote(records[0], source).summary, '有 2 份可选合同，需先选定一份再比对');
   assert.doesNotMatch(pending.content, /数量不一致|未列|未发现/u);
   assert.deepEqual(new Set(pending.references.map(item => item.id)), new Set(['Q-1', 'K-1', 'K-3']));
   for (const rows of [source, [...source].reverse()]) {

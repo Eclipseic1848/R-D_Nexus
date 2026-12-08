@@ -1,5 +1,6 @@
 import { catalog, isA } from '../ontology/catalog.mjs';
 import { claimsPersonalMemory } from '../assistants/model-stream.mjs';
+import { currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { classifyWorkbenchMemory } from './workbench-memory-intent.mjs';
 import { composeWorkbenchDocument } from './workbench-document.mjs';
 import { runCoreMindJson } from '../assistants/coremind-runtime.mjs';
@@ -125,6 +126,13 @@ export async function answerWorkbench(input: unknown, context: WorkbenchContext,
       ? { action: intent.action, preference: intent.preference } : undefined;
   const memoryMessage = intent.action === 'clarify' && 'message' in intent ? intent.message
     : intent.action === 'decline' ? '这条要求只用于本次对话。' : '';
+  if (intent.action === 'clarify' || intent.action === 'decline') {
+    currentAssistantUsage()?.recordStep('已核对这条要求的适用范围', {
+      source: hasThread ? '你本次的要求和本次对话中提到的约定' : '你本次的要求',
+      action: '核对是否要在以后的对话中继续使用这条要求。',
+      result: intent.action === 'decline' ? '这条要求仅用于本次对话。' : '还需要你指出具体是哪条约定。',
+    });
+  }
   const finish = (answer: WorkBenchReply): WorkbenchAnswer => ({ ...answer,
     message: [answer.message, memoryMessage].filter(Boolean).join('\n\n'), ...(decision && { memoryDecision: decision }) });
   if (!intent.needsBusinessReply) {
@@ -213,6 +221,11 @@ export async function answerWorkbench(input: unknown, context: WorkbenchContext,
   if (target && !selected.some(link => link.id === target.id)) selected.push(target);
   const links = selected.map(link => link.id === target?.id
     && date ? { ...link, label: '带入 ' + date + ' 日报草稿', reportDraft: { date, text: message } } : link);
+  if (items.length || links.length) currentAssistantUsage()?.recordStep('已核对答复中的事项和办理入口', {
+    source: '本轮可查看的事项和可打开的业务页面',
+    action: '将答复里提到的事项和入口逐项对应到当前可查看的记录。',
+    result: `保留 ${items.length} 项业务记录和 ${links.length} 个入口。` + (target && date ? date + ' 的日报草稿可带入填报页。' : ''),
+  });
   return finish({ message: target ? message : message.trim(), ...(reportSupplement && { reportSupplement }),
     itemIds: items.map(item => item.id), items, links });
 }

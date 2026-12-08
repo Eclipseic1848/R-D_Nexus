@@ -5,6 +5,30 @@ import test from 'node:test';
 import { createApp } from '../../server/index.mjs';
 import { currentAssistantStream } from '../../server/assistants/assistant-stream.mjs';
 import { subscribeModelStream } from '../../server/assistants/model-stream.mjs';
+import { createWorkbenchTools } from '../../server/workbench/workbench-tools.ts';
+import { workbenchQueryEvidence } from '../../server/workbench/query-evidence.mjs';
+
+test('工作台详情按关系和方向列出本页实际路径，未读的关系和敏感标题不进记录', async () => {
+  const records = [
+    { id: 'p', type: 'Project', data: { nameZh: '试点项目', ownedBy: 'u' } },
+    { id: 'u', type: 'Person', data: { nameZh: '陈工' } },
+    { id: 't1', type: 'Task', data: { nameZh: '装配联验', taskInProject: 'p' } },
+    { id: 't2', type: 'Task', data: { nameZh: '台架试验', taskInProject: 'p' } },
+    { id: 's', type: 'CompensationRecord', data: { nameZh: '个人薪酬 10000', amountFor: 'p' } },
+    { id: 'unrelated', type: 'Task', data: { nameZh: '另一项工作' } },
+  ];
+  const visible = new Map(records.map(row => [row.id, row]));
+  const { tools } = createWorkbenchTools({ desk: { today: '2026-11-23', items: [], reminders: [] }, records, personId: 'u' });
+  const { execute } = tools.find(tool => tool.name === 'read_business_record');
+  const args = { id: 'p' };
+  const data = await execute(args, { callId: 'detail' });
+  const used = new Set();
+  const details = workbenchQueryEvidence('read_business_record', args, data, visible, id => used.add(id));
+  assert.match(details.path, /从「试点项目」沿“[^”]+”找到「陈工」/u);
+  assert.match(details.path, /反查“[^”]+”找到「装配联验」（这一类共 2 条）/u);
+  assert.doesNotMatch(JSON.stringify(details), /个人薪酬|10000|另一项工作|unrelated/u);
+  assert.deepEqual([...used].sort(), ['p', 't1', 't2', 'u']);
+});
 
 test('工作台流式正文保留无关写入后的增量，前文来源归档后撤回并阻止保存', { timeout: 15000 }, async t => {
   const password = randomBytes(18).toString('base64url');
@@ -81,13 +105,20 @@ test('工作台流式正文保留无关写入后的增量，前文来源归档�
   firstGate.change.resolve();
   const partial = await first(secondPart);
   assert.doesNotMatch(partial, /event: (?:reset|result)/u);
+  assert.match(partial, /本页查到 1 条记录。/u);
+  assert.doesNotMatch(partial, /链接验收材料|TASK-SOURCE/u);
   firstGate.finish.resolve();
   assert.match(await first(), /event: result/u);
   const thread = app.store.threads('member', 'workbench')[0];
   assert.deepEqual(thread.messages.at(-1).sourceIds, [source.id]);
-  const stages = thread.messages.at(-1).replyMeta.trace.map(step => step.message);
-  assert.deepEqual(stages.filter(message => ['正在查找和问题相关的业务记录', '正在查看业务详情和相关记录'].includes(message)),
-    ['正在查找和问题相关的业务记录', '正在查看业务详情和相关记录', '正在查看业务详情和相关记录']);
+  const steps = thread.messages.at(-1).replyMeta.trace.filter(step => ['已查找和问题相关的业务记录', '已查看业务详情和相关记录'].includes(step.message));
+  assert.deepEqual(steps.map(step => step.message), ['已查找和问题相关的业务记录', '已查看业务详情和相关记录', '已查看业务详情和相关记录']);
+  assert.match(steps[0].details.result, /本页找到 1 项，包括「链接验收材料」/u);
+  assert.equal(steps[1].details.path, undefined);
+  assert.doesNotMatch(JSON.stringify(steps), /TASK-SOURCE|TASK-OTHER|同事更新另一项任务/u);
+  const verification = thread.messages.at(-1).replyMeta.trace.at(-1);
+  assert.equal(verification.message, '已复核答复所用资料');
+  assert.match(verification.details.action, /核对了 3 次查询/u);
 
   const next = await ask(followUp, thread.id);
   await next('已开始核对。');
