@@ -2,7 +2,8 @@ import { claimsPersonalMemory } from '../assistants/model-stream.mjs';
 
 const layoutPrompt = [
   '你在为本轮实际要交付的文稿规划格式。本人偏好是 Hindsight 召回的候选，逐条判断是否适用于本轮的文种及场景。同一偏好可能同时规定栏目命名和分条，两者要各自落实。本轮明确要求优先；替换整篇主标题并不会取消原来的栏目或分条规则。',
-  '输出 {"uses":[true,false],"title":null,"headings":[],"list":"none","listQuote":null}。uses 按候选顺序逐一填布尔值。尚未适用、已被本轮全面替代的为 false；部分仍适用则为 true。当前问题和适用偏好可作为排版依据，历史帮助消解指代。',
+  '输出 {"uses":[true,false],"title":null,"headings":[],"replacements":[],"list":"none","listQuote":null}。uses 按候选顺序逐一填布尔值。尚未适用、已被本轮全面替代的为 false；部分仍适用则为 true。当前问题和适用偏好可作为排版依据，历史帮助消解指代。',
+  '本轮为已约定的同一栏目重新命名时，replacements 填 [{"from":"从本人偏好摘取的原栏目名","to":"从本轮要求摘取的新栏目名"}]，headings 只列生效的新名。整篇主标题和新增栏目各自独立，不属于替换。无栏目改名时 replacements 填 []。',
   'title 只填明确指定给整篇文稿的准确名字。headings 是各已约定的具体栏目标题，按实际呈现顺序；标题前需要一个自由命名的栏目可以在相应位置填 null。名字逐字摘自本轮话或适用偏好，只取名字本身，不带限定词、引号或 Markdown。没有约定名字就用 null 或 []，不臆造示例。',
   'list 是本次正文应采用的条目形式：bullets（分条）、numbered（顺序编号）或 none。要求列要点、每段拆开列等均表达格式意图。若使用条目，listQuote 逐字摘取本轮或已选偏好中支持该决定的短语，否则为 null。不要生成正文。',
 ].join('\n');
@@ -19,13 +20,20 @@ async function planLayout(request, preferences, run, dataRoot) {
       || !value.uses.every(used => typeof used === 'boolean')) continue;
     const selected = preferences.filter((_, i) => value.uses[i]);
     const sources = [request.问题, ...selected];
-    const quoted = name => typeof name === 'string' && !!name.trim() && !/[\r\n]/u.test(name) && sources.some(text => text.includes(name));
+    const quoted = (name, texts = sources) => typeof name === 'string' && !!name.trim() && !/[\r\n]/u.test(name) && texts.some(text => text.includes(name));
     const headings = value.headings ?? [];
+    const replacements = value.replacements ?? [];
     if ((value.title != null && !quoted(value.title)) || !Array.isArray(headings)
-      || !headings.every(name => name === null || quoted(name))
+      || !Array.isArray(replacements) || !replacements.every(pair => pair && pair.from !== pair.to
+        && quoted(pair.from, preferences) && quoted(pair.to, [request.问题]))
+      || !headings.every(name => name === null || quoted(name) || replacements.some(pair => pair.from === name))
       || !['none', 'bullets', 'numbered'].includes(value.list)
       || (value.list !== 'none' && !quoted(value.listQuote))) continue;
-    return { preferences: selected, title: value.title, headings, list: value.list };
+    const renamed = new Map(replacements.map(pair => [pair.from, pair.to]));
+    const finalHeadings = headings.map(heading => renamed.get(heading) ?? heading);
+    for (const { to } of replacements) if (!finalHeadings.includes(to)) finalHeadings.push(to);
+    return { preferences: selected, title: value.title, list: value.list, replacements,
+      headings: finalHeadings.filter((heading, i) => !replacements.some(pair => pair.to === heading) || finalHeadings.indexOf(heading) === i) };
   }
   throw Object.assign(new Error('文稿格式未核对完整，请重试。'), { status: 502 });
 }
@@ -53,8 +61,11 @@ function documentText(value, preview = false, documentTitle, layout) {
   const blocks = [];
   if (lead && !claimsPersonalMemory(lead)) blocks.push(listBody(lead, layout?.list));
   else if (lead) return;
+  const groups = [];
   for (const [i, section] of sections.entries()) {
-    const heading = headings[i] || section?.heading;
+    const proposedHeading = typeof section?.heading === 'string' ? section.heading.trim() : undefined;
+    const renamed = layout?.replacements.find(pair => pair.from === proposedHeading);
+    const heading = renamed?.to || headings[i] || section?.heading;
     const body = Array.isArray(section?.body) && section.body.every(part => typeof part === 'string')
       ? section.body.join('') : section?.body;
     if (typeof heading !== 'string' || !heading.trim() || typeof body !== 'string' || !body.trim()) {
@@ -62,8 +73,12 @@ function documentText(value, preview = false, documentTitle, layout) {
       return;
     }
     if (claimsPersonalMemory(body)) return;
-    blocks.push('## ' + heading.trim(), listBody(body.trim(), layout?.list));
+    // 同一栏目改名后仍可有多段事实，合并正文并保留第一次出现的位置。
+    const group = layout?.replacements.some(pair => pair.to === heading) && groups.find(item => item.heading === heading);
+    if (group) group.bodies.push(body.trim());
+    else groups.push({ heading, bodies: [body.trim()] });
   }
+  for (const group of groups) blocks.push('## ' + group.heading.trim(), listBody(group.bodies.join('\n'), layout?.list));
   if (!blocks.length) return;
   const message = [documentTitle || layout?.title || value.title?.trim(), ...blocks].filter(Boolean).join('\n\n');
   if (!claimsPersonalMemory(message)) return message;
