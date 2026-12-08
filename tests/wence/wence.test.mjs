@@ -68,6 +68,7 @@ const seed = () => [
 
 test('问策同一周换人时沿用上轮统计区间，明确延长时计入周末', async t => {
   const password = randomBytes(18).toString('base64url');
+  let periodRequest;
   const app = createApp({ filename: ':memory:', initialPassword: password, initialAdmin: { username: 'admin' },
     seed: () => [...seed(), ...staffingWeek('center'), row('weekend-training', 'TrainingActivity', {
       ownedBy: 'WENCE-STAFF-B', participatedBy: ['WENCE-STAFF-B'], currentStatus: '已安排',
@@ -75,11 +76,13 @@ test('问策同一周换人时沿用上轮统计区间，明确延长时计入�
     })],
     wenceRuntimeOptions: { run: async ({ input, tools }) => {
       const first = input.对话.length === 0;
-      const report = await tools.find(item => item.name === 'read_center_staffing').execute({
-        asOf: '2026-11-25', from: '2026-11-23', through: first ? '2026-11-27' : '2026-11-29',
+      const staffing = tools.find(item => item.name === 'read_center_staffing');
+      assert.ok(staffing.parameters.required.includes('usePreviousPeriod'));
+      const report = await staffing.execute({
+        asOf: '2026-11-25', ...(periodRequest ?? { from: '2026-11-23', through: first ? '2026-11-27' : '2026-11-29' }),
         personId: first ? 'WENCE-STAFF-A' : 'WENCE-STAFF-B',
       }, { callId: 'staffing' });
-      return { value: { message: `${report.from} 至 ${report.through}，占用 ${report.staffing[0].bookedHours} 人时。` } };
+      return { value: { message: report.error || `${report.from} 至 ${report.through}，占用 ${report.staffing[0].bookedHours} 人时。` } };
     } },
   });
   t.after(() => app.close());
@@ -103,6 +106,35 @@ test('问策同一周换人时沿用上轮统计区间，明确延长时计入�
   assert.match(follow.messages.at(-1).message, /2026-11-27.*5 人时/u);
   const extended = await ask('同一周也把截止日期延长到周日，再查赵晴。', first.id);
   assert.match(extended.messages.at(-1).message, /2026-11-29.*7 人时/u);
+
+  await t.test('换种问法也能沿用刚核对的起止日期', async () => {
+    periodRequest = { usePreviousPeriod: true };
+    const same = await ask('赵晴这边呢？时间照刚才的算。', first.id);
+    assert.equal(same.messages.at(-1).message, '2026-11-23 至 2026-11-29，占用 7 人时。');
+  });
+  await t.test('先提旧周期再明确改期时按新月份计算', async () => {
+    periodRequest = { from: '2026-11-23', through: '2026-11-27' };
+    const week = await ask('核对周宁所在周的工作日投入。');
+    periodRequest = { usePreviousPeriod: false, from: '2026-11-01', through: '2026-11-30' };
+    const month = await ask('同一周的结果先保留，改为该月整月汇总赵晴的投入。', week.id);
+    assert.equal(month.messages.at(-1).message, '2026-11-01 至 2026-11-30，占用 7 人时。');
+  });
+  await t.test('新会话没有可沿用的统计区间', async () => {
+    periodRequest = { usePreviousPeriod: true };
+    const empty = await ask('照刚才的时间查一次。');
+    assert.match(empty.messages.at(-1).message, /没有可沿用的人员统计区间/u);
+  });
+  await t.test('单日查询也可沿用，区间选项与新日期不能冲突', async () => {
+    periodRequest = { from: '2026-11-29' };
+    const single = await ask('请核对周日的投入。');
+    periodRequest = { usePreviousPeriod: true };
+    const repeated = await ask('按刚才那一天查赵晴。', single.id);
+    assert.equal(repeated.messages.at(-1).message, '2026-11-29 至 2026-11-29，占用 2 人时。');
+    periodRequest = { usePreviousPeriod: true, from: '2026-11-01' };
+    assert.match((await ask('核对区间。', single.id)).messages.at(-1).message, /无需另填起止日期/u);
+    periodRequest = { usePreviousPeriod: 'false' };
+    assert.match((await ask('核对区间。', single.id)).messages.at(-1).message, /请明确是否沿用/u);
+  });
 });
 
 test('问策按复核的应出勤、排期、实报分别核算本人负荷并追溯项目', () => {
