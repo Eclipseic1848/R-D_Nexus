@@ -211,13 +211,17 @@ async function runCoreMindAttempt({
     const runtime = await CoreMindRuntime.create({
       config, configDir: workspace, cwd: workspace, sessionId: id,
       env: apiKey ? { DEEPSEEK_API_KEY: apiKey.trim() } : {}, toolEnv: {},
-      toolDefinitions: tools.map(tool => ({ ...tool, execute: async (args, context) =>
-        mapJsonRefs(await tool.execute(mapJsonRefs(args, fromModelRefText), context), toModelRefText) })),
+      toolDefinitions: tools.map(tool => {
+        const definition = { ...tool, execute: async (args, context) =>
+          mapJsonRefs(await tool.execute(mapJsonRefs(args, fromModelRefText), context), toModelRefText) };
+        delete definition.reportsProgress;
+        return definition;
+      }),
       approveTool: async request => toolNames.has(request.tool) || request.tool === 'load_skill' ? 'allow' : 'deny',
     });
     resumed = runtime.resumedContextLength > 0;
     const session = new ChatSession(runtime, assistantId);
-    if (meter) subscription = subscribeModelStream(session, stream, { assistantId, input, previewText }, meter);
+    if (meter) subscription = subscribeModelStream(session, stream, { assistantId, input, previewText, tools }, meter);
     for (const message of [
       JSON.stringify(mapJsonRefs(input, toModelRefText)),
       markdownField ? '请按原请求的分段格式重新输出本轮答复。补全标记、实际出处和正文，末尾 [办理结果] 段须为完整 JSON 对象。'
@@ -244,6 +248,7 @@ async function runCoreMindAttempt({
       const hasFinal = Boolean(final && final.stopReason !== 'toolUse' && modelText(final.content).trim());
       parseRounds.push({ final: hasFinal, result: value ? 'parsed' : hasFinal ? 'unparseable' : 'missing' });
       if (value) {
+        subscription?.parsed();
         if (stream) restoreModelText(value, fields, assistantId);
         value = mapJsonRefs(value, fromModelRefText);
         break;
