@@ -44,11 +44,12 @@ const WorkBench = lazy(() => import('../workbench/WorkBench'));
 const AssistantFeedbackAdmin = lazy(() => import('../assistants/AssistantFeedbackAdmin'));
 const Wence = lazy(() => import('../wence/Wence'));
 const KnowledgeLibrary = lazy(() => import('../knowledge/KnowledgeLibrary'));
+const SkillCenter = lazy(() => import('../skills/SkillCenter'));
 const PersonalMemory = lazy(() => import('../memory/PersonalMemory').then(module => ({ default: module.PersonalMemory })));
 const PlatformPages = lazy(() => import('../platform/PlatformPages').then(module => ({ default: module.PlatformPages })));
 const AssistantWorkspace = lazy(() => import('../assistants/AssistantWorkspace').then(module => ({ default: module.AssistantWorkspace })));
 const workspaceSections = new Set([
-  'home', 'workbench', 'wence', 'knowledge-library', 'personal-memory', 'feedback-admin', 'inbox', 'search', 'work', 'work-report', 'recycle', 'ontology', 'data', 'accounts', 'audit', 'assistant',
+  'home', 'workbench', 'wence', 'knowledge-library', 'skill-center', 'personal-memory', 'feedback-admin', 'inbox', 'search', 'work', 'work-report', 'recycle', 'ontology', 'data', 'accounts', 'audit', 'assistant',
   'analysis', 'feedback-analysis', 'project-planning', 'product-version-planning', 'value-measurement',
   'staffing-match', 'resource-scheduling', 'procurement-preparation', 'application-preparation',
   'quote-preparation', 'indicator-inquiry', 'governance-review', 'project-weekly-review', 'department-weekly-review',
@@ -63,7 +64,7 @@ const icons = { D01: Users, D02: FileText, D03: Box, D04: FolderKanban, D05: Shi
 const names = Object.fromEntries(Object.entries(businessModules).map(([id, module]) => [id, module.label]));
 const detailViews = { summary: '业务信息', trace: '关系追溯', fields: '全部字段', relations: '关联对象', evidence: '证据附件', history: '历史记录', actions: '办理操作', statistics: '统计分析' };
 const detailTabs = Object.values(detailViews);
-const listLabels = { 'feedback-admin': '反馈管理', workbench: '我的工作台', wence: '问策Agent', 'knowledge-library': '知识库', 'personal-memory': '我的记忆', inbox: '我的待办', search: '全局搜索', home: '管理统计', work: '工作填报', recycle: '回收站', audit: '操作审计' };
+const listLabels = { 'feedback-admin': '反馈管理', workbench: '我的工作台', wence: '问策Agent', 'knowledge-library': '知识库', 'skill-center': 'Skill 中心', 'personal-memory': '我的记忆', inbox: '我的待办', search: '全局搜索', home: '管理统计', work: '工作填报', recycle: '回收站', audit: '操作审计' };
 function listLabel(path) {
   const [domain, category] = path.split('/');
   if (path === 'data/roster') return '人员名册预览';
@@ -875,6 +876,10 @@ export function App() {
   {route === 'feedback-admin' && (state.canManageAssistantFeedback ? <Suspense fallback={<p role="status">正在读取反馈…</p>}>
     <AssistantFeedbackAdmin key={state.user.id} />
   </Suspense> : <Empty text="当前账号无法打开此页面" />)}
+  {route === 'skill-center' && (state.canUseSkillHub ? <Suspense fallback={<p role="status">正在打开 Skill 中心…</p>}>
+    <SkillCenter key={JSON.stringify([state.user.id, params.get('source')])} sourceRecordId={params.get('source') || ''} query={params.get('q') || ''} search={q => updateParams({ q })}
+      openRecord={open} useSkill={skill => navigate(workspaceRoute('analysis', { skill, draft: newRequestId() }))} />
+  </Suspense> : <Empty text="当前账号无法打开此页面" />)}
   {route === 'personal-memory' && <Suspense fallback={<p role="status">正在打开我的记忆…</p>}>
     <PersonalMemory key={state.user.id} notify={setToast} startPreference={() => {
       workbenchQuestion.current = '以后汇报项目先讲风险。';
@@ -882,6 +887,7 @@ export function App() {
     }} />
   </Suspense>}
   {isAnalysis && <RequirementAnalysis key={JSON.stringify([state.user.id, route, params.get('draft')])} user={state.user} threadId={analysisThreadId} incoming={analysisFromDraft}
+    initialSkill={state.canUseSkillHub ? params.get('skill') || '' : ''} canUseSkillHub={Boolean(state.canUseSkillHub)}
     entryId={params.get('draft') || route} analysisDrafts={analysisDrafts}
     onThreadDeleted={() => navigate('analysis')}
     onSaved={() => refresh().catch(failure => setToast(failure.message))} openRecord={open} />}

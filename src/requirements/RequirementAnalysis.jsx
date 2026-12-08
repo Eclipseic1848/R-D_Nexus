@@ -144,7 +144,7 @@ function ReviewDialog({ item, thread, changes, saved, saving, error, onChange, o
 const newComposerKey = entryId => 'new/' + entryId;
 const threadComposerKey = id => 'thread/' + id;
 
-export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, openRecord, onSaved, incoming, onThreadDeleted }) {
+export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, openRecord, onSaved, incoming, onThreadDeleted, initialSkill = '', canUseSkillHub }) {
   const [threads, setThreads] = useState([]);
   const [nextCursor, setNextCursor] = useState(null);
   const [activeId, setActiveId] = useState(() => threadId ?? analysisDrafts.threads.get(entryId) ?? '');
@@ -175,7 +175,18 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
   const fileInput = useRef(null);
   const form = useRef(null);
   const thread = threads.find(item => item.id === activeId);
-  const { message = '', materials = [] } = composers.get(composerKey) || {};
+  const { message = '', materials = [], skill = thread ? thread.selectedSkill || '' : initialSkill } = composers.get(composerKey) || {};
+  const [skillCatalog, setSkillCatalog] = useState(null);
+  useEffect(() => {
+    if (!canUseSkillHub) return;
+    let active = true;
+    api('/skill-center').then(result => { if (active) setSkillCatalog(result); })
+      .catch(() => { if (active) setSkillCatalog({ skills: [], issue: '暂时无法读取办理方法' }); });
+    return () => { active = false; };
+  }, [canUseSkillHub, user?.id]);
+  const skillOptions = (skillCatalog?.skills || []).map(item => ({
+    value: `${item.id}/${item.namespace}/${item.slug}`, name: item.displayName, version: item.version,
+  }));
   const editing = thread?.analysis?.requirements?.find(item => item.id === editingId);
   const messages = thread?.messages || [];
   const materialNames = new Map(thread?.materials?.map(item => [item.id, item.name]));
@@ -302,7 +313,9 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     try {
       const attached = await Promise.all(materials.map(encodeMaterial));
       if (generation !== loadGeneration.current) return;
-      const { thread: updated } = await stream.request('/requirement-analysis/chat', { ...(activeId && { threadId: activeId }), message: content, materials: attached });
+      const { thread: updated } = await stream.request('/requirement-analysis/chat', {
+        ...(activeId && { threadId: activeId }), message: content, materials: attached, ...(canUseSkillHub && { skill }),
+      });
       setThreads(current => [updated, ...current.filter(item => item.id !== updated.id)]);
       if (!threadId) analysisDrafts.threads.set(entryId, updated.id);
       setActiveId(updated.id);
@@ -364,6 +377,17 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
         })}</ul>
       </details>}
       <form className="rna-composer" ref={form} onSubmit={send}>
+        {canUseSkillHub && (skillCatalog?.account || skill) && <label className="rna-skill-picker" data-tour="analysis-skill">
+          办理方法
+          <select value={skill} disabled={loading || submitting} onChange={event => {
+            updateComposer({ skill: event.target.value });
+            setInputError('');
+          }}>
+            <option value="">自动选择</option>
+            {skill && !skillOptions.some(item => item.value === skill) && <option value={skill}>当前选用的方法</option>}
+            {skillOptions.map(item => <option key={item.value} value={item.value}>{item.name} · {item.version}</option>)}
+          </select>
+        </label>}
         {materials.length > 0 && <div className="rna-attachments" aria-label="待发送资料">
           {materials.map(file => <span key={fileKey(file)}><FileText size={14} />{file.name}
             <button type="button" aria-label={`移除 ${file.name}`} disabled={submitting} onClick={() => { updateComposer({ materials: materials.filter(item => item !== file) }); setInputError(''); }}><X size={13} /></button>
@@ -404,7 +428,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
       </div>}
     </div>
     </div>
-    {thread && <AnalysisLearning thread={thread} user={user} openRecord={openRecord} />}
+    {thread && <AnalysisLearning thread={thread} user={user} openRecord={openRecord} canUseSkillHub={canUseSkillHub} />}
     {editing && !loading && <ReviewDialog item={editing} thread={thread} changes={drafts[editingId]} saved={thread.savedItems?.[editingId]} saving={saving} error={reviewError}
       onChange={updateDraft} onClose={closeReview} onSave={saveReview} onReload={reloadReview} />}
     </>}

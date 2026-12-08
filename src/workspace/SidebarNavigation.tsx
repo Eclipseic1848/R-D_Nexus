@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Activity, BookOpen, BriefcaseBusiness, ChevronDown, ChevronRight, ClipboardCheck, Clock3, Database, History, KeyRound, Layers, LogOut, MessageSquare, Network, Settings2, Sparkles, Trash2, Users } from 'lucide-react';
+import { Activity, BookOpen, BriefcaseBusiness, ChevronDown, ChevronRight, ClipboardCheck, Clock3, Database, History, KeyRound, Layers, LayoutGrid, LogOut, MessageSquare, Network, Settings2, Sparkles, Trash2, Users } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import './sidebar-navigation.css';
@@ -8,13 +8,13 @@ const sections = [
   { id: 'delivery', name: '研发交付', icon: Layers, pages: ['D02', 'D04', 'D03', 'D05', 'D07'] },
   { id: 'resources', name: '组织与资源', icon: Users, pages: ['D01', 'D06'] },
   { id: 'business', name: '经营管理', icon: BriefcaseBusiness, pages: ['D08', 'D09', 'D10'] },
-  { id: 'platform', name: '平台能力', icon: Layers, pages: ['wence', 'knowledge-library', 'home', 'ontology'] },
+  { id: 'platform', name: '平台能力', icon: Layers, pages: ['wence', 'knowledge-library', 'skill-center', 'home', 'ontology'] },
   { id: 'governance', name: '数据与治理', icon: Settings2, pages: ['D11', 'data', 'audit', 'recycle', 'accounts', 'feedback-admin'] },
 ];
 
 const pages: Record<string, [string, LucideIcon]> = {
   workbench: ['我的工作台', Sparkles], inbox: ['我的待办', ClipboardCheck], work: ['工作填报', Clock3],
-  wence: ['问策Agent', Sparkles], 'knowledge-library': ['知识库', BookOpen], home: ['管理统计', Activity], ontology: ['本体中心', Network],
+  wence: ['问策Agent', Sparkles], 'knowledge-library': ['知识库', BookOpen], 'skill-center': ['Skill 中心', LayoutGrid], home: ['管理统计', Activity], ontology: ['本体中心', Network],
   data: ['数据管理', Database], audit: ['操作审计', History], recycle: ['回收站', Trash2], accounts: ['账户管理', Users],
   'feedback-admin': ['反馈管理', MessageSquare], 'personal-memory': ['我的记忆', BookOpen],
 };
@@ -24,7 +24,7 @@ type Props = {
   activeDomain: string;
   domainNames: Record<string, string>;
   domainIcons: Record<string, LucideIcon>;
-  state: { user: { name: string; role: string }; canUseWence: boolean; canManageAssistantFeedback: boolean };
+  state: { user: { name: string; role: string }; canUseWence: boolean; canUseSkillHub?: boolean; canManageAssistantFeedback: boolean };
   position: string;
   pendingCount: number;
   navigate: (id: string) => void;
@@ -36,6 +36,7 @@ type Props = {
 export function SidebarNavigation({ route, activeDomain, domainNames, domainIcons, state, position,
   pendingCount, navigate, openPassword, logout, logoutState }: Props) {
   const canOpen = (id: string) => (id !== 'wence' || state.canUseWence)
+    && (id !== 'skill-center' || state.canUseSkillHub === true)
     && (id !== 'accounts' || state.user.role === 'admin')
     && (id !== 'feedback-admin' || state.canManageAssistantFeedback);
   const currentGroup = canOpen(activeDomain) ? sections.find(section => section.pages.includes(activeDomain))?.id : undefined;

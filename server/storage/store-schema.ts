@@ -38,6 +38,16 @@ const migrations = [
   (db: DatabaseSync) => {
     db.exec('ALTER TABLE users ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
   },
+  (db: DatabaseSync) => {
+    db.exec(`CREATE TABLE skillhub_sources(
+      skillHubId TEXT PRIMARY KEY NOT NULL,
+      recordId TEXT NOT NULL UNIQUE REFERENCES records(id)
+    );
+    CREATE TABLE skillhub_accounts(
+      username TEXT PRIMARY KEY NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+      origin TEXT NOT NULL, userId TEXT NOT NULL, displayName TEXT NOT NULL, credential BLOB NOT NULL
+    );`);
+  },
 ];
 
 export function migrateStoreSchema(db: DatabaseSync) {

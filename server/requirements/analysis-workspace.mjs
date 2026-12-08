@@ -31,7 +31,7 @@ function view(store, thread) {
   };
 }
 
-export function createAnalysisWorkspace(store, learning, canReadSources = () => true, dependencies = () => []) {
+export function createAnalysisWorkspace(store, learning, canReadSources = () => true, dependencies = () => [], platformSkills, claimed = () => false) {
   const busyUsers = new Set();
   function findThread(username, id) {
     const thread = store.thread(username, id);
@@ -75,6 +75,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
         fail(413, '每次最多上传 10 份文件，合计不超过 5 MB');
       }
       if (input.threadId != null && typeof input.threadId !== 'string') fail(400, '请重新选择分析会话');
+      if (input.skill != null && typeof input.skill !== 'string') fail(400, '请重新选择办理方法');
       if (busyUsers.has(username)) fail(409, '正在分析上一条消息，请等结果更新后继续');
 
       const thread = input.threadId ? findThread(username, input.threadId) : {
@@ -123,17 +124,21 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           ...addedMaterials.flatMap(material => material.excerpts.map(excerpt => excerpt.text)),
         ].join('\n');
         currentAssistantUsage()?.status('正在查找适用于本次需求的知识和办理方法');
-        const { skills, knowledge } = learning.retrieve(user, topics);
-        const knowledgeDependencies = [...new Set([...dependencies(thread), ...knowledge.map(entry => entry.recordId),
-          ...skills.map(entry => entry.recordId), ...sources.filter(entry => entry.sourceType === 'confirmed-assessment').map(entry => entry.id.slice('confirmed-'.length))])];
-        const usedIds = new Set([...knowledgeDependencies, ...(thread.feedbackIds || [])]);
+        const { skills: learned, knowledge } = learning.retrieve(user, topics);
+        const nativeSkills = learned.filter(skill => !claimed(skill.recordId));
+        const selectedSkill = platformSkills ? input.skill ?? thread.selectedSkill ?? '' : '';
+        const skills = platformSkills ? await platformSkills(user, selectedSkill, nativeSkills, message || topics) : nativeSkills;
+        const priorDependencies = [...dependencies(thread), ...knowledge.map(entry => entry.recordId),
+          ...nativeSkills.map(entry => entry.recordId), ...sources.filter(entry => entry.sourceType === 'confirmed-assessment').map(entry => entry.id.slice('confirmed-'.length))];
+        const candidateDependencies = [...new Set([...priorDependencies, ...skills.map(entry => entry.recordId)].filter(Boolean))];
+        const usedIds = new Set([...candidateDependencies, ...(thread.feedbackIds || [])]);
         const versions = new Map(store.records().filter(record => usedIds.has(record.id)).map(record => [record.id, record.version]));
         function checkSources() {
           const actor = currentUser();
           if (actor?.id !== username) fail(401, '请重新登录后分析需求');
           if (input.threadId) findThread(username, input.threadId);
           const records = store.records();
-          if (!canReadSources(actor, { ...thread, knowledgeDependencies }, records)) fail(403, '来源权限已更新，请重新分析');
+          if (!canReadSources(actor, { ...thread, knowledgeDependencies: candidateDependencies }, records)) fail(403, '来源权限已更新，请重新分析');
           const live = records.filter(record => versions.has(record.id) && versions.get(record.id) === record.version);
           if (live.length !== versions.size) fail(409, '来源资料已更新，请重新分析');
           return actor;
@@ -146,15 +151,18 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
         });
         const { reply, analysis, model, runtime } = await analyzeRequirement({
           messages, materials: sources, previousAnalysis: thread.analysis,
-          sessionId: userMessage.id, skills, knowledge,
+          sessionId: userMessage.id, skills, knowledge, ...(selectedSkill && { preferredSkill: skills[0]?.name }),
         }, runtimeOptions);
         const cited = new Set(analysis.requirements.flatMap(item => item.evidence.map(evidence => evidence.sourceId)));
         const reuse = {
           knowledge: knowledge.filter(entry => cited.has(entry.id)).map(entry => ({
             id: entry.id, title: entry.sourceName, version: entry.version, recordId: entry.recordId,
           })),
-          skills: runtime.skillLoads,
+          skills: runtime.skillLoads || [],
         };
+        const loaded = new Set(reuse.skills.map(skill => skill.id));
+        const knowledgeDependencies = [...new Set([...priorDependencies, ...skills
+          .filter(skill => loaded.has(skill.id)).map(skill => skill.recordId)].filter(Boolean))];
         const updatedAt = new Date().toISOString();
         const updated = {
           ...thread,
@@ -162,6 +170,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           messages: [...messages, { id: randomUUID(), role: 'assistant', content: reply,
             copyText: requirementReplyText(reply, analysis), createdAt: updatedAt }],
           materials, analysis, model, runtime, reuse, knowledgeDependencies, updatedAt,
+          ...(platformSkills && { selectedSkill }),
         };
         const actor = checkSources();
         if (!canReadSources(actor, updated)) fail(403, '来源权限已更新，请重新分析');

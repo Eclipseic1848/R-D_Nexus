@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createSkillHubSources } from '../../server/skills/skillhub-sources.ts';
+import { migrateStoreSchema } from '../../server/storage/store-schema.ts';
+import { openStore } from '../../server/storage/store.mjs';
+
+test('旧工作库认领已发布的需求办理方法，保留稳定标识并支持双向查找', t => {
+  const store = openStore(':memory:', undefined, 'skillhub-test-password', { username: 'qa.admin', name: '验收管理员' });
+  t.after(() => store.close());
+  const { db } = store;
+  db.exec('DROP TABLE skillhub_accounts; DROP TABLE skillhub_sources; PRAGMA user_version=5');
+  const recordId = 'REQ-A', skillHubId = '9007199254740993';
+  store.save([recordId, 'REQ-B', 'REQ-C'].map(id => ({ id, type: 'Requirement', data: {} })));
+  const add = db.prepare('INSERT INTO analysis_learning VALUES (?,?,?,?,?,?,?,?)');
+  const learning = (id, status, version) => add.run(id + '-' + version, 'member', 'thread-' + id, id,
+    status, version, '2026-12-08T01:00:00Z', JSON.stringify({ recordId: id, skill: { id: id + '-v' + version }, version }));
+  learning(recordId, 'published', 1);
+  learning(recordId, 'published', 2);
+  learning(recordId, 'draft', 3);
+  learning('REQ-B', 'published', 1);
+  learning('REQ-C', 'draft', 1);
+  migrateStoreSchema(db);
+  const sources = createSkillHubSources(store);
+  const pair = { skillHubId, recordId };
+  const authorize = (id, entry) => id === recordId && entry.skill.id === 'REQ-A-v2';
+  assert.equal(sources.byRecordId(recordId), null);
+  assert.equal(sources.bySkillHubId(skillHubId), null);
+  assert.throws(() => sources.claim({ skillHubId: 1234, recordId }, authorize), { status: 400 });
+  assert.throws(() => sources.claim(pair, () => false), { status: 403 });
+  assert.throws(() => sources.claim({ skillHubId, recordId: 'REQ-C' }, () => true), { status: 404 });
+  assert.deepEqual(sources.claim(pair, authorize), pair);
+  assert.deepEqual(sources.claim(pair, authorize), pair);
+  assert.throws(() => sources.claim(pair, () => false), { status: 403 });
+  assert.throws(() => sources.claim({ skillHubId: '9100', recordId }, authorize), { status: 409 });
+  assert.throws(() => sources.claim({ skillHubId, recordId: 'REQ-B' }, () => true), { status: 409 });
+  assert.deepEqual(sources.byRecordId(recordId), pair);
+  assert.deepEqual(sources.bySkillHubId(skillHubId), pair);
+  assert.equal(sources.byRecordId('REQ-B'), null);
+  assert.equal(sources.bySkillHubId('9100'), null);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM analysis_learning').get().total, 5);
+});
