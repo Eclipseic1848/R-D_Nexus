@@ -43,6 +43,22 @@ test('按原轮次的工具编号和名称配对，纠正格式保留已读段�
   assert.equal(counts.knowledgeContractFailed, 1);
 });
 
+test('格式纠正不能给上一次运行未完成的工具补发回执', async () => {
+  const counts = await replayTrace([
+    input({ question: '查知识原文' }), calls(['a', 'search_knowledge']),
+    input('请重新返回业务结果。'),
+    result('a', 'search_knowledge', { passages: [{ id: 'old', excerpt: '孤立的回执' }] }),
+    calls(['a', 'search_knowledge']), result('a', 'search_knowledge', { passages: [{ id: 'new', excerpt: '已配对的原文' }] }),
+    final({ status: 'answered', sourceIds: ['old', 'new'], answer: '本次核对的出处。' }),
+  ], 'knowledge-search');
+  assert.equal(counts.requests, 1);
+  assert.equal(counts.pairedToolResults, 1);
+  assert.equal(counts.callsWithoutResult, 1);
+  assert.equal(counts.resultsWithoutCall, 1);
+  assert.equal(counts.knowledgeCitedPassagesVerified, 1);
+  assert.equal(counts.knowledgeCitesUnseenPassage, 1);
+});
+
 test('变更追问按出处、答复和办理结果解析，并将缺终稿的报错工具单列', async () => {
   const message = '[出处]\n{"sourceIds":["R1"]}\n[答复]\n请确认修订。\n[办理结果]\n{"changes":{}}';
   const counts = await replayTrace([

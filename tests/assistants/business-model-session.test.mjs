@@ -134,6 +134,7 @@ test('需求分析和项目计划的追问仅携带已保存的业务历史', as
     const correction = app.store.audits().find(item => item.action === 'assistant.model.run'
       && item.detail.includes(correctedThread.runtime.runId));
     assert.match(correction.detail, /首次：收到终稿\/终稿不可解析为对象，格式纠正：收到终稿\/对象已解析/u);
+    assert.ok(correction.detail.includes('首次运行编号 ' + correctedThread.runtime.parseRounds[0].runId));
     refuse = true;
     let filtered;
     try { filtered = await chat(); } finally { refuse = false; }

@@ -110,6 +110,10 @@ export async function replayTrace(entries, type, storedDraft) {
   const counts = {};
   let turn;
   const candidates = [];
+  function closeToolCalls() {
+    for (const calls of turn.pending.values()) increment(counts, 'callsWithoutResult', calls.length);
+    turn.pending.clear();
+  }
   async function finish() {
     if (!turn) return;
     increment(counts, 'requests');
@@ -118,7 +122,7 @@ export async function replayTrace(entries, type, storedDraft) {
     const parsed = turn.answer && parseModelContent(turn.answer, changeMarkdownField(agent));
     const fields = review || type === 'knowledge-search' ? ['answer'] : streamedFields(type, undefined, turn.input);
     const value = parsed && restoreModelText(parsed, fields, type);
-    for (const calls of turn.pending.values()) increment(counts, 'callsWithoutResult', calls.length);
+    closeToolCalls();
     if (turn.toolError) increment(counts, value ? 'turnsWithToolErrorAndParsedFinal' : 'turnsWithToolErrorAndNoFinal');
     if (!value) { increment(counts, 'invalidFinal'); return; }
     increment(counts, 'parsed');
@@ -167,7 +171,12 @@ export async function replayTrace(entries, type, storedDraft) {
       if (input && typeof input === 'object' && !Array.isArray(input)) {
         await finish();
         turn = { input, answer: null, pending: new Map(), outputs: [], toolError: false };
-      } else if (turn) { increment(counts, 'formatRetries'); turn.answer = null; }
+      } else if (turn) {
+        // 格式纠正沿用已核实的出处，但新运行的回执只能配对本次调用。
+        closeToolCalls();
+        increment(counts, 'formatRetries');
+        turn.answer = null;
+      }
       else increment(counts, 'unboundInputs');
     }
     if (msg.role === 'assistant' && turn) {

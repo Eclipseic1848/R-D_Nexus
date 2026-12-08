@@ -58,9 +58,14 @@ async function publishRunSkills(root, skills) {
 }
 
 function failedRun(outcome, secret) {
-  const detail = `${outcome.error?.code || ''} ${outcome.error?.message || ''} ${outcome.finishReason || ''}`;
-  const safeDetail = (secret ? detail.replaceAll(secret, '[已隐藏]') : detail)
+  const message = outcome.error?.message || '';
+  const detail = `${outcome.error?.code || ''} ${message} ${outcome.finishReason || ''}`;
+  // 供应商的 HTTP 错误正文可能包含嵌套凭据，仅用它判断业务错误类型。
+  const http = /^(\d{3}):/u.exec(message);
+  const diagnostic = http ? [outcome.error?.code, 'HTTP', http[1]].filter(Boolean).join(' ') : detail;
+  const masked = (secret ? diagnostic.replaceAll(secret, '[已隐藏]') : diagnostic)
     .replace(/\bBearer\s+\S+|\bsk-[A-Za-z0-9_-]+/giu, '[已隐藏]');
+  const safeDetail = redactSensitiveText(masked);
   const cause = new Error(safeDetail.trim().slice(0, 1000) || outcome.status || 'CoreMind 运行异常');
   const error = (status, message) => runError(status, message, cause);
   if (outcome.status === 'budget_exceeded' || outcome.error?.code === 'budget_exceeded') {
@@ -87,9 +92,10 @@ const parseLabels = new Map([
 export function modelParseAudit(runtime) {
   const rounds = runtime?.parseRounds;
   if (!Array.isArray(rounds)) return '';
-  return rounds.slice(0, 2).map((round, i) => parseLabels.has(round?.result)
+  const summary = rounds.slice(0, 2).map((round, i) => parseLabels.has(round?.result)
     ? `，${i === 0 ? '首次' : '格式纠正'}：${round.final === true ? '收到终稿' : '无终稿'}/${parseLabels.get(round.result)}`
     : '').join('');
+  return summary + (rounds.length > 1 && rounds[0]?.runId ? '，首次运行编号 ' + rounds[0].runId : '');
 }
 
 const modelText = content => typeof content === 'string' ? content
@@ -189,7 +195,7 @@ async function runCoreMindAttempt({
     if (Object.hasOwn(sourceOrder, assistantId)) instructions += '\n' + sourceOrder[assistantId];
   }
   let turn, resumed, value, subscription, rounds = 0;
-  const events = [], parseRounds = [];
+  const toolResults = [], skillLoads = new Set(), parseRounds = [];
   try {
     const config = parseAndValidate({
       schemaVersion: 2,
@@ -235,18 +241,34 @@ async function runCoreMindAttempt({
       const lastInput = messages.findLastIndex(item => item.role === 'user');
       const final = messages.slice(lastInput + 1).findLast(item => item.role === 'assistant');
       const outcome = turn.run.outcome;
+      // 一次格式纠正会启动另一次运行，供应商可以再次使用相同的工具调用编号。
+      const runId = turn.run.runId;
+      const skillCalls = new Map(), skillIds = new Set();
+      for (const event of turn.events) {
+        if (event.tool === 'load_skill' && event.type === 'tool_call') {
+          skillCalls.set(event.callId, selectedSkills.get(event.args?.id));
+        } else if (event.type === 'tool_result' && !event.isError) {
+          if (event.tool === 'load_skill') {
+            const skill = skillCalls.get(event.callId);
+            if (skill) {
+              skillLoads.add(skill);
+              skillIds.add(skill.id);
+            }
+          } else if (toolNames.has(event.tool)) {
+            toolResults.push({ runId, name: event.tool, callId: event.callId });
+          }
+        }
+      }
+      const round = { runId, ...(skillIds.size && { skillIds: [...skillIds] }) };
       const refusal = [outcome.finishReason, outcome.error?.code, final?.stopReason].some(reason => reason === 'refusal' || reason === 'content_filter')
         || /^Provider finish_reason: content_filter$/iu.test(outcome.error?.audit?.originalCode || '');
       if (outcome.status !== 'succeeded' || refusal) {
-        parseRounds.push({ final: false, result: refusal ? 'refusal' : outcome.error?.code === 'provider_transient' ? 'transport' : 'failed' });
+        parseRounds.push({ ...round, final: false, result: refusal ? 'refusal' : outcome.error?.code === 'provider_transient' ? 'transport' : 'failed' });
         break;
-      }
-      for (const event of turn.events) {
-        if (event.type === 'tool_call' || event.type === 'tool_result') events.push(event);
       }
       value = parseModelContent(final?.content, markdownField);
       const hasFinal = Boolean(final && final.stopReason !== 'toolUse' && modelText(final.content).trim());
-      parseRounds.push({ final: hasFinal, result: value ? 'parsed' : hasFinal ? 'unparseable' : 'missing' });
+      parseRounds.push({ ...round, final: hasFinal, result: value ? 'parsed' : hasFinal ? 'unparseable' : 'missing' });
       if (value) {
         subscription?.parsed();
         if (stream) restoreModelText(value, fields, assistantId);
@@ -262,7 +284,7 @@ async function runCoreMindAttempt({
   }
   const receipt = {
     framework: 'CoreMind', version, model: turn.events.findLast(event => event.type === 'provider_request')?.modelId,
-    sessionId: id, runId: turn.run.runId, resumed, parseRounds,
+    sessionId: id, runId: turn.run.runId, resumed, parseRounds, skillLoads: [...skillLoads], toolResults,
   };
   if (parseRounds.at(-1)?.result === 'refusal') throw Object.assign(runError(502, '本轮未收到可用答复，请调整问题后再试。'),
     { code: 'model_refusal', runtime: receipt });
@@ -279,17 +301,5 @@ async function runCoreMindAttempt({
     && !/[\r\n]|\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b/iu.test(prediction)
     && redactSensitiveText(prediction) === prediction) meter.prediction = prediction;
   delete value.composerPrediction;
-  const calls = new Map(events.filter(event => event.type === 'tool_call').map(event => [event.callId, event]));
-  const results = events.filter(event => event.type === 'tool_result' && !event.isError);
-  const loaded = new Set(results.filter(event => event.tool === 'load_skill')
-    .map(event => calls.get(event.callId)?.args?.id));
-  return {
-    value,
-    runtime: {
-      ...receipt,
-      skillLoads: [...loaded].map(skillId => selectedSkills.get(skillId)).filter(Boolean),
-      toolResults: results.filter(event => toolNames.has(event.tool))
-        .map(event => ({ name: event.tool, callId: event.callId })),
-    },
-  };
+  return { value, runtime: receipt };
 }
