@@ -55,6 +55,43 @@ test('不相关的文稿偏好不会进入正文，规划不能自拟约定的�
   assert.equal(result.message, '已完成回归。');
 });
 
+test('交班材料同栏改名时合并两部分事实，下一份仍可沿用原栏目', async () => {
+  const preferences = ['交班材料用「设备点验」作栏目名，正文分条。'];
+  const value = { title: '班组交接', sections: [
+    { heading: '交接核实', body: '上午更换量具。' },
+    { heading: '设备点验', body: '下午复核量程。原表的设备点验字段保留。' },
+    { heading: '交班人员', body: '晚班由周工签收。' },
+  ] };
+  const message = '这份交班材料的同一个栏目暂用「交接核实」，量具已更换，下午复核量程，晚班由周工签收。';
+  const result = await composeWorkbenchDocument({ 问题: message }, { preferences, run: async request => {
+    if (request.assistantId === 'workbench-document-layout') return { value: { uses: [true], title: null,
+      headings: ['交接核实', '设备点验'], replacements: [{ from: '设备点验', to: '交接核实' }], list: 'bullets', listQuote: '分条' } };
+    const preview = request.previewText(value);
+    assert.ok(!preview.includes('## 设备点验'));
+    return { value };
+  } });
+  assert.equal(result.message, '班组交接\n\n## 交接核实\n\n- 上午更换量具。\n- 下午复核量程。\n- 原表的设备点验字段保留。\n\n## 交班人员\n\n- 晚班由周工签收。');
+  const next = await composeWorkbenchDocument({ 问题: '另写一份交班材料，仪表已校准。' }, { preferences, run: async request =>
+    request.assistantId === 'workbench-document-layout' ? { value: { uses: [true], headings: ['设备点验'], list: 'bullets', listQuote: '分条' } }
+      : { value: { answer: '仪表已校准。' } } });
+  assert.equal(next.message, '## 设备点验\n\n- 仪表已校准。');
+});
+
+test('栏目改名须分别有个人偏好与当前指示作为依据', async () => {
+  for (const wrong of [{ from: '其他记忆', to: '复核结论' }, { from: '检查结果', to: '模型自拟名称' }]) {
+    let plans = 0;
+    const result = await composeWorkbenchDocument({ 问题: '这一栏用「复核结论」，本次已复查。' }, {
+      preferences: ['月检记录以「检查结果」为栏目名。'], run: async request => {
+        if (request.assistantId === 'workbench-document-layout') return { value: { uses: [false], headings: ['复核结论'],
+          replacements: [++plans === 1 ? wrong : { from: '检查结果', to: '复核结论' }], list: 'none' } };
+        return { value: { answer: '本次已复查。' } };
+      },
+    });
+    assert.equal(plans, 2);
+    assert.equal(result.message, '## 复核结论\n\n本次已复查。');
+  }
+});
+
 test('工作台周报将每次规划的栏目标题与整篇主标题分别呈现', async () => {
   for (const heading of ['交付观察', '本期复核']) {
     const value = { title: '项目周报', answer: '本周围绕联调开展。', sections: [
