@@ -23,6 +23,7 @@ import { chatWithKnowledge } from './knowledge/knowledge-agent.mjs';
 import { continueReview } from './assistants/review-dialogue.mjs';
 import { discussBusiness, readFormEvidence } from './assistants/business-discussion.mjs';
 import { makeReplayReceipt, readDiscussionBasis, replayCapabilities, replayFields } from './assistants/assistant-replay.mjs';
+import { makeBusinessReplay } from './assistants/business-replay.mjs';
 import { discussionCapabilities } from '../shared/assistants/discussion-capabilities.mjs';
 import { canReadSharedKnowledge, knowledgeReadGrant } from './knowledge/knowledge-access.ts';
 import { isSignedPrice, signedPriceOptions } from './sales/signed-price.ts';
@@ -2058,7 +2059,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           const options = { 'requirement.change-impact': changeImpactRuntimeOptions, 'test.design': testDesignRuntimeOptions,
             'inspection.rectify': inspectionRectificationRuntimeOptions }[input.capabilityId];
           return send(200, await continueReview(input, { store, currentUser: () => store.session(token) || fail(401, '请重新登录'),
-            canRead, canWrite, run: withModelAudit(user, input.capabilityId, options?.run),
+            canRead, canWrite, digest, run: withModelAudit(user, input.capabilityId, options?.run),
             dataRoot: options?.dataRoot ?? (workDatabase ? resolve(dirname(filename), 'coremind') : undefined) }));
         }
         if (input.discuss === true && [...discussionCapabilities, 'procurement.prepare', 'value.measure'].includes(input.capabilityId)) {
@@ -2209,6 +2210,10 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         thread.capabilityId = input.capabilityId; thread.contextId = input.contextId || null; thread.updatedAt = date();
         if (reply.proposal) reply.proposal.personId = user.personId;
         if (asOf) reply.replay = makeReplayReceipt({ args, reply, sourceIds: reply.references.map(ref => ref.id), digest });
+        if (execution || change || rectification) reply.businessReplay = makeBusinessReplay({
+          capability: input.capabilityId, user, reply, records, digest,
+          sourceIds: [input.contextId, ...(reply.businessReadIds ?? reply.references.map(ref => ref.id))],
+        });
         thread.messages.push({ id: randomUUID(), role: 'user', content: original, createdAt: date(), steps: [], references: daily || execution ? reply.references : [] }, { ...reply, createdAt: date() });
         const action = reviewLabel || (daily ? '整理日报正文' : `工作流查询与草稿：${input.capabilityId}`);
         store.transaction(() => { store.saveThread(user.id, thread); store.audit(user.id, 'assistant.chat', input.contextId || '', '成功', action); });

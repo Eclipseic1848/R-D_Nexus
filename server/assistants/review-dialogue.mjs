@@ -6,6 +6,7 @@ import { inspectionRevision } from '../quality/inspection-rectification.mjs';
 import { testDesignRevision } from '../quality/test-design.mjs';
 import { modelReplyExample } from './coremind-runtime.mjs';
 import { currentAssistantStream } from './assistant-stream.mjs';
+import { makeBusinessReplay, noteBusinessReplayEdit } from './business-replay.mjs';
 
 const reviewers = new Map([
   ['requirement.change-impact', ['changeImpact', changeImpactRevision]],
@@ -15,7 +16,7 @@ const reviewers = new Map([
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const text = value => typeof value === 'string' ? value.trim() : '';
 
-export async function continueReview(input, { store, currentUser, canRead, canWrite, run, dataRoot }) {
+export async function continueReview(input, { store, currentUser, canRead, canWrite, digest, run, dataRoot }) {
   const kind = input.capabilityId, question = text(input.message), review = reviewers.get(kind);
   if (!review || !question || question.length > 6000 || typeof input.threadId !== 'string') fail(400, '请输入要追问或修改的内容');
   const [key, prepare] = review;
@@ -137,11 +138,15 @@ export async function continueReview(input, { store, currentUser, canRead, canWr
     const { operations = old.operations, ...business } = update;
     const { operations: previousOperations, ...previousFields } = draft.previous || {};
     Object.assign(latest.source, previousFields);
+    noteBusinessReplayEdit(kind, latest.source, digest);
     if (previousOperations) old.operations = previousOperations;
     Object.assign(reply, business, { references: [...new Map([...source.references, ...reply.references].map(ref => [ref.id, ref])).values()],
       proposal: { ...old, id: randomUUID(), previousReviewId: old.id, operations, recordIds: [] } });
     old.status = 'cancelled'; old.replacement = { proposalId: reply.proposal.id };
   }
+  if (kind === 'requirement.change-impact' || kind === 'inspection.rectify') reply.businessReplay = makeBusinessReplay({
+    capability: kind, user: live.user, reply, records: live.records, sourceIds: [input.contextId, ...businessReadIds], digest,
+  });
   latest.thread.messages.push({ id: randomUUID(), role: 'user', content: question, references: [], steps: [], businessReadIds, createdAt: at }, reply);
   latest.thread.updatedAt = at;
   store.transaction(() => {

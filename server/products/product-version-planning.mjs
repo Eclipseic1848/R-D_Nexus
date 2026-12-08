@@ -5,10 +5,12 @@ import { parseAnalysisMaterial } from '../requirements/analysis-materials.mjs';
 import { isA } from '../ontology/catalog.mjs';
 import { currentAssistantStream } from '../assistants/assistant-stream.mjs';
 import { modelReplyExample, runCoreMindJson } from '../assistants/coremind-runtime.mjs';
+import { makeBusinessReplay } from '../assistants/business-replay.mjs';
 import { versionPlanReplyText } from '../../shared/assistants/planning-reply-text.mjs';
 import { conversationPage, conversationPageSize } from '../conversations/conversation-page.mjs';
 
 const kind = 'product-version-planning';
+const publicThread = thread => ({ ...thread, messages: thread.messages.map(({ businessReplay: _receipt, ...message }) => message) });
 const planPrefix = 'VersionPlan-';
 const dispositions = { reuse: '沿用', include: '本版补齐', defer: '暂缓', verify: '待核实' };
 const coverage = { supported: 'reuse', partial: 'include', gap: 'include', unknown: 'verify' };
@@ -223,7 +225,7 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
       const records = store.records();
       const { source, products, canConfirm, byId, revisionOnly } = context(user, requirementId, records);
       const page = conversationPage(store.threads(user.id, kind, null, null, { requirementId, before, limit: conversationPageSize + 1 }),
-        thread => readableThread(thread, byId, revisionOnly));
+        thread => readableThread(thread, byId, revisionOnly) && publicThread(thread));
       return { source, products, canConfirm, thread: page.threads[0] || null, ...page,
         latestPlan: latestPlan(user, requirementId, records, revisionOnly) };
     },
@@ -295,14 +297,17 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
         if (!reply) fail(502, '本轮未返回版本核对结果，请再发送一次');
         const items = draftItems(value.items, documents);
         const updatedAt = new Date().toISOString();
+        const replyMessage = { id: randomUUID(), role: 'assistant', content: reply,
+          copyText: versionPlanReplyText(reply, items), createdAt: updatedAt };
+        replyMessage.businessReplay = makeBusinessReplay({ capability: kind, user, reply: replyMessage,
+          records: [...current.byId.values()], sourceIds: accessIds, digest });
         const thread = { id: previous?.id || randomUUID(), kind, requirementId, selection,
           createdAt: previous?.createdAt || currentMessage.createdAt, updatedAt, sourceFingerprint: signature, revisionOnly: current.revisionOnly === true,
           accessIds,
-          messages: [...turns, { id: randomUUID(), role: 'assistant', content: reply,
-            copyText: versionPlanReplyText(reply, items), createdAt: updatedAt }],
+          messages: [...turns, replyMessage],
           items, runtime };
         store.saveThread(user.id, thread);
-        return thread;
+        return publicThread(thread);
       } finally { busy.delete(lock); }
     },
     confirm(user, requirementId, input) {
@@ -317,7 +322,7 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
       const confirmation = digest({ targetVersionId: input.targetVersionId, updatedAt: input.updatedAt, items: input.items });
       if (thread.receipt) {
         if (thread.confirmation !== confirmation) fail(409, '该方案已保存，请另拟新方案');
-        return { thread, receipt: thread.receipt };
+        return { thread: publicThread(thread), receipt: thread.receipt };
       }
       const selection = { ...thread.selection, targetVersionId: input.targetVersionId };
       const chosen = select(current, selection);
@@ -353,7 +358,7 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
         commit(before, [...before, record], user, 'product.version.plan.confirm', [record.id, requirementId, chosen.target.id], thread.id, '确认并保存版本范围规划');
         store.saveThread(user.id, updated);
       });
-      return { thread: updated, receipt };
+      return { thread: publicThread(updated), receipt };
     },
   };
 }

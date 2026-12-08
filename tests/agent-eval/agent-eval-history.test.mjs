@@ -62,6 +62,28 @@ test('历史命令区分旧轮次、来源更新、回执损坏、已存终稿�
   assert.equal(cli().status, 1);
 });
 
+test('逐轮回执中的执行失败计入报告，后续可重算的记录仍能完成', t => {
+  const { path, db } = fixture(t);
+  const user = { id: 'owner', role: 'admin', personId: 'P' };
+  db.prepare("INSERT INTO users VALUES('owner','经办人','admin','P',NULL,1,NULL)").run();
+  const capabilityId = 'ops.brief';
+  const args = { capabilityId, user, records: [], asOf: '2026-11-28', fields: {} };
+  const reply = { role: 'assistant', content: '经营核对结果', references: [] };
+  const replay = makeReplayReceipt({ args, reply, sourceIds: [], digest });
+  for (const message of ['第一轮', '第二轮']) {
+    db.prepare("INSERT INTO assistant_threads VALUES('owner',?)").run(JSON.stringify({
+      capabilityId, messages: [{ role: 'user', content: message }, { ...reply, replay }],
+    }));
+  }
+  const report = evaluateHistory(path, { executeRule: ({ message }) => {
+    if (message === '第一轮') throw new Error('内部异常明细');
+    return reply;
+  } });
+  assert.deepEqual(report.recordedReplay[capabilityId], { executionError: 1, reconstructed: 1 });
+  assert.ok(historyErrors(report).some(line => line.includes(capabilityId) && line.includes('1')));
+  assert.equal(JSON.stringify(report).includes('内部异常明细'), false);
+});
+
 test('历史评测从只读快照执行规则，分开缺原输入、模型存档、已删除与无生成记录', t => {
   const { path, db } = fixture(t);
   const privateValue = '不应写进聚合的私人内容';
@@ -108,6 +130,19 @@ test('历史评测从只读快照执行规则，分开缺原输入、模型存�
   assert.deepEqual(report.modelCallAudit, { succeeded: 1, failed: 4, unknown: 0, measured: 5, p50Ms: 121, p95Ms: 322,
     failureClasses: { 历史未分类: 2, 输出格式: 1, 模型服务暂时异常: 1 } });
   assert.ok(!JSON.stringify(report).includes(privateValue));
+});
+
+test('错误的反馈来源列表计为损坏终态，仍处理后续的有效历史', t => {
+  const { path, db } = fixture(t);
+  const put = db.prepare("INSERT INTO assistant_threads VALUES('owner',?)");
+  const messages = [{ role: 'user', content: '反馈原话' }];
+  for (const feedbackIds of ['F', [null], ['F']]) {
+    put.run(JSON.stringify({ kind: 'requirement-analysis', messages, feedbackIds }));
+  }
+  put.run(JSON.stringify({ kind: 'indicator-inquiry', response: { question: '来源', answer: '已核对' } }));
+  const report = evaluateHistory(path);
+  assert.deepEqual(report.storedContract, { valid: 1, invalid: 2, pending: 1 });
+  assert.ok(historyErrors(report).length);
 });
 
 test('核验运行时原指纹，按原项目周和申报对象重新计算办理依据，分开缺失与不匹配', t => {

@@ -6,6 +6,7 @@ import { parseArgs, isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { assistantCapabilities, assistantReply } from '../../server/assistants/assistant.mjs';
 import { replayCapabilities, replayRecordedTurn } from '../../server/assistants/assistant-replay.mjs';
+import { businessReplayCapabilities, checkBusinessReplay } from '../../server/assistants/business-replay.mjs';
 import { assistantRunFingerprint } from '../../server/conversations/conversation-history.mjs';
 import { applicationPreparation } from '../../server/applications/application-preparation.ts';
 import { canRead, canWrite, digest } from '../../server/index.mjs';
@@ -25,6 +26,13 @@ const bump = (counts, key, by = 1) => { counts[key] = (counts[key] || 0) + by; }
 const ms = start => Math.round((performance.now() - start) * 100) / 100;
 const defaultDb = resolve('data/workspace.sqlite');
 
+export function parseStoredThread(json) {
+  try {
+    const thread = JSON.parse(json);
+    return isObject(thread) ? thread : null;
+  } catch { return null; }
+}
+
 export function historyErrors(h) {
   const errors = [];
   if (h.malformed || h.unknown || h.storedContract.invalid || h.analysisEvidence.invalid || h.analysisEvidence.quoteNotInStoredSource
@@ -33,6 +41,11 @@ export function historyErrors(h) {
   for (const [type, counts] of Object.entries(h.recordedReplay)) {
     if (counts.evidenceMissing) errors.push(`${type} 有 ${counts.evidenceMissing} 份已保存的回执缺少必要依据`);
     if (counts.storedResultChanged) errors.push(`${type} 有 ${counts.storedResultChanged} 轮答复与保存时的摘要不符`);
+    if (counts.executionError) errors.push(`${type} 有 ${counts.executionError} 轮历史回执重算出错`);
+  }
+  for (const [type, counts] of Object.entries(h.businessReplay ?? {})) {
+    if (counts.evidenceMissing || counts.storedResultChanged) errors.push(`${type} 有 ${(counts.evidenceMissing || 0)
+      + (counts.storedResultChanged || 0)} 轮业务回执不完整或摘要不符`);
   }
   return errors;
 }
@@ -75,7 +88,8 @@ function shape(thread, kind) {
     ? hasText(row.content || row.message) || (Array.isArray(row.materialIds) && row.materialIds.length > 0)
     : row.role === 'assistant' && hasText(row.content || row.message)));
   // 反馈转入需求分析时会先保存原话，尚未发起生成的会话单列。
-  if (!answered && valid && kind === 'requirement-analysis' && thread.feedbackIds?.length) {
+  if (!answered && valid && kind === 'requirement-analysis' && Array.isArray(thread.feedbackIds)
+    && thread.feedbackIds.length && thread.feedbackIds.every(hasText)) {
     return { turns: users.length, pending: true };
   }
   let structured = true;
@@ -234,9 +248,8 @@ export function evaluateHistory(filename = defaultDb, { seeded = resolve(filenam
     }
     for (const { rowid, username, json } of db.prepare('SELECT rowid,username,json FROM assistant_threads ORDER BY rowid').iterate()) {
       report.rows++;
-      let thread;
-      try { thread = JSON.parse(json); } catch { report.malformed++; continue; }
-      if (!isObject(thread)) { report.malformed++; continue; }
+      const thread = parseStoredThread(json);
+      if (!thread) { report.malformed++; continue; }
       const kind = thread.kind ?? 'workflow';
       if (kind === 'deleted-thread') { report.deleted++; continue; }
       if (!kinds.has(kind)) { report.unknown++; continue; }
@@ -261,6 +274,17 @@ export function evaluateHistory(filename = defaultDb, { seeded = resolve(filenam
         }
       }
       if (valid && kind === 'requirement-analysis') checkAnalysisEvidence(thread, report.analysisEvidence, linkedSource);
+      const businessCapability = kind === 'workflow' ? thread.capabilityId : kind;
+      if (businessReplayCapabilities.includes(businessCapability) && Array.isArray(thread.messages)) {
+        const counts = (report.businessReplay ??= {})[businessCapability] ??= {};
+        for (const reply of thread.messages.filter(message => message?.role === 'assistant')) {
+          if (!Object.hasOwn(reply, 'businessReplay')) { bump(counts, 'legacyNoReceipt'); continue; }
+          if (!tables.has('records') || !tables.has('users')) { bump(counts, 'snapshotUnavailable'); continue; }
+          records ??= db.prepare('SELECT json FROM records ORDER BY rowid').all().map(row => JSON.parse(row.json));
+          bump(counts, checkBusinessReplay({ capability: businessCapability, owner: owner(username), reply,
+            records, canRead: read, digest }));
+        }
+      }
       if (kind === 'workflow' && Array.isArray(thread.messages)) {
         for (const [i, original] of thread.messages.entries()) {
           if (original?.role !== 'assistant') continue;

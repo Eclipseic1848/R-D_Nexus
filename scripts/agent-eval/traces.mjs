@@ -8,6 +8,8 @@ import { analyzeRequirement } from '../../server/requirements/requirement-analys
 import { verifiedCaseEvidence } from '../../shared/quality/test-design-coverage.ts';
 import { comparePlanDraft, compareTestDraft, planSources } from './draft-outcomes.mjs';
 import { draftReader } from './draft-scope.mjs';
+import { parseStoredThread } from './history.mjs';
+import { checkBusinessTrace } from './business-trace.mjs';
 
 const types = new Map(Object.entries({
   'requirement-analysis': 'requirement-analysis', 'project-planning': 'project-planning',
@@ -15,6 +17,7 @@ const types = new Map(Object.entries({
   'knowledge.search': 'knowledge-search', 'project.execution': 'project-execution',
   'requirement.change-impact': 'requirement-change-impact', 'inspection.rectify': 'inspection-rectification',
 }));
+const businessTypes = new Set(['project-execution', 'product-version-planning', 'requirement-change-impact', 'inspection-rectification']);
 const increment = (counts, name, by = 1) => { counts[name] = (counts[name] || 0) + by; };
 const decoded = value => mapJsonRefs(value, fromModelRefText);
 const hasText = value => typeof value === 'string' && value.trim().length > 0;
@@ -119,6 +122,9 @@ export async function replayTrace(entries, type, storedDraft) {
     if (turn.toolError) increment(counts, value ? 'turnsWithToolErrorAndParsedFinal' : 'turnsWithToolErrorAndNoFinal');
     if (!value) { increment(counts, 'invalidFinal'); return; }
     increment(counts, 'parsed');
+    const business = businessTypes.has(type) && checkBusinessTrace(decoded({ input: turn.input, outputs: turn.outputs }), decoded(value), type, review);
+    if (business) increment(counts, { passed: 'businessContractPassed', failed: 'businessCandidateRejected',
+      evidenceMissing: 'businessEvidenceMissing' }[business]);
     if (type === 'knowledge-search') return checkKnowledge(turn, value, counts);
     if (review && ['requirement-change-impact', 'test-design', 'inspection-rectification'].includes(type)) {
       // 追问可引用 facts 以及来源依赖，旧消息只保存部分已授权编号。
@@ -130,7 +136,10 @@ export async function replayTrace(entries, type, storedDraft) {
       if (storedDraft) candidates.push({ turn, value });
       return type === 'test-design' ? checkTestDesign(turn.input, value, counts) : checkPlanEvidence(turn, value, counts);
     }
-    if (type !== 'requirement-analysis') { increment(counts, 'noBusinessOracle'); return; }
+    if (type !== 'requirement-analysis') {
+      if (!business || business === 'evidenceMissing') increment(counts, 'noBusinessOracle');
+      return;
+    }
     const input = decoded(turn.input);
     if (!Array.isArray(input.sources) || !Array.isArray(input.turns)) {
       increment(counts, 'unsupportedAnalysisInput'); return;
@@ -205,22 +214,30 @@ export async function evaluateTraces(database, sdkRoot) {
   const started = performance.now();
   const db = new DatabaseSync(database, { readOnly: true });
   const sessions = new Map(), drafts = new Map(), draftScope = {};
+  const counts = {}, byType = {};
   try {
     db.exec('PRAGMA query_only=ON; BEGIN');
     const readDrafts = draftReader(db);
     const hasOwner = db.prepare("SELECT name FROM pragma_table_info('assistant_threads') WHERE name='username'").get();
     for (const row of db.prepare(hasOwner ? 'SELECT username,json FROM assistant_threads' : 'SELECT json FROM assistant_threads').iterate()) {
-      const thread = JSON.parse(row.json);
+      const thread = parseStoredThread(row.json);
+      if (!thread) { increment(counts, 'invalidThread'); continue; }
       if (thread.kind === 'deleted-thread') continue;
       const type = types.get(thread.capabilityId) || types.get(thread.kind) || 'other';
       collectReceipts(thread, id => sessions.set(id, type));
-      for (const [id, draft] of readDrafts(thread, row.username, draftScope)) {
+      let threadDrafts;
+      try { threadDrafts = readDrafts(thread, row.username, draftScope); }
+      catch (error) {
+        if (!(error instanceof TypeError || error instanceof SyntaxError)) throw error;
+        increment(counts, 'draftReadError');
+        continue;
+      }
+      for (const [id, draft] of threadDrafts) {
         // 一份 SDK 记录只能对应一个可定位的业务快照。
         drafts.set(id, drafts.has(id) ? null : draft);
       }
     }
   } finally { db.close(); }
-  const counts = {}, byType = {};
   for (const [id, type] of sessions) {
     const group = byType[type] ??= {};
     increment(group, 'sessions');
