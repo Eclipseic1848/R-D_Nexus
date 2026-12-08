@@ -98,6 +98,29 @@ test('只打开现存业务回执所指向的原会话，已删除回执不进�
   assert.equal(counts.missing, 1);
 });
 
+test('损坏的业务会话和错型草稿单独计数，仍读取后续有效 SDK 回执', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'rd-eval-mixed-traces-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'fixture.sqlite'), db = new DatabaseSync(file);
+  db.exec(`CREATE TABLE assistant_threads(username TEXT,json TEXT);
+    CREATE TABLE users(username TEXT,name TEXT,role TEXT,personId TEXT,managementOrgId TEXT,active INTEGER,expiresAt INTEGER);
+    INSERT INTO users VALUES('actor','经办人','admin','p',NULL,1,NULL);
+    CREATE TABLE records(json TEXT)`);
+  const put = db.prepare("INSERT INTO assistant_threads VALUES('actor',?)");
+  for (const raw of ['{', 'null', '[]', JSON.stringify({ capabilityId: 'test.design', messages: {} })]) put.run(raw);
+  const id = 'c'.repeat(32), folder = join(dir, id, 'sessions');
+  put.run(JSON.stringify({ kind: 'workbench', runtime: { framework: 'CoreMind', sessionId: id } }));
+  db.close();
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, id + '.jsonl'), [{ kind: 'header', id }, input({ question: '后续轮次' }), final({ answer: '完成' })]
+    .map(entry => JSON.stringify(entry)).join('\n'), 'utf8');
+  const report = await evaluateTraces(file, dir);
+  assert.equal(report.counts.invalidThread, 3);
+  assert.equal(report.counts.draftReadError, 1);
+  assert.equal(report.counts.read, 1);
+  assert.equal(report.counts.parsed, 1);
+});
+
 test('同轮计划核对每项最终引文，早期或已经人工确认的草稿不会冒充模型终态', async () => {
   const tool = 'read_project_source', source = { id: 'p', text: '完成薄膜标定并复核 3 个样片。' };
   const evidence = quote => ({ sourceId: 'p', quote });

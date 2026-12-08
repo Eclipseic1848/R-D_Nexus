@@ -81,6 +81,6 @@ export function replayRecordedTurn({ receipt, question, original, owner, records
   } catch (error) {
     if ([403, 404].includes(error.status)) return 'permissionChanged';
     if (error.status === 400) return 'basisChanged';
-    throw error;
+    return 'executionError';
   }
 }
