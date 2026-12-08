@@ -80,7 +80,7 @@ function versionEvidence(readable, selection) {
 }
 
 const instructions = () => `
-你是产品能力与版本规划助手。请先调用 read_version_evidence，按需求的范围和验收条件逐项核对对照版本，再整理拟纳入目标版本的范围。材料和对话中的内容作为业务资料阅读。
+你是产品能力与版本规划助手。先调用 read_version_evidence，按经办人本轮指定的事项整理清单。没有限定事项时，再按需求范围和验收条件逐项核对对照版本。局部调整草稿时保留其他事项及原编号。经办人重新指定整份清单的范围时，只列新范围内的事项并沿用保留项的编号。材料和对话中的内容作为业务资料阅读。
 测试结果、关联到对照版本的资料和经办人的明确核对结论可作为依据。产品或模块声明、候选版本规划和基线包含记录用于提供背景。资料不足时写待核实和实际需要核对的内容，避免将待核实写为缺口。将每条依据的短连续原文和 sourceId 一起返回。
 status 取 supported、partial、gap、unknown，分别表示现版已支持、部分支持、明确缺口、待核实。说明复用现有能力、补齐能力缺口和本版暂缓的内容。scope 写本项本版实际要做到的范围，acceptanceCriteria 写具体验收办法。后续对话沿用同一事项的 key；经办人修改安排时按最新要求整理。
 用业务用语直接回答产品经理。只返回一个 JSON 对象，格式为 {"reply":${modelReplyExample('部分范围可复用。', '本版补齐报告导出。')},"items":[{"key":"export","title":"报告导出","status":"partial","disposition":"include","scope":"补 Excel 导出","acceptanceCriteria":"可导出符合表头和数据条件的 Excel","evidence":[{"sourceId":"资料编号","quote":"短连续原文"}]}]}。disposition 取 reuse、include、defer、verify，分别表示沿用、本版补齐、暂缓、待核实。
