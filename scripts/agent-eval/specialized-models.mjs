@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createAnalysisLearning } from '../../server/requirements/analysis-learning.mjs';
 import { answerIndicatorInquiry } from '../../server/operations/indicator-answer.ts';
+import { createPersonalMemory } from '../../server/memory/personal-memory.ts';
 import { createProductVersionPlanningWorkspace } from '../../server/products/product-version-planning.mjs';
 import { generateProjectPlan } from '../../server/projects/project-planning.mjs';
 import { analyzeRequirement } from '../../server/requirements/requirement-analysis.mjs';
@@ -11,6 +12,7 @@ import { createWence } from '../../server/wence/wence.ts';
 import { createWorkReportWorkspace } from '../../server/work-reports/work-report.mjs';
 import { answerWorkbench } from '../../server/workbench/workbench.ts';
 import { createWorkbenchTools } from '../../server/workbench/workbench-tools.ts';
+import { inMemoryTestBackend } from '../../tests/fixtures/memory-backend.mjs';
 
 const manager = { id: 'manager', role: 'manager', personId: 'PERSON-ZHOU' };
 const row = (id, type, data = {}) => ({ id, type, version: 1, data: { entityId: id, nameZh: id, ...data } });
@@ -40,6 +42,57 @@ export function modelSuites() {
   });
   const reportWorkspace = createWorkReportWorkspace({ store, canRead: () => true, canWrite: () => true });
   const suites = [
+    [
+      'personal-memory.manage',
+      ['更正后召回新版本', '重复保存与冲突更正', '长度上限与越界', '缺少内容和错误类型', '跨账号办理与召回', '过期撤回与遗忘', '业务事实不能存为偏好'],
+      async ({ title, note, hours }, n) => {
+        const backend = inMemoryTestBackend();
+        const memory = createPersonalMemory(store.db, backend);
+        const owner = 'member', other = 'manager', text = '先列出' + title + '事项', revised = '列表之后' + note;
+        // 每个变体有独立索引，业务库在用例结束后恢复到进入时的状态。
+        store.db.exec('SAVEPOINT memory_case');
+        try {
+          const { savedPreferenceId: id } = await memory.savePreference(owner, text);
+          const update = value => memory.apply(owner, { action: 'update', id, text: value });
+          let expected = [text];
+          if (n === 0) {
+            await update(revised);
+            assert.equal(memory.list(owner)[0].id, id);
+            expected = [revised];
+          } else if (n === 1) {
+            assert.equal((await memory.savePreference(owner, text + '！')).savedPreferenceId, id);
+            assert.equal(memory.list(owner).length, 1);
+            const second = await memory.savePreference(owner, revised);
+            await assert.rejects(update(revised), { status: 409 });
+            assert.equal(memory.list(owner).find(item => item.id === second.savedPreferenceId)?.text, revised);
+            expected.push(revised);
+          } else if (n === 2) {
+            const limit = text.padEnd(300, '字');
+            await update(limit);
+            await assert.rejects(update(limit + '字'), { status: 400 });
+            expected = [limit];
+          } else if (n === 3) {
+            for (const value of [undefined, [note], { text: note }]) await assert.rejects(update(value), { status: 400 });
+          } else if (n === 4) {
+            await memory.savePreference(other, revised);
+            await assert.rejects(memory.apply(other, { action: 'update', id, text: revised }), { status: 404 });
+            await assert.rejects(memory.apply(other, { action: 'remove', id }), { status: 404 });
+            assert.deepEqual(await memory.recalledPreferences(other, title), [revised]);
+          } else if (n === 5) {
+            await update(revised);
+            await assert.rejects(memory.forgetPreference(owner, id, text), { status: 409 });
+            assert.deepEqual(await memory.recalledPreferences(owner, title), [revised]);
+            await memory.forgetPreference(owner, id, revised);
+            assert.deepEqual(await backend.recall(backend.bank('personal', owner), revised, [id]), []);
+            expected = [];
+          } else {
+            await assert.rejects(update(title + '的预算是' + hours + '万元'), { status: 400 });
+          }
+          assert.deepEqual(memory.list(owner).map(item => item.text).sort(), [...expected].sort());
+          assert.deepEqual((await memory.recalledPreferences(owner, title)).sort(), [...expected].sort());
+        } finally { store.db.exec('ROLLBACK TO memory_case; RELEASE memory_case'); }
+      },
+    ],
     [
       'workbench',
       ['读取可见档案', '带上下文', '历史追问', '未知来源', '无法核对的结果', '历史格式错误'],

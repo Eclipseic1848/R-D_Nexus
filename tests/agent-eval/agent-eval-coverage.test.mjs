@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { summarizeVariantCoverage } from '../../scripts/agent-eval/coverage.mjs';
+import { compareEvaluationReports, summarizeVariantCoverage } from '../../scripts/agent-eval/coverage.mjs';
+import accepted from '../../docs/agent-eval/助手评测数据-20261202.json' with { type: 'json' };
 
 test('评测会指出整组缺席、样本不足和重复编号，按实际执行层与业务场景计数', () => {
   const rows = Array.from({ length: 30 }, (_, i) => ({
@@ -12,7 +13,68 @@ test('评测会指出整组缺席、样本不足和重复编号，按实际执�
   assert.deepEqual(tasks[0].categories, { 查原件: 26, 追问: 4 });
   assert.deepEqual(tasks[0].methods, { '业务执行器': 26, '隔离 HTTP': 4 });
   assert.ok(errors.some(line => line.includes('project.planning')));
+  assert.ok(errors.includes('缺少已验收的任务类型 personal-memory.manage'));
   assert.ok(errors.some(line => line.includes('workbench') && line.includes('29/30')));
   assert.ok(summarizeVariantCoverage(rows.slice(0, 29)).errors.some(line => line.includes('不足') && line.includes('workbench')));
   assert.throws(() => summarizeVariantCoverage([...rows, rows[0]]), /用例编号重复/u);
+});
+
+test('逐题比较两份报告，区分缺席、换题、退化与新增，忽略执行顺序和本次测量耗时', () => {
+  const row = id => ({ id, taskType: 'workbench', method: '隔离 HTTP', category: '查原件', passed: true });
+  const baseline = { cases: ['失踪', '换题', '退化', '稳定'].map(row), history: { ruleElapsedMs: 1, elapsedMs: 2, rows: 3 },
+    traces: { elapsedMs: 20, counts: { parsed: 2 } } };
+  const now = { cases: [row('新增'), row('稳定'), { ...row('换题'), category: '追问', method: '业务执行器', taskType: '问策' },
+    { ...row('退化'), passed: false }], history: { rows: 3, ruleElapsedMs: 88, elapsedMs: 5 }, traces: { counts: { parsed: 2 } } };
+  const comparison = compareEvaluationReports(baseline, now);
+  assert.deepEqual(comparison.cases.missing, ['失踪']);
+  assert.deepEqual(comparison.cases.changed, [{ id: '换题', fields: ['taskType', 'method', 'category'] }]);
+  assert.deepEqual(comparison.cases.regressed, ['退化']);
+  assert.deepEqual(comparison.cases.added, ['新增']);
+  assert.equal(comparison.cases.originalPassed, 4);
+  assert.equal(comparison.cases.retainedPassed, 1);
+  assert.equal(comparison.history.status, '一致');
+  assert.equal(comparison.traces.status, '一致');
+  assert.ok(comparison.errors.length);
+  const improved = { ...baseline, cases: [{ ...row('稳定'), passed: false }] };
+  assert.deepEqual(compareEvaluationReports(improved, { ...now, cases: [row('稳定'), row('新增')] }).errors, []);
+});
+
+test('上次读过的历史及轨迹须再次运行，保留业务审计耗时和规则摘要的差异', () => {
+  const cases = [{ id: 'a', passed: true, taskType: 't', category: 'c', method: 'm' }];
+  const baseline = { cases, history: { ruleOutputDigest: 'a', modelCallAudit: { p95Ms: 10 } },
+    traces: { counts: { parsed: 2 }, byType: {} } };
+  const missing = compareEvaluationReports(baseline, { cases, history: null, traces: null });
+  assert.equal(missing.history.status, '本次缺失');
+  assert.equal(missing.traces.status, '本次缺失');
+  assert.equal(missing.errors.length, 2);
+  const changed = compareEvaluationReports(baseline, { cases,
+    history: { ruleOutputDigest: 'b', modelCallAudit: { p95Ms: 11 } }, traces: { byType: {}, counts: { parsed: 1 } } });
+  assert.deepEqual(changed.history.changedFields, ['modelCallAudit', 'ruleOutputDigest']);
+  assert.deepEqual(changed.traces.changedFields, ['counts']);
+  assert.equal(changed.errors.length, 2);
+  assert.throws(() => compareEvaluationReports({ cases: [] }, { cases }), /基线/u);
+  assert.throws(() => compareEvaluationReports({ cases: [...cases, ...cases] }, { cases }), /重复/u);
+});
+
+test('用其他正常执行补足行数，仍须指出缺失的历史编号、场景和实际执行层', () => {
+  const rows = Array.from({ length: 48 }, (_, i) => ({
+    id: 'quote.prepare-' + i, taskType: 'quote.prepare', category: '正常明细', method: '业务执行器', passed: true,
+  }));
+  const { errors } = summarizeVariantCoverage(rows);
+  assert.ok(errors.includes('缺少已验收的用例 ' + accepted.controlled.addedCases[0]));
+  assert.ok(errors.some(line => line.includes('quote.prepare 的「跨币种」覆盖下降')));
+  assert.ok(errors.some(line => line.includes('quote.prepare 的「隔离 HTTP」覆盖下降')));
+});
+
+test('每类单独核对留出样本，留出成绩不能填补原有场景的缺口', () => {
+  const row = i => ({ id: 'held-' + i, taskType: 'quote.prepare', category: '跨币种',
+    method: '隔离 HTTP', dataset: 'holdout', passed: i !== 5 });
+  const rows = Array.from({ length: 30 }, (_, i) => row(i));
+  const { tasks, errors } = summarizeVariantCoverage(rows);
+  assert.deepEqual(tasks[0].holdout, { total: 30, passed: 29 });
+  assert.ok(errors.some(message => message.includes('quote.prepare 的「跨币种」覆盖下降')));
+  assert.ok(errors.some(message => message.includes('quote.prepare 的「隔离 HTTP」覆盖下降')));
+  assert.ok(summarizeVariantCoverage(rows.slice(1)).errors.some(message => message.includes('留出样本不足 quote.prepare')));
+  const comparison = compareEvaluationReports({ cases: [row(1)] }, { cases: [{ ...row(1), dataset: undefined }] });
+  assert.deepEqual(comparison.cases.changed, [{ id: 'held-1', fields: ['dataset'] }]);
 });

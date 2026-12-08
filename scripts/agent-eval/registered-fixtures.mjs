@@ -8,13 +8,13 @@ const amount = i => 10.25 + i;
 const criterion = i => `${families[i]}后可查看凭据`;
 const taskList = i => Array.from({ length: i + 1 }, (_, n) => `核对${families[i]}第${n + 1}项原件`);
 
-export function seedRegistered() {
+export function seedRegistered(samples = families.entries()) {
   const records = seedRecords().filter(row => ['Person', 'ControlledConcept'].includes(row.type));
-  for (const [i, title] of families.entries()) {
+  for (const [i, title, fieldOverrides = {}, ownerId = 'PERSON-MANAGER'] of samples) {
     const id = type => key(type, i);
     const add = (type, data, frozen = false, idType = type) => records.push({
       id: id(idType), type, frozen, archived: false, version: 1, createdAt: date, updatedAt: date,
-      data: { entityId: id(idType), nameZh: title + idType, ownedBy: 'PERSON-MANAGER', isSynthetic: true, ...data },
+      data: { entityId: id(idType), nameZh: title + idType, ownedBy: ownerId, isSynthetic: true, ...data, ...fieldOverrides[idType] },
     });
     add('Project', {});
     add('ProductVersion', { versionLabel: 'R' + i });
@@ -59,7 +59,7 @@ export async function modelResponse({ assistantId, tools, input }) {
     }
     case 'knowledge-search': {
       const { passages } = await tools.find(tool => tool.name === 'read_knowledge_source').execute({ recordId: input.context.recordId });
-      const passage = passages.find(row => row.text?.includes('可查看凭据') || row.excerpt?.includes('可查看凭据'));
+      const passage = passages.find(row => row.location === '知识答案');
       assert.ok(passage, '原文段落缺失');
       return { value: { status: 'answered', answer: passage.excerpt ?? passage.text, sourceIds: [passage.id] } };
     }
@@ -84,7 +84,7 @@ export function example(taskType, i) {
     ...(registeredContexts[taskType] && { contextId: key(registeredContexts[taskType], i) }), ...(taskType === 'daily.compose' && { compose: true }) };
 }
 
-export function checkReply(taskType, i, request, reply) {
+export function checkReply(taskType, i, request, reply, expectedTitles) {
   const ref = type => assert.ok(reply.references.some(item => item.id === key(type, i)), '缺少来源 ' + type);
   switch (taskType) {
     case 'requirement.draft': {
@@ -95,8 +95,7 @@ export function checkReply(taskType, i, request, reply) {
       break;
     }
     case 'project.tasks': {
-      const titles = request.fields.taskTitles.split(/\r?\n/u).map(line => line.trim().replace(/^(?:[-*•]\s+|\d+[.)、]\s*)/u, ''));
-      assert.deepEqual(reply.proposal.operations.map(item => item.data.nameZh), titles);
+      assert.deepEqual(reply.proposal.operations.map(item => item.data.nameZh), expectedTitles ?? taskList(i));
       assert.ok(reply.proposal.operations.every(item => item.type === 'Task' && item.data.taskInProject === request.contextId));
       break;
     }

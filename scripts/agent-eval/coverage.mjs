@@ -1,27 +1,84 @@
-import { readFileSync } from 'node:fs';
-
-// 独立的已验收清单可以发现整个执行器测试组被移除的情况。
-const baseline = JSON.parse(readFileSync(new URL('../../docs/agent-eval/助手评测数据-20261201.json', import.meta.url), 'utf8')).matrix;
+import { isDeepStrictEqual } from 'node:util';
+import accepted from '../../docs/agent-eval/助手评测数据-20261202.json' with { type: 'json' };
 
 export function summarizeVariantCoverage(cases) {
-  const seen = new Set(), groups = new Map(), errors = [];
-  for (const { id, taskType, category, method, passed } of cases) {
+  const seen = new Set(), groups = new Map(), original = new Map(), errors = [];
+  const count = (counts, key) => { counts[key] = (counts[key] || 0) + 1; };
+  for (const { id, taskType, category, method, passed, dataset } of cases) {
     if (seen.has(id)) throw new Error('用例编号重复 ' + id);
     seen.add(id);
-    const task = groups.get(taskType) || { taskType, total: 0, passed: 0, methods: {}, categories: {} };
+    const task = groups.get(taskType) || { taskType, total: 0, passed: 0, methods: {}, categories: {}, holdout: { total: 0, passed: 0 } };
     task.total++;
     task.passed += Number(passed);
-    task.methods[method] = (task.methods[method] || 0) + 1;
-    task.categories[category] = (task.categories[category] || 0) + 1;
+    count(task.methods, method);
+    count(task.categories, category);
+    if (dataset === 'holdout') {
+      task.holdout.total++;
+      task.holdout.passed += Number(passed);
+    } else {
+      const retained = original.get(taskType) || { methods: {}, categories: {} };
+      count(retained.methods, method);
+      count(retained.categories, category);
+      original.set(taskType, retained);
+    }
     groups.set(taskType, task);
   }
-  for (const { task } of baseline) {
-    if (!groups.has(task)) errors.push('缺少已验收的任务类型 ' + task);
+  for (const id of accepted.controlled.addedCases) {
+    if (!seen.has(id)) errors.push('缺少已验收的用例 ' + id);
+  }
+  if (!original.has('personal-memory.manage')) errors.push('缺少已验收的任务类型 personal-memory.manage');
+  for (const { taskType, categories, methods } of accepted.controlled.tasks) {
+    if (!groups.has(taskType)) { errors.push('缺少已验收的任务类型 ' + taskType); continue; }
+    const group = original.get(taskType) ?? { categories: {}, methods: {} };
+    for (const [expected, actual] of [[categories, group.categories], [methods, group.methods]]) {
+      for (const [label, minimum] of Object.entries(expected)) {
+        const covered = actual[label] || 0;
+        if (covered < minimum) errors.push(`${taskType} 的「${label}」覆盖下降：${covered}/${minimum}`);
+      }
+    }
   }
   for (const task of groups.values()) {
     if (task.total < 30) errors.push('类型样本不足 ' + task.taskType + '：' + task.total);
+    if (task.holdout.total < 30) errors.push('留出样本不足 ' + task.taskType + '：' + task.holdout.total);
     if (task.total !== task.passed) errors.push(task.taskType + ' 通过 ' + task.passed + '/' + task.total);
     task.method = Object.keys(task.methods).join('、');
   }
   return { tasks: [...groups.values()], errors };
+}
+
+export function compareEvaluationReports(previous, current) {
+  if (!Array.isArray(previous?.cases) || !previous.cases.length) throw new Error('基线报告须含逐例成绩 cases');
+  const originals = new Set(), now = new Map(current.cases.map(row => [row.id, row]));
+  const cases = { original: previous.cases.length, originalPassed: 0, retainedPassed: 0,
+    missing: [], changed: [], regressed: [], added: [] };
+  for (const row of previous.cases) {
+    if (typeof row?.id !== 'string' || !row.id || typeof row.passed !== 'boolean') throw new Error('基线用例缺少编号或成绩');
+    if (originals.has(row.id)) throw new Error('基线用例编号重复 ' + row.id);
+    originals.add(row.id);
+    if (row.passed) cases.originalPassed++;
+    const next = now.get(row.id);
+    if (!next) { cases.missing.push(row.id); continue; }
+    const fields = ['taskType', 'method', 'category'].filter(key => typeof row[key] !== 'string' || row[key] !== next[key]);
+    if (row.dataset !== next.dataset) fields.push('dataset');
+    if (fields.length) cases.changed.push({ id: row.id, fields });
+    if (row.passed && !next.passed) cases.regressed.push(row.id);
+    if (row.passed && next.passed && !fields.length) cases.retainedPassed++;
+  }
+  cases.added = [...now.keys()].filter(id => !originals.has(id));
+  const errors = [];
+  if (cases.missing.length || cases.changed.length || cases.regressed.length)
+    errors.push('与基线相比有用例缺席、执行口径变化或成绩退化，见逐题对照');
+  function compareSnapshot(key, label) {
+    const before = previous[key], after = current[key];
+    if (!before) return { status: after ? '仅本次执行' : '两次均未执行' };
+    if (!after) { errors.push('未复验基线中的' + label); return { status: '本次缺失' }; }
+    // 只忽略本次回放的测量耗时，历史审计记录里的耗时仍属于快照。
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+    const changedFields = [...keys].filter(field => !['elapsedMs', 'ruleElapsedMs'].includes(field)
+      && !isDeepStrictEqual(before[field], after[field])).sort();
+    if (changedFields.length) errors.push(label + '的聚合结果有变化：' + changedFields.join('、'));
+    return { status: changedFields.length ? '有差异' : '一致', changedFields };
+  }
+  return { revision: previous.revision, timestamp: previous.timestamp, cases,
+    history: compareSnapshot('history', '历史库'), traces: compareSnapshot('traces', 'SDK 轨迹'), errors };
 }

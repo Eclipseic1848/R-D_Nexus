@@ -1,8 +1,10 @@
 import { createHindsightMemory } from '../../server/memory/hindsight-memory.ts';
 
 export function memoryTestBackend() {
-  const live = createHindsightMemory();
-  if (live) return live;
+  return createHindsightMemory() ?? inMemoryTestBackend();
+}
+
+export function inMemoryTestBackend() {
   const banks = new Map();
   return {
     bank: (kind, owner) => JSON.stringify([kind, owner]),
