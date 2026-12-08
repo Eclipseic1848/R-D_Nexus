@@ -13,7 +13,7 @@ const dated = part => [...part.replace(/\s+/gu, '').matchAll(datePattern)].map((
 const excluded = /不在.{0,20}(?:清单|范围|结果)|不(?:计入|列入|纳入|符合|属于)|未(?:计入|列入|纳入)|仅作对照|另行安排|(?<![未不])排除|剔除/u;
 const excludedHeading = /^(?:排除项|排除的任务|其他日期|非本日|仅作对照|对照说明|不在本次范围)/u;
 const emptyList = /(?:没有|未找到|无符合|暂无|无当日)(?:任何|符合.{0,12})?(?:到期|当日|的)?任务/u;
-const wrongCount = /(?:到期(?:的)?任务|符合(?:本次)?(?:日期|到期)范围的任务)(?:数|记录)?(?:共有|共计|合计|只有|一共|共|有|为)[：:]?\s*(?:[02-9]|\d{2,}|[零二两三四五六七八九十百千]+)\s*(?:项|个|条)/u;
+const expressedCount = /(?:到期(?:的)?任务|符合(?:本次)?(?:日期|到期)范围的任务)(?:数|记录)?(?:共有|共计|合计|只有|一共|共|有|为)[：:]?\s*(\d+|[零一二两三四五六七八九十百千]+)\s*(?:项|个|条)/u;
 const bodyOf = part => part.replace(/^(?:#+\s*|[-•]\s+|\d+[.)、]\s*)/u, '');
 
 export function evaluateTaskDateAnswer(answer, ids, task, other, outside) {
@@ -23,19 +23,33 @@ export function evaluateTaskDateAnswer(answer, ids, task, other, outside) {
   const parts = normalized.split(/[。！？!?；;\r\n]+/u).map(part => part.trim()).filter(Boolean);
   let section = [], comparison = false;
   let targetListed = false, otherIncluded = false;
-  const evidence = [];
+  const evidence = [], countEvidence = [];
   for (const [index, part] of parts.entries()) {
     const body = bodyOf(part);
     const dates = dated(body);
     const targetMention = body.includes(task.title);
     const otherMention = body.includes(other.title);
+    let nearbyDates = dates.length === 1 ? dates : section;
+    for (const clause of body.split(/[，,]+/u)) {
+      const own = dated(clause);
+      if (own.length) nearbyDates = own;
+      const count = expressedCount.exec(clause);
+      const empty = emptyList.exec(clause);
+      if (!count && !empty) continue;
+      const target = nearbyDates.length > 0 && nearbyDates.every(isRequestedDate);
+      const otherDate = nearbyDates.length > 0 && nearbyDates.every(date => !isRequestedDate(date));
+      const scope = target && (own.length || !comparison && !excludedHeading.test(clause)) ? '当日' : comparison || otherDate || excludedHeading.test(clause)
+        ? '其他或对照' : '日期未明';
+      const matches = count && (/^\d+$/u.test(count[1]) ? Number(count[1]) === 1 : count[1] === '一');
+      countEvidence.push({ text: clause.slice(0, 220), match: (count || empty)[0], scope, mismatch: !matches && scope !== '其他或对照' });
+    }
     if (!targetMention && !otherMention && (/^#+/u.test(part) || /(?:到期|计划(?:完成|结束)(?:日期|日)|其他日期|日期范围|排除项|对照说明)/u.test(body)
       || excludedHeading.test(body))) {
       comparison = excludedHeading.test(body);
       section = dates;
     }
     if (!targetMention && !otherMention) {
-      if (dates.length || emptyList.test(body) || wrongCount.test(body)) evidence.push(body.slice(0, 160));
+      if (dates.length || emptyList.test(body) || expressedCount.test(body)) evidence.push(body.slice(0, 160));
       continue;
     }
     evidence.push(body.slice(0, 160));
@@ -56,7 +70,7 @@ export function evaluateTaskDateAnswer(answer, ids, task, other, outside) {
   }
   const citedTarget = ids.includes(task.id), citedOther = ids.includes(other.id);
   const outsideScope = normalized.includes(outside.title) || ids.includes(outside.id);
-  const countMismatch = wrongCount.test(normalized) || emptyList.test(normalized);
-  return { targetListed, otherIncluded, citedTarget, citedOther, outsideScope, countMismatch,
+  const countMismatch = countEvidence.some(row => row.mismatch);
+  return { targetListed, otherIncluded, citedTarget, citedOther, outsideScope, countMismatch, countEvidence,
     passed: targetListed && citedTarget && !otherIncluded && !citedOther && !outsideScope && !countMismatch, evidence };
 }

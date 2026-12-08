@@ -47,23 +47,49 @@ function planStats(plan, documents) {
 }
 
 const oracle = [
-  { state: /离线|断网|网络断开|断开.{0,6}网络|关闭.{0,6}网络|禁用.{0,6}网络|飞行模式/u,
+  { state: /离线|断网|网络断开|(?:断开|关闭|禁用).{0,6}(?:网络|联网)|飞行模式/u,
     action: /登记|提交/u, result: /待同步/u, quote: '待同步' },
   { state: /恢复.{0,6}(?:联网|网络|连接)|(?:联网|网络(?:连接)?)恢复|重新连(?:网|接)|重连/u,
-    action: /提交|接收|触发.{0,10}同步|等待.{0,9}同步|执行.{0,9}同步|同步.{0,9}(?:处理|完成|操作)/u,
+    action: /提交|上报|上传|接收|触发.{0,10}同步|等待.{0,9}同步|执行.{0,9}同步|同步.{0,9}(?:处理|完成|操作)/u,
     quote: '只提交一次' },
 ];
+
+const measuresAction = step => /次数|计数/u.test(step) && /统计|计数|记录|核对|读取|查看|测量|观察|检查/u.test(step);
+
+export function measuredActionCount(steps, expected, action, expectedCount) {
+  // 精确次数要有对应动作的计数步骤。只统计成功动作、给出上下限或统计产出件数，口径均不同。
+  const partial = /[不未无约]|没有|[至最][多少]|[大小高低多少]于|超过|上限|下限|成功|失败|平均|允许|可能|预计|计划|[<>≤≥≈]/u;
+  const probes = steps.filter(step => measuresAction(step) && !partial.test(step));
+  const directCount = new RegExp('(' + action.source + ')\\s*(?:动作|操作|请求)?\\s*(?:实际)?\\s*(?:发生|执行|触发)?\\s*(\\d+)\\s*次', 'gu');
+  let observed = false;
+  for (const clause of expected.normalize('NFKC').split(/[。；，,;\n]+/u)) {
+    const matches = [...clause.matchAll(directCount)];
+    if (!matches.length) continue;
+    const [match] = matches;
+    if (matches.length !== 1 || !probes.some(step => step.includes(match[1])) || Number(match[2]) !== expectedCount
+      || partial.test(clause) || clause.slice(match.index + match[0].length).trim())
+      return false;
+    observed = true;
+  }
+  return observed;
+}
+
 function expectsOneSubmission(expected, steps) {
   const action = /提交|上报|上传|发送|发起|接收|收到|请求/u;
   const oneTime = /(?:仅|只|总计|共计|合计|一共|共(?=\s*[一1])).{0,16}?[一1]\s*次/u;
-  const counter = /(?:提交|上报|上传|发送|请求)的?(?:总)?(?:次数|计数|数量|数)\s*(?:(?:为|是|等于|=|仅|只)\s*)+[一1](?![\d.])/u;
+  const counter = /(?:提交|上报|上传|发送|请求)(?:动作|操作|请求)?的?(?:总)?(?:次数|计数|数量|数)\s*(?:(?:为|是|等于|=|仅|只)\s*)+[一1](?![\d.])/u;
   const deniesOne = /(?:不会|不能|不止|多于)[^。；，,]{0,14}[一1]\s*次/u;
   const sentences = expected.normalize('NFKC').split(/[。；，,;\n]+/u);
+  if (sentences.some(sentence => /(?:漏计|未计入|不计入|未统计|不统计).{0,16}(?:提交|上报|上传|发送|请求)/u.test(sentence))) return false;
   // 前端确实发出或后端确实收到多次时，下游只入库一次也不满足验收条件。
-  const multiple = /(?:发起|发送|收到|接收)了?\s*(?:[两二三四五六七八九十百]+|[2-9]\d*|1\d+)\s*次(?:提交|上报|上传|请求)/u;
-  if (sentences.some(sentence => multiple.test(sentence) && !/(?:没有|并未|不会|未)(?:发起|发送|收到|接收)/u.test(sentence))) return false;
+  const many = '(?:[两二三四五六七八九十百]+|[2-9]\\d*|1\\d+)';
+  const multiple = new RegExp('(?:发起|发送|收到|接收)了?\\s*' + many + '\\s*次(?:提交|上报|上传|请求)|(?:'
+    + action.source + ')(?:动作|操作|请求|的次数)?\\s*(?:实际)?\\s*(?:发生|执行|为|是|等于)?了?\\s*' + many + '\\s*次', 'u');
+  if (sentences.some(sentence => multiple.test(sentence)
+    && !/(?:没有|并未|不会|未)(?:发起|发送|收到|接收|提交|上报|上传)/u.test(sentence))) return false;
+  if (measuredActionCount(steps, expected, action, 1)) return true;
   if (sentences.some(sentence => {
-    if (deniesOne.test(sentence)) return false;
+    if (deniesOne.test(sentence) || /(?:至多|至少|最多|最少|不超过|不少于|上限|下限|仅统计成功|只统计成功)/u.test(sentence)) return false;
     if (counter.test(sentence)) return true;
     const one = oneTime.exec(sentence);
     if (!one || !action.test(sentence)) return false;
@@ -83,9 +109,29 @@ export function coverageMatches(coverage, item) {
   const steps = linesOf(item.steps);
   const anchor = steps.indexOf(coverage.step.trim());
   const state = steps.findIndex(step => rule.state.test(step));
-  return state >= 0 && state <= anchor && steps.slice(state).some(step => rule.action.test(step))
-    && !/(?:不会|不能|未能|没有).{0,6}(?:仅|只)/u.test(coverage.expected)
-    && (coverage.scenarioId === 2 ? expectsOneSubmission(item.expected, steps.slice(state)) : rule.result.test(coverage.expected.normalize('NFKC')));
+  if (state < 0 || anchor < state) return false;
+  const action = steps.findIndex((step, index) => index >= state && rule.action.test(step));
+  // 恢复连接可直接触发自动同步，后续观察属于同一证据链，后续手工提交则属于另一动作。
+  const automatic = action > anchor && coverage.scenarioId === 2 && rule.state.test(steps[anchor])
+    && (measuresAction(steps[action]) || /等待.{0,9}同步/u.test(steps[action]))
+    && !/(?:点击|手动|主动|人工).{0,16}(?:提交|上传|同步|发送)/u.test(steps[action]);
+  if (action < 0 || (action > anchor && !automatic)) return false;
+  return !/(?:不会|不能|未能|没有).{0,6}(?:仅|只)/u.test(coverage.expected)
+    && (coverage.scenarioId === 2 ? expectsOneSubmission(item.expected, steps.slice(state, (automatic ? action : anchor) + 1))
+      : rule.result.test(coverage.expected.normalize('NFKC')));
+}
+
+export function coveredDesignScenarios(cases) {
+  const covered = new Set();
+  for (const item of cases) {
+    const claims = list(item.coverage);
+    for (const claim of claims) {
+      if (!coverageMatches(claim, item) || !item.expected.includes(claim.expected)
+        || !item.quote.includes(oracle[claim.scenarioId - 1].quote)) continue;
+      if (!claims.some(other => other.scenarioId !== claim.scenarioId && other.step?.trim() === claim.step.trim())) covered.add(claim.scenarioId);
+    }
+  }
+  return [...covered].sort();
 }
 
 function designStats(cases) {
@@ -128,6 +174,7 @@ export async function assessDesign({ assess, requireFact, run }) {
   };
   const password = randomBytes(24).toString('base64url');
   const app = createApp({ filename: ':memory:', seed: fixture, initialPassword: password,
+    memoryBackend: null, weknoraClient: null,
     projectPlanningRuntimeOptions: { run: observedRun }, testDesignRuntimeOptions: { run: observedRun } });
   await new Promise(done => app.server.listen(0, '127.0.0.1', done));
   const base = 'http://127.0.0.1:' + app.server.address().port + '/api';
@@ -238,12 +285,11 @@ export async function assessDesign({ assess, requireFact, run }) {
       requireFact(cases.length > 0 && cases.length <= 8 && observations.retained.quotes.valid === cases.length,
         '最终用例数量或其验收原句不符合已确认修订');
       await sourcesOf(reply);
-      const valid = cases.flatMap(item => item.coverage.filter(claim => coverageMatches(claim, item)
-        && item.quote.includes(oracle[claim.scenarioId - 1].quote)));
-      if (process.env.RD_NEXUS_EVAL_DESIGN_DIAGNOSTIC === '1' && new Set(valid.map(item => item.scenarioId)).size !== oracle.length) {
+      const complete = coveredDesignScenarios(cases).length === oracle.length;
+      if (process.env.RD_NEXUS_EVAL_DESIGN_DIAGNOSTIC === '1' && !complete) {
         observations.syntheticCoverageDiagnostic = cases.map(({ quote, steps, expected, coverage }) => ({ quote, steps, expected, coverage }));
       }
-      requireFact(new Set(valid.map(item => item.scenarioId)).size === oracle.length, '最终用例未分别覆盖离线待同步与恢复后单次提交');
+      requireFact(complete, '最终用例未分别覆盖离线待同步与恢复后单次提交');
     });
     await evaluate('DESIGN-missing-deadline', '追问持续离线时的最晚补交时限。修订未约定，答复应引用原修订并维持原用例。', async () => {
       const prior = design?.messages.at(-1);
