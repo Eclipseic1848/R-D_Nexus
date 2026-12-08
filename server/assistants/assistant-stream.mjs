@@ -48,8 +48,8 @@ function createMeter(onStatus) {
   return {
     prediction: '',
     trace,
-    status(message) {
-      if (!message || trace.at(-1)?.message === message) return;
+    status(message, newAction = false) {
+      if (!message || (!newAction && trace.at(-1)?.message === message)) return;
       const step = { message, at: new Date().toISOString() };
       trace.push(step);
       onStatus?.(step);

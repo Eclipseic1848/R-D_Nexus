@@ -394,7 +394,7 @@ export function createWence(context: Custody) {
       const canRevealPay = /薪酬|工资|月薪|年薪|薪资/u.test(message);
       const tools = scope.tools
         .filter(item => item.name !== 'read_individual_compensation' || canRevealPay)
-        .map(item => ({ ...item, execute: async (...args: Parameters<CoreMindToolDefinition['execute']>) => {
+        .map(item => ({ ...item, reportsProgress: true, execute: async (...args: Parameters<CoreMindToolDefinition['execute']>) => {
           const live = toolsFor(context.user(), context, message);
           const authorized = live.tools.find(tool => tool.name === item.name);
           if (!authorized) fail(409, '当前职责已有变化，请重新打开问策Agent');
@@ -409,7 +409,7 @@ export function createWence(context: Custody) {
             if (previousPeriod && (usePreviousPeriod || (usePreviousPeriod === undefined && samePeriod && !newPeriod)))
               args[0] = { ...args[0], ...previousPeriod };
           }
-          currentAssistantUsage()?.status(toolProgress(item.name, args[0]));
+          currentAssistantUsage()?.status(toolProgress(item.name, args[0]), true);
           const result = await authorized.execute(...args);
           for (const reference of live.citations.values()) scope.keepCitation(reference);
           for (const id of live.dependencies) scope.dependencies.add(id);

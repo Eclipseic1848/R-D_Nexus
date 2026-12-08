@@ -171,12 +171,14 @@ function draftStatus(assistantId, value) {
   return '';
 }
 
-export function subscribeModelStream(session, stream, { assistantId, input, previewText }, meter = stream) {
+export function subscribeModelStream(session, stream, { assistantId, input, previewText, tools = [] }, meter = stream) {
   const fields = streamedFields(assistantId, previewText, input);
   const markdownField = changeMarkdownField(assistantId);
   const original = revisionOriginal(assistantId, input);
+  const selfReporting = new Set(tools.filter(tool => tool.reportsProgress).map(tool => tool.name));
+  const internalResult = ['workbench-memory-intent', 'workbench-document-layout', 'test-design-coverage'].includes(assistantId);
   let source = '', sent = '', timer, lastFlush = 0, stage = '';
-  let pendingRequest, textStarted = false, queried = false, started = false;
+  let pendingRequest, shownAnswer = false, queried = false, started = false;
   function recordUsage(event) {
     if (!pendingRequest) return;
     const inputTokens = event?.inputTokens + (event?.cacheReadTokens ?? 0) + (event?.cacheWriteTokens ?? 0);
@@ -197,7 +199,6 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
     sent = '';
     lastFlush = 0;
     stage = '';
-    textStarted = false;
     stream?.reset();
   }
   function flush() {
@@ -234,6 +235,10 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
     if (typeof body === 'string' && body) {
       // 段末的编号或凭据可能在下一段继续，待边界确定后再显示完整词。
       const next = redactSensitiveText(body.replace(/[\uD800-\uDBFF]$/u, '').replace(/[A-Za-z0-9_~+/=.:%@?-]+$/u, ''));
+      if (!shownAnswer && !internalResult && next.trim()) {
+        shownAnswer = true;
+        status(queried ? '正在结合查询结果整理答复' : '正在整理答复内容');
+      }
       if (!next.startsWith(sent)) stream.reset();
       if (next !== sent) stream.delta(next.startsWith(sent) ? next.slice(sent.length) : next);
       sent = next;
@@ -255,17 +260,12 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
     if (stream?.signal.aborted) return;
     if (event.type === 'tool_call') {
       reset();
-      status(toolProgress(event.tool, event.args));
+      // 工作台和问策在获准执行时记录；其余工具由此记录每次调用，包括连续查询同一工具。
+      if (!selfReporting.has(event.tool)) meter?.status?.(toolProgress(event.tool, event.args), true);
     } else if (event.type === 'tool_result') {
       queried = true;
       if (event.isError) status('这次查询未能完成');
     } else if (event.type === 'text_delta') {
-      if (!textStarted) {
-        if (queried) status('正在结合查询结果整理答复');
-        else if (!['workbench-memory-intent', 'workbench-document-layout', 'test-design-coverage'].includes(assistantId))
-          status('正在整理答复内容');
-        textStarted = true;
-      }
       if (!stream) return;
       source += event.delta;
       if (!lastFlush || performance.now() - lastFlush >= 48) flush();
@@ -276,6 +276,9 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
     }
   });
   return {
+    parsed() {
+      if (!shownAnswer && !internalResult) status('正在核对本轮办理结果');
+    },
     start() {
       stream?.signal.throwIfAborted();
       reset();

@@ -889,13 +889,13 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       }
       return toolReadsStillMatch(user, live);
     });
-    const tools = scope.tools.map(definition => ({ ...definition, execute: async (...args) => {
+    const tools = scope.tools.map(definition => ({ ...definition, reportsProgress: true, execute: async (...args) => {
       const user = currentUser();
       const workspace = readWorkbench(user);
       const live = toolScope(user, workspace);
       const tool = live.tools.find(item => item.name === definition.name);
       if (!tool) fail(403, '当前账号无法查询这项业务。');
-      currentAssistantUsage()?.status(toolProgress(tool.name, args[0]));
+      currentAssistantUsage()?.status(toolProgress(tool.name, args[0]), true);
       const result = await tool.execute(...args);
       for (const [id, item] of live.items) scope.items.set(id, item);
       for (const [id, link] of live.links) scope.links.set(id, link);

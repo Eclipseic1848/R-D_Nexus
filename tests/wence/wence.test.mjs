@@ -77,6 +77,7 @@ test('问策同一周换人时沿用上轮统计区间，明确延长时计入�
     wenceRuntimeOptions: { run: async ({ input, tools }) => {
       const first = input.对话.length === 0;
       const staffing = tools.find(item => item.name === 'read_center_staffing');
+      assert.ok(staffing.reportsProgress);
       assert.ok(staffing.parameters.required.includes('usePreviousPeriod'));
       const report = await staffing.execute({
         asOf: '2026-11-25', ...(periodRequest ?? { from: '2026-11-23', through: first ? '2026-11-27' : '2026-11-29' }),
@@ -102,6 +103,7 @@ test('问策同一周换人时沿用上轮统计区间，明确延长时计入�
   }
   const first = await ask('核对周宁 2026 年 11 月 23 日到 27 日的人员负荷。');
   assert.match(first.messages.at(-1).message, /2026-11-27.*24 人时/u);
+  assert.equal(first.messages.at(-1).replyMeta.trace.filter(step => step.message === '正在核对这位同事的排期和关联项目').length, 1);
   await t.test('旧版排期回执可从问策历史读取，不显示没有记录的步骤或时间', async () => {
     const old = app.store.thread('admin', first.id);
     old.id = randomUUID();

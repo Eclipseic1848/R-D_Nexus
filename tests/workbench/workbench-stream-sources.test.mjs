@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { createApp } from '../../server/index.mjs';
 import { currentAssistantStream } from '../../server/assistants/assistant-stream.mjs';
+import { subscribeModelStream } from '../../server/assistants/model-stream.mjs';
 
 test('工作台流式正文保留无关写入后的增量，前文来源归档后撤回并阻止保存', { timeout: 15000 }, async t => {
   const password = randomBytes(18).toString('base64url');
@@ -18,14 +19,24 @@ test('工作台流式正文保留无关写入后的增量，前文来源归档�
   const app = createApp({
     seed: () => [source, other], filename: ':memory:', initialPassword: password,
     workbenchRuntimeOptions: { intentRun: memoryIntentFixture, run: async ({ input, tools }) => {
+      const stream = currentAssistantStream();
       if (input.问题 === firstQuestion) {
-        const result = await tools.find(tool => tool.name === 'read_business_record').execute({ id: source.id });
-        assert.equal(result.record.id, source.id);
+        let sendEvent;
+        const sub = subscribeModelStream({ abort() {}, onEvent(fn) { sendEvent = fn; return () => {}; } },
+          stream, { assistantId: 'workbench', input, tools });
+        try {
+          const calls = [['search_business_records', { query: source.id }], ['read_business_record', { id: source.id }],
+            ['read_business_record', { id: source.id }]];
+          calls.forEach(([tool, args], i) => sendEvent({ type: 'tool_call', tool, args, callId: String(i) }));
+          const [, firstRead, secondRead] = await Promise.all(calls.map(([name, args], i) =>
+            tools.find(tool => tool.name === name).execute(args, { callId: String(i) })));
+          assert.equal(firstRead.record.id, source.id);
+          assert.equal(secondRead.record.id, source.id);
+        } finally { sub.close(); }
       } else {
         assert.equal(input.对话.at(-1)?.message, finalText);
       }
       const gate = gates.get(input.问题);
-      const stream = currentAssistantStream();
       stream.delta('已开始核对。');
       await gate.change.promise;
       stream.delta(secondPart);
@@ -74,6 +85,9 @@ test('工作台流式正文保留无关写入后的增量，前文来源归档�
   assert.match(await first(), /event: result/u);
   const thread = app.store.threads('member', 'workbench')[0];
   assert.deepEqual(thread.messages.at(-1).sourceIds, [source.id]);
+  const stages = thread.messages.at(-1).replyMeta.trace.map(step => step.message);
+  assert.deepEqual(stages.filter(message => ['正在查找和问题相关的业务记录', '正在查看业务详情和相关记录'].includes(message)),
+    ['正在查找和问题相关的业务记录', '正在查看业务详情和相关记录', '正在查看业务详情和相关记录']);
 
   const next = await ask(followUp, thread.id);
   await next('已开始核对。');
