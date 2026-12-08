@@ -17,10 +17,14 @@ test('经办人从 Skill 中心回看原轮、选择新会话的办理方法并�
     const url = new URL(req.url, 'http://localhost');
     if (req.headers.authorization !== (revoked ? 'Bearer renewed' : 'Bearer member')) { res.writeHead(401).end(); return; }
     let data;
-    if (url.pathname === '/api/cli/v1/auth/whoami') data = { handle: 'member', displayName: '需求经办人' };
+    if (url.pathname === '/api/cli/v1/auth/whoami') data = { handle: 'member', displayName: '需求经办人',
+      capabilities: canManageLifecycle ? ['skill:read', 'skill:submit'] : ['skill:read'] };
     else if (url.pathname === '/api/web/skills' && url.searchParams.get('namespace') === 'delivery') {
       data = { items: skill.displayName.includes(url.searchParams.get('q') || '') ? [skill] : [] };
     } else if (url.pathname === '/api/v1/skills/delivery/check') data = { ...skill, canManageLifecycle };
+    else if (url.pathname === '/api/web/skills/package-preview' && req.method === 'POST' && canManageLifecycle) {
+      data = { name: 'check', displayName: '导入的验收核对', description: '检查验收原文', version: '2.1.0' };
+    }
     else { res.writeHead(404).end(); return; }
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ code: 0, data }));
   });
@@ -71,6 +75,7 @@ test('经办人从 Skill 中心回看原轮、选择新会话的办理方法并�
     await page.getByRole('heading', { name: skill.displayName }).waitFor();
     assert.equal(await page.getByRole('link', { name: '我的收藏' }).getAttribute('href'), hubUrl + '/dashboard/stars');
     assert.equal(await page.getByRole('button', { name: '关联来源' }).count(), 0);
+    assert.equal(await page.getByText('导入 SKILL.md', { exact: true }).count(), 0);
     const recent = page.getByRole('region', { name: '近期使用' });
     await recent.getByText('需求验收核对 · 1.0.0', { exact: true }).waitFor();
     await recent.getByRole('link', { name: '巡检验收需求' }).click();
@@ -97,6 +102,12 @@ test('经办人从 Skill 中心回看原轮、选择新会话的办理方法并�
     assert.ok(claim.ok(), await claim.text());
     await page.getByRole('status').filter({ hasText: '关联到来源需求' }).waitFor();
     assert.equal(app.store.db.prepare('SELECT recordId FROM skillhub_sources WHERE skillHubId=?').get('14').recordId, recordId);
+    await page.getByText('导入 SKILL.md', { exact: true }).click();
+    await page.getByLabel('或粘贴 SKILL.md 内容').fill('---\nname: check\ndescription: 检查验收原文\nversion: 2.1.0\n---\n\n核对交付物与出处。');
+    await page.getByRole('button', { name: '核对导入内容' }).click();
+    await page.getByRole('heading', { name: '导入的验收核对' }).waitFor();
+    assert.equal(await page.getByRole('link', { name: '到 SkillHub 提交技能包' }).getAttribute('href'), hubUrl + '/dashboard/publish');
+    assert.equal(await page.getByRole('link', { name: '下载已核对的技能包' }).getAttribute('download'), 'check.zip');
     revoked = true;
     await openSidebarItem(page, '平台能力', 'Skill 中心');
     await page.getByRole('alert').filter({ hasText: '个人令牌' }).waitFor();

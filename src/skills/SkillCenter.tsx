@@ -54,7 +54,7 @@ function SkillImport({ hub }: { hub: string }) {
       {result.preview.version && <p>文件版本 {result.preview.version}</p>}
       <div className="skill-hub-links">
         <a download={result.preview.name + '.zip'} href={'data:application/zip;base64,' + result.bundle}>下载已核对的技能包</a>
-        <a href={hub + '/dashboard/skills'} target="_blank" rel="noreferrer">到 SkillHub 提交技能包 <ArrowUpRight size={14} /></a>
+        <a href={hub + '/dashboard/publish'} target="_blank" rel="noreferrer">到 SkillHub 提交技能包 <ArrowUpRight size={14} /></a>
       </div>
     </section>}
   </details>;
