@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
 import { modelReplyExample } from '../assistants/coremind-runtime.mjs';
-import { currentAssistantStream } from '../assistants/assistant-stream.mjs';
+import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { visibleThread } from '../assistants/assistant.mjs';
 import { distinctKnowledgeHits, recordPassages, searchKnowledgePassages } from './knowledge-search.mjs';
 import { ordinaryKnowledgeSources } from './knowledge-library.ts';
@@ -65,6 +65,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
   }
   checkConversation();
   const initial = currentScope(), context = initial.byId.get(contextId);
+  currentAssistantUsage()?.status('已确认本次可以查阅的知识范围');
   if (context) observed.set(contextId, context.version);
   const personal = await personalCommand?.(question, input.requestId);
   if (personal) {
@@ -118,7 +119,10 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
       const ordinary = shared ? records.filter(row => !row.knowledgeLibrary) : records;
       const { top, incomplete } = searchKnowledgePassages(text(query), ordinary, attachments);
       if (shared) top.unshift(...await sharedSearch(text(query), () => choose(currentScope())));
-      if (indexedSearch) top.unshift(...await indexedSearch(text(query), () => choose(currentScope())));
+      if (indexedSearch) {
+        currentAssistantUsage()?.status('正在检索知识库中已发布的文档');
+        top.unshift(...await indexedSearch(text(query), () => choose(currentScope())));
+      }
       queried = true;
       return { passages: distinctKnowledgeHits(top).map(hit => passage(hit.item, hit.file, hit.location, hit.snippet, hit.page)), incomplete };
     }),
@@ -165,7 +169,10 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
       if (![...citations.values()].some(hit => hit.recordId === source.recordId && hit.fileId === source.fileId && hit.location === source.location))
         await tools[1].execute(source);
     }
-    if (needsSearch) await tools[0].execute({ query: question });
+    if (needsSearch) {
+      currentAssistantUsage()?.status('正在重新查找能支持答复的知识原文');
+      await tools[0].execute({ query: question });
+    }
     currentScope();
     checkConversation();
     const availablePassages = [...citations].map(([id, { recordName, revision, fileName, location, excerpt }]) => ({ id, recordName, revision, fileName, location, excerpt }));
@@ -176,6 +183,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
     if (corrected.runtime) runtime = { ...corrected.runtime, sourceRunId: runtime?.runId,
       toolResults: [...(runtime?.toolResults || []), ...(corrected.runtime.toolResults || [])] };
   }
+  if (citations.size) currentAssistantUsage()?.status('正在核对答复引用的原文段落');
   const latest = currentScope();
   checkConversation();
   if (!supported(value)) fail(502, '本次回答未能核对出处，请重新提问');

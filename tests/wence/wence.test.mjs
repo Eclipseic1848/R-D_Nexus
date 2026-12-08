@@ -102,6 +102,17 @@ test('问策同一周换人时沿用上轮统计区间，明确延长时计入�
   }
   const first = await ask('核对周宁 2026 年 11 月 23 日到 27 日的人员负荷。');
   assert.match(first.messages.at(-1).message, /2026-11-27.*24 人时/u);
+  await t.test('旧版排期回执可从问策历史读取，不显示没有记录的步骤或时间', async () => {
+    const old = app.store.thread('admin', first.id);
+    old.id = randomUUID();
+    delete old.messages.at(-1).replyMeta.trace;
+    app.store.saveThread('admin', old);
+    const response = await fetch(base + '/wence?threadId=' + old.id, { headers });
+    assert.equal(response.status, 200);
+    const history = (await response.json()).thread;
+    assert.deepEqual(history.messages.at(-1).replyMeta.trace, [{ message: '已核对 2026-11-23 至 2026-11-27 的人员排期' }]);
+    assert.equal(app.store.thread('admin', old.id).messages.at(-1).replyMeta.trace, undefined);
+  });
   const follow = await ask('同一周再看排期核对组的赵晴，培训和客户支持合计多少人时？', first.id);
   assert.match(follow.messages.at(-1).message, /2026-11-27.*5 人时/u);
   const extended = await ask('同一周也把截止日期延长到周日，再查赵晴。', first.id);

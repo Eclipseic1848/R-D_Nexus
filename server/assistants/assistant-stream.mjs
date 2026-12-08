@@ -42,10 +42,18 @@ export function previewVersionReader(db) {
     FROM assistant_preview_version, pragma_data_version`);
 }
 
-function createMeter() {
+function createMeter(onStatus) {
   const usage = [];
+  const trace = [];
   return {
     prediction: '',
+    trace,
+    status(message) {
+      if (!message || trace.at(-1)?.message === message) return;
+      const step = { message, at: new Date().toISOString() };
+      trace.push(step);
+      onStatus?.(step);
+    },
     usage: entry => usage.push(entry),
     measuredUsage() {
       if (!usage.length) return null;
@@ -65,7 +73,7 @@ export function withAssistantUsage(handle) {
 export function serveAssistantStream(res, route, canPreview, handle) {
   const controller = new AbortController();
   res.once('close', () => { if (!res.writableEnded) controller.abort(); });
-  let preview = false, lastStatus = '', generation = 0, queued, checkPreview;
+  let preview = false, generation = 0, queued, checkPreview;
   function emit(event, data) {
     if (res.destroyed || res.writableEnded) return;
     if (!res.headersSent) res.writeHead(200, {
@@ -85,12 +93,8 @@ export function serveAssistantStream(res, route, canPreview, handle) {
     void next.then(() => { if (queued === next) queued = undefined; });
   }
   const stream = {
-    route, signal: controller.signal, canPreview, reset, ...createMeter(),
+    route, signal: controller.signal, canPreview, reset, ...createMeter(step => emit('status', step)),
     setPreviewCheck(check) { checkPreview = check; },
-    status(message) {
-      if (message && message !== lastStatus) emit('status', { message });
-      lastStatus = message;
-    },
     delta(text) {
       if (!text || controller.signal.aborted) return;
       const at = generation;

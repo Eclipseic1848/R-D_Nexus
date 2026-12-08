@@ -7,7 +7,7 @@ import { api, newRequestId } from '../api/api.js';
 import { GovernanceConversation } from './GovernanceConversation.tsx';
 import type { ConversationCursor } from '../conversations/OlderConversations.tsx';
 import type { GovernanceCandidate, GovernanceField, GovernanceReference, GovernanceReview as Review } from '../../server/governance/governance-review.ts';
-import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
+import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import './governance-review.css';
 import AssistantRunHistory, { RunReplyActions, type RunResult } from '../assistants/AssistantRunHistory.tsx';
 
@@ -163,6 +163,7 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
           </button></div>
         </div>
         <AssistantStreamFeedback stream={stream} />
+        {!stream.status && suggestion?.note === note && <AssistantProcessTrace trace={suggestion.replyMeta?.trace} />}
         {suggestion?.note === note && <RunReplyActions result={suggestion} />}
         {view.canSave && <div className="button-row"><button className="primary" type="submit" disabled={!canPrepare || !note.trim() || !!busy}>
           {busy === 'save' ? '正在保存…' : '保存核对结果'}

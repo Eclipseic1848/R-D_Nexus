@@ -5,7 +5,7 @@ import { api, newRequestId } from '../api/api.js';
 import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import OlderConversations, { mergeConversations } from '../conversations/OlderConversations.tsx';
-import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
+import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import AssistantReplyActions, { type ReplyMeta } from '../assistants/AssistantReplyActions.tsx';
 import { useConversationDraft, type ConversationDrafts } from '../conversations/conversation-drafts.ts';
 import { parseWorkspaceRoute, workspaceRoute } from '../workspace/workspace-route.js';
@@ -15,7 +15,7 @@ import './wence.css';
 type Entry = { id: string; title: string; updatedAt: string };
 type Cursor = { id: string; updatedAt: string } | null;
 type Thread = Entry & { messages: { id: string; role: 'user' | 'assistant'; message: string;
-  replyMeta?: ReplyMeta; references?: {id: string; title: string; downloadUrl?: string; route?: string; excerpt?: string}[]; links?: { route: string; label: string }[] }[] };
+  trace?: ReplyMeta['trace']; replyMeta?: ReplyMeta; references?: {id: string; title: string; downloadUrl?: string; route?: string; excerpt?: string}[]; links?: { route: string; label: string }[] }[] };
 type History = { threads: Entry[]; next: Cursor; profile?: WenceProfile };
 type EvidenceRecord = { id: string; title: string; type: string;
   fields: Record<string, string | number | boolean | { id: string; title: string }[]> };
@@ -159,6 +159,7 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
       {threadId || stream.status ? <div className="wence-messages" role="log" aria-label="对话消息">
         {thread?.messages.map(message => <article key={message.id} className={'wence-turn ' + message.role}>
           <h2>{message.role === 'user' ? '你' : '问策Agent'}</h2>
+          {message.role === 'assistant' && <AssistantProcessTrace trace={message.trace ?? message.replyMeta?.trace} />}
           {message.role === 'assistant' ? <AssistantReplyBody text={message.message} /> : <p>{message.message}</p>}
           {message.references?.length ? <ul aria-label="业务依据">
             {message.references.map(reference => <li key={JSON.stringify([reference.id, reference.title, reference.downloadUrl, reference.excerpt])}>

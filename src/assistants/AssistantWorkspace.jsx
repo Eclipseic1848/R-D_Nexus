@@ -17,7 +17,7 @@ import OperationsBrief from '../operations/OperationsBrief';
 import ConversationDelete from '../conversations/ConversationDelete.tsx';
 import { ConversationTitle } from '../conversations/ConversationHistory.tsx';
 import { readDraft, writeDraft } from '../work-reports/report-draft.ts';
-import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
+import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import AssistantReplyActions from './AssistantReplyActions.tsx';
 import './assistant-workspace.css';
 
@@ -505,7 +505,9 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
   return <article className={`aw-message ${isUser ? 'aw-message-user' : 'aw-message-assistant'}`} data-message-id={message.id}
     tabIndex={isUser ? undefined : -1} aria-label={isUser ? undefined : '助手回复'}>
     <div className={`aw-message-avatar ${isUser ? 'aw-avatar-user' : ''}`}>{isUser ? (user?.name || '我').slice(0, 1) : <Sparkles size={16} aria-hidden="true" />}</div>
-    <div className="aw-message-main"><div className="aw-message-byline"><b>{isUser ? user?.name || '我' : message.knowledgeCitations || message.knowledgeSources ? '知识检索助手' : message.costCheck ? costCheckTitle : message.deliveryCheck ? deliveryCheckTitle : message.inspectionRectification ? '质量巡检整改助手' : message.versionRelease ? '版本发布检查助手' : message.testDesign ? '测试设计助手' : message.changeImpact ? '需求变更影响助手' : message.execution ? '项目执行与风险助手' : '研发工作助手'}</b>{message.createdAt && <time dateTime={message.createdAt}>{dateText(message.createdAt)}</time>}</div>{!isUser && message.operationsBrief ? <OperationsBrief brief={message.operationsBrief} /> : <div className="aw-message-content">{isUser ? content : <AssistantReplyBody text={content} />}</div>}
+    <div className="aw-message-main"><div className="aw-message-byline"><b>{isUser ? user?.name || '我' : message.knowledgeCitations || message.knowledgeSources ? '知识检索助手' : message.costCheck ? costCheckTitle : message.deliveryCheck ? deliveryCheckTitle : message.inspectionRectification ? '质量巡检整改助手' : message.versionRelease ? '版本发布检查助手' : message.testDesign ? '测试设计助手' : message.changeImpact ? '需求变更影响助手' : message.execution ? '项目执行与风险助手' : '研发工作助手'}</b>{message.createdAt && <time dateTime={message.createdAt}>{dateText(message.createdAt)}</time>}</div>
+      {!isUser && <AssistantProcessTrace trace={message.trace ?? message.replyMeta?.trace} />}
+      {!isUser && message.operationsBrief ? <OperationsBrief brief={message.operationsBrief} /> : <div className="aw-message-content">{isUser ? content : <AssistantReplyBody text={content} />}</div>}
       {!isUser && message.personalLinks?.length > 0 && <div className="inline-links">{message.personalLinks.map(link =>
         <a className="text-button" key={link.id} href={'#' + link.route}>{link.label}<ArrowUpRight size={12} aria-hidden="true" /></a>)}</div>}
       {!isUser && message.execution && <ExecutionEvidence execution={message.execution} findings={(message.references || []).filter(item => item.type === 'InspectionFinding')} open={open} />}

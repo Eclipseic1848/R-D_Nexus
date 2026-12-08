@@ -2,6 +2,7 @@ import { parse as parsePartial, Allow } from 'partial-json';
 import { redactSensitiveText } from 'coremind-ai/internal';
 import { fromModelRefText, mapJsonRefs } from './coremind-record-refs.mjs';
 import { revisedText } from './business-text-revision.mjs';
+import { modelProgress, toolProgress } from './processing-progress.mjs';
 
 const narrativeFields = {
   wence: 'message', 'requirement-analysis': 'reply', 'project-planning': 'reply',
@@ -9,20 +10,14 @@ const narrativeFields = {
   'quote-preparation': 'description', 'application-follow-up': 'description', 'governance-review': 'note',
   'analysis-learning-review': 'answer', 'project-weekly-review': 'answer',
 };
-const toolSubjects = {
-  read_my_inbox: '待办事项', read_my_work_report: '本人日报', read_person_week: '本周投入',
-  read_staffing_match: '团队排期', read_center_staffing: '中心人员与排期', read_center_finance: '成本与收入',
-  read_individual_compensation: '薪酬明细', read_resource_schedule: '资源排期', read_equipment_window: '设备预约',
-  read_customer_evidence: '客户与合同', search_center_knowledge: '知识原文', search_knowledge: '知识原文',
-  read_knowledge_source: '引用段落', read_business_check: '业务明细', read_indicator_period: '期间读数',
-  read_indicator_source: '指标原始记录', find_indicator_periods: '统计期间', read_project_progress: '项目进展',
-  read_requirement_sources: '需求材料', read_requirement_source: '需求材料', read_project_source: '项目资料',
-  read_version_evidence: '版本依据', read_learning_source: '需求原文', read_project_weekly_facts: '本周项目记录',
-  find_business_entry: '业务入口', load_skill: '办理方法',
-};
 const draftFields = {
   cases: '测试用例', rows: '工作条目', items: '版本范围', changes: '修改项', requirements: '需求条目',
   tasks: '计划任务', milestones: '里程碑',
+};
+const progressLists = {
+  'test-design': ['cases'], 'test-design-review': ['changes'], 'employee-work-report': ['rows'],
+  'project-weekly-review': ['rows', 'changes'], 'product-version-planning': ['items'],
+  'project-planning': ['milestones', 'tasks'], 'requirement-analysis': ['requirements'],
 };
 const draftPreviews = new Set(['analysis-learning', 'analysis-learning-review', 'project-weekly-review',
   'employee-work-report', 'test-design', 'inspection-rectification']);
@@ -164,15 +159,15 @@ function draftPreview(assistantId, value, input) {
   return parts.join('\n');
 }
 
-function draftStatus(value) {
-  const sections = { ...value.analysis, ...value.plan, ...value };
-  for (const key of Object.keys(draftFields).reverse()) {
-    if (Array.isArray(sections[key]) && sections[key].length) return `正在整理${draftFields[key]} · 第 ${sections[key].length} 项`;
+function draftStatus(assistantId, value) {
+  const sections = assistantId === 'requirement-analysis' ? value.analysis : assistantId === 'project-planning' ? value.plan : value;
+  for (const key of Object.hasOwn(progressLists, assistantId) ? progressLists[assistantId] : []) {
+    if (Array.isArray(sections?.[key]) && sections[key].length) return `正在整理第 ${sections[key].length} 项${draftFields[key]}`;
   }
-  if (typeof value.note === 'string') return '正在起草核对说明';
-  if (typeof value.verification === 'string') return '正在整理复验事项';
-  if (typeof value.description === 'string') return '正在起草办理说明';
-  if (value.knowledge || value.skill) return '正在整理知识与办理方法';
+  if (assistantId === 'governance-review' && typeof value.note === 'string') return '正在起草核对说明';
+  if (assistantId === 'inspection-rectification' && typeof value.verification === 'string') return '正在整理复验事项';
+  if (['quote-preparation', 'application-follow-up'].includes(assistantId) && typeof value.description === 'string') return '正在起草办理说明';
+  if (assistantId === 'analysis-learning' && (value.knowledge || value.skill)) return '正在整理知识与办理方法';
   return '';
 }
 
@@ -181,7 +176,7 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
   const markdownField = changeMarkdownField(assistantId);
   const original = revisionOriginal(assistantId, input);
   let source = '', sent = '', timer, lastFlush = 0, stage = '';
-  let pendingRequest;
+  let pendingRequest, textStarted = false, queried = false, started = false;
   function recordUsage(event) {
     if (!pendingRequest) return;
     const inputTokens = event?.inputTokens + (event?.cacheReadTokens ?? 0) + (event?.cacheWriteTokens ?? 0);
@@ -192,7 +187,7 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
     pendingRequest = undefined;
   }
   function status(message) {
-    if (message && stage !== message) stream.status(message);
+    if (message && stage !== message) meter?.status?.(message);
     stage = message;
   }
   function reset() {
@@ -202,7 +197,8 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
     sent = '';
     lastFlush = 0;
     stage = '';
-    stream.reset();
+    textStarted = false;
+    stream?.reset();
   }
   function flush() {
     clearTimeout(timer);
@@ -245,7 +241,7 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
       stream.reset();
       sent = '';
     }
-    const section = draftStatus(value);
+    const section = draftStatus(assistantId, value);
     if (section) status(section);
   }
   const stop = () => session.abort();
@@ -256,26 +252,35 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
       pendingRequest = event;
     }
     if (event.type === 'turn_end') recordUsage(event);
-    if (!stream || stream.signal.aborted) return;
+    if (stream?.signal.aborted) return;
     if (event.type === 'tool_call') {
       reset();
-      status('正在核对' + (toolSubjects[event.tool] || '业务记录'));
+      status(toolProgress(event.tool, event.args));
+    } else if (event.type === 'tool_result') {
+      queried = true;
+      if (event.isError) status('这次查询未能完成');
     } else if (event.type === 'text_delta') {
-      if (!source) status('正在整理答复');
+      if (!textStarted) {
+        if (queried) status('正在结合查询结果整理答复');
+        else if (!['workbench-memory-intent', 'workbench-document-layout', 'test-design-coverage'].includes(assistantId))
+          status('正在整理答复内容');
+        textStarted = true;
+      }
+      if (!stream) return;
       source += event.delta;
       if (!lastFlush || performance.now() - lastFlush >= 48) flush();
       else if (!timer) timer = setTimeout(flush, 48 - (performance.now() - lastFlush));
     } else if (event.type === 'turn_end') {
       if (event.requestsAnotherTurn) reset();
-      else flush();
+      else if (stream) flush();
     }
   });
   return {
     start() {
-      if (!stream) return;
-      stream.signal.throwIfAborted();
+      stream?.signal.throwIfAborted();
       reset();
-      status('正在分析问题');
+      status(started ? '正在补全本轮答复' : modelProgress(assistantId));
+      started = true;
     },
     close() {
       clearTimeout(timer);

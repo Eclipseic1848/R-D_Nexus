@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, BookOpen, FileText, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api } from '../api/api';
-import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
+import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import AssistantReplyActions from '../assistants/AssistantReplyActions.tsx';
 import './analysis-learning.css';
 
@@ -180,6 +180,7 @@ function LearningDialog({ thread, onClose }) {
         {busy && !stream.running && <p className="muted" role="status">{busy}…</p>}
         {error && <p className="rna-input-error" role="alert">{error}</p>}
         {edits && <fieldset className="aln-review" disabled={!!busy}>
+          <AssistantProcessTrace trace={draft.replyMeta?.trace} />
           <div className="aln-fields">
             <section aria-label="知识">
               <h3><BookOpen size={16} />知识</h3>
@@ -209,12 +210,14 @@ function LearningDialog({ thread, onClose }) {
             <FollowUpInput id="learning-instruction" followUp={busy || error ? undefined : (draft.reviewTurns?.at(-1) || draft).replyMeta}
               onAccept={setInstruction} value={instruction} rows={2} onChange={event => setInstruction(event.target.value)} maxLength={6000} /></div>
           <div><button type="button" {...assistantPurposeProps('analysis.learn.revise')} disabled={!instruction.trim()} onClick={revise}>发送意见</button></div>
+          {review && <AssistantProcessTrace trace={review.replyMeta?.trace} />}
           {review && <div role="status"><AssistantReplyBody text={review.answer} />{review.before && <button type="button" onClick={() => {
             setEdits(review.before); setReview(null);
           }}>撤销本次修改</button>}</div>}
           {review && <AssistantReplyActions meta={review.replyMeta} text={review.copyText || review.answer} />}
           {draft.reviewTurns?.length > 0 && <details className="aln-evidence"><summary>修改记录</summary>
-            {draft.reviewTurns.map(turn => <blockquote key={turn.id}><b>{turn.instruction}</b><AssistantReplyBody text={turn.answer} />
+            {draft.reviewTurns.map(turn => <blockquote key={turn.id}><b>{turn.instruction}</b>
+              <AssistantProcessTrace trace={turn.replyMeta?.trace} /><AssistantReplyBody text={turn.answer} />
               {turn.id !== review?.id && <AssistantReplyActions meta={turn.replyMeta} text={turn.copyText || turn.answer} />}</blockquote>)}
           </details>}
         </fieldset>}

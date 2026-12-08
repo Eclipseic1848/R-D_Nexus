@@ -12,6 +12,8 @@ test('问策按登录身份流式回复，正文早于终稿，变更或断开�
     wenceRuntimeOptions: { run: async ({ input }) => {
       const gate = gates.get(input.问题);
       const stream = currentAssistantStream();
+      stream.status('正在查看项目计划');
+      stream.status('正在查看项目计划');
       stream.status('正在整理答复');
       stream.delta(input.问题);
       await Promise.race([gate.continue.promise, new Promise(resolve => stream.signal.addEventListener('abort', resolve, { once: true }))]);
@@ -69,6 +71,17 @@ test('问策按登录身份流式回复，正文早于终稿，变更或断开�
   assert.doesNotMatch(body, /event: reset/);
   assert.ok(body.includes('event: delta\ndata: {"text":"；补充结论。"}'));
   assert.equal(app.store.threads('admin', 'wence').length, 1);
+  const events = body.trim().split('\n\n').map(frame => {
+    const [event, data] = frame.split('\n');
+    return { event, data: JSON.parse(data.slice('data: '.length)) };
+  });
+  const trace = events.filter(item => item.event === 'event: status').map(item => item.data);
+  assert.equal(trace.filter(step => step.message === '正在查看项目计划').length, 1);
+  assert.ok(trace.every(step => new Date(step.at).toISOString() === step.at));
+  const thread = events.find(item => item.event === 'event: result').data.value.thread;
+  assert.deepEqual(thread.messages.at(-1).replyMeta.trace, trace);
+  const history = await fetch(base + '/wence?threadId=' + thread.id, { headers: { Cookie: cookie } });
+  assert.deepEqual((await history.json()).thread.messages.at(-1).replyMeta.trace, trace);
 
   const changed = await ask('比较两份计划');
   app.store.db.prepare('UPDATE records SET json=json_set(json,\'$.version\',2) WHERE id=\'center\'').run();

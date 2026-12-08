@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import type { DatabaseSync } from 'node:sqlite';
 import type { MemoryBackend } from './hindsight-memory.ts';
 
@@ -58,6 +59,7 @@ export function personalMemoryIndex(db: DatabaseSync, backend?: MemoryBackend) {
     if (!backend || !query) return [];
     const ids = (byOwner.all(owner) as {id: string}[]).map(row => row.id);
     if (!ids.length) return [];
+    currentAssistantUsage()?.status('正在查找和这次问题有关的个人偏好');
     const hits = await backend.recall(backend.bank('personal', owner), query, ids).catch(() => []);
     const selected = new Map<string, Entry>();
     for (const hit of hits) {

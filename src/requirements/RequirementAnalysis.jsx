@@ -7,7 +7,7 @@ import { api } from '../api/api';
 import { AnalysisLearning } from './AnalysisLearning';
 import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from '../conversations/OlderConversations.tsx';
-import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
+import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import AssistantReplyActions from '../assistants/AssistantReplyActions.tsx';
 import { assessmentLabels, requirementReplyText } from '../../shared/assistants/planning-reply-text.mjs';
 import './requirement-analysis.css';
@@ -339,6 +339,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
           const names = (item.materialIds || []).map(id => materialNames.get(id)).filter(Boolean);
           return <article key={item.id} id={'rna-message-' + item.id} tabIndex={-1} className={`rna-message rna-message-${item.role}`}>
             <strong>{item.role === 'user' ? '你' : '需求助手'}</strong>
+            {item.role === 'assistant' && <AssistantProcessTrace trace={item.replyMeta?.trace} />}
             {item.content && (item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>)}
             {names.length > 0 && <small>{names.join('、')}</small>}
             {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta}

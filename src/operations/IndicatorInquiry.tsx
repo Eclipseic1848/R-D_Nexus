@@ -11,7 +11,7 @@ import ConversationDelete from '../conversations/ConversationDelete.tsx';
 import { ConversationTitle } from '../conversations/ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from '../conversations/OlderConversations.tsx';
 import type { ConversationCursor } from '../conversations/OlderConversations.tsx';
-import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
+import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import AssistantReplyActions, { type ReplyMeta } from '../assistants/AssistantReplyActions.tsx';
 import './indicator-inquiry.css';
 
@@ -207,6 +207,7 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
           <div className="iq-dialogue-heading"><h2>问数对话</h2><button type="button" className="text-button" disabled={unavailable} onClick={() => { setReply(null); setQuestion(''); }}>新对话</button></div>
           {turns.map((turn, index) => <article key={turn.askedAt + index}>
             <h3 tabIndex={-1} ref={index === turns.length - 1 ? latest : undefined}>{turn.question}</h3>
+            <AssistantProcessTrace trace={turn.replyMeta?.trace} />
             <div className="iq-answer"><AssistantReplyBody text={turn.answer} /></div>
             {!!turn.citations?.length && <div className="iq-citations" aria-label="回答出处">
               <span>出处</span>{turn.citations.map(item => <RecordLink key={item.id} item={item} />)}

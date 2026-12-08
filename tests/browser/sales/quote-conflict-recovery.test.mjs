@@ -116,6 +116,16 @@ test('报价冲突保留不同字段的填写，并逐项核对相同字段和�
   await field(mine, '修改意见').fill('只改维保，改为十二个月。');
   await button(mine, '按意见修改报价说明').click();
   await button(mine, '拟订报价说明').waitFor();
+  const trace = mine.locator('.qp-editor .assistant-process-trace');
+  assert.equal(await trace.getAttribute('open'), null);
+  await trace.locator('summary').click();
+  await trace.getByRole('list', { name: '本轮处理步骤' }).getByText('正在根据报价资料整理报价说明', { exact: true }).waitFor();
+  const steps = await trace.locator('li').allTextContents();
+  await mine.getByRole('list', { name: '助手办理历史' }).getByRole('button', { name: /^拟订报价说明/u }).click();
+  const savedTrace = mine.getByRole('region', { name: '办理记录' }).locator('.assistant-process-trace');
+  assert.equal(await savedTrace.getAttribute('open'), null);
+  await savedTrace.locator('summary').click();
+  assert.deepEqual(await savedTrace.locator('li').allTextContents(), steps);
   assert.equal(await description(mine).inputValue(), '交付范围以现场确认为准。\n维保期十二个月。\n付款计划另议。');
   assert.equal(await field(mine, '报价数量').inputValue(), '2');
   assert.equal(await field(mine, '报价单价').inputValue(), '1500');

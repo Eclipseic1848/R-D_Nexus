@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
 import { parseAnalysisMaterial } from '../requirements/analysis-materials.mjs';
 import { isA } from '../ontology/catalog.mjs';
-import { currentAssistantStream } from '../assistants/assistant-stream.mjs';
+import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { modelReplyExample, runCoreMindJson } from '../assistants/coremind-runtime.mjs';
 import { makeBusinessReplay } from '../assistants/business-replay.mjs';
 import { versionPlanReplyText } from '../../shared/assistants/planning-reply-text.mjs';
@@ -270,6 +270,7 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
         const documents = sources.map(item => ({ id: item.record.id, recordId: item.record.id, title: titleOf(item.record),
           text: item.text, proof: item.proof }));
         const unreadable = [];
+        if (files.length) currentAssistantUsage()?.status('正在读取对照版本的附件');
         for (const file of files) {
           try {
             const parsed = await parseAnalysisMaterial({ name: file.name, content: Buffer.from(fileContent.get(file.id).content) });
@@ -292,6 +293,7 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
           input: { source: current.source, reference: titleOf(chosen.reference), target: titleOf(chosen.target),
             turns: turns.slice(-16).map(({ id, role, content, createdAt }) => ({ id, role, content, createdAt })),
             ...(sameReference && { previous: previous.items }) }, tools: [readEvidence] });
+        currentAssistantUsage()?.status('正在核对版本范围所用的资料');
         review();
         const reply = text(value?.reply, 4000);
         if (!reply) fail(502, '本轮未返回版本核对结果，请再发送一次');

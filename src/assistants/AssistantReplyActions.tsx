@@ -7,6 +7,7 @@ import './assistant-feedback.css';
 type Rating = 'up' | 'down' | null;
 export type ReplyMeta = {
   id: string; completedAt: string | null;
+  trace?: { message: string; at?: string }[];
   prediction?: string;
   usage: { inputTokens: number | null; outputTokens: number | null; totalTokens: number | null; calls: number; model?: string } | null;
   rating: Rating; reason: string;

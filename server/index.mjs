@@ -1,6 +1,7 @@
 import { auditActionName } from '../shared/audit/audit-action.js';
 import { createServer as httpServer } from 'node:http';
-import { currentAssistantStream, isAssistantInteraction, previewVersionReader, serveAssistantStream, wantsAssistantStream, withAssistantUsage } from './assistants/assistant-stream.mjs';
+import { currentAssistantStream, currentAssistantUsage, isAssistantInteraction, previewVersionReader, serveAssistantStream, wantsAssistantStream, withAssistantUsage } from './assistants/assistant-stream.mjs';
+import { checkedProgress, modelProgress, toolProgress } from './assistants/processing-progress.mjs';
 import { createFeedback, feedbackAdmin } from './assistants/assistant-feedback.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -894,6 +895,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       const live = toolScope(user, workspace);
       const tool = live.tools.find(item => item.name === definition.name);
       if (!tool) fail(403, '当前账号无法查询这项业务。');
+      currentAssistantUsage()?.status(toolProgress(tool.name, args[0]));
       const result = await tool.execute(...args);
       for (const [id, item] of live.items) scope.items.set(id, item);
       for (const [id, link] of live.links) scope.links.set(id, link);
@@ -916,7 +918,10 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     });
     const user = currentUser();
     // 回复正文也会引用业务事实，发回前核对模型实际读取的内容。
-    if (reads.length && !await toolReadsStillMatch(user, readWorkbench(user))) fail(409, '相关业务记录已更新，请重新提问。');
+    if (reads.length) {
+      currentAssistantUsage()?.status('正在复核答复用到的业务记录');
+      if (!await toolReadsStillMatch(user, readWorkbench(user))) fail(409, '相关业务记录已更新，请重新提问。');
+    }
     if (reply.memoryDecision?.action === 'forget') {
       const target = preferences.find(item => item.id === reply.memoryDecision.id);
       if (!target) fail(409, '请选择要忘掉的个人记忆。');
@@ -945,7 +950,9 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           && !/(?:怎么展示|怎么汇总|怎么整理|表格|按.+(?:列|汇总)|先列)/u.test(query);
         const recallQuery = typeof query === 'string' && !factualQuery
           ? [query, previous].filter(Boolean).join('\n').slice(0, 6500) : '';
-        const reply = await run(usePreferences ? await personalMemory.modelRequest(user.id, request, recallQuery) : request, ...options);
+        const prepared = usePreferences ? await personalMemory.modelRequest(user.id, request, recallQuery) : request;
+        currentAssistantUsage()?.status(modelProgress(request.assistantId));
+        const reply = await run(prepared, ...options);
         runtime = reply?.runtime;
         result = '成功';
         return reply;
@@ -2137,7 +2144,6 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         let thread = previous && !changedRecordContext ? previous : { id: randomUUID(), title: '', messages: [], createdAt: date() };
         const asOf = replayCapabilities.has(input.capabilityId) ? shanghaiDate() : undefined;
         const args = { records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, canRead, canWrite, asOf };
-        stream?.status('正在核对业务记录');
         const modelForCapability = options => ({ run: withModelAudit(user, input.capabilityId, options?.run),
           currentArgs: () => ({ ...args, user: readCurrentUser() || fail(401, '请重新登录'), records: store.records() }),
         });
@@ -2188,6 +2194,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         }
         const focused = daily || execution || change || design || rectification;
         const reply = daily?.reply ?? execution ?? change ?? design ?? rectification ?? delivery ?? cost ?? assistantReply(args);
+        const checked = checkedProgress(input.capabilityId);
+        if (checked) currentAssistantUsage()?.status(checked);
         const reviewLabel = execution ? '核对项目进展与风险' : change ? '核对需求变更影响' : design ? '拟订测试用例'
           : rectification ? '拟订整改与复验' : delivery ? '核对交付验收' : cost ? '核对投入成本' : '';
         const original = (execution && input.message?.trim()) || reviewLabel || (daily?.originalContent ?? input.message.trim());
@@ -2214,6 +2222,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           capability: input.capabilityId, user, reply, records, digest,
           sourceIds: [input.contextId, ...(reply.businessReadIds ?? reply.references.map(ref => ref.id))],
         });
+        currentAssistantUsage()?.status(reply.proposal ? '正在保存本轮对话和待确认的草稿' : '正在保存本轮答复和引用出处');
         thread.messages.push({ id: randomUUID(), role: 'user', content: original, createdAt: date(), steps: [], references: daily || execution ? reply.references : [] }, { ...reply, createdAt: date() });
         const action = reviewLabel || (daily ? '整理日报正文' : `工作流查询与草稿：${input.capabilityId}`);
         store.transaction(() => { store.saveThread(user.id, thread); store.audit(user.id, 'assistant.chat', input.contextId || '', '成功', action); });

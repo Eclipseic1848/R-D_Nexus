@@ -17,6 +17,7 @@ import { shanghaiDate, validCalendarDate } from '../../shared/time/time.mjs';
 import { compareContractQuote } from '../sales/contract-quote-diff.ts';
 import { monthlyIndicatorObservations } from '../operations/indicator-inquiry.ts';
 import { currentAssistantStream } from './assistant-stream.mjs';
+import { withRecordedProgress } from './processing-progress.mjs';
 
 const registrations = [
   { id: 'requirement.draft', label: '整理需求草稿', description: '整理客户需求与验收条件。', contextTypes: ['Project'], optionalContext: true, fields: [{ key: 'nameZh', label: '需求名称（留空使用描述首行）', type: 'text', required: false }, { key: 'acceptanceCriteria', label: '验收条件', type: 'textarea', required: true }], draftType: assistantDraftForms['requirement.draft'].type, execute: draftRequirement },
@@ -360,6 +361,7 @@ export function visibleThread(thread, records, user, canRead) {
       restricted = true;
       return { id: message.id, role: message.role, content: '相关对象的访问权限已变更，请选择当前有权限的对象重新查询。', references: [], steps: [] };
     }
+    message = withRecordedProgress(message, thread.capabilityId);
     if (message.execution) {
       const owners = message.execution.owners.filter(readableOwner);
       const allowedIds = new Set(owners.map(owner => owner.id));

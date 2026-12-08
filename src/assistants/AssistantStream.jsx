@@ -1,9 +1,10 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { streamApi } from '../api/api.js';
 import AssistantReplyBody from './AssistantReplyBody.tsx';
-import './assistant-stream.css';
+import AssistantProcessTrace from './AssistantProcessTrace.tsx';
+export { AssistantProcessTrace };
 
-const idle = { running: false, status: '', text: '' };
+const idle = { running: false, status: '', text: '', trace: [] };
 export const isAssistantStreamAbort = error => error?.name === 'AbortError';
 
 export function useAssistantStream(scopeKey = '', finishOnLeave = false) {
@@ -36,12 +37,12 @@ export function useAssistantStream(scopeKey = '', finishOnLeave = false) {
     const controller = new AbortController();
     current.current = controller;
     const update = next => { if (current.current === controller) setView(next); };
-    setView({ running: true, status: '正在发送…', text: '' });
+    setView({ ...idle, running: true, status: '正在发送…' });
     try {
       const result = await streamApi(path, body, {
         signal: controller.signal,
-        onStatus: status => update(view => ({ ...view, status })),
-        onDelta: delta => update(view => ({ ...view, status: view.text ? view.status : '正在生成答复', text: view.text + delta })),
+        onStatus: (message, at) => update(view => ({ ...view, status: message, trace: [...view.trace, { message, at }] })),
+        onDelta: delta => update(view => ({ ...view, status: view.trace.length ? view.status : '正在接收答复', text: view.text + delta })),
         onReset: () => update(view => ({ ...view, text: '' })),
       });
       controller.signal.throwIfAborted();
@@ -49,8 +50,9 @@ export function useAssistantStream(scopeKey = '', finishOnLeave = false) {
       return result;
     } catch (error) {
       controller.signal.throwIfAborted();
-      update(view => error.code === 'assistant-stream-interrupted' && view.text
-        ? { ...view, running: false, status: '答复未接收完整' } : idle);
+      update(view => view.trace.length || view.text ? {
+        ...view, running: false, status: error.code === 'assistant-stream-interrupted' ? '答复未接收完整' : '本次处理未完成',
+      } : idle);
       throw error;
     } finally {
       if (current.current === controller) current.current = null;
@@ -68,7 +70,9 @@ export function AssistantStreamFeedback({ stream }) {
     const nearEnd = () => log.scrollHeight - log.clientHeight - log.scrollTop <= 56;
     let follow = nearEnd();
     const onScroll = () => { follow = nearEnd(); };
-    const observer = new ResizeObserver(() => { if (follow) log.scrollTop = log.scrollHeight; });
+    const observer = new ResizeObserver(() => {
+      if (follow && !panel.current?.querySelector('details[open]')) log.scrollTop = log.scrollHeight;
+    });
     observer.observe(panel.current);
     log.addEventListener('scroll', onScroll, { passive: true });
     return () => { observer.disconnect(); log.removeEventListener('scroll', onScroll); };
@@ -76,10 +80,7 @@ export function AssistantStreamFeedback({ stream }) {
   if (!stream.status) return null;
   return <div ref={panel} className="assistant-stream-feedback">
     <div className="assistant-stream-line">
-      <span role="status" aria-atomic="true">
-        <span className={stream.running ? 'assistant-stream-dot is-active' : 'assistant-stream-dot'} aria-hidden="true" />
-        {stream.status}
-      </span>
+      <AssistantProcessTrace trace={stream.trace} status={stream.status} running={stream.running} />
       {stream.running && <button type="button" onClick={stream.stop}>停止接收</button>}
     </div>
     {stream.text && <div className="assistant-stream-text" aria-live="off"><AssistantReplyBody text={stream.text} /></div>}
