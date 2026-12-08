@@ -18,6 +18,8 @@ import { workflowCatalog, getActions, runAction, openFollowUp, inboxItems, linkI
 import { openStore, passwordCredentials } from './storage/store.mjs';
 import { assistantCapabilities, assistantDraftType, assistantReply, composeDailyReply, dailyTaskIds, usesRecordHistory, visibleThread } from './assistants/assistant.mjs';
 import { createAnalysisWorkspace } from './requirements/analysis-workspace.mjs';
+import { createSkillCenter } from './skills/skill-center.mjs';
+import { createSkillHubSources } from './skills/skillhub-sources.ts';
 import { analysisSourceAccess } from './requirements/analysis-source-access.mjs';
 import { attachFeedback, feedbackSources, prepareFeedbackThread } from './assistants/feedback-analysis.mjs';
 import { businessSpreadsheetTemplate, parseBusinessSpreadsheet, parseRosterSpreadsheet } from './requirements/analysis-materials.mjs';
@@ -420,7 +422,7 @@ function visibleRecord(user, target, records) {
   if (!withinRecordScope(target, canReadId)) return undefined;
   return projectVisibleRecord(user, target, records, id => canReadId(id) && withinRecordScope(recordById(records, id), canReadId));
 }
-const httpOperations = /^\/api\/(health|session|login|logout|catalog|state|records|files|accounts|account|audit|export|import|roster|assistant|workbench|wence|knowledge-library|personal-memory|indicator-inquiry|feedback-analysis|requirement-analysis|weekly-review|work-reports|product-version-planning|project-planning|governance-review|quote-preparation|procurement-preparation|resource-scheduling|staffing-match)(?:\/|$)/u;
+const httpOperations = /^\/api\/(health|session|login|logout|catalog|state|records|files|accounts|account|audit|export|import|roster|assistant|workbench|wence|knowledge-library|skill-center|personal-memory|indicator-inquiry|feedback-analysis|requirement-analysis|weekly-review|work-reports|product-version-planning|project-planning|governance-review|quote-preparation|procurement-preparation|resource-scheduling|staffing-match)(?:\/|$)/u;
 const recordOperations = /^\/api\/records\/[^/]+\/(actions|files|archive|restore|analysis-origin|application-preparation|value-measurement)(?:\/|$)/u;
 function httpOperation(route) {
   if (!route?.startsWith('/api/')) return 'page';
@@ -621,7 +623,7 @@ export function pruneExpiredAttempts(attempts, now = Date.now()) {
   }
 }
 
-export function createApp({ seed, memoryBackend = createHindsightMemory(), weknoraClient = createWeKnoraClient(), filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, analysisLearningRuntimeOptions, knowledgeRuntimeOptions, businessDiscussionRuntimeOptions, dailyRuntimeOptions, workReportRuntimeOptions, projectPlanningRuntimeOptions, productVersionPlanningRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions, workbenchRuntimeOptions, wenceRuntimeOptions } = {}) {
+export function createApp({ seed, memoryBackend = createHindsightMemory(), weknoraClient = createWeKnoraClient(), skillHub, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, analysisLearningRuntimeOptions, knowledgeRuntimeOptions, businessDiscussionRuntimeOptions, dailyRuntimeOptions, workReportRuntimeOptions, projectPlanningRuntimeOptions, productVersionPlanningRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions, workbenchRuntimeOptions, wenceRuntimeOptions } = {}) {
   const entry = publicOrigin ? URL.parse(publicOrigin) : null;
   if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
     throw new Error('RD_NEXUS_ORIGIN 须填写完整的 HTTP 访问地址，可含端口');
@@ -745,12 +747,13 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     const record = records.find(item => item.id === recordId);
     return !!record && !record.archived && !record.deleted && (write ? canWrite(user, record, records) : canRead(user, record, records));
   }
+  const skillSources = createSkillHubSources(store);
   const sourceAccess = analysisSourceAccess(store, (user, id, records = store.records()) => {
     const account = store.accounts().find(item => item.username === user.id);
     const record = recordById(records, id);
     return account?.active && (!account.expiresAt || Date.parse(account.expiresAt) > Date.now())
       && record && !record.archived && !record.deleted && canRead({ ...user, ...account }, record, records);
-  });
+  }, id => skillSources.bySkillHubId(id)?.recordId);
   function canReadAnalysisSources(user, value, records = store.records()) {
     return (value?.feedbackIds || []).every(id => canRead(user, recordById(records, id), records))
       && sourceAccess.canRead(user, value, records);
@@ -760,7 +763,17 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     canPublishRecord: (user, id) => learningAccess(user, id, true),
     canReadSources: canReadAnalysisSources,
   });
-  const analysisWorkspace = createAnalysisWorkspace(store, learning, canReadAnalysisSources, sourceAccess.dependencies);
+  function canManageSkillSource(user, id) {
+    return learningAccess(user, id, true) && learning.published(user).some(entry => entry.recordId === id);
+  }
+  const skillCenter = skillHub && createSkillCenter(store, skillHub, {
+    canReadSource: (user, id) => learning.published(user).some(entry => entry.recordId === id),
+    canManageSource: canManageSkillSource,
+    canClaim: (user, id, entry) => learningAccess(user, id, true) && canReadAnalysisSources(user, entry)
+      && canReadAnalysisSources(user, store.analysisOrigin(id)),
+  }, skillSources);
+  const analysisWorkspace = createAnalysisWorkspace(store, learning, canReadAnalysisSources, sourceAccess.dependencies,
+    skillCenter?.forTurn, recordId => !!skillSources.byRecordId(recordId));
   const feedback = createFeedback(store, (actor, thread, turn, username) => {
     const records = store.records(), byId = new Map(records.map(row => [row.id, row]));
     const readable = id => {
@@ -1130,6 +1143,56 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         });
       }
       if (route === '/api/catalog' && req.method === 'GET') return await sendWorkspaceJson(req, res, catalogJson, elapsed, catalogEtag);
+      if (skillCenter && route === '/api/skill-center' && req.method === 'GET') {
+        const query = (requestUrl.searchParams.get('q') || '').trim().slice(0, 120);
+        const recordId = requestUrl.searchParams.get('source');
+        const favorites = requestUrl.searchParams.get('favorite') === '1';
+        const catalog = await skillCenter.list(user, query, recordId, favorites,
+          { cookie: req.headers.cookie });
+        const history = favorites && !recordId && catalog.account && !catalog.issue ? analysisWorkspace.threads(user.id, user).threads.flatMap(thread =>
+          thread.messages.slice().reverse().flatMap(message => (message.skillLoads || []).flatMap(skill =>
+            /^skillhub-(\d+)-\d+$/u.test(skill.id) ? [{
+              threadId: thread.id, title: thread.title, messageId: message.id, skillId: skill.id,
+              time: message.createdAt, name: skill.name, version: skill.version,
+            }] : []))).sort((a, b) => b.time.localeCompare(a.time)) : [];
+        const skillId = entry => entry.skillId.split('-')[1];
+        const visible = await skillCenter.visibleRecent(user, new Set(history.map(skillId)));
+        const recent = history.filter(entry => visible.has(skillId(entry))).slice(0, 8);
+        return send(200, { ...catalog, recent });
+      }
+      if (skillCenter && route === '/api/skill-center/account' && req.method === 'PUT') {
+        return send(200, await skillCenter.connect(user, (await bodyOf(req)).token, readCurrentUser));
+      }
+      if (skillCenter && route === '/api/skill-center/account' && req.method === 'DELETE') {
+        return send(200, skillCenter.disconnect(user));
+      }
+      if (skillCenter && route === '/api/skill-center/preview' && req.method === 'POST') {
+        return send(200, await skillCenter.preview(user, (await bodyOf(req)).markdown));
+      }
+      if (skillCenter && route === '/api/skill-center/draft' && req.method === 'POST') {
+        return send(200, await skillCenter.saveDraft(user, await bodyOf(req), {
+          cookie: req.headers.cookie, csrfToken: req.headers['x-xsrf-token'],
+        }, readCurrentUser));
+      }
+      if (skillCenter && route === '/api/skill-center/draft' && req.method === 'GET') {
+        return send(200, await skillCenter.drafts(user, requestUrl.searchParams.get('source'), requestUrl.searchParams.get('id'), {
+          cookie: req.headers.cookie, csrfToken: req.headers['x-xsrf-token'],
+        }));
+      }
+      if (skillCenter && route === '/api/skill-center/detail' && req.method === 'GET') {
+        return send(200, await skillCenter.detail(user, requestUrl.searchParams.get('skill')));
+      }
+      if (skillCenter && route === '/api/skill-center/star' && ['PUT', 'DELETE'].includes(req.method)) {
+        return send(200, await skillCenter.star(user, (await bodyOf(req)).skill, req.method));
+      }
+      if (skillCenter && route === '/api/skill-center/lifecycle' && req.method === 'PUT') {
+        const input = await bodyOf(req);
+        return send(200, await skillCenter.change(user, input.skill, input.action, input.reason, readCurrentUser));
+      }
+      if (skillCenter && route === '/api/skill-center/source' && req.method === 'PUT') {
+        const input = await bodyOf(req);
+        return send(200, await skillCenter.claim(user, input.skill, input.recordId, readCurrentUser));
+      }
       if (route === '/api/knowledge-library' && ['GET', 'POST'].includes(req.method)) {
         return await handleKnowledgeLibrary(
           { req, res, requestUrl, user, token, send, elapsed },
@@ -1354,6 +1417,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         return send(200, {
           origin: { customerText, assessment: canReadAssessment ? assessment : null, materials, confirmedAt,
             confirmedBy: store.accounts().find(account => account.username === username)?.name || username,
+            ...(skillHub?.sourceNamespace && canManageSkillSource(user, record.id) && { canManageSkillSource: true }),
             ...(!canReadAssessment && { assessmentRestricted: true }), ...(feedbackSources.length && { feedbackSources }),
             ...(canReadAssessment && username === user.id && store.thread(username, threadId) && { threadId }) },
         });
@@ -2452,6 +2516,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           recycledKnowledgeDrafts, user, workDatabase, catalogVersion: catalog.version, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
           canUseWence: !!wenceProfile(user, administrator, all, store.accounts()),
           canManageAssistantFeedback: feedbackAdmin(user, administrator),
+          canUseSkillHub: !!skillCenter,
           dailyTaskIds: dailyTaskIds(user, all, canWrite),
           workReportTaskIds: workReports.taskIds(user, all),
           dailyHistoryIds: [...new Set(store.workflowContextIds(user.id, 'daily.compose'))].filter(id => ids.has(id)),
@@ -2913,10 +2978,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('RD_NEXUS_PORT 须填写 1 至 65535 的端口号');
   if (bind !== '127.0.0.1' && !publicOrigin) throw new Error('使用内网地址监听时，请在 RD_NEXUS_ORIGIN 填写用户访问的 HTTP 地址');
   const dataDirectory = resolve(root, process.env.RD_NEXUS_DATA_DIR || 'data');
+  const skillHub = process.env.RD_NEXUS_SKILLHUB_URL && {
+    url: process.env.RD_NEXUS_SKILLHUB_URL, publicUrl: process.env.RD_NEXUS_SKILLHUB_PUBLIC_URL || undefined,
+    namespace: process.env.RD_NEXUS_SKILLHUB_NAMESPACE, tokenKey: process.env.RD_NEXUS_SKILLHUB_TOKEN_KEY,
+    sourceNamespace: process.env.RD_NEXUS_SKILLHUB_SOURCE_NAMESPACE, sourceToken: process.env.RD_NEXUS_SKILLHUB_SOURCE_TOKEN,
+  };
   const app = work
-    ? createApp({ filename: resolve(dataDirectory, 'work.sqlite'), publicOrigin, deploymentHold: deploymentHoldPath(dataDirectory),
+    ? createApp({ filename: resolve(dataDirectory, 'work.sqlite'), publicOrigin, deploymentHold: deploymentHoldPath(dataDirectory), skillHub,
       initialAdmin: { username: process.env.RD_CENTER_ADMIN_USERNAME, name: process.env.RD_CENTER_ADMIN_NAME } })
-    : createApp({ seed: seedRecords });
+    : createApp({ seed: seedRecords, skillHub });
   app.server.listen(port, bind, () => console.log(`研发管理服务：${publicOrigin || `http://127.0.0.1:${port}`}`));
   app.server.on('error', error => { console.error(error.message); app.store.close(); process.exitCode = 1; });
   let closing = false;

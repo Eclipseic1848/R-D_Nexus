@@ -60,6 +60,14 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
         step('.wence-evidence .bd-fields', '查看业务字段', '这里列出原记录中可核对的内容。'),
         step('.wence-evidence .back-link', '带着依据继续问', '点「返回对话」回到原会话，接着问这条依据对结论有什么影响。'),
       ];
+    case 'skill-center':
+      return [
+        step('[data-tour="skill-center-account"]', '管理你的 SkillHub 账户', '在这里关联账户或更新个人令牌。'),
+        step('[data-tour="skill-center-views"]', '打开你的收藏和办理记录', '在技能广场查找方法，点「我的技能」查看收藏和近期使用，回到对应的对话。'),
+        step('[data-tour="skill-center-search"]', '查找办理方法', '按名称或适用场景搜索已发布的方法。'),
+        step('[data-tour="skill-center-use"]', '用到需求分析', '打开需求分析后，这项方法会成为本次会话的优先选择。'),
+        step('[data-tour="skill-center-maintenance"]', '办理方法维护', '从维护管理查看当前岗位可办理的技能事项。'),
+      ];
     case 'knowledge-library':
       return [
         step('[aria-label="筛选版本"]', '先选资料范围', '平时查当前生效知识；要找业务参考资料或旧版说明，可以在这里切换。'),
@@ -184,6 +192,7 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
       ];
     case 'analysis':
       return [
+        step('[data-tour="analysis-skill"]', '选择本次的办理方法', '需要按指定方法处理时从这里选用，选「自动选择」可交给助手判断。'),
         step('.rna-composer textarea', '从客户原话开始', '贴入原始需求；已有需求文档时，可在下方上传再一起发送。'),
         step('.rna-assessment h2', '核对当前评估', '这里随对话更新需求范围、投入和验收条件，遇到疑点可以继续追问。'),
         step('.rna-requirement-heading button', '修改并确认需求', '先核对原文和估算依据，确认后才保存到需求池。'),

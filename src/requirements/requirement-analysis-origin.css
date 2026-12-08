@@ -3,6 +3,8 @@
   color: var(--ink);
 }
 
+.rao-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
 .rao-content {
   display: grid;
   gap: 22px;

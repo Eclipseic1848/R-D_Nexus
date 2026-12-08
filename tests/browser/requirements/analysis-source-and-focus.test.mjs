@@ -8,6 +8,52 @@ import { createApp } from '../../../server/index.mjs';
 import { seedRecords } from '../../../server/fixtures/seed.mjs';
 import { currentAssistantStream } from '../../../server/assistants/assistant-stream.mjs';
 
+test('维护人从需求池关联其他经办人已发布的方法，观察员只能查看需求依据', { timeout: 45_000 }, async t => {
+  const password = randomBytes(18).toString('base64url');
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password, skillHub: {
+    url: 'http://127.0.0.1:1', namespace: 'delivery', sourceNamespace: 'sources',
+    sourceToken: 'test-reader', tokenKey: randomBytes(32).toString('hex'),
+  } });
+  t.after(() => app.close());
+  await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
+  const origin = 'http://127.0.0.1:' + app.server.address().port;
+  const recordId = 'REQ-017', threadId = randomUUID();
+  const requirement = app.store.records().find(record => record.id === recordId);
+  app.store.saveThread('member', { id: threadId, kind: 'requirement-analysis', title: '巡检材料', messages: [], materials: [],
+    savedItems: { inspection: { recordId } }, updatedAt: new Date().toISOString() });
+  app.store.saveAnalysisOrigin(recordId, { username: 'member', threadId, itemId: 'inspection', customerText: '请核对巡检材料', materials: [] });
+  app.store.db.prepare('INSERT INTO analysis_learning VALUES(?,?,?,?,?,?,?,?)').run('method', 'member', threadId,
+    recordId, 'published', 1, new Date().toISOString(), JSON.stringify({ recordId, skill: { id: 'inspection-v1' } }));
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  for (const account of ['manager', 'viewer']) {
+    const page = await returningUserPage(browser, app);
+    await page.goto(origin);
+    await page.getByLabel('账号', { exact: true }).fill(account);
+    await page.getByLabel('密码', { exact: true }).fill(password);
+    await page.getByRole('button', { name: '登录', exact: true }).click();
+    await page.getByRole('button', { name: requirement.data.nameZh, exact: true }).first().click();
+    const basis = page.getByRole('region', { name: '需求来源与估算依据' });
+    await basis.getByText('请核对巡检材料').waitFor();
+    assert.equal(await basis.getByRole('link', { name: '继续追问' }).count(), 0);
+    const link = basis.getByRole('link', { name: '关联到 Skill 中心' });
+    if (account === 'manager') {
+      await link.click();
+      await page.waitForURL('**/#skill-center?source=' + recordId);
+      await page.getByRole('button', { name: '查看来源需求' }).click();
+      await link.waitFor();
+      app.store.db.prepare('UPDATE analysis_learning SET status=? WHERE id=?').run('draft', 'method');
+      await page.reload();
+      await basis.getByText('请核对巡检材料').waitFor();
+      assert.equal(await link.count(), 0);
+      app.store.db.prepare('UPDATE analysis_learning SET status=? WHERE id=?').run('published', 'method');
+    } else {
+      assert.equal(await link.count(), 0);
+    }
+    await page.close();
+  }
+});
+
 test('需求可打开本人原会话并下载原件，删除对话后正式采纳依据仍可核对', { timeout: 60_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
   const evidence = [{ sourceId: 'evidence-2', quote: '原始需求定稿' }];

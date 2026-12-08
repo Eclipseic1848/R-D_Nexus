@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { test } from 'node:test';
+import { createSkillHubAccounts } from '../../server/skills/skillhub-accounts.ts';
+import { openStore } from '../../server/storage/store.mjs';
+
+test('个人连接只展示身份，服务端解密时核对账号与实例，替换和解绑只影响本人', t => {
+  const store = openStore(':memory:', undefined, 'skillhub-test-password', { username: 'qa.admin', name: '验收管理员' });
+  t.after(() => store.close());
+  const { db } = store;
+  const key = randomBytes(32).toString('hex'), origin = 'https://skills.example.test';
+  const upstream = { userId: 'member-a', displayName: '经办人' };
+  const token = randomBytes(40).toString('base64url'), next = randomBytes(40).toString('base64url');
+  const username = 'qa.admin';
+  db.prepare('INSERT INTO users(username) VALUES (?)').run('other');
+  for (const invalid of ['', key.slice(2), 'g'.repeat(64)]) {
+    assert.throws(() => createSkillHubAccounts(store, invalid, origin), /连接密钥/u);
+  }
+  const accounts = createSkillHubAccounts(store, key, origin);
+  const bytes = () => Buffer.from(db.prepare('SELECT credential FROM skillhub_accounts WHERE username=?').get(username).credential);
+  assert.equal(accounts.profile(username), null);
+  assert.equal(accounts.token(username), null);
+  assert.throws(() => accounts.connect(username, upstream, ''), { status: 400 });
+  assert.deepEqual(accounts.connect(username, upstream, token), upstream);
+  assert.deepEqual(accounts.profile(username), upstream);
+  assert.equal(accounts.token(username), token);
+  const initial = bytes();
+  assert.equal(initial.includes(Buffer.from(token, 'utf8')), false);
+  accounts.connect(username, upstream, token);
+  assert.notDeepEqual(bytes(), initial);
+  assert.throws(() => createSkillHubAccounts(store, randomBytes(32).toString('hex'), origin).token(username), { status: 409 });
+  const otherOrigin = 'https://different.example.test';
+  const otherInstance = createSkillHubAccounts(store, key, otherOrigin);
+  assert.equal(otherInstance.profile(username), null);
+  assert.equal(otherInstance.token(username), null);
+  db.prepare('UPDATE skillhub_accounts SET origin=? WHERE username=?').run(otherOrigin, username);
+  assert.throws(() => otherInstance.token(username), { status: 409 });
+  db.prepare('UPDATE skillhub_accounts SET origin=? WHERE username=?').run(origin, username);
+  accounts.connect('other', upstream, next);
+  db.prepare('UPDATE skillhub_accounts SET credential=? WHERE username=?').run(bytes(), 'other');
+  assert.throws(() => accounts.token('other'), { status: 409 });
+  assert.equal(accounts.token(username), token);
+  assert.equal(accounts.disconnect('other'), true);
+  const updated = { userId: 'replacement', displayName: '新连接' };
+  assert.deepEqual(accounts.connect(username, updated, next), updated);
+  assert.deepEqual(accounts.profile(username), updated);
+  assert.equal(accounts.token(username), next);
+  assert.equal(accounts.disconnect(username), true);
+  assert.equal(accounts.disconnect(username), false);
+  assert.equal(accounts.profile(username), null);
+  assert.equal(accounts.token(username), null);
+});

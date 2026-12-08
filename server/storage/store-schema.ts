@@ -38,6 +38,33 @@ const migrations = [
   (db: DatabaseSync) => {
     db.exec('ALTER TABLE users ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
   },
+  (db: DatabaseSync) => {
+    db.exec(`CREATE TABLE skillhub_sources(
+      skillHubId TEXT PRIMARY KEY NOT NULL,
+      recordId TEXT NOT NULL UNIQUE REFERENCES records(id)
+    );
+    CREATE TABLE skillhub_accounts(
+      username TEXT PRIMARY KEY NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+      origin TEXT NOT NULL, userId TEXT NOT NULL, displayName TEXT NOT NULL, credential BLOB NOT NULL
+    );`);
+  },
+  (db: DatabaseSync) => {
+    db.exec(`ALTER TABLE skillhub_sources ADD COLUMN registry TEXT;
+      ALTER TABLE skillhub_sources ADD COLUMN namespace TEXT;
+      ALTER TABLE skillhub_sources ADD COLUMN slug TEXT;
+      ALTER TABLE skillhub_sources ADD COLUMN registryVersionId TEXT;
+      ALTER TABLE skillhub_sources ADD COLUMN nativeSkillId TEXT;
+      CREATE TABLE skill_use_lifecycle(
+        registry TEXT NOT NULL, skillHubId TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('active','paused','archived')),
+        versionId INTEGER NOT NULL, actor TEXT NOT NULL, changedAt TEXT NOT NULL, reason TEXT NOT NULL,
+        PRIMARY KEY(registry,skillHubId)
+      );
+      CREATE TABLE skill_source_stars(
+        username TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+        registry TEXT NOT NULL, skillHubId TEXT NOT NULL, PRIMARY KEY(username,registry,skillHubId)
+      );`);
+  },
 ];
 
 export function migrateStoreSchema(db: DatabaseSync) {

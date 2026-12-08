@@ -115,7 +115,7 @@ function resultOf(result, sources, previousAnalysis) {
 }
 
 export async function analyzeRequirement({
-  messages, materials = [], previousAnalysis, sessionId, skills = [], knowledge = [],
+  messages, materials = [], previousAnalysis, sessionId, skills = [], knowledge = [], preferredSkillId,
 }, { run = runCoreMindJson, ...runtimeOptions } = {}) {
   let userTurn = 0;
   const sources = new Map();
@@ -163,6 +163,7 @@ export async function analyzeRequirement({
   const { value, runtime } = await run({
     assistantId: 'requirement-analysis', sessionId, skills, tools: [{ ...readSources, reportsProgress: true }],
     systemPrompt: `${instructions()}\n本体业务定义：${JSON.stringify(ontology)}`,
+    ...(preferredSkillId && { preferredSkillId }),
     input,
   }, runtimeOptions);
   return { ...resultOf(value, sources, previousAnalysis), model: runtime?.model ?? coreMindModel, runtime };

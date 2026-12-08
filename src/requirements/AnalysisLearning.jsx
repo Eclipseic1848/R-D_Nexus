@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, BookOpen, FileText, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api } from '../api/api';
+import { workspaceRoute } from '../workspace/workspace-route.js';
 import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import AssistantReplyActions from '../assistants/AssistantReplyActions.tsx';
 import './analysis-learning.css';
@@ -26,7 +27,7 @@ function TextField({ label, value, onChange, rows, maxLength }) {
   </label>;
 }
 
-function LearningDialog({ thread, onClose }) {
+function LearningDialog({ thread, onClose, canUseSkillHub }) {
   const stream = useAssistantStream(thread.id);
   const dialog = useRef(null);
   const saved = Object.entries(thread.savedItems || {}).map(([itemId, value]) => ({
@@ -229,6 +230,7 @@ function LearningDialog({ thread, onClose }) {
             <p>{entry.knowledge.scope}</p>
             <small>适用关键词 · {entry.keywords.join('、')}</small>
             <button type="button" {...assistantPurposeProps('analysis.learn.revise')} disabled={!!busy} onClick={() => generate(entry)}><Sparkles size={15} aria-hidden="true" />基于此版修改</button>
+            {canUseSkillHub && <a href={'#' + workspaceRoute('skill-center', { source: entry.recordId })}>关联到 Skill 中心</a>}
             <details className="aln-evidence"><summary>查看发布依据</summary>{citations(entry.id, entry.knowledge.evidence)}</details>
           </article>)}
         </section>}
@@ -246,7 +248,7 @@ function LearningDialog({ thread, onClose }) {
   </dialog>;
 }
 
-export function AnalysisLearning({ thread, user, openRecord }) {
+export function AnalysisLearning({ thread, user, openRecord, canUseSkillHub }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef(null);
   const knowledge = thread?.reuse?.knowledge || [];
@@ -266,7 +268,7 @@ export function AnalysisLearning({ thread, user, openRecord }) {
       </ul>
     </details>}
     {canLearn && <button ref={trigger} type="button" {...assistantPurposeProps('analysis.learn')} className="aln-open" onClick={() => setOpen(true)}><Sparkles size={16} aria-hidden="true" />整理知识与办理方法</button>}
-    {open && canLearn && <LearningDialog key={thread.id} thread={thread} onClose={() => {
+    {open && canLearn && <LearningDialog key={thread.id} thread={thread} canUseSkillHub={canUseSkillHub} onClose={() => {
       setOpen(false);
       trigger.current?.focus();
     }} />}
