@@ -129,7 +129,8 @@ test('模型返回数值时保留有依据的估算，并根据原文补充明�
 
 test('CoreMind 保留工具结果和会话，并在本轮恢复不完整的 JSON', async t => {
   const skill = { id: 'scope-skill', name: '确认需求范围', description: '核对照片类型', version: 'v1', body: '先核对照片类型。' };
-  const skillKey = 'approved-' + createHash('sha256').update(JSON.stringify(skill), 'utf8').digest('hex').slice(0, 24);
+  const correctionSkill = { ...skill, id: 'evidence-skill', name: '核对原件出处' };
+  const skillKey = method => 'approved-' + createHash('sha256').update(JSON.stringify(method), 'utf8').digest('hex').slice(0, 24);
   const dataRoot = await mkdtemp(join(tmpdir(), 'rd-coremind-test-'));
   const requests = [];
   let reads = 0;
@@ -138,10 +139,11 @@ test('CoreMind 保留工具结果和会话，并在本轮恢复不完整的 JSON
     for await (const block of request) chunks.push(block);
     const wire = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     requests.push(wire);
-    const call = requests.length === 1 ? { name: 'load_skill', arguments: JSON.stringify({ id: skillKey }) }
-      : requests.length === 2 ? { name: 'read_fixture', arguments: '{}' } : null;
+    const step = requests.length;
+    const call = step === 1 || step === 4 ? { name: 'load_skill', arguments: JSON.stringify({ id: skillKey(step === 1 ? skill : correctionSkill) }) }
+      : step === 2 || step === 5 ? { name: 'read_fixture', arguments: '{}' } : null;
     const content = requests.length === 3 ? '{"reply":"继续分析","items":[{"id":"one"}}' : '{"reply":"继续分析"}';
-    const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call-${requests.length}`, type: 'function', function: call }] }
+    const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call-' + call.name, type: 'function', function: call }] }
       : { role: 'assistant', content };
     const frame = (part, reason) => `data: ${JSON.stringify({ id: 'fixture', model: 'deepseek-flash', choices: [{ index: 0, delta: part, finish_reason: reason }] })}\n\n`;
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -164,35 +166,41 @@ test('CoreMind 保留工具结果和会话，并在本轮恢复不完整的 JSON
   });
   const request = {
     assistantId: 'coremind-fixture', sessionId: 'test-user:test-thread',
-    systemPrompt: '调用指定工具，输出 JSON。', input: { message: '第一轮' }, skills: [skill], tools: [tool],
+    systemPrompt: '调用指定工具，输出 JSON。', input: { message: '第一轮' }, skills: [skill, correctionSkill], tools: [tool],
   };
   const first = await withAssistantUsage(async () => {
     const value = await runCoreMindJson(request, options);
     const reads = currentAssistantUsage().trace.filter(step => step.message === '已读取适用的办理方法');
-    assert.equal(reads.length, 1);
+    assert.equal(reads.length, 2);
     assert.equal(reads[0].details.source, '已发布的办理方法「确认需求范围」（版本 v1）');
+    assert.equal(reads[1].details.source, '已发布的办理方法「核对原件出处」（版本 v1）');
     return value;
   });
   const second = await runCoreMindJson({ ...request, input: { message: '第二轮' } }, options);
   assert.equal(first.value.reply, '继续分析');
   assert.equal(first.runtime.framework, 'CoreMind');
   assert.equal(first.runtime.version, manifest.dependencies['coremind-ai']);
-  assert.deepEqual(first.runtime.skillLoads, [{ id: skill.id, name: skill.name, version: skill.version }]);
-  assert.equal(first.runtime.toolResults[0].name, 'read_fixture');
-  assert.equal(reads, 1);
+  assert.deepEqual(first.runtime.skillLoads, [skill, correctionSkill].map(({ id, name, version }) => ({ id, name, version })));
+  const [initial, corrected] = first.runtime.parseRounds;
+  assert.ok(initial.runId && corrected.runId && initial.runId !== corrected.runId);
+  assert.equal(corrected.runId, first.runtime.runId);
+  assert.deepEqual([initial.skillIds, corrected.skillIds], [[skill.id], [correctionSkill.id]]);
+  assert.deepEqual(first.runtime.toolResults, [initial, corrected].map(({ runId }) => ({ runId, name: 'read_fixture', callId: 'call-read_fixture' })));
+  assert.equal(reads, 2);
   assert.equal(first.runtime.sessionId, second.runtime.sessionId);
   assert.equal(first.runtime.resumed, false);
   assert.equal(second.runtime.resumed, true);
-  assert.equal(requests.length, 5);
+  assert.equal(requests.length, 7);
   assert.match(JSON.stringify(requests[3].messages.at(-1)), /核对每个数组和对象都已闭合/);
   assert.ok(requests.at(-1).messages.some(message => JSON.stringify(message).includes('第一轮')));
 });
 
 test('模型请求失败能按真实运行编号回查，调用前失败不产生回执', async t => {
   const root = await mkdtemp(join(tmpdir(), 'rd-coremind-failure-'));
+  const apiKey = 'fixture-key-for-run-error';
   const provider = createServer((_req, res) => {
-    res.writeHead(403, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: { message: '无可用模型权限' } }));
+    res.writeHead(503, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'upstream HTTP 401 无可用模型权限 ' + apiKey + ' password="fixture-value with spaces' } }));
   });
   await new Promise(ready => provider.listen(0, '127.0.0.1', ready));
   t.after(async () => {
@@ -203,7 +211,10 @@ test('模型请求失败能按真实运行编号回查，调用前失败不产�
   const request = { assistantId: 'receipt-fixture', systemPrompt: '核对工作安排。', input: { question: '本周先做什么？' } };
   const options = { apiKey: '', dataRoot: root };
   await assert.rejects(runCoreMindJson(request, options), error => error.status === 503 && !error.runtime);
-  await assert.rejects(runCoreMindJson(request, { ...options, baseUrl: 'http://127.0.0.1:' + provider.address().port + '/v1' }), error => {
+  await assert.rejects(runCoreMindJson(request, { ...options, apiKey, baseUrl: 'http://127.0.0.1:' + provider.address().port + '/v1' }), error => {
+    assert.equal(error.status, 503, error.cause.message);
+    assert.match(error.cause.message, /HTTP 503/u);
+    assert.doesNotMatch(error.cause.message, /fixture-key-for-run-error|fixture-value|with spaces/u);
     assert.equal(error.runtime.framework, 'CoreMind');
     assert.equal(error.runtime.version, manifest.dependencies['coremind-ai']);
     assert.equal(error.runtime.model, 'deepseek-flash');

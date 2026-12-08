@@ -1,6 +1,14 @@
 # 研枢 CoreMind 接入审阅
 
-源码核对以研枢 `8ee5e08` 的业务入口和本轮升级工作区为基础。16 项通用注册能力和 18 项专用功能或转入入口合计 34 项。打开同一助手的列表、详情、快捷入口和历史链接合并计算。表中同时列出模型生成、业务规则和人工确认各自负责的内容。[业务入口](../../src/management/management.js) · [页面路由](../../src/app/App.jsx) · [通用能力注册](../../server/assistants/assistant.mjs) · [业务接口](../../server/index.mjs)
+本次以研枢 `5ac889a` 为升级前基线，核对了 16 项通用工作区能力和 19 项专用功能、转入及配套入口。同一助手从列表、详情和历史打开时合并计算。表中分别列出模型生成、业务规则和人工确认各自负责的内容。[业务入口](../../src/management/management.js) · [页面路由](../../src/app/App.jsx) · [通用能力注册](../../server/assistants/assistant.mjs) · [业务接口](../../server/index.mjs)
+
+## 从 2.4.0 升到 2.5.0
+
+研枢通过 Node.js SDK 调用 DeepSeek，工作台、问策、需求分析等入口共用一个运行适配层。SDK 固定为 2.5.0，代理使用的 Undici 与 SDK 共用 8.14.0。只读工具按当前岗位授权，知识检索沿用 WeKnora，个人与共享记忆沿用 Hindsight，本体查询走研枢的业务接口。纯规则核算和人工确认沿用各自的入口。[依赖清单](../../package.json) · [运行适配](../../server/assistants/coremind-runtime.mjs) · [上游发行说明](https://github.com/Eclipseic1848/CoreMind/releases/tag/v2.5.0) · [上游迁移说明](https://github.com/Eclipseic1848/CoreMind/blob/v2.5.0/docs/migrations/2.4-to-2.5.zh-CN.md)
+
+模型补全答复格式时会启动第二次 SDK 运行。两次运行分别记录工具调用和读过的办理方法，运行审计可查到两次运行编号。离线评测沿用本轮已核实的出处，每次运行单独配对工具和回执。供应商 HTTP 报错的诊断保留状态码，其他错误经 SDK 脱敏后记录。[调用审计回归](../../tests/assistants/business-model-session.test.mjs) · [评测回放](../../tests/agent-eval/agent-eval-traces.test.mjs)
+
+双向演练用真实 SDK、合成业务资料和本机模拟模型。2.4.0 的首轮执行一次只读查询，按研枢备份流程恢复后用 2.5.0 续问，再备份到独立副本并用 2.4.0 续问。两次续问均恢复同一会话，原问题、原答复和工具取回的资料各出现一次，旧工具重复执行次数为零。[可重复的升级检查](../../tests/deployment/coremind-upgrade.test.mjs) · [备份与回退](../deployment/服务器部署与协同开发.md)
 
 ## 从 2.2.0 升到 2.4.0
 
@@ -55,6 +63,7 @@
 | 32 | 商机或报价 → 准备报价／调整报价草稿 | 模型在「拟订说明」步骤起草或局部修改文案。数量、币种、价格、有效期和保存由报价业务处理。 |
 | 33 | 本体中心、治理记录、数据管理或导入预检 → 核对治理影响 | 规则定位冲突。治理问答可据同一范围和历史追问。「拟订说明」可生成及局部修改核对稿，保存或更新映射另行确认。 |
 | 34 | 客户反馈 → 从反馈整理需求 | 可关联已有需求，也可将原话、附件转到第 19 项。原反馈的转入动作不产生一次独立模型调用。 |
+| 35 | 我的账户 → 我的记忆 | 本人可查看、更正或忘掉已确认的偏好。工作助手可在对话中征询是否保存，业务服务负责写入、同步与遗忘。 |
 
 [工作台工具](../../server/workbench/workbench-tools.ts) · [任务和资源排程工具](../../server/workbench/workbench-scheduling.ts) · [问策范围](../../server/wence/wence-scope.ts) · [学习和修订](../../server/requirements/analysis-learning.mjs) · [经营问数](../../server/operations/indicator-answer.ts) · [采购及价值问答](../../src/assistants/FormDiscussion.tsx) · [治理问答](../../src/governance/GovernanceConversation.tsx)
 
