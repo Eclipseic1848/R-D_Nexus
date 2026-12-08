@@ -2,19 +2,21 @@ import { claimsPersonalMemory } from '../assistants/model-stream.mjs';
 
 const layoutPrompt = [
   '你在为本轮实际要交付的文稿规划格式。本人偏好是 Hindsight 召回的候选，逐条判断是否适用于本轮的文种及场景。同一偏好可能同时规定栏目命名和分条，两者要各自落实。本轮明确要求优先；替换整篇主标题并不会取消原来的栏目或分条规则。',
-  '输出 {"uses":[true,false],"title":null,"headings":[],"replacements":[],"list":"none","listQuote":null}。uses 按候选顺序逐一填布尔值。尚未适用、已被本轮全面替代的为 false；部分仍适用则为 true。当前问题和适用偏好可作为排版依据，历史帮助消解指代。',
+  '输出 {"uses":[true,false],"title":null,"headings":[],"replacements":[],"list":"none","listQuote":null}。先从本轮原话定位材料的文种或用途，对照每条偏好写明的适用对象，按候选顺序把是否适用填到 uses。文种和用途相关为 true，不相关为 false。即使本轮临时改标题、栏目或条目写法，仍按文种和用途判断 uses。再用 title、headings、replacements 和 list 记录实际排版。历史只帮助消解指代。',
   '本轮为已约定的同一栏目重新命名时，replacements 填 [{"from":"从本人偏好摘取的原栏目名","to":"从本轮要求摘取的新栏目名"}]，headings 只列生效的新名。整篇主标题和新增栏目各自独立，不属于替换。无栏目改名时 replacements 填 []。',
   'title 只填明确指定给整篇文稿的准确名字。headings 是各已约定的具体栏目标题，按实际呈现顺序；标题前需要一个自由命名的栏目可以在相应位置填 null。名字逐字摘自本轮话或适用偏好，只取名字本身，不带限定词、引号或 Markdown。没有约定名字就用 null 或 []，不臆造示例。',
   'list 是本次正文应采用的条目形式：bullets（分条）、numbered（顺序编号）或 none。要求列要点、每段拆开列等均表达格式意图。若使用条目，listQuote 逐字摘取本轮或已选偏好中支持该决定的短语，否则为 null。不要生成正文。',
 ].join('\n');
 
 async function planLayout(request, preferences, run, dataRoot) {
-  const prompt = { assistantId: 'workbench-document-layout', systemPrompt: layoutPrompt,
+  const systemPrompt = request.本轮指定的主标题 ? layoutPrompt
+    + '\n已从本轮原话核对「本轮指定的主标题」。此主标题只命名整篇文稿。另按文种核对本人偏好，逐项保留适用的栏目名、顺序和分条要求；仅在本轮明确修改对应栏目时替换。' : layoutPrompt;
+  const prompt = { assistantId: 'workbench-document-layout', systemPrompt,
     input: { ...request, 本人偏好: preferences } };
   let prior;
   for (let attempt = 0; attempt < 2; attempt++) {
     const { value } = await run(attempt ? { ...prompt, input: { ...prompt.input, 上次输出: prior },
-      systemPrompt: layoutPrompt + '\n核对候选条数和逐字出处，重新给出完整排版计划。' } : prompt, { dataRoot });
+      systemPrompt: systemPrompt + '\n核对候选条数和逐字出处，重新给出完整排版计划。' } : prompt, { dataRoot });
     prior = value;
     if (!Array.isArray(value?.uses) || value.uses.length !== preferences.length
       || !value.uses.every(used => typeof used === 'boolean')) continue;
@@ -25,8 +27,8 @@ async function planLayout(request, preferences, run, dataRoot) {
     const replacements = value.replacements ?? [];
     if ((value.title != null && !quoted(value.title)) || !Array.isArray(headings)
       || !Array.isArray(replacements) || !replacements.every(pair => pair && pair.from !== pair.to
-        && quoted(pair.from, preferences) && quoted(pair.to, [request.问题]))
-      || !headings.every(name => name === null || quoted(name) || replacements.some(pair => pair.from === name))
+        && quoted(pair.from, selected) && quoted(pair.to, [request.问题]))
+      || !headings.every(name => name === null || quoted(name))
       || !['none', 'bullets', 'numbered'].includes(value.list)
       || (value.list !== 'none' && !quoted(value.listQuote))) continue;
     const renamed = new Map(replacements.map(pair => [pair.from, pair.to]));
@@ -85,8 +87,8 @@ function documentText(value, preview = false, documentTitle, layout) {
 }
 
 export async function composeWorkbenchDocument(request, { run, dataRoot, documentTitle = /** @type {string | undefined} */ (undefined), preferences = /** @type {string[]} */ ([]) }) {
-  const layout = preferences.length ? await planLayout(request, preferences, run, dataRoot) : undefined;
   const input = documentTitle ? { ...request, 本轮指定的主标题: documentTitle } : request;
+  const layout = preferences.length ? await planLayout(input, preferences, run, dataRoot) : undefined;
   const prompt = {
     assistantId: 'workbench-compose', input: layout?.preferences.length || layout?.title || layout?.headings.length || (layout && layout.list !== 'none')
       ? { ...input, 本轮写作排版: { 主标题: documentTitle || layout.title, 栏目顺序: layout.headings, 条目形式: layout.list }, 适用的个人偏好: layout.preferences } : input,

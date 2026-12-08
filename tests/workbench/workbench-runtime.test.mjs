@@ -82,7 +82,7 @@ test('栏目改名须分别有个人偏好与当前指示作为依据', async ()
     let plans = 0;
     const result = await composeWorkbenchDocument({ 问题: '这一栏用「复核结论」，本次已复查。' }, {
       preferences: ['月检记录以「检查结果」为栏目名。'], run: async request => {
-        if (request.assistantId === 'workbench-document-layout') return { value: { uses: [false], headings: ['复核结论'],
+        if (request.assistantId === 'workbench-document-layout') return { value: { uses: [true], headings: ['复核结论'],
           replacements: [++plans === 1 ? wrong : { from: '检查结果', to: '复核结论' }], list: 'none' } };
         return { value: { answer: '本次已复查。' } };
       },
@@ -90,6 +90,21 @@ test('栏目改名须分别有个人偏好与当前指示作为依据', async ()
     assert.equal(plans, 2);
     assert.equal(result.message, '## 复核结论\n\n本次已复查。');
   }
+});
+
+test('不同文种的栏目不能作为本轮改名依据', async () => {
+  let plans = 0;
+  const result = await composeWorkbenchDocument({ 问题: '写班组交班，这次同栏改叫「现场确认」。机房已封闭。' }, {
+    preferences: ['班组交班用「当班交接」作为栏目。', '月度检定用「检定结论」作为栏目。'],
+    run: async request => {
+      if (request.assistantId === 'workbench-document-layout') return { value: { uses: [true, false], headings: ['现场确认'], list: 'none',
+        replacements: [{ from: ++plans === 1 ? '检定结论' : '当班交接', to: '现场确认' }] } };
+      assert.deepEqual(request.input.适用的个人偏好, ['班组交班用「当班交接」作为栏目。']);
+      return { value: { answer: '机房已封闭。' } };
+    },
+  });
+  assert.equal(plans, 2);
+  assert.equal(result.message, '## 现场确认\n\n机房已封闭。');
 });
 
 test('工作台周报将每次规划的栏目标题与整篇主标题分别呈现', async () => {
@@ -118,6 +133,30 @@ test('本轮指定主标题后，起草模型带回旧默认值时仍呈现当�
       return { value };
     } });
   assert.equal(result.message, '现场交接\n\n## 当前进展\n\n接口联调完成。');
+});
+
+test('排版规划收到单独核对的主标题，仍沿用该文种的栏目', async () => {
+  for (const [documentType, mainTitle, heading, answer] of [
+    ['库房交班', '第三班交接', '缺件复核', '三件物料已重新点验。'],
+    ['检定简报', '本批计量复核', '现场读数', '已登记两组现场读数。'],
+  ]) {
+    for (const documentTitle of [mainTitle, undefined]) {
+      const input = { 问题: `写一份${documentType}。${documentTitle ? `整篇题目是「${documentTitle}」。` : ''}${answer}`, 对话: [] };
+      const preferences = [`${documentType}用「${heading}」作为栏目名称。`];
+      const result = await composeWorkbenchDocument(input, { documentTitle, preferences, run: async request => {
+        if (request.assistantId === 'workbench-document-layout') {
+          assert.equal(request.input.本轮指定的主标题, documentTitle);
+          assert.equal(Object.hasOwn(request.input, '本轮指定的主标题'), Boolean(documentTitle));
+          assert.equal(request.systemPrompt.includes('此主标题只命名整篇文稿'), Boolean(documentTitle));
+          return { value: { uses: [true], headings: [heading], title: null, list: 'none' } };
+        }
+        assert.deepEqual(request.input.本轮写作排版.栏目顺序, [heading]);
+        assert.equal(request.previewText({ answer }), [documentTitle, '## ' + heading, answer].filter(Boolean).join('\n\n'));
+        return { value: { answer } };
+      } });
+      assert.equal(result.message, [documentTitle, '## ' + heading, answer].filter(Boolean).join('\n\n'));
+    }
+  }
 });
 
 test('工作台成稿的开篇标题和正文在预览与最终回复中保持分段', async () => {
