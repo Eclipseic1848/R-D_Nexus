@@ -120,10 +120,12 @@ export async function assessEvidence({ assess, requireFact, run, dateOnly = fals
       let algorithmThread;
       async function checkTask(thread, observations) {
         const reply = thread.messages.at(-1);
-        const { evidence: answerExcerpts, ...score } = evaluateTaskDateAnswer(reply.message, reply.references.map(item => item.id),
+        const { evidence: answerExcerpts, countEvidence, ...score } = evaluateTaskDateAnswer(reply.message, reply.references.map(item => item.id),
           { id: 'algorithm-task', title: taskTitle, date: namedDay }, { id: 'algorithm-later', title: '琥珀模型后续复算' },
           { id: 'external-task', title: '外部波段补查' });
-        Object.assign(observations, score, dateOnly && { modelTaskLinks });
+        Object.assign(observations, score, { countEvidence: countEvidence.map(row => ({
+          ...row, text: redactSensitiveText(row.text),
+        })) }, dateOnly && { modelTaskLinks });
         if (!score.passed) {
           const otherMentions = answerExcerpts.filter(part => /琥珀模型后续复算|外部波段补查/u.test(part));
           observations.syntheticEvidence = [...new Set([...otherMentions, ...answerExcerpts])].slice(0, 5).map(part => redactSensitiveText(part));

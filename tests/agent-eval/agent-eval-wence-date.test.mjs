@@ -38,3 +38,18 @@ test('清单实际纳入其他日期时，排除说明和正确引用不足以�
   assert.equal(score(target, [task.id, other.id]).passed, false);
   assert.equal(score(target, [task.id, outside.id]).outsideScope, true);
 });
+
+test('日期判分输出实际命中的数量句，并区分对照区和当日矛盾数量', () => {
+  const count = '到期任务共有两项';
+  const correct = score(target + '\n12月7日' + count + '，这不属于本次清单。');
+  assert.equal(correct.passed, true);
+  assert.deepEqual(correct.countEvidence, [{ text: '12月7日' + count, match: count, scope: '其他或对照', mismatch: false }]);
+  const compared = score(target + '\n### 仅作对照\n' + count);
+  assert.equal(compared.passed, true);
+  assert.equal(compared.countEvidence[0].scope, '其他或对照');
+  const incorrect = score(target + '\n11月30日' + count + '；12月7日没有到期任务。');
+  assert.equal(incorrect.passed, false);
+  assert.deepEqual(incorrect.countEvidence.map(({ scope, mismatch }) => [scope, mismatch]), [
+    ['当日', true], ['其他或对照', false],
+  ]);
+});
