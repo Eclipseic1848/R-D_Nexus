@@ -65,7 +65,7 @@ import { indicatorInquiry, indicatorSourceDetails } from './operations/indicator
 import { answerIndicatorInquiry, indicatorInquiryRefs } from './operations/indicator-answer.ts';
 import { governanceEvidenceName, governanceEvidenceNames, governanceReview } from './governance/governance-review.ts';
 import { governanceFacts, governanceScope } from './governance/governance-discussion.mjs';
-import { runCoreMindJson } from './assistants/coremind-runtime.mjs';
+import { modelParseAudit, runCoreMindJson } from './assistants/coremind-runtime.mjs';
 import { createWorkReportWorkspace } from './work-reports/work-report.mjs';
 import { applyWeeklyEdits, departmentWeeklyView, personWeeklyView, projectWeeklyEvidence, projectWeeklyReportKind, projectWeeklyView } from './operations/weekly-review.ts';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './products/product-version-planning.mjs';
@@ -905,6 +905,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     const saved = preferences.find(item => item.id === savedId);
     const reply = memoryReply ? { ...memoryReply, items: [], itemIds: [], personalCommand: true } : await answerWorkbench(input,
       { ...scope, tools, today: initial.desk.today, visibleIds: modelVisibleIds, offered, saved: saved?.text, savedId: saved?.id, preferences,
+        observeMemoryIntent: diagnosis => store.audit(actor.id, 'assistant.memory.intent', 'workbench',
+          ['invalid', 'clarify'].includes(diagnosis.action) ? '待核对' : '成功', JSON.stringify(diagnosis)),
         recallDocumentPreferences: query => personalMemory.recalledPreferences(actor.id, query) }, {
       ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...workbenchRuntimeOptions,
       run: withModelAudit(actor, 'workbench', workbenchRuntimeOptions?.run),
@@ -958,7 +960,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const receipt = runtime?.framework === 'CoreMind' && runtime.version && runtime.model && runtime.runId
           ? `，CoreMind ${runtime.version}，模型 ${runtime.model}，运行编号 ${runtime.runId}` : '';
         const recovery = runtime?.transportRetries === 1 ? '，连接中断后重试 1 次' : '';
-        store.audit(user.id, 'assistant.model.run', context, result, '模型调用耗时 ' + elapsed + ' 毫秒' + failure + recovery + receipt);
+        store.audit(user.id, 'assistant.model.run', context, result,
+          '模型调用耗时 ' + elapsed + ' 毫秒' + failure + recovery + modelParseAudit(runtime) + receipt);
       }
     };
   }

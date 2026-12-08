@@ -37,6 +37,7 @@ type WorkbenchContext = {
   saved?: string;
   savedId?: string;
   preferences?: { id: string; text: string }[];
+  observeMemoryIntent?: Parameters<typeof classifyWorkbenchMemory>[0]['observe'];
   recallDocumentPreferences?: (query: string) => Promise<string[]>;
   today: string;
   tools: CoreMindToolDefinition[];
@@ -117,7 +118,7 @@ export async function answerWorkbench(input: unknown, context: WorkbenchContext,
   const hasThread = input && typeof input === 'object' && 'threadId' in input && input.threadId;
   const intent = await classifyWorkbenchMemory({ question: request.问题, history: hasThread ? request.对话 : [],
     offered: context.offered, saved: context.saved, savedId: context.savedId, preferences: context.preferences ?? [],
-    run: intentRun, dataRoot });
+    run: intentRun, dataRoot, observe: context.observeMemoryIntent });
   const decision: MemoryDecision | undefined = intent.action === 'forget' && 'id' in intent && intent.id
     ? { action: 'forget', id: intent.id }
     : (intent.action === 'offer' || intent.action === 'save') && 'preference' in intent && intent.preference

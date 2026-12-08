@@ -18,7 +18,8 @@ test('需求分析和项目计划的追问仅携带已保存的业务历史', as
   t.after(() => rm(dataRoot, { recursive: true, force: true }));
   const store = openStore(':memory:', seedRecords);
   t.after(() => store.close());
-  let wire, rejectResult = false, malformed = false, disconnect = false, providerError;
+  let wire, rejectResult = false, malformed = false, disconnect = false, refuse = false, providerError;
+  let malformedRounds = 0;
   let resetNext = false, resetAfterText = false;
   const wireRequests = [];
   const provider = createServer(async (req, res) => {
@@ -47,7 +48,10 @@ test('需求分析和项目计划的追问仅携带已保存的业务历史', as
       await new Promise(resolve => setTimeout(resolve, 120));
       return req.socket.destroy();
     }
-    res.end(frame({ role: 'assistant', content: malformed ? '缺少业务 JSON' : JSON.stringify(result) }, null) + frame({}, 'stop') + 'data: [DONE]\n\n');
+    const invalid = malformed || malformedRounds > 0;
+    malformedRounds = Math.max(0, malformedRounds - 1);
+    res.end(frame({ role: 'assistant', content: invalid ? '缺少业务 JSON' : refuse ? '' : JSON.stringify(result) }, null)
+      + frame({}, refuse ? 'content_filter' : 'stop') + 'data: [DONE]\n\n');
   });
   await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => { provider.closeAllConnections(); provider.close(resolve); }));
@@ -118,8 +122,25 @@ test('需求分析和项目计划的追问仅携带已保存的业务历史', as
       assert.equal(receipt.actor, actor.id);
       assert.ok(receipt.detail.endsWith(`CoreMind ${version}，模型 ${model}，运行编号 ${id}`));
       assert.equal(receipt.detail.includes('失败分类 输出格式'), result === '失败');
+      assert.match(receipt.detail, result === '失败'
+        ? /首次：收到终稿\/终稿不可解析为对象，格式纠正：收到终稿\/终稿不可解析为对象/u
+        : /首次：收到终稿\/对象已解析/u);
       assert.ok(!receipt.detail.includes(message));
     }
+    malformedRounds = 1;
+    const corrected = await chat();
+    assert.equal(corrected.status, 200);
+    const { thread: correctedThread } = await corrected.json();
+    const correction = app.store.audits().find(item => item.action === 'assistant.model.run'
+      && item.detail.includes(correctedThread.runtime.runId));
+    assert.match(correction.detail, /首次：收到终稿\/终稿不可解析为对象，格式纠正：收到终稿\/对象已解析/u);
+    refuse = true;
+    let filtered;
+    try { filtered = await chat(); } finally { refuse = false; }
+    const refusal = app.store.audits().find(item => item.action === 'assistant.model.run' && item.detail.includes(failedRuntime.runId));
+    assert.match(refusal.detail, /首次：无终稿\/供应商标记拒答/u);
+    assert.equal(filtered.status, 502);
+    assert.ok(!refusal.detail.includes('格式纠正') && !refusal.detail.includes(message));
     disconnect = true;
     try {
       const stream = await chat(true);
@@ -128,6 +149,7 @@ test('需求分析和项目计划的追问仅携带已保存的业务历史', as
     } finally { disconnect = false; }
     const interrupted = app.store.audits().find(item => item.action === 'assistant.model.run' && item.detail.includes(failedRuntime.runId));
     assert.match(interrupted.detail, /失败分类 模型服务暂时异常/u);
+    assert.match(interrupted.detail, /首次：无终稿\/供应商连接异常/u);
     assert.ok(!interrupted.detail.includes(message) && !/ECONNRESET|socket/iu.test(interrupted.detail));
     for (const [status, detail, expectedStatus] of [[503, 'upstream HTTP 401', 503], [429, 'rate limit', 503], [503, 'request timed out', 504]]) {
       providerError = { status, message: detail };
