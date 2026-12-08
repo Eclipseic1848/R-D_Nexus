@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import type { ApplicationFollowUpInput, ApplicationPreparation as Preparation } from '../../server/applications/application-preparation.ts';
 import { api, newRequestId } from '../api/api.js';
-import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
+import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import './application-preparation.css';
 import AssistantRunHistory, { RunReplyActions, type RunResult } from '../assistants/AssistantRunHistory.tsx';
 
@@ -224,6 +224,7 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
           </fieldset>
           {error && <p className="error" role="alert">{error}</p>}
           <AssistantStreamFeedback stream={stream} />
+          {!stream.status && suggestion?.title === title && suggestion.description === description && <AssistantProcessTrace trace={suggestion.replyMeta?.trace} />}
           {suggestion?.title === title && suggestion.description === description && <RunReplyActions result={suggestion} />}
           <div className="ap-actions">
             <button type="button" {...assistantPurposeProps('application.note')} disabled={!!busy || refreshing} onClick={suggest}><Sparkles size={15} aria-hidden="true" />{busy === 'suggest' ? '正在整理待办…' : instruction.trim() ? '按意见修改待办' : '拟订待办'}</button>

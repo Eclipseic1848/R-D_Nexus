@@ -6,7 +6,7 @@ import type { FormEvent } from 'react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api } from '../api/api.js';
 import { readDraft, writeDraft } from '../work-reports/report-draft.ts';
-import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
+import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import './WeeklyReview.css';
 import AssistantRunHistory, { RunReplyActions, type RunResult } from '../assistants/AssistantRunHistory.tsx';
 import type { DepartmentWeeklyView, ProjectWeeklyView } from '../../server/operations/weekly-review.ts';
@@ -169,7 +169,8 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
         {view.saved && <button type="button" onClick={() => open(view.saved!.id)}>查看已保存周报</button>}
       </div>
       {(description.trim() || proposal) && <>
-        {history.map((turn, index) => <div key={index}><strong>{turn.question}</strong><AssistantReplyBody text={turn.answer} />
+        {history.map((turn, index) => <div key={index}><strong>{turn.question}</strong>
+          <AssistantProcessTrace trace={turn.result?.replyMeta?.trace} /><AssistantReplyBody text={turn.answer} />
           <RunReplyActions result={turn.result ?? { answer: turn.answer }} /></div>)}
         <div className="field"><label htmlFor="weekly-instruction">周报调整要求</label>
           <FollowUpInput id="weekly-instruction" followUp={!stale && !error && lastResult?.description === (proposal ?? description) ? lastResult.replyMeta : undefined}
@@ -188,6 +189,7 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
     </form>
     {proposal !== null && <section className="weekly-proposal" aria-labelledby="weekly-proposal-title">
       <h3 id="weekly-proposal-title" ref={previewHeading} tabIndex={-1}>整理稿预览</h3>
+      {proposal === lastResult?.description && !lastResult.answer && <AssistantProcessTrace trace={lastResult.replyMeta?.trace} />}
       <AssistantReplyBody text={proposal} />
       {proposal === lastResult?.description && !lastResult.answer && <RunReplyActions result={lastResult} />}
       <div className="button-row">

@@ -163,6 +163,7 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
       referenceIds: follow ? [project.id, 'WENCE-STAFF-TASK'] : ['WENCE-STAFF-ALLOCATION', 'WENCE-STAFF-LOG'] } };
     }
     if (input.问题 === pendingQuestion) {
+      stream.status('正在查看预算条目');
       stream.delta(partial);
       await new Promise(resolve => stream.signal.addEventListener('abort', resolve, { once: true }));
       stopReceived.resolve();
@@ -170,6 +171,7 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
     }
     const result = await tools.find(item => item.name === 'read_center_record').execute({ id: 'WENCE-TEST-PROJECT' }, { callId: 'browser-project' });
     const followUp = input.对话.some(item => item.message.includes('发布前完成回归核对'));
+    stream.status(followUp ? '正在整理例会事项' : '正在核对交付安排');
     if (!followUp) {
       stream.delta(result.title);
       await firstAnswer.promise;
@@ -226,8 +228,18 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   await dialogue.getByText('巡检项目', { exact: true }).waitFor();
   assert.equal(await dialogue.getByRole('button', { name: '巡检项目' }).count(), 0);
   assert.equal(await dialogue.getByRole('button', { name: '停止接收' }).isVisible(), true);
+  const traces = dialogue.locator('details.assistant-process-trace');
+  const firstTrace = traces.first();
+  assert.equal(await firstTrace.getAttribute('open'), null);
+  await firstTrace.locator('summary').press('Enter');
+  await firstTrace.locator('li').filter({ hasText: '正在核对交付安排' }).waitFor();
   firstAnswer.resolve();
   await dialogue.getByText('巡检项目需要发布前完成回归核对。').waitFor();
+  assert.equal(await traces.count(), 1);
+  assert.equal(await firstTrace.getAttribute('open'), null);
+  await firstTrace.locator('summary').click();
+  const firstSteps = await firstTrace.locator('li').allTextContents();
+  assert.ok(firstSteps.length >= 2);
   await openSidebarItem(admin, '平台能力', '问策Agent');
   await choices.waitFor();
   const historyPanel = admin.getByRole('complementary', { name: '历史对话' });
@@ -241,6 +253,13 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   await question.fill('把刚才那条列入周会');
   await question.press('Enter');
   await dialogue.getByText('列入周会：发布前完成回归核对。').waitFor();
+  assert.equal(await traces.count(), 2);
+  assert.equal(await firstTrace.getAttribute('open'), null);
+  await firstTrace.locator('summary').press('Space');
+  assert.deepEqual(await firstTrace.locator('li').allTextContents(), firstSteps);
+  await traces.last().locator('summary').click();
+  await traces.last().locator('li').filter({ hasText: '正在整理例会事项' }).waitFor();
+  assert.equal(await traces.last().locator('li').filter({ hasText: '正在核对交付安排' }).count(), 0);
   const replyList = dialogue.locator('.assistant-reply-body > ul');
   assert.equal(await replyList.getByRole('listitem').count(), 2);
   assert.notEqual(await replyList.evaluate(list => getComputedStyle(list).listStyleType), 'none');
@@ -274,6 +293,8 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   await stop.press('Enter');
   await stopReceived.promise;
   await dialogue.getByText('已停止接收', { exact: true }).waitFor();
+  await firstTrace.locator('summary').click();
+  await firstTrace.locator('li').filter({ hasText: '正在查看预算条目' }).waitFor();
   assert.equal(await question.inputValue(), pendingQuestion);
   assert.equal(await admin.evaluate(() => document.documentElement.scrollWidth), 360);
   await history.getByRole('button', { name: /^巡检交付有何风险/u }).click();
@@ -287,9 +308,14 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   await question.fill('排期核对组这周有多少人在岗、谁排了多少工时？');
   await question.press('Enter');
   await dialogue.getByText('组内在岗2人，周宁已排24人时。').waitFor();
+  await firstTrace.locator('summary').click();
+  await firstTrace.locator('li').filter({ hasText: '正在核对人员的应出勤时间、已有排期和请假' }).waitFor();
   await question.fill('如果借调周宁，哪个项目会受影响、还要确认多少时间？');
   await question.press('Enter');
   await dialogue.getByText('借调须核对排期核对项目，待核实空档16人时。').waitFor();
+  await traces.last().locator('summary').click();
+  await traces.last().locator('li').filter({ hasText: '正在核对这位同事的排期和关联项目' }).waitFor();
+  assert.doesNotMatch(await traces.last().innerText(), /read_center_staffing|personId|WENCE-STAFF/u);
   await dialogue.getByRole('button', { name: '排期核对项目', exact: true }).click();
   await admin.getByRole('heading', { name: '排期核对项目', exact: true }).first().waitFor();
   await admin.goto(origin + '/#wence');
@@ -371,6 +397,7 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
     await question.fill('我正在准备下一轮追问。');
     const reference = dialogue.getByRole('button', { name: title });
     await reference.focus();
+    assert.equal(await traces.count(), 0, '旧回复只展示当时保存的信息');
     await reference.press('Enter');
     const evidence = admin.getByRole('region', { name: '业务依据' });
     const heading = evidence.getByRole('heading', { name: title });

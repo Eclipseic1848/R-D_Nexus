@@ -2,7 +2,7 @@ import { isManagementRole } from '../../shared/organization/account-roles.mjs';
 import { projectPlanReplyText } from '../../shared/assistants/planning-reply-text.mjs';
 import { randomUUID } from 'node:crypto';
 import { isA } from '../ontology/catalog.mjs';
-import { currentAssistantStream } from '../assistants/assistant-stream.mjs';
+import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { generateProjectPlan, planningBasis, prepareProjectPlan } from './project-planning.mjs';
 import { conversationPage, conversationPageSize } from '../conversations/conversation-page.mjs';
 
@@ -163,6 +163,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
         const { reply, plan, runtime } = await generate({
           source, people, thread: { ...thread, messages }, targetKey: input.targetKey, sessionId: messages.at(-1).id,
         }, user);
+        currentAssistantUsage()?.status('正在复核计划所用的业务依据');
         review();
         const updatedAt = time();
         const updated = {

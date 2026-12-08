@@ -6,7 +6,7 @@ import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api } from '../api/api';
 import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from '../conversations/OlderConversations.tsx';
-import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
+import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import AssistantReplyActions from '../assistants/AssistantReplyActions.tsx';
 import { versionCoverage as coverage, versionDispositions as dispositions, versionPlanReplyText } from '../../shared/assistants/planning-reply-text.mjs';
 import '../projects/project-planning.css';
@@ -132,6 +132,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, proj
   const conversation = matchesReview && !!thread.messages?.length && <ol className="pplan-messages" aria-live="polite">
     {thread.messages.map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>
       <strong>{item.role === 'user' ? '我' : '产品版本规划助手'}</strong>
+      {item.role === 'assistant' && <AssistantProcessTrace trace={item.replyMeta?.trace} />}
       {item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>}
       {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta}
         text={item.copyText ?? versionPlanReplyText(item.content, item === thread.messages.at(-1) && !thread.receipt ? thread.items : undefined)} />}

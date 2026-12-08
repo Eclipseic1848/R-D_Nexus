@@ -5,7 +5,7 @@ import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import type { WorkReportRow, WorkReportView } from '../../server/work-reports/work-report.ts';
 import { api, newRequestId, shanghaiDate } from '../api/api.js';
 import { readDraft, resolveWorkReportDate, writeDraft } from './report-draft.ts';
-import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
+import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import './WorkReport.css';
 import AssistantRunHistory, { RunReplyActions, type RunResult } from '../assistants/AssistantRunHistory.tsx';
 
@@ -288,6 +288,7 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
           <AssistantRunHistory capabilityId="work-report.organize" contextId={date} latestResult={organized} />
         </div>
         <AssistantStreamFeedback stream={stream} />
+        {!stream.status && <AssistantProcessTrace trace={organized?.replyMeta?.trace} />}
         {organized && !proposal?.length && <RunReplyActions result={organized} />}
         {proposal && proposal.length > 0 && <section className="work-report-proposal" aria-label="整理结果">
           <h2>整理结果</h2>

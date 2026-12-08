@@ -44,6 +44,7 @@ test('采购申请与价值测算表单从原业务档案跨浏览器续问和�
   t.after(() => releasePreview.resolve());
   const { app, origin, browser, secondBrowser, login } = await workspace(t, { businessDiscussionRuntimeOptions: { run: async request => {
     const stream = currentAssistantStream();
+    stream.status('正在核对本次办理依据');
     stream.delta('已核对本次办理记录');
     stream.prediction = prediction;
     if (request.input.当前问题.startsWith('询问测算依据')) await releasePreview.promise;
@@ -83,6 +84,10 @@ test('采购申请与价值测算表单从原业务档案跨浏览器续问和�
     const reader = await open(second);
     await reader.getByTitle(question, { exact: true }).click();
     await reader.getByText('已核对这次业务的依据。', { exact: true }).waitFor();
+    const trace = reader.locator('details.assistant-process-trace');
+    assert.equal(await trace.getAttribute('open'), null);
+    await trace.locator('summary').click();
+    await trace.locator('li').filter({ hasText: '正在核对本次办理依据' }).waitFor();
     const compose = reader.getByLabel('继续追问');
     assert.equal(await compose.getAttribute('placeholder'), prediction);
     await compose.press('Tab');

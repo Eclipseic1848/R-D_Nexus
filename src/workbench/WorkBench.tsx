@@ -9,12 +9,12 @@ import type { WorkBenchData, WorkBenchItem, WorkBenchLink, WorkBenchTurn } from 
 import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import { mergeConversations } from '../conversations/OlderConversations.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
-import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
+import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import AssistantReplyActions, { type ReplyMeta } from '../assistants/AssistantReplyActions.tsx';
 import { useConversationDraft, type ConversationDrafts } from '../conversations/conversation-drafts.ts';
 import './workbench.css';
 
-export type WorkBenchMessage = WorkBenchTurn & { items?: WorkBenchItem[]; links?: WorkBenchLink[]; memorySuggestion?: string; replyMeta?: ReplyMeta };
+export type WorkBenchMessage = WorkBenchTurn & { items?: WorkBenchItem[]; links?: WorkBenchLink[]; memorySuggestion?: string; trace?: ReplyMeta['trace']; replyMeta?: ReplyMeta };
 type WorkBenchThread = { id: string; title: string; updatedAt: string; messages: WorkBenchMessage[] };
 type HistoryPage = { threads: WorkBenchThread[]; nextCursor: { id: string; updatedAt: string } | null };
 
@@ -232,8 +232,9 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
         {!context && !messages.length && !pending && data && <div className="workbench-intro">
           <p>{`你有 ${data.items.length} 项待办${detail ? `，${detail}` : ''}。`}</p>
         </div>}
-        {messages.map((entry, index) => <article key={index} className={`workbench-message workbench-${entry.role}`}>
+        {messages.map((entry, index) => <article key={threadId + ':' + index} className={`workbench-message workbench-${entry.role}`}>
           <span className="workbench-speaker">{entry.role === 'assistant' ? '工作助手' : '你'}</span>
+          {entry.role === 'assistant' && <AssistantProcessTrace trace={entry.trace ?? entry.replyMeta?.trace} />}
           {entry.role === 'assistant' ? <AssistantReplyBody text={entry.message} /> : <p>{entry.message}</p>}
           {entry.reportSupplement && <AssistantReplyBody text={entry.reportSupplement} />}
           {entry.memorySuggestion && <p>以后也按「{entry.memorySuggestion}」处理吗？</p>}

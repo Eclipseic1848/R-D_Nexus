@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
 import type { CoreMindToolDefinition } from 'coremind-ai';
-import { currentAssistantStream } from '../assistants/assistant-stream.mjs';
+import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
+import { toolProgress, withRecordedProgress } from '../assistants/processing-progress.mjs';
 import { catalog, isA } from '../ontology/catalog.mjs';
 import { applicationReminders } from '../applications/application-reminders.ts';
 import { testRequestProgress } from '../../shared/quality/test-request.ts';
@@ -335,7 +336,8 @@ export function createWence(context: Custody) {
   }
   function show(item: Thread, actor = context.user(), visible = toolsFor(actor).visible) {
     const messages = currentHistory(item, actor.profile, visible);
-    return { ...item, title: item.messages[0] === messages[0] ? item.title : '问策对话', messages };
+    return { ...item, title: item.messages[0] === messages[0] ? item.title : '问策对话',
+      messages: messages.map(message => withRecordedProgress(message, item.kind)) };
   }
   return {
     list(before?: { id: string; updatedAt: string }) {
@@ -372,7 +374,9 @@ export function createWence(context: Custody) {
       if (!previous && context.store.thread(actor.user.id, id)) return show(thread(id));
       const scope = toolsFor(actor, context, message);
       if (!scope.center) fail(409, '尚未找到唯一的研发中心档案，请核对组织设置');
+      currentAssistantUsage()?.status('已确认你的岗位可以查看哪些业务资料');
       const history = previous ? currentHistory(previous, actor.profile, scope.visible) : [];
+      if (history.length) currentAssistantUsage()?.status('正在核对前几轮对话和仍可查看的出处');
       const dialogue = history.filter(turn => !turn.personalCommand && !turn.compensation
         && !(turn.dependencies ?? []).some(id => scope.oldKnowledge.has(id))).slice(-12);
       const samePeriod = /^(?:同一(?:周|期间|时间段|统计区间)|沿用上轮(?:的)?(?:统计区间|日期范围))/u.test(message);
@@ -405,6 +409,7 @@ export function createWence(context: Custody) {
             if (previousPeriod && (usePreviousPeriod || (usePreviousPeriod === undefined && samePeriod && !newPeriod)))
               args[0] = { ...args[0], ...previousPeriod };
           }
+          currentAssistantUsage()?.status(toolProgress(item.name, args[0]));
           const result = await authorized.execute(...args);
           for (const reference of live.citations.values()) scope.keepCitation(reference);
           for (const id of live.dependencies) scope.dependencies.add(id);
@@ -478,6 +483,7 @@ export function createWence(context: Custody) {
       const latest = context.user();
       if (latest.user.id !== actor.user.id) fail(401, '请重新登录后继续');
       const live = toolsFor(latest, context, message);
+      if (reads.length) currentAssistantUsage()?.status('正在复核答复用到的业务记录');
       await verifySources(latest, live);
       // 模型执行后再次检查会话是否被删除或已收到另一轮答复。
       const current = context.store.thread(actor.user.id, id);

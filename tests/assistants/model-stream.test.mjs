@@ -146,6 +146,10 @@ test('真实模型事件先展示正文，按供应商回执分别计入工具�
   assert.ok(calls.every(call => call.stream));
   const text = frames.join('');
   assert.doesNotMatch(text, /内部编号|referenceIds|read_center_record/);
+  const stages = frames.filter(frame => frame.startsWith('event: status')).map(frame => JSON.parse(frame.split('data: ')[1]).message);
+  assert.ok(stages.includes('正在查看业务详情和上下游记录'));
+  assert.ok(stages.indexOf('正在结合查询结果整理答复') > stages.indexOf('正在查看业务详情和上下游记录'));
+  assert.ok(stages.includes('正在补全本轮答复'));
   assert.match(text, /周三/);
   assert.match(text, /交付。/);
   assert.deepEqual(usage.map(({ inputTokens, outputTokens }) => [inputTokens, outputTokens]), [[120, 10], [null, null], [90, 15]]);
@@ -165,6 +169,8 @@ test('真实模型事件先展示正文，按供应商回执分别计入工具�
     assert.equal(measured.calls, 1);
     assert.deepEqual(replyMetadata(thread, true).messages[0].replyMeta.usage, measured);
     assert.equal(thread.messages[0].replyMeta.prediction, '这个结论的依据是什么？');
+    assert.ok(thread.messages[0].replyMeta.trace.some(step => step.message === '正在梳理要核对的业务问题'));
+    assert.ok(!thread.messages[0].replyMeta.trace.some(step => step.message.includes('查询结果')));
   });
   const organized = serveAssistantStream(res, '/api/work-reports/organize', () => true, async stream => {
     const result = await runCoreMindJson({ assistantId: 'employee-work-report', systemPrompt: '整理工作原文', input: { sourceText: '完成联调。安排复验。' } },

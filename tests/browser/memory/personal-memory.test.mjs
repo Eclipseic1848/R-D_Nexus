@@ -45,6 +45,12 @@ test('业务成员从工作台记住偏好，再从个人入口更正和忘掉',
   await question.fill('将其变成我的记忆');
   await send.click();
   await dialogue.getByText('已记住「' + preferred + '」。', { exact: true }).waitFor();
+  const savedReply = dialogue.getByRole('article').filter({ hasText: '已记住「' + preferred + '」。' });
+  const trace = savedReply.locator('.assistant-process-trace');
+  assert.equal(await trace.getAttribute('open'), null);
+  await trace.locator('summary').press('Enter');
+  await trace.getByRole('list', { name: '本轮处理步骤' }).getByText('正在保存你确认的个人偏好', { exact: true }).waitFor();
+  assert.equal(await savedReply.getByRole('button', { name: '点赞', exact: true }).count(), 0);
   await openSidebarItem(page, '我的账户', '我的记忆');
   const memory = page.getByRole('article', { name: preferred, exact: true });
   await page.getByRole('heading', { name: '已保存 1 条个人记忆' }).waitFor();

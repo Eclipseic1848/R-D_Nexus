@@ -54,7 +54,7 @@ export async function readAssistantStream(body, { onStatus, onDelta, onReset, si
           throw Object.assign(new Error(data?.message || '助手暂时无法回复，请重试。'), { status: data?.status, details: data?.details });
         }
         if (name === 'result' && data && Object.hasOwn(data, 'value')) return data.value;
-        if (name === 'status' && typeof data?.message === 'string') onStatus?.(data.message);
+        if (name === 'status' && typeof data?.message === 'string') onStatus?.(data.message, data.at);
         else if (name === 'delta' && typeof data?.text === 'string') onDelta?.(data.text);
         else if (name === 'reset') onReset?.();
         else throw new Error(invalidEvent);

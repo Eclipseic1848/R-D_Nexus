@@ -7,7 +7,7 @@ import type { QuoteDraftLine, QuotePreparation as Preparation } from '../../serv
 import { amountInCents, quoteLineAmount } from '../../server/finance/money.ts';
 import { api, newRequestId, shanghaiDate } from '../api/api.js';
 import { formatQuoteDuration, parseQuoteDuration } from './quote-duration.ts';
-import { AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
+import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import './quote-preparation.css';
 import AssistantRunHistory, { RunReplyActions, type RunResult } from '../assistants/AssistantRunHistory.tsx';
 
@@ -385,6 +385,7 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
           <button type="button" {...assistantPurposeProps('quote.note')} onClick={suggest}><Sparkles size={16} aria-hidden="true" />{busy === 'suggest' ? '正在整理报价说明…' : fields.description.trim() && instruction.trim() ? '按意见修改报价说明' : '拟订报价说明'}</button>
         </fieldset>
         <AssistantStreamFeedback stream={stream} />
+        {!stream.status && suggestion?.description === fields.description && <AssistantProcessTrace trace={suggestion.replyMeta?.trace} />}
         {suggestion?.description === fields.description && <RunReplyActions result={suggestion} />}
         <h2>报价明细</h2>
         {(quoteId || view.opportunity?.id) && <AssistantRunHistory capabilityId="quote.note" contextId={quoteId || view.opportunity?.id || ''} latestResult={suggestion} />}

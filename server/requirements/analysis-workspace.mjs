@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { analyzeRequirement } from './requirement-analysis.mjs';
 import { parseAnalysisMaterial } from './analysis-materials.mjs';
-import { currentAssistantStream } from '../assistants/assistant-stream.mjs';
+import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { conversationPage, conversationPageSize } from '../conversations/conversation-page.mjs';
 import { requirementReplyText } from '../../shared/assistants/planning-reply-text.mjs';
 
@@ -86,6 +86,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
       try {
         const materials = [...thread.materials];
         const addedMaterials = [];
+        if (files.length) currentAssistantUsage()?.status('正在读取你上传的需求材料');
         for (const file of files) {
           const parsed = await parseAnalysisMaterial(file);
           const material = {
@@ -121,6 +122,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           ...messages.filter(item => item.role === 'user').slice(-3).map(item => item.content),
           ...addedMaterials.flatMap(material => material.excerpts.map(excerpt => excerpt.text)),
         ].join('\n');
+        currentAssistantUsage()?.status('正在查找适用于本次需求的知识和办理方法');
         const { skills, knowledge } = learning.retrieve(user, topics);
         const knowledgeDependencies = [...new Set([...dependencies(thread), ...knowledge.map(entry => entry.recordId),
           ...skills.map(entry => entry.recordId), ...sources.filter(entry => entry.sourceType === 'confirmed-assessment').map(entry => entry.id.slice('confirmed-'.length))])];

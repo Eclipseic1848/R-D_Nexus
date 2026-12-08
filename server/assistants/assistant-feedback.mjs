@@ -25,10 +25,14 @@ function entries(thread) {
 export function replyMetadata(thread, generating = false) {
   if (!thread?.id) return thread;
   const replies = entries(thread), meter = generating && currentAssistantUsage();
+  const last = thread.messages?.at(-1);
+  const personalReply = last?.role === 'assistant' && last.personalCommand;
+  if (personalReply && meter?.trace?.length) last.trace ??= [...meter.trace];
   for (const [i, { target, time, key, question }] of replies.entries()) {
-    const fresh = meter && i === replies.length - 1;
+    const fresh = meter && !personalReply && i === replies.length - 1;
     target.replyMeta ??= { id: thread.id + ':' + key, completedAt: time || (fresh ? new Date().toISOString() : null),
-      usage: fresh ? meter.measuredUsage() : null, ...(fresh && meter.prediction && { prediction: meter.prediction }) };
+      usage: fresh ? meter.measuredUsage() : null, ...(fresh && meter.prediction && { prediction: meter.prediction }),
+      ...(fresh && meter.trace.length && { trace: [...meter.trace] }) };
     if (target.replyMeta.prediction && !supportedPrediction(target.replyMeta.prediction, question, target)) delete target.replyMeta.prediction;
   }
   return thread;

@@ -5,6 +5,29 @@ import { createApp } from '../../server/index.mjs';
 import { replyMetadata } from '../../server/assistants/assistant-feedback.mjs';
 import { currentAssistantUsage, withAssistantUsage } from '../../server/assistants/assistant-stream.mjs';
 
+test('处理记录只绑定本轮回复，记忆指令能回看，旧回复不补造步骤', () => {
+  const thread = { id: 'history', messages: [{ role: 'assistant', message: '旧答复' }] };
+  replyMetadata(thread);
+  const turn = { role: 'assistant', message: '本期共两项' };
+  thread.messages.push(turn);
+  withAssistantUsage(() => {
+    currentAssistantUsage().status('正在查看本期工作');
+    replyMetadata(thread, true);
+    currentAssistantUsage().status('另一项操作');
+  });
+  assert.deepEqual(turn.replyMeta.trace.map(step => step.message), ['正在查看本期工作']);
+  const command = { role: 'assistant', message: '已记住', personalCommand: true };
+  thread.messages.push(command);
+  withAssistantUsage(() => {
+    currentAssistantUsage().status('正在保存你的偏好');
+    replyMetadata(thread, true);
+  });
+  assert.deepEqual(command.trace.map(step => step.message), ['正在保存你的偏好']);
+  assert.equal(command.replyMeta, undefined);
+  assert.equal(thread.messages[0].replyMeta.trace, undefined);
+  assert.deepEqual(turn.replyMeta.trace.map(step => step.message), ['正在查看本期工作']);
+});
+
 test('输入预测的工时金额只能来自可见的本轮对话，首次展示和历史回看使用同一规则', async () => {
   const question = '帮我整理今天的日报，先告诉我还需要补充哪两条工作信息。';
   const reply = '还缺2项信息：实际做了什么，分别用了多少时间。';

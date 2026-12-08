@@ -1,4 +1,5 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
+import AssistantProcessTrace from './AssistantProcessTrace.tsx';
 import { useEffect, useState } from 'react';
 import { api } from '../api/api.js';
 import ConversationHistory from '../conversations/ConversationHistory.tsx';
@@ -79,6 +80,7 @@ export default function AssistantRunHistory({ capabilityId, contextId, latestRes
     {current && !message && <section aria-label="办理记录">
       {current.input && <><h3>本次输入</h3><p className="aw-message-content">{current.input}</p></>}
       <h3>整理结果</h3>
+      <AssistantProcessTrace key={current.id} trace={current.result.replyMeta?.trace} />
       {current.result.title && <p>{current.result.title}</p>}
       {[current.result.answer, current.result.description, current.result.note].map((text, index) => text && <AssistantReplyBody key={index} text={text} />)}
       {current.result.rows && <ul>{current.result.rows.map(row => <li key={row.id}>{row.description}
