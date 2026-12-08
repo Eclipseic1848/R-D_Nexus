@@ -185,7 +185,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
       .catch(() => { if (active) setSkillCatalog({ skills: [], issue: '暂时无法读取办理方法' }); });
     return () => { active = false; };
   }, [canUseSkillHub, user?.id]);
-  const skillOptions = (skillCatalog?.skills || []).map(item => ({
+  const skillOptions = (skillCatalog?.skills || []).filter(item => !item.lifecycle).map(item => ({
     value: `${item.id}/${item.namespace}/${item.slug}`, name: item.displayName, version: item.version,
     code: item.namespace + '/' + item.slug,
   }));
@@ -395,7 +395,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
             setInputError('');
           }}>
             <option value="">自动选择</option>
-            {skill && !skillOptions.some(item => item.value === skill) && <option value={skill}>当前选用的方法</option>}
+            {skill && !skillOptions.some(item => item.value === skill) && <option value={skill} disabled>请选择可用的办理方法</option>}
             {skillOptions.map(item => <option key={item.value} value={item.value}>{item.name} · {item.version}
               {skillOptions.some(other => other.value !== item.value && other.name === item.name) && ' · ' + item.code}
             </option>)}

@@ -155,13 +155,17 @@ export function createSkillCenter(store, { url, publicUrl = url, namespace, toke
           const { skills, more } = await hub.searchPage('', token, namespace, 60, page);
           for (const skill of skills) {
             const id = String(skill.id);
-            if (ids.has(id) && visible(user, skill)) visibleIds.add(id);
+            if (ids.has(id) && visible(user, skill, true)) visibleIds.add(id);
           }
           if (!more || visibleIds.size === ids.size) break;
         }
         const linked = await Promise.all(sources.list(registry, sourceNamespace || '')
           .filter(source => ids.has(source.skillHubId) && canReadSource(user, source.recordId))
-          .map(source => targetOf(user, { id: Number(source.skillHubId), namespace: source.namespace, slug: source.slug }, token)));
+          .map(source => targetOf(user, { id: Number(source.skillHubId), namespace: source.namespace, slug: source.slug }, token, true)
+            .catch(error => {
+              if (error instanceof SkillHubError && [401, 403].includes(error.status)) return null;
+              throw error;
+            })));
         for (const item of linked) if (item) visibleIds.add(String(item.skill.id));
         return visibleIds;
       } catch (error) {

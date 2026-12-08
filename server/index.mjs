@@ -763,9 +763,12 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     canPublishRecord: (user, id) => learningAccess(user, id, true),
     canReadSources: canReadAnalysisSources,
   });
+  function canManageSkillSource(user, id) {
+    return learningAccess(user, id, true) && learning.published(user).some(entry => entry.recordId === id);
+  }
   const skillCenter = skillHub && createSkillCenter(store, skillHub, {
     canReadSource: (user, id) => learning.published(user).some(entry => entry.recordId === id),
-    canManageSource: (user, id) => learningAccess(user, id, true) && learning.published(user).some(entry => entry.recordId === id),
+    canManageSource: canManageSkillSource,
     canClaim: (user, id, entry) => learningAccess(user, id, true) && canReadAnalysisSources(user, entry)
       && canReadAnalysisSources(user, store.analysisOrigin(id)),
   }, skillSources);
@@ -1414,6 +1417,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         return send(200, {
           origin: { customerText, assessment: canReadAssessment ? assessment : null, materials, confirmedAt,
             confirmedBy: store.accounts().find(account => account.username === username)?.name || username,
+            ...(skillHub?.sourceNamespace && canManageSkillSource(user, record.id) && { canManageSkillSource: true }),
             ...(!canReadAssessment && { assessmentRestricted: true }), ...(feedbackSources.length && { feedbackSources }),
             ...(canReadAssessment && username === user.id && store.thread(username, threadId) && { threadId }) },
         });

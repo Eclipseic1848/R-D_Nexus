@@ -205,6 +205,12 @@ test('经办人查看详情、收藏和选用，维护人在来源需求关联�
     await detail.getByRole('button', { name: '停用方法' }).click();
     await detail.getByText('已停用办理方法。').waitFor();
     assert.equal(await generalCard.getByRole('button', { name: '在需求分析中使用' }).count(), 0);
+    await page.goto(origin + '/#analysis');
+    const methodMenu = page.getByRole('combobox', { name: '办理方法' });
+    await methodMenu.waitFor();
+    assert.equal(await methodMenu.locator('option[value="14/delivery/check"]').count(), 0);
+    await openSidebarItem(page, '平台能力', 'Skill 中心');
+    await generalCard.getByRole('button', { name: '查看技能详情' }).click();
     await detail.getByRole('button', { name: '恢复使用' }).click();
     await detail.getByText('已恢复办理方法。').waitFor();
     await generalCard.getByRole('button', { name: '在需求分析中使用' }).waitFor();

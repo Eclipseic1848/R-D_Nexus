@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ArrowDownToLine, ArrowRight, FileText, Paperclip, Sparkles } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, FileText, Link2, Paperclip, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api, dateText } from '../api/api';
+import { workspaceRoute } from '../workspace/workspace-route.js';
 import './requirement-analysis-origin.css';
 
 const estimateFields = [
@@ -71,7 +72,10 @@ export function RequirementAnalysisOrigin({ recordId }) {
   return <section className="bd-section rao-panel" aria-label="需求来源与估算依据">
     <header className="bd-section-heading">
       <h2><FileText size={17} aria-hidden="true" />需求来源与估算依据</h2>
-      {origin?.threadId && <a className="button" {...assistantPurposeProps('analysis.resume')} href={`#${encodeURIComponent(`analysis/${origin.threadId}`)}`}><Sparkles size={15} aria-hidden="true" />继续追问</a>}
+      {(origin?.threadId || origin?.canManageSkillSource) && <div className="rao-actions">
+        {origin.threadId && <a className="button" {...assistantPurposeProps('analysis.resume')} href={`#${encodeURIComponent(`analysis/${origin.threadId}`)}`}><Sparkles size={15} aria-hidden="true" />继续追问</a>}
+        {origin.canManageSkillSource && <a className="button" href={'#' + workspaceRoute('skill-center', { source: recordId })}><Link2 size={15} aria-hidden="true" />关联到 Skill 中心</a>}
+      </div>}
     </header>
     {result.error ? <div className="rao-content rao-error">
       <span role="alert">暂时无法读取分析来源</span>
