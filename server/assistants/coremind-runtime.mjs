@@ -63,7 +63,9 @@ function failedRun(outcome, secret) {
   // 供应商的 HTTP 错误正文可能包含嵌套凭据，仅用它判断业务错误类型。
   const http = /^(\d{3}):/u.exec(message);
   const diagnostic = http ? [outcome.error?.code, 'HTTP', http[1]].filter(Boolean).join(' ') : detail;
-  const safeDetail = redactSensitiveText(secret ? diagnostic.replaceAll(secret, '[已隐藏]') : diagnostic);
+  const masked = (secret ? diagnostic.replaceAll(secret, '[已隐藏]') : diagnostic)
+    .replace(/\bBearer\s+\S+|\bsk-[A-Za-z0-9_-]+/giu, '[已隐藏]');
+  const safeDetail = redactSensitiveText(masked);
   const cause = new Error(safeDetail.trim().slice(0, 1000) || outcome.status || 'CoreMind 运行异常');
   const error = (status, message) => runError(status, message, cause);
   if (outcome.status === 'budget_exceeded' || outcome.error?.code === 'budget_exceeded') {

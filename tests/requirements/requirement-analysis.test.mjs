@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { defineTool } from 'coremind-ai';
+import { ChatSession, defineTool } from 'coremind-ai';
 import manifest from '../../package.json' with { type: 'json' };
 import { runCoreMindJson } from '../../server/assistants/coremind-runtime.mjs';
 import { analyzeRequirement } from '../../server/requirements/requirement-analysis.mjs';
@@ -220,6 +220,15 @@ test('模型请求失败能按真实运行编号回查，调用前失败不产�
     assert.equal(error.runtime.model, 'deepseek-flash');
     assert.ok(error.runtime.runId);
     assert.doesNotMatch(JSON.stringify(error.runtime), /本周先做什么/u);
+    return true;
+  });
+  t.mock.method(ChatSession.prototype, 'chat', async () => {
+    throw new Error('timed out: SK-abc sk-ab Bearer test%tail ' + apiKey + ' password="fixture value');
+  });
+  await assert.rejects(runCoreMindJson(request, { ...options, apiKey, baseUrl: 'http://127.0.0.1' }), error => {
+    assert.equal(error.status, 504);
+    assert.match(error.cause.message, /timed out/u);
+    assert.doesNotMatch(error.cause.message, /SK-abc|sk-ab|%tail|fixture/iu);
     return true;
   });
 });
