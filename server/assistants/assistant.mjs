@@ -1,6 +1,7 @@
 import { isManagementRole } from '../../shared/organization/account-roles.mjs';
 import { formatIndicatorValue } from '../../shared/operations/indicator-format.mjs';
 import { knowledgeSourceTypes } from '../../shared/knowledge/knowledge-passages.mjs';
+import { assistantDraftForms } from '../../shared/assistants/draft-forms.mjs';
 import { projectTaskTitles } from '../../shared/projects/project-task-titles.mjs';
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from '../ontology/catalog.mjs';
@@ -18,9 +19,9 @@ import { monthlyIndicatorObservations } from '../operations/indicator-inquiry.ts
 import { currentAssistantStream } from './assistant-stream.mjs';
 
 const registrations = [
-  { id: 'requirement.draft', label: '整理需求草稿', description: '整理客户需求与验收条件。', contextTypes: ['Project'], optionalContext: true, fields: [{ key: 'nameZh', label: '需求名称（留空使用描述首行）', type: 'text', required: false }, { key: 'acceptanceCriteria', label: '验收条件', type: 'textarea', required: true }], draftType: 'Requirement', execute: draftRequirement },
-  { id: 'project.tasks', label: '编排项目任务', description: '为项目批量建立任务草稿。', contextTypes: ['Project'], fields: [{ key: 'taskTitles', label: '任务名称，每行一项', type: 'textarea', required: true }], draftType: 'Task', execute: draftProjectTasks },
-  { id: 'daily.compose', label: '日报与工时助手', description: '记录任务进展、阻塞和实际工时，整理成日报。', contextTypes: ['Task'], fields: [{ key: 'effortValue', label: '实际投入工时', type: 'number', required: true }, { key: 'reportedDate', label: '工作日期', type: 'date', required: true }], draftType: 'WorkLog', execute: draftDailyLog },
+  { id: 'requirement.draft', label: '整理需求草稿', description: '整理客户需求与验收条件。', contextTypes: ['Project'], optionalContext: true, fields: [{ key: 'nameZh', label: '需求名称（留空使用描述首行）', type: 'text', required: false }, { key: 'acceptanceCriteria', label: '验收条件', type: 'textarea', required: true }], draftType: assistantDraftForms['requirement.draft'].type, execute: draftRequirement },
+  { id: 'project.tasks', label: '编排项目任务', description: '为项目批量建立任务草稿。', contextTypes: ['Project'], fields: [{ key: 'taskTitles', label: '任务名称，每行一项', type: 'textarea', required: true }], draftType: assistantDraftForms['project.tasks'].type, execute: draftProjectTasks },
+  { id: 'daily.compose', label: '日报与工时助手', description: '记录任务进展、阻塞和实际工时，整理成日报。', contextTypes: ['Task'], fields: [{ key: 'effortValue', label: '实际投入工时', type: 'number', required: true }, { key: 'reportedDate', label: '工作日期', type: 'date', required: true }], draftType: assistantDraftForms['daily.compose'].type, execute: draftDailyLog },
   { id: 'version.check', label: '版本发布检查助手', description: '核对基线、测试证据、缺陷及发布审批。', contextTypes: ['ProductVersion'], fields: [], readOnly: true },
   { id: 'requirement.impact', label: '查看需求关联', description: '查看需求及修订的两层关联。', contextTypes: ['Requirement', 'RequirementRevision'], fields: [], readOnly: true },
   { id: 'ops.brief', label: '经营简报助手', description: '汇总本月指标观测、目标和项目概况。', contextTypes: [], optionalContext: true, fields: [], readOnly: true },
@@ -57,7 +58,8 @@ function draftRequirement({ fields, messageText, context, draft }) {
 }
 
 function draftProjectTasks({ fields, messageText, context, draft }) {
-  const titles = fields.taskTitles == null || fields.taskTitles === '' ? messageText : fields.taskTitles;
+  const provided = fields[assistantDraftForms['project.tasks'].messageField];
+  const titles = provided == null || provided === '' ? messageText : provided;
   const lines = projectTaskTitles(text(titles, '任务名称'));
   if (!lines.length || lines.length > 20 || lines.some(line => line.length > 120)) error(400, '一次可编排1至20项任务，每个名称不超过120个字符');
   if (new Set(lines).size !== lines.length) error(400, '任务名称有重复，请先核对逐行任务清单');

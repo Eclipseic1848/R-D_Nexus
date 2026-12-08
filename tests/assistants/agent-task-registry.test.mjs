@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assistantCapabilities, assistantDraftType, assistantReply } from '../../server/assistants/assistant.mjs';
+import { restoreAssistantDraft } from '../../shared/assistants/draft-forms.mjs';
 
 test('岗位目录公开草稿表单，已登记的类型保留原输入、归属和确认条件', () => {
   const user = { role: 'manager', personId: 'person' };
@@ -40,4 +41,14 @@ test('岗位目录公开草稿表单，已登记的类型保留原输入、归�
       { id: user.personId, version: 1 },
     ]);
   }
+});
+
+test('新草稿类型的已存字段可仅凭其登记规则回填，专用提案保持独立', () => {
+  const saved = { operations: [{ type: 'InspectionNote', data: { code: '检定 A' } }] };
+  const forms = { 'inspection.note': { type: 'InspectionNote',
+    restore: (_proposal, [data]) => ({ contextId: '', message: '', fields: { code: data.code } }),
+  } };
+  assert.equal(restoreAssistantDraft(saved), null);
+  assert.deepEqual(restoreAssistantDraft(saved, '', forms),
+    { capabilityId: 'inspection.note', contextId: '', message: '', fields: { code: '检定 A' } });
 });
