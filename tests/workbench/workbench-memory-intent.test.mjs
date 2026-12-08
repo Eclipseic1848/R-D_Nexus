@@ -2,6 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { classifyWorkbenchMemory } from '../../server/workbench/workbench-memory-intent.mjs';
 
+test('个人偏好回执仅记录意图、来源分类和候选结果', async () => {
+  for (const question of ['盘库交班我通常先看库存异常。', '验收简报我习惯把材料缺项放在最上面。']) {
+    const observed = [];
+    const decide = value => classifyWorkbenchMemory({ question, observe: entry => observed.push(entry), run: async () =>
+      ({ value: { documentMode: 'business', needsBusinessReply: false, ...value } }) });
+    const offer = await decide({ scope: 'preference', origin: 'current', source: 'now', quote: question });
+    assert.equal(offer.action, 'offer');
+    assert.equal(offer.preference, question);
+    assert.equal((await decide({ scope: 'preference', origin: 'unresolved', quote: question })).action, 'clarify');
+    assert.deepEqual(observed, [
+      { stage: 'initial', scope: 'preference', origin: 'current', reference: 'current', action: 'offer', candidate: true },
+      { stage: 'initial', scope: 'preference', origin: 'unresolved', reference: 'omitted', action: 'clarify', candidate: false },
+    ]);
+    assert.ok(!JSON.stringify(observed).includes(question));
+  }
+});
+
 test('跨轮引用核对原话所在的真实发言，区分助手的建议和用户的要求', async () => {
   const history = [{ role: 'user', message: '排版可以先列负责人，也可以先列协作项。' },
     { role: 'assistant', message: '还可以按截止日倒序。' }, { role: 'user', message: '这批物料已经签收。' }];

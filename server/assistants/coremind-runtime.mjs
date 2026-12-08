@@ -79,10 +79,24 @@ function failedRun(outcome, secret) {
   return error(502, '本轮处理未完成，请重试。');
 }
 
+const parseLabels = new Map([
+  ['parsed', '对象已解析'], ['unparseable', '终稿不可解析为对象'], ['missing', '未收到终稿'],
+  ['refusal', '供应商标记拒答'], ['transport', '供应商连接异常'], ['failed', '运行未完成'],
+]);
+
+export function modelParseAudit(runtime) {
+  const rounds = runtime?.parseRounds;
+  if (!Array.isArray(rounds)) return '';
+  return rounds.slice(0, 2).map((round, i) => parseLabels.has(round?.result)
+    ? `，${i === 0 ? '首次' : '格式纠正'}：${round.final === true ? '收到终稿' : '无终稿'}/${parseLabels.get(round.result)}`
+    : '').join('');
+}
+
+const modelText = content => typeof content === 'string' ? content
+  : Array.isArray(content) ? content.filter(part => part.type === 'text').map(part => part.text).join('') : '';
+
 export function parseModelContent(content, markdownField) {
-  const text = typeof content === 'string' ? content
-    : Array.isArray(content) ? content.filter(part => part.type === 'text').map(part => part.text).join('')
-      : '';
+  const text = modelText(content);
   try {
     const markdown = markdownField && changeMarkdownReply(text, markdownField);
     if (markdown && (!markdown.result || !markdown.value[markdownField])) return null;
@@ -175,7 +189,7 @@ async function runCoreMindAttempt({
     if (Object.hasOwn(sourceOrder, assistantId)) instructions += '\n' + sourceOrder[assistantId];
   }
   let turn, resumed, value, subscription, rounds = 0;
-  const events = [];
+  const events = [], parseRounds = [];
   try {
     const config = parseAndValidate({
       schemaVersion: 2,
@@ -213,13 +227,22 @@ async function runCoreMindAttempt({
       rounds++;
       turn = await session.chat(message);
       stream?.signal.throwIfAborted();
-      if (turn.run.outcome.status !== 'succeeded') break;
+      const messages = turn.run.messages.get(assistantId) ?? [];
+      const lastInput = messages.findLastIndex(item => item.role === 'user');
+      const final = messages.slice(lastInput + 1).findLast(item => item.role === 'assistant');
+      const outcome = turn.run.outcome;
+      const refusal = [outcome.finishReason, outcome.error?.code, final?.stopReason].some(reason => reason === 'refusal' || reason === 'content_filter')
+        || /^Provider finish_reason: content_filter$/iu.test(outcome.error?.audit?.originalCode || '');
+      if (outcome.status !== 'succeeded' || refusal) {
+        parseRounds.push({ final: false, result: refusal ? 'refusal' : outcome.error?.code === 'provider_transient' ? 'transport' : 'failed' });
+        break;
+      }
       for (const event of turn.events) {
         if (event.type === 'tool_call' || event.type === 'tool_result') events.push(event);
       }
-      const messages = turn.run.messages.get(assistantId) ?? [];
-      const lastInput = messages.findLastIndex(item => item.role === 'user');
-      value = parseModelContent(messages.slice(lastInput + 1).findLast(item => item.role === 'assistant')?.content, markdownField);
+      value = parseModelContent(final?.content, markdownField);
+      const hasFinal = Boolean(final && final.stopReason !== 'toolUse' && modelText(final.content).trim());
+      parseRounds.push({ final: hasFinal, result: value ? 'parsed' : hasFinal ? 'unparseable' : 'missing' });
       if (value) {
         if (stream) restoreModelText(value, fields, assistantId);
         value = mapJsonRefs(value, fromModelRefText);
@@ -234,8 +257,10 @@ async function runCoreMindAttempt({
   }
   const receipt = {
     framework: 'CoreMind', version, model: turn.events.findLast(event => event.type === 'provider_request')?.modelId,
-    sessionId: id, runId: turn.run.runId, resumed,
+    sessionId: id, runId: turn.run.runId, resumed, parseRounds,
   };
+  if (parseRounds.at(-1)?.result === 'refusal') throw Object.assign(runError(502, '本轮未收到可用答复，请调整问题后再试。'),
+    { code: 'model_refusal', runtime: receipt });
   if (turn.run.outcome.status !== 'succeeded') {
     const error = failedRun(turn.run.outcome, apiKey?.trim());
     const beforeOutput = !turn.events.some(event => event.type === 'text_delta' || event.type === 'tool_call');

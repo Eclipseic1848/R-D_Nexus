@@ -677,6 +677,7 @@ test('核对需求新旧修订及明确影响关系，批准后沿用提案分�
     return records;
   };
   const acceptanceCriteria = '按当前需求修订导出时，文件内带上修订编号，并保留原有验收证据查询。';
+  let misnestedPredictions = 0;
   const run = async ({ assistantId, input, tools, previewText, systemPrompt }) => {
     if (assistantId === 'requirement-change-impact-review') {
       const task = input.facts.impacts.find(item => item.id === 'TASK-031');
@@ -694,6 +695,15 @@ test('核对需求新旧修订及明确影响关系，批准后沿用提案分�
         '摘要里的修订编号改为受控修订编号': { summary: { before: '修订编号', after: '受控修订编号' } },
       };
       if (Object.hasOwn(edits, input.question)) return { value: { answer: '已核对本轮修改。', sourceIds: [task.id], changes: edits[input.question] } };
+      if (input.question === '只把导出任务的跟进建议换成抽查三份台账') {
+        const corrected = misnestedPredictions++ === 1;
+        if (corrected) {
+          assert.match(systemPrompt, /composerPrediction.*顶层/u);
+          assert.ok(!input.history.some(item => item.content.includes('不应进入回执的预测正文')));
+        }
+        return { value: { answer: '抽查三份导出台账。', sourceIds: [task.id],
+          changes: corrected ? { suggestions: { Task: '抽查三份导出台账。' } } : { composerPrediction: '不应进入回执的预测正文' } } };
+      }
       if (input.question === '优先跟哪项？') assert.ok(input.history.some(item => item.content === '哪些任务和用例受影响？'));
       return { value: { answer: task.title, sourceIds: [task.id, 'CASE-017-1'],
         changes: input.question === '调整任务跟进建议' ? { suggestions: { Task: '先逐条确认影响任务的适用修订。' } } : {} } };
@@ -751,6 +761,21 @@ test('核对需求新旧修订及明确影响关系，批准后沿用提案分�
     const corrected = edit.body.thread.messages.at(-1).changeImpact;
     assert.equal(corrected.summary, changeImpact.summary.replace('修订编号', '受控修订编号'));
     assert.deepEqual(corrected.suggestions, changeImpact.suggestions);
+    const recoveryThread = (await manager('/assistant/chat', query)).body.thread;
+    const recoverySource = recoveryThread.messages.at(-1);
+    const correctedReview = await manager('/assistant/chat', { ...query, threadId: recoveryThread.id,
+      previousMessageId: recoverySource.id, reviewOf: recoverySource.id, message: '只把导出任务的跟进建议换成抽查三份台账' });
+    assert.equal(correctedReview.status, 200, JSON.stringify(correctedReview.body));
+    assert.equal(misnestedPredictions, 2);
+    const recoveredMessages = correctedReview.body.thread.messages;
+    assert.equal(recoveredMessages.length, recoveryThread.messages.length + 2);
+    assert.equal(recoveredMessages.find(item => item.id === recoverySource.id).proposal.status, 'cancelled');
+    assert.equal(recoveredMessages.at(-1).changeImpact.summary, changeImpact.summary);
+    assert.deepEqual(recoveredMessages.at(-1).changeImpact.suggestions, { ...changeImpact.suggestions, Task: '抽查三份导出台账。' });
+    const auditedRecovery = running.app.store.audits().filter(item => item.action === 'assistant.review.contract');
+    assert.ok(auditedRecovery.some(item => item.result === '成功' && /变更字段不合规/u.test(item.detail)));
+    assert.ok(auditedRecovery.some(item => item.result === '失败'));
+    assert.ok(auditedRecovery.every(item => !item.detail.includes('不应进入回执的预测正文')));
     let lastMessageId = messages.at(-1).id;
     for (const question of ['哪些任务和用例受影响？', '优先跟哪项？']) {
       const response = await manager('/assistant/chat', { ...query, threadId, reviewOf: messages.at(-1).id, previousMessageId: lastMessageId, message: question });

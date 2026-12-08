@@ -19,11 +19,12 @@ const clarifyRemoval = '你想忘掉哪条个人记忆？请告诉我它的具�
 /**
  * 历史仅接受服务端按当前会话和可见权限读出的消息。
  * @param {{question:string, history?:{role:string,message:string}[], offered?:string, saved?:string,
- * savedId?:string, preferences?:{id:string,text:string}[], run?:typeof runCoreMindJson, dataRoot?:string}} options
+ * savedId?:string, preferences?:{id:string,text:string}[], run?:typeof runCoreMindJson, dataRoot?:string,
+ * observe?:(diagnosis:{stage:string,scope:string,origin:string,reference:string,action:string,candidate:boolean})=>void}} options
  * @returns {Promise<{action:'none'|'offer'|'save'|'forget'|'clarify'|'decline', preference?:string, id?:string,
  * message?:string, documentTitle?:string, needsBusinessReply:boolean, documentMode:'compose'|'business'}>}
  */
-export async function classifyWorkbenchMemory({ question, history = [], offered, saved, savedId, preferences = [], run = runCoreMindJson, dataRoot }) {
+export async function classifyWorkbenchMemory({ question, history = [], offered, saved, savedId, preferences = [], run = runCoreMindJson, dataRoot, observe }) {
   const turns = history.map(({ role, message }, index) => ({ id: 'h' + (index + 1), role, text: message }));
   const sources = new Map(turns.map(turn => [turn.id, turn]));
   sources.set('now', { id: 'now', role: 'user', text: question });
@@ -146,13 +147,26 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
       + '查企业平台真实记录、问工作流程、咨询或操作实际日报填报等，返回 {"route":"business"}。按使用者点名的具体材料判断文种。');
     return value?.route === 'compose' ? { ...decision, documentMode: 'compose' } : decision;
   }
+  function finish(decision, model, stage) {
+    const scope = current?.scope ?? model?.scope;
+    const origin = model?.origin;
+    const source = sources.get(model?.source);
+    const reference = stage === 'reference' ? 'history' : source?.id === 'now' ? 'current'
+      : source ? 'history' : model?.source ? 'unrecognized' : 'omitted';
+    observe?.({
+      stage, reference, action: decision?.action || 'invalid', candidate: decision?.action === 'offer',
+      scope: ['ordinary', 'temporary', 'preference', 'standing', 'saved', 'decline', 'withdraw', 'unresolved'].includes(scope) ? scope : 'unknown',
+      origin: ['current', 'priorUser', 'priorAssistant', 'offered', 'saved', 'named', 'unresolved'].includes(origin) ? origin : 'unknown',
+    });
+    return decision;
+  }
   const { value } = await request(input);
   const decision = await resolve(value);
-  if (decision) return route(decision, value);
+  if (decision) return route(finish(decision, value, 'initial'), value);
   const { value: correction } = await request({ ...input, 待核对的判断: value }, instructions +
     '\n重新核对来源编号、发言者、当前授权和偏好原文。授权说明是否长期采用，偏好原文说明具体采用什么；如需到上文找出具体内容，应返回真实的历史编号；优先核对用户自己说的要求，逐字复制其内容。助手对它的复述和追问不能取代用户原话。source 指向那条发言的 id，origin 根据该条 role 判断。没有可用对象时 origin 为 unresolved。');
   const corrected = await resolve(correction);
-  if (corrected) return route(corrected, correction);
+  if (corrected) return route(finish(corrected, correction, 'correction'), correction);
   const unresolvedScope = current?.scope ?? correction?.scope;
   // 最后仅做指代消解：模型选原话编号与摘录，服务端核对来源、作者和适用范围。
   if (unresolvedScope === 'standing' && current?.authorization && turns.length) {
@@ -168,12 +182,15 @@ export async function classifyWorkbenchMemory({ question, history = [], offered,
       && excerpt && src.text.includes(excerpt) && (applies === null || (typeof applies === 'string'
         && applies.trim() && (question.includes(applies) || excerpt.includes(applies) || src.text.includes(applies))))) {
       const preference = applies && !excerpt.includes(applies) ? applies + '：' + excerpt : excerpt;
-      if (preference.length <= 300) return { action: 'save', preference,
-        documentMode: correction?.documentMode === 'compose' ? 'compose' : 'business', needsBusinessReply: correction?.needsBusinessReply === true };
+      if (preference.length <= 300) return finish({ action: 'save', preference,
+        documentMode: correction?.documentMode === 'compose' ? 'compose' : 'business', needsBusinessReply: correction?.needsBusinessReply === true },
+      { ...correction, origin: src.role === 'user' ? 'priorUser' : 'priorAssistant' }, 'reference');
     }
   }
-  if (['standing', 'preference', 'withdraw'].includes(unresolvedScope)) return {
+  if (['standing', 'preference', 'withdraw'].includes(unresolvedScope)) return finish({
     action: 'clarify', message: unresolvedScope === 'withdraw' ? clarifyRemoval : clarify,
-    documentMode: correction.documentMode === 'compose' ? 'compose' : 'business', needsBusinessReply: correction.needsBusinessReply === true };
+    documentMode: correction?.documentMode === 'compose' ? 'compose' : 'business', needsBusinessReply: correction?.needsBusinessReply === true },
+  correction, 'correction');
+  finish(undefined, correction, 'correction');
   throw Object.assign(new Error('本轮意图未核对完整，请重试。'), { status: 502 });
 }
