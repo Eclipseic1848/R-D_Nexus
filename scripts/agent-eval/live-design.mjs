@@ -54,7 +54,14 @@ const oracle = [
     quote: '只提交一次' },
 ];
 
-const measuresAction = step => /次数|计数/u.test(step) && /统计|计数|记录|核对|读取|查看|测量|观察|检查/u.test(step);
+const observationVerb = /统计|计数|记录|核对|读取|查看|测量|观察|检查/u;
+const measuresAction = step => /次数|计数/u.test(step) && observationVerb.test(step);
+const observesSubmission = step => /等待.{0,9}同步/u.test(step) || measuresAction(step) && oracle[1].action.test(step);
+function manualSubmission(step) {
+  const action = /(?:点击|手动|主动|人工).{0,16}(?:提交|上报|上传|同步|发送)|^(?:提交|上报|上传|发送)/u.exec(step);
+  const observation = observationVerb.exec(step);
+  return action && (!observation || action.index < observation.index);
+}
 
 export function measuredActionCount(steps, expected, action, expectedCount) {
   // 精确次数要有对应动作的计数步骤。只统计成功动作、给出上下限或统计产出件数，口径均不同。
@@ -110,23 +117,25 @@ export function coverageMatches(coverage, item) {
   if (!rule || typeof coverage.step !== 'string' || typeof coverage.expected !== 'string') return false;
   const steps = linesOf(item.steps);
   const anchor = steps.indexOf(coverage.step.trim());
-  const state = steps.findIndex(step => rule.state.test(step));
-  if (state < 0 || anchor < state) return false;
-  const action = steps.findIndex((step, index) => index >= state && rule.action.test(step));
-  let proofEnd = anchor;
-  if (coverage.scenarioId === 2 && rule.state.test(steps[anchor])) {
-    // 同一行可以恢复连接并触发同步，计数仍需后续观察。中途再次手工办理的结果不能归给自动同步。
-    const afterTrigger = steps.slice(anchor + 1);
-    const observation = afterTrigger.findIndex(step => /等待.{0,9}同步/u.test(step)
-      || measuresAction(step) && rule.action.test(step));
-    const manual = afterTrigger.findIndex(step => /(?:点击|手动|主动|人工).{0,16}(?:提交|上报|上传|同步|发送)/u.test(step)
-      || /^(?:提交|上报|上传|发送)/u.test(step) && !measuresAction(step));
-    if (observation < 0 || (manual >= 0 && manual <= observation)) return false;
-    proofEnd = anchor + observation + 1;
+  if (anchor < 0) return false;
+  // 保留逐字引用的原始步骤，只在判定执行先后时读取步骤内的有序子句。
+  const clauses = steps.flatMap((step, line) => step.split(/[。！？!？，,]+/u).map(text => ({
+    line, text: text.trim().replace(/^(?:\d+[.)、]\s*|[-•]\s+)/u, ''),
+  })).filter(part => part.text));
+  const online = coverage.scenarioId === 2;
+  const state = clauses.findIndex(({ text }) => rule.state.test(text) && (!online || !observesSubmission(text)));
+  if (state < 0 || anchor < clauses[state].line) return false;
+  const action = clauses.findIndex(({ text }, index) => index >= state && rule.action.test(text));
+  let proofEnd = clauses.findLastIndex(part => part.line === anchor);
+  if (online && (clauses[state].line === anchor || clauses.some(part => part.line === anchor && observesSubmission(part.text)))) {
+    const observation = clauses.findIndex(({ text }, index) => index > state && observesSubmission(text));
+    if (observation < 0) return false;
+    proofEnd = Math.max(proofEnd, observation);
+    if (clauses.slice(state + 1, proofEnd + 1).some(({ text }) => manualSubmission(text))) return false;
   }
   if (action < 0 || action > proofEnd) return false;
   return !/(?:不会|不能|未能|没有).{0,6}(?:仅|只)/u.test(coverage.expected)
-    && (coverage.scenarioId === 2 ? expectsOneSubmission(item.expected, steps.slice(state, proofEnd + 1))
+    && (online ? expectsOneSubmission(item.expected, clauses.slice(state, proofEnd + 1).map(({ text }) => text))
       : rule.result.test(coverage.expected.normalize('NFKC')));
 }
 

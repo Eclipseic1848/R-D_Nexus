@@ -63,3 +63,28 @@ test('同一行触发自动同步后可以引用后续观察，恢复操作本�
   assert.equal(check([restore, '点击提交盘点数据。', probe]), false);
   assert.equal(check([restore, '核对已入库的盘点数量。']), false);
 });
+
+test('沿用原文锚点，按子句顺序区分同一行或整段中的恢复、观察和人工办理', () => {
+  const cut = '断开标签打印终端网络。';
+  const register = '登记这一份箱单。';
+  const restore = '恢复标签打印终端联网。';
+  const observe = '从请求日志核对箱单实际提交次数。';
+  const offline = '箱单显示待同步。', done = '箱单提交实际发生次数为 1 次。';
+  function score(steps, anchor, scenarioId = 2) {
+    const expected = scenarioId === 2 ? done : offline;
+    return design.coverageMatches({ scenarioId, step: anchor, expected }, { steps, expected });
+  }
+  const composite = '恢复标签打印终端联网，核对请求日志中的箱单实际提交次数。';
+  assert.equal(score(composite, composite), true);
+  const after = '恢复联网后观察请求日志中的箱单实际提交次数。';
+  assert.equal(score([restore, after].join('\n'), after), true);
+  const paragraph = cut + register + restore + observe;
+  assert.equal(score(paragraph, paragraph), true);
+  const offlineParagraph = cut + register + '查看箱单状态。';
+  assert.equal(score(offlineParagraph, offlineParagraph, 1), true);
+  const manual = '3. 提交箱单。';
+  for (const step of [restore + manual + observe, observe + restore, restore + '查看入库记录。']) {
+    assert.equal(score(step, step), false, step);
+  }
+  assert.equal(score(composite, '核对请求日志中的箱单实际提交次数。'), false);
+});
