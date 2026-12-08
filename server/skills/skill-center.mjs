@@ -102,7 +102,11 @@ export function createSkillCenter(store, { url, publicUrl = url, namespace, toke
         const actual = await Promise.all(candidates.filter(item => item.namespace === namespace).map(async target => {
           const source = sources.bySkillHubId(String(target.id));
           if (source && !canReadSource(user, source.recordId)) return null;
-          const item = visible(user, await hub.loadPublished(target.namespace, target.slug, token, target.id));
+          const published = await hub.loadPublished(target.namespace, target.slug, token, target.id).catch(error => {
+            if (!picked && error instanceof SkillHubError && error.status === 403) return null;
+            throw error;
+          });
+          const item = visible(user, published);
           if (!item) return null;
           const body = item.markdown.replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n/u, '').trim();
           if (!body) return null;

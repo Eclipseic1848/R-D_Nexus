@@ -8,7 +8,7 @@ import { closeBrowserApp } from '../fixtures/close-app.mjs';
 import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { expandSidebarGroup, openSidebarItem } from '../fixtures/sidebar.mjs';
 
-test('经办人关联 SkillHub 账户并从授权列表将指定方法带入新的需求分析，令牌失效后可重新关联', { timeout: 60_000 }, async t => {
+test('经办人从 Skill 中心回看原轮、选择新会话的办理方法并管理账户关联', { timeout: 60_000 }, async t => {
   const skill = { id: 14, namespace: 'delivery', slug: 'check', displayName: '需求验收核对', summary: '检查验收条件',
     status: 'ACTIVE', hidden: false, publishedVersion: { id: 502, version: '2.0.0', status: 'PUBLISHED' } };
   let revoked = false;
@@ -38,7 +38,13 @@ test('经办人关联 SkillHub 账户并从授权列表将指定方法带入新�
     if (enabled) {
       app.store.save([{ id: recordId, type: 'Requirement', data: { nameZh: '巡检验收需求' } }]);
       app.store.saveThread(user.username, { id: 'source-chat', kind: 'requirement-analysis', title: '巡检验收需求',
-        updatedAt: new Date().toISOString(), messages: [], materials: [], savedItems: { criteria: { recordId } } });
+        updatedAt: '2026-12-01T02:13:00Z', materials: [], savedItems: { criteria: { recordId } }, messages: [
+          { id: 'question', role: 'user', content: '请核对巡检验收条件。', createdAt: '2026-12-01T02:10:00Z' },
+          { id: 'skill-reply', role: 'assistant', content: '已核对巡检验收条件。', createdAt: '2026-12-01T02:11:00Z',
+            skillLoads: [{ id: 'skillhub-14-501', name: skill.displayName, version: '1.0.0' }] },
+          { id: 'follow-up', role: 'user', content: '验收由谁签字？', createdAt: '2026-12-01T02:12:00Z' },
+          { id: 'last-reply', role: 'assistant', content: '请项目负责人签字。', createdAt: '2026-12-01T02:13:00Z' },
+        ] });
       app.store.saveAnalysisOrigin(recordId, { threadId: 'source-chat', itemId: 'criteria', username: user.username });
       app.store.db.prepare('INSERT INTO analysis_learning VALUES (?,?,?,?,?,?,?,?)').run('method', user.username,
         'source-chat', recordId, 'published', 1, new Date().toISOString(), JSON.stringify({ recordId, skill: { id: 'criteria-v1' } }));
@@ -65,6 +71,14 @@ test('经办人关联 SkillHub 账户并从授权列表将指定方法带入新�
     await page.getByRole('heading', { name: skill.displayName }).waitFor();
     assert.equal(await page.getByRole('link', { name: '我的收藏' }).getAttribute('href'), hubUrl + '/dashboard/stars');
     assert.equal(await page.getByRole('button', { name: '关联来源' }).count(), 0);
+    const recent = page.getByRole('region', { name: '近期使用' });
+    await recent.getByText('需求验收核对 · 1.0.0', { exact: true }).waitFor();
+    await recent.getByRole('link', { name: '巡检验收需求' }).click();
+    await page.waitForURL('**/#analysis/source-chat?turn=skill-reply');
+    const messages = page.getByRole('log', { name: '对话消息' });
+    await messages.getByText('请项目负责人签字。', { exact: true }).waitFor();
+    await messages.locator('article:focus').getByText('已核对巡检验收条件。', { exact: true }).waitFor();
+    await openSidebarItem(page, '平台能力', 'Skill 中心');
     await page.getByRole('searchbox').fill('无匹配');
     await page.getByRole('button', { name: '搜索', exact: true }).click();
     await page.getByText('没有找到匹配的办理方法。').waitFor();

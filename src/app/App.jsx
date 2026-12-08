@@ -887,7 +887,7 @@ export function App() {
     }} />
   </Suspense>}
   {isAnalysis && <RequirementAnalysis key={JSON.stringify([state.user.id, route, params.get('draft')])} user={state.user} threadId={analysisThreadId} incoming={analysisFromDraft}
-    initialSkill={state.canUseSkillHub ? params.get('skill') || '' : ''} canUseSkillHub={Boolean(state.canUseSkillHub)}
+    initialSkill={state.canUseSkillHub ? params.get('skill') || '' : ''} initialTurn={params.get('turn')} canUseSkillHub={Boolean(state.canUseSkillHub)}
     entryId={params.get('draft') || route} analysisDrafts={analysisDrafts}
     onThreadDeleted={() => navigate('analysis')}
     onSaved={() => refresh().catch(failure => setToast(failure.message))} openRecord={open} />}

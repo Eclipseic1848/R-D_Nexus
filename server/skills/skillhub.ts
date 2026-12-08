@@ -86,7 +86,8 @@ export function createSkillHubClient(baseUrl: string, fetcher: typeof fetch = fe
       const skill = published(await json(path, token), true);
       return skill && (skillId === undefined || skill.id === skillId) ? skill : null;
     } catch (error) {
-      if (error instanceof SkillHubError && error.status === 404) return null;
+      // 上游 v0.2.30 对普通员工隐藏技能时，详情与不存在的技能一样返回 400。
+      if (error instanceof SkillHubError && [400, 404].includes(error.status)) return null;
       throw error;
     }
   }

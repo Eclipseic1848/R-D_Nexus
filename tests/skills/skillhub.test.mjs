@@ -38,6 +38,7 @@ test('按当前员工搜索，只读取当前已发布的精确版本', async t 
     if (url.pathname === '/api/v1/skills/delivery/check/versions/1.2.0/file') {
       return res.writeHead(200, { 'Content-Type': 'application/octet-stream' }).end(markdown);
     }
+    if (url.pathname === '/api/v1/skills/delivery/hidden') return res.writeHead(400).end();
     return res.writeHead(404).end();
   });
   const client = createSkillHubClient(base);
@@ -49,6 +50,7 @@ test('按当前员工搜索，只读取当前已发布的精确版本', async t 
   assert.equal(new URL(calls[1][0], base).searchParams.get('q'), '送测 & 验收');
   await assert.rejects(client.loadPublished('delivery', 'check', 'other'), { status: 403 });
   assert.equal(await client.get('delivery', 'missing', 'member'), null);
+  assert.equal(await client.get('delivery', 'hidden', 'member'), null);
 });
 
 test('未发布、隐藏、归档和撤回的版本不读取正文', async t => {

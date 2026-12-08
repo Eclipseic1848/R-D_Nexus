@@ -168,7 +168,8 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           ...thread,
           title: thread.title || (message ? message.split(/\r?\n/)[0].slice(0, 46) : addedMaterials[0].name),
           messages: [...messages, { id: randomUUID(), role: 'assistant', content: reply,
-            copyText: requirementReplyText(reply, analysis), createdAt: updatedAt }],
+            copyText: requirementReplyText(reply, analysis), createdAt: updatedAt,
+            ...(reuse.skills.length && { skillLoads: reuse.skills }) }],
           materials, analysis, model, runtime, reuse, knowledgeDependencies, updatedAt,
           ...(platformSkills && { selectedSkill }),
         };

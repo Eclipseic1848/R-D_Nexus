@@ -144,7 +144,7 @@ function ReviewDialog({ item, thread, changes, saved, saving, error, onChange, o
 const newComposerKey = entryId => 'new/' + entryId;
 const threadComposerKey = id => 'thread/' + id;
 
-export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, openRecord, onSaved, incoming, onThreadDeleted, initialSkill = '', canUseSkillHub }) {
+export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, openRecord, onSaved, incoming, onThreadDeleted, initialSkill = '', initialTurn, canUseSkillHub }) {
   const [threads, setThreads] = useState([]);
   const [nextCursor, setNextCursor] = useState(null);
   const [activeId, setActiveId] = useState(() => threadId ?? analysisDrafts.threads.get(entryId) ?? '');
@@ -171,6 +171,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
   const [reviewError, setReviewError] = useState(null);
   const [saving, setSaving] = useState(false);
   const messageList = useRef(null);
+  const openedTurn = useRef(null);
   const input = useRef(null);
   const fileInput = useRef(null);
   const form = useRef(null);
@@ -226,8 +227,17 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
   }, [analysisDrafts, entryId, load, threadId, user?.id]);
   useEffect(() => {
     const list = messageList.current;
+    if (initialTurn && openedTurn.current !== initialTurn) {
+      const target = document.getElementById('rna-message-' + initialTurn);
+      if (target && list?.contains(target)) {
+        openedTurn.current = initialTurn;
+        target.scrollIntoView({ block: 'nearest' });
+        target.focus({ preventScroll: true });
+        return;
+      }
+    }
     if (list) list.scrollTop = list.scrollHeight;
-  }, [activeId, messages.length, pending]);
+  }, [activeId, initialTurn, messages.length, pending]);
 
   function chooseThread(id) {
     stream.cancel();

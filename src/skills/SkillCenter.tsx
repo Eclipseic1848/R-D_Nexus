@@ -5,6 +5,8 @@ import type { SkillHubSkill } from '../../server/skills/skillhub.ts';
 import type { SkillHubPackagePreview } from '../../server/skills/skillhub-import.ts';
 import { api } from '../api/api.js';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
+import { workspaceRoute } from '../workspace/workspace-route.js';
+import { shanghaiDateTime } from '../../shared/time/time.mjs';
 import './skill-center.css';
 
 type Catalog = {
@@ -13,6 +15,7 @@ type Catalog = {
   canImport?: boolean;
   account: { userId: string; displayName: string } | null;
   skills: (SkillHubSkill & { sourceRecordId?: string })[];
+  recent?: { threadId: string; messageId: string; skillId: string; title: string; time: string; name: string; version: string }[];
 };
 
 function SkillImport({ hub }: { hub: string }) {
@@ -144,6 +147,15 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
       {accountError && <p role="alert" className="error">{accountError}</p>}
     </section>
     {catalog?.canImport && hub && <SkillImport hub={hub} />}
+    {current && Boolean(catalog?.recent?.length) && <section className="panel content-panel" aria-label="近期使用">
+      <div className="panel-title"><h2>近期使用</h2></div>
+      <ul className="skill-results">{catalog?.recent?.map(item => <li key={item.messageId + item.skillId}>
+        <div className="skill-result-heading">
+          <strong>{item.name} · {item.version}</strong><span className="muted">{shanghaiDateTime(item.time)}</span>
+        </div>
+        <a href={'#' + workspaceRoute('analysis/' + item.threadId, new URLSearchParams({ turn: item.messageId }))}>{item.title || '打开原对话'} <ArrowUpRight size={14} /></a>
+      </li>)}</ul>
+    </section>}
     <section className="panel content-panel" aria-labelledby="skill-list-title">
       <div className="panel-title"><h2 id="skill-list-title">需求分析办理方法</h2>
         {hub && <nav className="skill-hub-links" aria-label="SkillHub 入口">

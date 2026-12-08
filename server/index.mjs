@@ -1140,7 +1140,16 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       }
       if (route === '/api/catalog' && req.method === 'GET') return await sendWorkspaceJson(req, res, catalogJson, elapsed, catalogEtag);
       if (skillCenter && route === '/api/skill-center' && req.method === 'GET') {
-        return send(200, await skillCenter.list(user, (requestUrl.searchParams.get('q') || '').trim().slice(0, 120)));
+        const query = (requestUrl.searchParams.get('q') || '').trim().slice(0, 120);
+        const catalog = await skillCenter.list(user, query);
+        const ids = new Set(catalog.skills.map(skill => String(skill.id)));
+        const recent = !query && ids.size ? analysisWorkspace.threads(user.id, user).threads.flatMap(thread =>
+          thread.messages.slice().reverse().flatMap(message => (message.skillLoads || []).flatMap(skill =>
+            ids.has(/^skillhub-(\d+)-\d+$/u.exec(skill.id)?.[1]) ? [{
+              threadId: thread.id, title: thread.title, messageId: message.id, skillId: skill.id,
+              time: message.createdAt, name: skill.name, version: skill.version,
+            }] : []))).sort((a, b) => b.time.localeCompare(a.time)).slice(0, 8) : [];
+        return send(200, { ...catalog, recent });
       }
       if (skillCenter && route === '/api/skill-center/account' && req.method === 'PUT') {
         return send(200, await skillCenter.connect(user, (await bodyOf(req)).token, readCurrentUser));
