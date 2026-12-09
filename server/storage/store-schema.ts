@@ -71,6 +71,14 @@ const migrations = [
       draftId INTEGER NOT NULL, recordId TEXT REFERENCES records(id),
       skillId INTEGER, version TEXT, revision INTEGER, submitter TEXT,
       PRIMARY KEY(registry,namespace,slug), UNIQUE(registry,namespace,draftId)
+    );
+    CREATE TABLE skill_favorite_imports(
+      username TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+      registry TEXT NOT NULL, PRIMARY KEY(username,registry)
+    );
+    CREATE TABLE skill_favorite_removals(
+      username TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+      registry TEXT NOT NULL, skillHubId TEXT NOT NULL, PRIMARY KEY(username,registry,skillHubId)
     );`);
   },
 ];

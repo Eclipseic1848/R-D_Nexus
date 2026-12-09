@@ -1,5 +1,6 @@
 import { parseConfigText } from 'coremind-ai';
 import { zipSync } from 'fflate';
+import type { SkillHubSessionRequest } from './skillhub-session.ts';
 import { SkillHubError } from './skillhub.ts';
 
 export type SkillHubPackagePreview = {
@@ -39,29 +40,14 @@ export function prepareSkillHubPackage(markdown: string | Uint8Array) {
   return { name: fields.name, version: version == null ? null : String(version), zip: zipSync({ 'SKILL.md': bytes }, { level: 0 }) };
 }
 
-export function createSkillHubImporter(baseUrl: string, fetcher: typeof fetch = fetch) {
-  const base = URL.parse(baseUrl);
-  if (!base || !['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) {
-    throw new Error('请配置 SkillHub 服务地址');
-  }
-  const endpoint = base.href.replace(/\/$/u, '') + '/api/web/skills/package-preview';
+export function createSkillHubImporter(request: SkillHubSessionRequest) {
   return {
-    async preview(markdown: string | Uint8Array, token: string): Promise<SkillHubPackagePreview> {
-      if (!token?.trim() || /[\r\n]/u.test(token)) throw new SkillHubError(401);
+    async preview(markdown: string | Uint8Array): Promise<SkillHubPackagePreview> {
       const { name, zip } = prepareSkillHubPackage(markdown);
       const form = new FormData();
       form.append('file', new Blob([new Uint8Array(zip).buffer], { type: 'application/zip' }), name + '.zip');
-      const response = await fetcher(endpoint, {
-        method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form,
-        signal: AbortSignal.timeout(15_000), redirect: 'error',
-      }).catch(() => { throw new SkillHubError(503); });
-      if (!response.ok) {
-        await response.body?.cancel();
-        throw new SkillHubError(response.status);
-      }
-      const result: unknown = await response.json().catch(() => { throw new SkillHubError(502); });
-      if (!record(result) || result.code !== 0 || !record(result.data)) throw new SkillHubError(502);
-      const data = result.data;
+      const data = await request('maintainer', '/api/web/skills/package-preview', 'POST', form);
+      if (!record(data)) throw new SkillHubError(502);
       if (data.name !== name || typeof data.displayName !== 'string' || typeof data.description !== 'string'
           || (data.version != null && typeof data.version !== 'string')) throw new SkillHubError(502);
       return { name, displayName: data.displayName, description: data.description, version: data.version ?? null };

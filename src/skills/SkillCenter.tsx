@@ -19,7 +19,7 @@ type Catalog = {
   skills: Method[];
   recent?: { threadId: string; messageId: string; skillId: string; title: string; time: string; name: string; version: string }[];
 };
-type Review = { id: number; skillName: string; displayName: string; version: string; status: string; submittedAt: string; submitter?: string; reason?: string; changelog?: string };
+type Review = { id: number; skillName: string; displayName: string; version: string; status: string; submittedAt: string; submitter?: string; reason?: string; changelog?: string; needsSourceLink?: boolean };
 
 function selection(skill: SkillHubSkill) {
   return [skill.id, skill.namespace, skill.slug].join('/');
@@ -147,12 +147,13 @@ function SkillReviews({ onPublished }: { onPublished: () => void }) {
   }
 
   function decide(action: 'approve' | 'reject') {
-    if (selected?.status !== 'PENDING' || (action === 'reject' && !reason.trim())) return;
+    if (!selected || (selected.status !== 'PENDING' && !(action === 'approve' && selected.needsSourceLink))
+        || (action === 'reject' && !reason.trim())) return;
     return run(async () => {
       const decisionReason = action === 'reject' ? reason.trim() : '';
       const { status } = await api('/skill-center/reviews', { id: selected.id, action, reason: decisionReason }, 'PUT');
       setReviews(current => current?.map(review => review.id === selected.id ? { ...review, status } : review));
-      setSelected({ ...selected, status, reason: decisionReason });
+      setSelected({ ...selected, status, reason: decisionReason, needsSourceLink: false });
       setNotice(action === 'reject' ? '已退回修改。' : status === 'PUBLISHED' ? '已通过审核并发布。' : '已通过审核，等待发布。');
       if (status === 'PUBLISHED') onPublished();
       setReason('');
@@ -177,6 +178,7 @@ function SkillReviews({ onPublished }: { onPublished: () => void }) {
         {selected.changelog && <p>修订说明　{selected.changelog}</p>}
         {selected.reason && <p>审核说明　{selected.reason}</p>}
         <AssistantReplyBody text={selected.markdown} />
+        {selected.needsSourceLink && <button type="button" disabled={busy} onClick={() => void decide('approve')}>完成来源关联</button>}
         {selected.status === 'PENDING' && <form className="skill-authoring-fields" onSubmit={event => { event.preventDefault(); void decide('reject'); }}>
           <label className="field"><span>退回原因</span><textarea rows={2} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} /></label>
           <div className="skill-actions">

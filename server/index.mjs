@@ -2984,6 +2984,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const skillHub = process.env.RD_NEXUS_SKILLHUB_URL && {
     url: process.env.RD_NEXUS_SKILLHUB_URL, namespace: process.env.RD_NEXUS_SKILLHUB_NAMESPACE,
     readToken: process.env.RD_NEXUS_SKILLHUB_READ_TOKEN,
+    tokenKey: process.env.RD_NEXUS_SKILLHUB_TOKEN_KEY,
     sourceNamespace: process.env.RD_NEXUS_SKILLHUB_SOURCE_NAMESPACE, sourceToken: process.env.RD_NEXUS_SKILLHUB_SOURCE_TOKEN,
     reviewers: (process.env.RD_NEXUS_SKILL_REVIEWERS || '').split(',').map(id => id.trim().toLowerCase()).filter(Boolean),
     serviceAccounts: {

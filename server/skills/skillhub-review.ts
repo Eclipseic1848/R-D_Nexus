@@ -43,14 +43,19 @@ function fail(status: number, message: string): never {
 export function createSkillHubReview(request: SkillHubSessionRequest, namespaces: readonly string[]) {
   const spaces = new Set(namespaces.filter(namespace => slugPattern.test(namespace)));
 
-  function task(value: unknown, namespace?: string): SkillHubReviewTask | null {
+  function task(value: unknown, namespace?: string, skipReplacedHistory = false): SkillHubReviewTask | null {
     if (!record(value) || typeof value.namespace !== 'string') throw new SkillHubError(502);
     if (!spaces.has(value.namespace) || (namespace && value.namespace !== namespace)
         || value.subjectType !== 'SKILL_VERSION' || value.originType !== 'USER') return null;
-    if (!validId(value.id) || !validId(value.subjectId) || !validId(value.skillVersionId)
-        || value.subjectVersionId !== value.skillVersionId || typeof value.skillSlug !== 'string' || !slugPattern.test(value.skillSlug)
+    if (!validId(value.id) || !validId(value.subjectId) || typeof value.skillSlug !== 'string' || !slugPattern.test(value.skillSlug)
         || typeof value.version !== 'string' || !versionPattern.test(value.version) || !listed(reviewStatuses, value.status)
         || typeof value.submittedAt !== 'string') throw new SkillHubError(502);
+    if (value.skillVersionId == null && value.status !== 'PENDING') {
+      // 上游允许用相同版本号重新送审，并解除已办理旧审核与被替换原件的关联。
+      if (skipReplacedHistory) return null;
+      fail(404, '该历史审核的原件已随版本替换，无法打开');
+    }
+    if (!validId(value.skillVersionId) || value.subjectVersionId !== value.skillVersionId) throw new SkillHubError(502);
     return { id: value.id, namespace: value.namespace, skillId: value.subjectId, skillVersionId: value.skillVersionId,
       slug: value.skillSlug, version: value.version, displayName: typeof value.displayName === 'string' && value.displayName || value.skillSlug,
       status: value.status, canReview: value.canReview === true, submittedAt: value.submittedAt,
@@ -75,7 +80,7 @@ export function createSkillHubReview(request: SkillHubSessionRequest, namespaces
       if (!record(data) || !Array.isArray(data.items) || data.page !== page || !validId(data.size)
           || typeof data.total !== 'number' || !Number.isSafeInteger(data.total) || data.total < 0) throw new SkillHubError(502);
       for (const item of data.items) {
-        const review = task(item, namespace);
+        const review = task(item, namespace, true);
         if (review) tasks.set(review.id, review);
       }
       if ((page + 1) * data.size >= data.total) return [...tasks.values()];
@@ -141,7 +146,9 @@ export function createSkillHubReview(request: SkillHubSessionRequest, namespaces
       const markdown = snapshot.documentationPath === 'SKILL.md' && typeof snapshot.documentationContent === 'string'
         ? snapshot.documentationContent : await request('reviewer', `${reviews}/${id}/file?path=SKILL.md`);
       if (typeof markdown !== 'string' || !markdown.trim()) throw new SkillHubError(502);
-      return { ...review, displayName: typeof snapshot.skill.displayName === 'string' && snapshot.skill.displayName || review.displayName, markdown };
+      const { status: versionStatus } = snapshot.skill.headlineVersion;
+      return { ...review, displayName: typeof snapshot.skill.displayName === 'string' && snapshot.skill.displayName || review.displayName, markdown,
+        ...(listed(versionStatuses, versionStatus) && { versionStatus }) };
     },
     async decide(id: number, action: 'approve' | 'reject', reason?: string) {
       if (action !== 'approve' && action !== 'reject') fail(400, '请选择发布或退回');

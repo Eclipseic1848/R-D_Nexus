@@ -3,6 +3,7 @@ import { createSkillHubAuthoring } from './skillhub-authoring.ts';
 import { createSkillHubImporter, prepareSkillHubPackage } from './skillhub-import.ts';
 import { createSkillHubReview } from './skillhub-review.ts';
 import { createSkillHubSession } from './skillhub-session.ts';
+import { createSkillFavorites } from './skill-favorites.ts';
 import { createSkillHubSources } from './skillhub-sources.ts';
 import { createSkillUseLifecycle } from './skill-use-lifecycle.ts';
 
@@ -25,15 +26,15 @@ function missingSkillResources(markdown) {
   return [...new Set(Array.from(paths, match => match[1].trim().replace(/\s+["'].*$/u, '')))];
 }
 
-export function createSkillCenter(store, { url, namespace, readToken, sourceNamespace, sourceToken, serviceAccounts },
+export function createSkillCenter(store, { url, namespace, readToken, tokenKey, sourceNamespace, sourceToken, serviceAccounts },
   { canReadSource, canManageSource = canReadSource, canClaim, canImport, canReview }, sources = createSkillHubSources(store)) {
   const hub = createSkillHubClient(url);
-  const importer = createSkillHubImporter(url);
   const registry = new URL(url).href.replace(/\/$/u, '');
   if (!readToken?.trim() || typeof namespace !== 'string' || !/^[a-z0-9-]{1,64}$/u.test(namespace)) fail(500, '请配置办理方法目录及只读令牌');
   if ((sourceNamespace || sourceToken) && (!sourceNamespace || sourceNamespace === namespace
     || !/^[a-z0-9-]{1,64}$/u.test(sourceNamespace) || !sourceToken?.trim())) fail(500, '请设置来源办理方法的目录和只读令牌');
   const session = createSkillHubSession(url, serviceAccounts);
+  const importer = createSkillHubImporter(session);
   const authoring = createSkillHubAuthoring(session);
   const review = createSkillHubReview(session, [namespace, sourceNamespace].filter(Boolean));
   const lifecycle = createSkillUseLifecycle(store);
@@ -42,12 +43,7 @@ export function createSkillCenter(store, { url, namespace, readToken, sourceName
   const saveReviewSource = store.db.prepare('INSERT OR IGNORE INTO skill_review_sources(registry,namespace,slug,draftId,recordId) VALUES (?,?,?,?,?)');
   const updateReviewSource = store.db.prepare('UPDATE skill_review_sources SET skillId=?,version=?,revision=?,submitter=? WHERE registry=? AND namespace=? AND slug=?');
   const submitting = new Set();
-  const stars = {
-    get: store.db.prepare('SELECT 1 AS saved FROM skill_source_stars WHERE username=? AND registry=? AND skillHubId=?'),
-    list: store.db.prepare('SELECT skillHubId FROM skill_source_stars WHERE username=? AND registry=?'),
-    put: store.db.prepare('INSERT OR IGNORE INTO skill_source_stars VALUES (?,?,?)'),
-    drop: store.db.prepare('DELETE FROM skill_source_stars WHERE username=? AND registry=? AND skillHubId=?'),
-  };
+  const favorites = createSkillFavorites(store, { registry, namespace, tokenKey, hub });
 
   function scopedSource(user, target) {
     const source = sources.bySkillHubId(String(target.id));
@@ -92,15 +88,9 @@ export function createSkillCenter(store, { url, namespace, readToken, sourceName
     return skill && { skill, reader, source };
   }
 
-  function favorite(user, id, method) {
-    const key = [user.id, registry, String(id)];
-    if (method === 'PUT') stars.put.run(...key);
-    if (method === 'DELETE') stars.drop.run(...key);
-    return !!stars.get.get(...key);
-  }
-
   async function favoritesOf(user, query) {
-    const saved = new Set(stars.list.all(user.id, registry).map(star => star.skillHubId));
+    await favorites.importLegacy(user);
+    const saved = favorites.ids(user);
     if (!saved.size) return [];
     const scoped = sources.list(registry, sourceNamespace || '');
     const native = [];
@@ -136,8 +126,11 @@ export function createSkillCenter(store, { url, namespace, readToken, sourceName
   }
 
   function reviewRecord(task) {
-    return reviewSource.get(registry, task.namespace, task.slug)?.recordId
-      || sources.bySkillHubId(String(task.skillId))?.recordId || null;
+    const binding = reviewSource.get(registry, task.namespace, task.slug);
+    if (binding) return binding.recordId;
+    const source = sources.bySkillHubId(String(task.skillId));
+    return source?.registry === registry && source.namespace === task.namespace && source.slug === task.slug
+      ? source.recordId : null;
   }
 
   function canSeeReview(user, task) {
@@ -148,10 +141,12 @@ export function createSkillCenter(store, { url, namespace, readToken, sourceName
   }
 
   function reviewView(task) {
-    const status = { APPROVED: 'PUBLISHED', PENDING_REVIEW: 'PENDING', SCANNING: 'SCANNING' }[task.status] || task.status;
+    const phase = task.status === 'PENDING' && ['SCANNING', 'SCAN_FAILED'].includes(task.versionStatus) ? task.versionStatus : task.status;
+    const status = { APPROVED: 'PUBLISHED', PENDING_REVIEW: 'PENDING' }[phase] || phase;
     const binding = task.namespace && task.slug && reviewSource.get(registry, task.namespace, task.slug);
     return { id: task.id, skillName: task.slug, displayName: task.displayName, version: task.version,
       status, submittedAt: task.submittedAt, reason: task.reason,
+      ...(task.status === 'APPROVED' && binding?.recordId && !sources.byRecordId(binding.recordId) && { needsSourceLink: true }),
       ...(binding && binding.version === task.version && { submitter: binding.submitter }) };
   }
 
@@ -182,7 +177,7 @@ export function createSkillCenter(store, { url, namespace, readToken, sourceName
         throw error;
       }
     },
-    async list(user, query, recordId, favorites) {
+    async list(user, query, recordId, onlyFavorites) {
       const permissions = { canImport: canImport(user), canMaintain: canReview(user) };
       try {
         if (recordId) {
@@ -195,8 +190,8 @@ export function createSkillCenter(store, { url, namespace, readToken, sourceName
           });
           return { ...permissions, skills };
         }
-        const skills = await fromHub(() => favorites ? favoritesOf(user, query) : lookup(user, query, readToken));
-        return { ...permissions, skills: skills.map(skill => visible(user, skill, permissions.canMaintain || favorites))
+        const skills = await fromHub(() => onlyFavorites ? favoritesOf(user, query) : lookup(user, query, readToken));
+        return { ...permissions, skills: skills.map(skill => visible(user, skill, permissions.canMaintain || onlyFavorites))
           .filter(skill => skill && (permissions.canMaintain || skill.lifecycle?.status !== 'archived')) };
       } catch (error) {
         if (![403, 409, 502].includes(error.status)) throw error;
@@ -206,7 +201,7 @@ export function createSkillCenter(store, { url, namespace, readToken, sourceName
     async preview(user, markdown) {
       draftScope(user);
       if (typeof markdown !== 'string' || Buffer.byteLength(markdown) > 1024 * 1024) fail(400, '请选择 1 MB 以内的 SKILL.md 或填写正文');
-      const preview = await fromHub(() => importer.preview(markdown, readToken));
+      const preview = await fromHub(() => importer.preview(markdown));
       return { preview, missingFiles: missingSkillResources(markdown) };
     },
     async saveDraft(user, input, currentUser = () => user) {
@@ -295,19 +290,18 @@ export function createSkillCenter(store, { url, namespace, readToken, sourceName
         const existing = sources.byRecordId(recordId);
         if (existing && existing.skillHubId !== String(task.skillId)) fail(409, '该需求已关联其他办理方法');
       }
-      const result = await fromHub(() => review.decide(task.id, input.action, input.reason));
+      const needsSource = task.status === 'APPROVED' && input.action === 'approve' && task.namespace === sourceNamespace
+        && !sources.byRecordId(reviewRecord(task));
+      const result = needsSource ? task : await fromHub(() => review.decide(task.id, input.action, input.reason));
       const recordId = reviewRecord(result);
-      if (input.action === 'approve' && result.status === 'APPROVED' && recordId) {
-        await fromHub(async () => {
-          const published = await hub.get(result.namespace, result.slug, sourceToken, result.skillId);
-          if (!published || published.versionId !== result.skillVersionId) fail(502, '已通过审核，等待新版本进入广场');
-          if (!sources.byRecordId(recordId)) sources.claim({ skillHubId: String(published.id), recordId, registry,
-            namespace: published.namespace, slug: published.slug, registryVersionId: String(published.versionId) },
-          id => canReadSource(actor, id));
-        });
-      }
-      store.audit(actor.id, 'skill.review.' + input.action, recordId || result.slug, '成功',
+      if (!needsSource) store.audit(actor.id, 'skill.review.' + input.action, recordId || result.slug, '成功',
         `${input.action === 'approve' ? '批准发布' : '退回修订'} ${result.displayName} ${result.version}${result.reason ? '，' + result.reason : ''}`);
+      if (input.action === 'approve' && result.status === 'APPROVED' && recordId) {
+        sources.claim({ skillHubId: String(result.skillId), recordId, registry,
+          namespace: result.namespace, slug: result.slug, registryVersionId: String(result.skillVersionId) },
+        id => canReadSource(actor, id),
+        () => store.audit(actor.id, 'skill.source.claim', recordId, '成功', `关联办理方法 ${result.displayName} ${result.version}`));
+      }
       return { status: reviewView(result).status };
     },
     async claim(user, value, recordId, currentUser) {
@@ -336,14 +330,16 @@ export function createSkillCenter(store, { url, namespace, readToken, sourceName
       if (archived && !canManage) fail(404, '当前账号无法查看此办理方法');
       const body = !skill.lifecycle || canManage
         ? skillBody((await fromHub(() => hub.loadPublished(target.namespace, target.slug, reader, target.id)))?.markdown || '') : '';
-      const starred = favorite(user, target.id);
+      await favorites.importLegacy(user);
+      const starred = favorites.favorite(user, target.id);
       return { skill, body, starred, canManage, lifecycle: skill.lifecycle || null };
     },
     async star(user, value, method) {
       const target = selection(value);
       const result = await fromHub(() => targetOf(user, target, readToken, method === 'DELETE'));
       if (!result) fail(404, '当前账号无法使用此办理方法');
-      return { starred: favorite(user, target.id, method) };
+      await favorites.importLegacy(user);
+      return { starred: favorites.favorite(user, target.id, method) };
     },
     async change(user, value, action, reason, currentUser) {
       const target = selection(value);

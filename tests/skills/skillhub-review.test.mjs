@@ -61,6 +61,21 @@ test('分页读取角色审核队列及维护人的原生送审结果，只保�
   assert.deepEqual(seen.map(([role]) => role), ['reviewer', 'reviewer', 'reviewer', 'maintainer']);
 });
 
+test('用相同版本号重送后，旧审核脱钩不挡住新待审记录', async () => {
+  let replaced = { ...task, id: 28, status: 'REJECTED', skillVersionId: null };
+  const review = createSkillHubReview(async (_role, path) => {
+    if (path.endsWith('/scopes')) return [{ id: 1, slug: namespace }];
+    if (path.endsWith('/28')) return replaced;
+    return { items: [replaced, task], page: 0, size: 100, total: 2 };
+  }, [namespace]);
+  assert.deepEqual((await review.list('ALL')).map(row => row.id), [29]);
+  assert.deepEqual((await review.submissions()).map(row => row.id), [29]);
+  await assert.rejects(review.read(28), { status: 404, message: '该历史审核的原件已随版本替换，无法打开' });
+  await assert.rejects(review.decide(28, 'approve'), { status: 404 });
+  replaced = { ...replaced, status: 'PENDING' };
+  await assert.rejects(review.list('ALL'), { status: 502 });
+});
+
 test('摘要不读取正文，详情读取同一审核的原件并校验批准及退回结果', async () => {
   let reviewTask = task;
   let snapshot = {
@@ -86,6 +101,10 @@ test('摘要不读取正文，详情读取同一审核的原件并校验批准�
   snapshot = { ...snapshot, documentationPath: 'SKILL.md', documentationContent: markdown };
   assert.equal((await review.read(29)).displayName, '交付核对');
   assert.equal(seen.at(-1)[0], '/api/web/reviews/29/skill-detail?includeDocumentation=true');
+  snapshot = { ...snapshot, skill: { ...snapshot.skill, headlineVersion: { id: 22, status: 'SCANNING' } } };
+  assert.equal((await review.read(29)).versionStatus, 'SCANNING');
+  snapshot = { ...snapshot, skill: { ...snapshot.skill, headlineVersion: { id: 22, status: 'UNRECOGNIZED' } } };
+  assert.equal((await review.read(29)).versionStatus, undefined);
   await assert.rejects(review.decide(29, 'reject'), { status: 400 });
   assert.equal((await review.decide(29, 'reject', ' 缺少验收环节 ')).reason, '缺少验收环节');
   assert.equal((await review.decide(29, 'approve')).status, 'APPROVED');

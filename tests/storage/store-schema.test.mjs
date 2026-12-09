@@ -45,7 +45,8 @@ test('版本三会话库升级后使用历史索引，保留旧会话的账号�
   const store = openStore(':memory:', undefined, password, { username: 'qa.admin', name: '验收管理员' });
   try {
     const { db } = store;
-    db.exec(`DROP TABLE skill_review_sources; DROP TABLE skill_source_stars; DROP TABLE skill_use_lifecycle; DROP TABLE skillhub_accounts; DROP TABLE skillhub_sources;
+    db.exec(`DROP TABLE skill_favorite_removals; DROP TABLE skill_favorite_imports; DROP TABLE skill_review_sources;
+      DROP TABLE skill_source_stars; DROP TABLE skill_use_lifecycle; DROP TABLE skillhub_accounts; DROP TABLE skillhub_sources;
       DROP INDEX assistant_threads_history_order; ALTER TABLE users DROP COLUMN version; PRAGMA user_version=3;
       INSERT INTO users(username) VALUES ('other.member');`);
     const before = { id: 'THREAD-B', updatedAt: '2026-10-02T00:00:00.000Z' };
