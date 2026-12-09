@@ -251,7 +251,7 @@ function SkillReviews({ active, onPublished }: { active: boolean; onPublished: (
         {opened.error && <p role="alert" className="error">{opened.error} <button type="button" onClick={() => void openReview(review.id)}>重新读取稿件</button></p>}
         {!opened.error && !selected && <p role="status">正在读取审核稿件…</p>}
         {selected && <>
-          {source && <p><a href={'#' + workspaceRoute('record/' + source.id)} target="_blank" rel="noreferrer"
+          {source && <p><a href={'#' + workspaceRoute('record/' + source.id, new URLSearchParams())} target="_blank" rel="noreferrer"
             aria-label={`来源需求：${source.name}（新标签页）`}>
             来源需求：{source.name} <ArrowUpRight size={14} aria-hidden="true" />
           </a></p>}
