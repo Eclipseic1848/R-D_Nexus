@@ -383,6 +383,16 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
 
   await openSidebarItem(member.page, '平台能力', 'Skill 中心');
   await card(member.page, source).getByRole('button', { name: '查看技能详情' }).waitFor();
+  const firstCard = card(member.page), nextCard = card(member.page, source);
+  const desktop = member.page.viewportSize();
+  const firstDesktop = await firstCard.boundingBox(), nextDesktop = await nextCard.boundingBox();
+  assert.equal(firstDesktop.y, nextDesktop.y, '桌面端的两张技能卡片应并排');
+  assert.ok(nextDesktop.x >= firstDesktop.x + firstDesktop.width);
+  await member.page.setViewportSize({ width: 390, height: 844 });
+  const firstMobile = await firstCard.boundingBox(), nextMobile = await nextCard.boundingBox();
+  assert.equal(firstMobile.x, nextMobile.x, '手机端的两张技能卡片应纵排');
+  assert.ok(nextMobile.y >= firstMobile.y + firstMobile.height);
+  await member.page.setViewportSize(desktop);
   fixture.setSourceReadable(false);
   await openDetails(member.page, source);
   await detail(member.page).getByText('当前账号无法查看此办理方法').waitFor();
