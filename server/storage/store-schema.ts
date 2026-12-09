@@ -65,6 +65,22 @@ const migrations = [
         registry TEXT NOT NULL, skillHubId TEXT NOT NULL, PRIMARY KEY(username,registry,skillHubId)
       );`);
   },
+  (db: DatabaseSync) => {
+    db.exec(`CREATE TABLE skill_review_sources(
+      registry TEXT NOT NULL, namespace TEXT NOT NULL, slug TEXT NOT NULL,
+      draftId INTEGER NOT NULL, recordId TEXT REFERENCES records(id),
+      skillId INTEGER, version TEXT, revision INTEGER, submitter TEXT,
+      PRIMARY KEY(registry,namespace,slug), UNIQUE(registry,namespace,draftId)
+    );
+    CREATE TABLE skill_favorite_imports(
+      username TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+      registry TEXT NOT NULL, PRIMARY KEY(username,registry)
+    );
+    CREATE TABLE skill_favorite_removals(
+      username TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+      registry TEXT NOT NULL, skillHubId TEXT NOT NULL, PRIMARY KEY(username,registry,skillHubId)
+    );`);
+  },
 ];
 
 export function migrateStoreSchema(db: DatabaseSync) {

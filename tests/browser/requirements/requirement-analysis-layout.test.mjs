@@ -9,7 +9,8 @@ import { seedRecords } from '../../../server/fixtures/seed.mjs';
 test('同一历史会话续问后更新当前技能版本，目录暂不可读时保留上次结果', { timeout: 35_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
   const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password,
-    skillHub: { url: 'http://127.0.0.1:1', namespace: 'delivery', tokenKey: randomBytes(32).toString('hex') } });
+    skillHub: { url: 'http://127.0.0.1:1', namespace: 'delivery', readToken: 'test-reader',
+      serviceAccounts: { maintainer: { username: 'maintenance', password: 'fixture' }, reviewer: { username: 'reviewer', password: 'fixture' } } } });
   const skill = { id: 14, namespace: 'delivery', slug: 'check', displayName: '验收核对' };
   const first = { id: randomUUID(), title: '巡检用例核对', kind: 'requirement-analysis', updatedAt: new Date().toISOString(),
     selectedSkill: '14/delivery/check', messages: [{ id: randomUUID(), role: 'assistant', content: '已核对第一版。' }], materials: [] };
@@ -21,8 +22,8 @@ test('同一历史会话续问后更新当前技能版本，目录暂不可读�
   const page = await returningUserPage(browser, app);
   page.setDefaultTimeout(5_000);
   let version = '1.0.0';
-  await page.route('**/api/skill-center', route => route.fulfill({ json: { account: { userId: 'manager' },
-    skills: version ? [{ ...skill, version }] : [], ...(!version && { issue: '暂时无法读取 SkillHub' }) } }));
+  await page.route('**/api/skill-center', route => route.fulfill({ json: {
+    skills: version ? [{ ...skill, version }] : [], ...(!version && { issue: '办理方法暂时不可用' }) } }));
   await page.route('**/api/requirement-analysis/chat', route => {
     const { threadId, skill: selected, message } = route.request().postDataJSON();
     assert.deepEqual([threadId, selected], [first.id, first.selectedSkill]);

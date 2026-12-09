@@ -24,7 +24,7 @@ type Props = {
   activeDomain: string;
   domainNames: Record<string, string>;
   domainIcons: Record<string, LucideIcon>;
-  state: { user: { name: string; role: string }; canUseWence: boolean; canUseSkillHub?: boolean; canManageAssistantFeedback: boolean };
+  state: { user: { name: string; role: string }; canUseWence: boolean; canUseSkills?: boolean; canManageAssistantFeedback: boolean };
   position: string;
   pendingCount: number;
   navigate: (id: string) => void;
@@ -36,7 +36,7 @@ type Props = {
 export function SidebarNavigation({ route, activeDomain, domainNames, domainIcons, state, position,
   pendingCount, navigate, openPassword, logout, logoutState }: Props) {
   const canOpen = (id: string) => (id !== 'wence' || state.canUseWence)
-    && (id !== 'skill-center' || state.canUseSkillHub === true)
+    && (id !== 'skill-center' || state.canUseSkills === true)
     && (id !== 'accounts' || state.user.role === 'admin')
     && (id !== 'feedback-admin' || state.canManageAssistantFeedback);
   const currentGroup = canOpen(activeDomain) ? sections.find(section => section.pages.includes(activeDomain))?.id : undefined;

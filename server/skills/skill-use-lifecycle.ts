@@ -63,7 +63,7 @@ export function createSkillUseLifecycle(store: Store) {
         const changedAt = new Date().toISOString();
         save.run(registry, String(skillHubId), status, versionId, actor, changedAt, note);
         const label = { pause: '停用', resume: '恢复', archive: '归档' }[action];
-        store.audit(actor, 'skill.use.' + action, registry + '/skills/' + skillHubId, '成功',
+      store.audit(actor, 'skill.use.' + action, '办理方法 #' + skillHubId, '成功',
           `${label}办理方法，发布版本 ID ${versionId}${note ? '，' + note : ''}`);
         return status === 'active' ? null : { status, versionId, actor, changedAt, reason: note };
       });

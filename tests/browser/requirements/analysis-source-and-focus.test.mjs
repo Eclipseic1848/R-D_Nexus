@@ -10,9 +10,10 @@ import { currentAssistantStream } from '../../../server/assistants/assistant-str
 
 test('维护人从需求池关联其他经办人已发布的方法，观察员只能查看需求依据', { timeout: 45_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
-  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password, skillHub: {
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password, initialAdmin: { username: 'admin' }, skillHub: {
     url: 'http://127.0.0.1:1', namespace: 'delivery', sourceNamespace: 'sources',
-    sourceToken: 'test-reader', tokenKey: randomBytes(32).toString('hex'),
+    sourceToken: 'test-reader', readToken: 'test-reader',
+    serviceAccounts: { maintainer: { username: 'maintenance', password: 'fixture' }, reviewer: { username: 'reviewer', password: 'fixture' } },
   } });
   t.after(() => app.close());
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
@@ -26,7 +27,7 @@ test('维护人从需求池关联其他经办人已发布的方法，观察员�
     recordId, 'published', 1, new Date().toISOString(), JSON.stringify({ recordId, skill: { id: 'inspection-v1' } }));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   t.after(() => browser.close());
-  for (const account of ['manager', 'viewer']) {
+  for (const account of ['admin', 'manager', 'viewer']) {
     const page = await returningUserPage(browser, app);
     await page.goto(origin);
     await page.getByLabel('账号', { exact: true }).fill(account);
@@ -37,7 +38,7 @@ test('维护人从需求池关联其他经办人已发布的方法，观察员�
     await basis.getByText('请核对巡检材料').waitFor();
     assert.equal(await basis.getByRole('link', { name: '继续追问' }).count(), 0);
     const link = basis.getByRole('link', { name: '关联到 Skill 中心' });
-    if (account === 'manager') {
+    if (account === 'admin') {
       await link.click();
       await page.waitForURL('**/#skill-center?source=' + recordId);
       await page.getByRole('button', { name: '查看来源需求' }).click();

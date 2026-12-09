@@ -62,7 +62,6 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
       ];
     case 'skill-center':
       return [
-        step('[data-tour="skill-center-account"]', '管理你的 SkillHub 账户', '在这里关联账户或更新个人令牌。'),
         step('[data-tour="skill-center-views"]', '打开你的收藏和办理记录', '在技能广场查找方法，点「我的技能」查看收藏和近期使用，回到对应的对话。'),
         step('[data-tour="skill-center-search"]', '查找办理方法', '按名称或适用场景搜索已发布的方法。'),
         step('[data-tour="skill-center-use"]', '用到需求分析', '打开需求分析后，这项方法会成为本次会话的优先选择。'),

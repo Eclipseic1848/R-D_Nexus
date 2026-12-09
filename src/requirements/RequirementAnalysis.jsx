@@ -144,7 +144,7 @@ function ReviewDialog({ item, thread, changes, saved, saving, error, onChange, o
 const newComposerKey = entryId => 'new/' + entryId;
 const threadComposerKey = id => 'thread/' + id;
 
-export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, openRecord, onSaved, incoming, onThreadDeleted, initialSkill = '', initialTurn, canUseSkillHub }) {
+export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, openRecord, onSaved, incoming, onThreadDeleted, initialSkill = '', initialTurn, canUseSkills, canMaintainSkills }) {
   const [threads, setThreads] = useState([]);
   const [nextCursor, setNextCursor] = useState(null);
   const [activeId, setActiveId] = useState(() => threadId ?? analysisDrafts.threads.get(entryId) ?? '');
@@ -180,16 +180,16 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
   const [skillCatalog, setSkillCatalog] = useState(null);
   const messageCount = thread?.messages?.length;
   useEffect(() => {
-    if (!canUseSkillHub || (activeId && messageCount === undefined)) return;
+    if (!canUseSkills || (activeId && messageCount === undefined)) return;
     let active = true;
     api('/skill-center').then(result => {
       if (active) setSkillCatalog(previous => result.issue && previous ? previous : result);
     }).catch(() => { if (active) setSkillCatalog(previous => previous ?? { skills: [], issue: '暂时无法读取办理方法' }); });
     return () => { active = false; };
-  }, [canUseSkillHub, user?.id, activeId, messageCount]);
+  }, [canUseSkills, user?.id, activeId, messageCount]);
   const skillOptions = (skillCatalog?.skills || []).filter(item => !item.lifecycle).map(item => ({
     value: `${item.id}/${item.namespace}/${item.slug}`, name: item.displayName, version: item.version,
-    code: item.namespace + '/' + item.slug,
+    code: item.slug,
   }));
   const editing = thread?.analysis?.requirements?.find(item => item.id === editingId);
   const messages = thread?.messages || [];
@@ -327,7 +327,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
       const attached = await Promise.all(materials.map(encodeMaterial));
       if (generation !== loadGeneration.current) return;
       const { thread: updated } = await stream.request('/requirement-analysis/chat', {
-        ...(activeId && { threadId: activeId }), message: content, materials: attached, ...(canUseSkillHub && { skill }),
+        ...(activeId && { threadId: activeId }), message: content, materials: attached, ...(canUseSkills && { skill }),
       });
       setThreads(current => [updated, ...current.filter(item => item.id !== updated.id)]);
       if (!threadId) analysisDrafts.threads.set(entryId, updated.id);
@@ -390,7 +390,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
         })}</ul>
       </details>}
       <form className="rna-composer" ref={form} onSubmit={send}>
-        {canUseSkillHub && (skillCatalog?.account || skill) && <label className="rna-skill-picker" data-tour="analysis-skill">
+        {canUseSkills && (skillCatalog || skill) && <label className="rna-skill-picker" data-tour="analysis-skill">
           办理方法
           <select value={skill} disabled={loading || submitting} onChange={event => {
             updateComposer({ skill: event.target.value });
@@ -443,7 +443,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
       </div>}
     </div>
     </div>
-    {thread && <AnalysisLearning thread={thread} user={user} openRecord={openRecord} canUseSkillHub={canUseSkillHub} />}
+    {thread && <AnalysisLearning thread={thread} user={user} openRecord={openRecord} canMaintainSkills={canMaintainSkills} />}
     {editing && !loading && <ReviewDialog item={editing} thread={thread} changes={drafts[editingId]} saved={thread.savedItems?.[editingId]} saving={saving} error={reviewError}
       onChange={updateDraft} onClose={closeReview} onSave={saveReview} onReload={reloadReview} />}
     </>}
