@@ -5,7 +5,7 @@ import type { SkillHubSessionRequest } from './skillhub-session.ts';
 
 type DraftInput = {
   namespace: string; markdown: string; source: string;
-  license?: string; displayName?: string; expectedRevision?: number;
+  license?: string; displayName?: string; expectedRevision?: number; expectedDraftId?: number;
 };
 type Draft = { id: number; revision: number; name: string; requirement: string };
 type Scope = { namespace: string };
@@ -91,6 +91,7 @@ export function createSkillHubAuthoring(requestRole: SkillHubSessionRequest) {
       if ((input.license !== undefined && typeof input.license !== 'string')
           || (input.displayName !== undefined && typeof input.displayName !== 'string')) fail(400, '中文名和许可须为文本');
       if (input.expectedRevision !== undefined && !validId(input.expectedRevision)) fail(400, '草稿修订号无效');
+      if (input.expectedDraftId !== undefined && !validId(input.expectedDraftId)) fail(400, '草稿编号无效');
       const { name: skillName } = prepareSkillHubPackage(input.markdown);
       const name = draftName(namespace, source);
       const identity = { from: 'rd-nexus', namespace, source };
@@ -106,7 +107,7 @@ export function createSkillHubAuthoring(requestRole: SkillHubSessionRequest) {
       }
       let draft = await findDraft();
       if (!draft) {
-        if (input.expectedRevision !== undefined) fail(409, '此草稿已删除，请重新导入');
+        if (input.expectedRevision !== undefined || input.expectedDraftId !== undefined) fail(409, '此草稿已删除，请重新导入');
         try {
           draft = draftOf(await request(draftsPath, 'POST', { namespaceSlug: namespace, name, requirement }), name);
         } catch (error) {
@@ -119,14 +120,34 @@ export function createSkillHubAuthoring(requestRole: SkillHubSessionRequest) {
       if (!origin || origin.from !== identity.from || origin.namespace !== namespace || origin.source !== source) {
         fail(409, '该草稿已存在，原始来源与此次导入不一致');
       }
-      if (origin.skillName !== skillName) fail(409, '此来源已有办理方法，请沿用原有英文标识');
+      function conflict(existing: Draft, message: string): never {
+        const existingDraft = { id: existing.id, revision: existing.revision,
+          displayName: typeof origin?.displayName === 'string' && origin.displayName || origin?.skillName };
+        throw Object.assign(new Error(message), { status: 409, details: { existingDraft } });
+      }
+      if (input.expectedDraftId !== undefined && input.expectedDraftId !== draft.id) {
+        conflict(draft, '此来源的草稿已更换，请打开现有草稿后核对');
+      }
+      if (origin.skillName !== skillName) conflict(draft, '此来源已有办理方法，请沿用原有英文标识');
       if ((input.license !== undefined && input.license !== (origin.license ?? ''))
           || (input.displayName !== undefined && input.displayName !== origin.displayName
             && (origin.displayName || input.displayName !== origin.skillName))) {
-        fail(409, '此来源已有草稿，中文名和许可沿用建稿记录。本次正文尚未保存');
+        conflict(draft, '此来源已有草稿，中文名和许可沿用建稿记录。本次正文尚未保存');
       }
-      const filePath = draftsPath + '/' + draft.id + '/files';
+      const draftPath = draftsPath + '/' + draft.id;
+      const filePath = draftPath + '/files';
       const hash = createHash('sha256').update(input.markdown, 'utf8').digest('hex');
+      async function matchingRevision(latest: Draft) {
+        const file = await request(filePath + '/content?path=SKILL.md');
+        if (!record(file) || file.path !== 'SKILL.md' || file.sha256 !== hash) return null;
+        const verified = draftOf(await request(draftPath), name);
+        return verified.id === latest.id && verified.revision === latest.revision ? latest.revision : null;
+      }
+      if (input.expectedRevision === undefined && draft.revision > 1) {
+        const revision = await matchingRevision(draft);
+        if (revision) return { id: draft.id, revision, name, changed: false };
+        conflict(draft, '此来源已有草稿，请打开并核对后再更新正文');
+      }
       try {
         const result = await request(filePath, 'PUT', {
           path: 'SKILL.md', content: input.markdown, contentType: 'text/markdown', encoding: 'text',
@@ -139,16 +160,10 @@ export function createSkillHubAuthoring(requestRole: SkillHubSessionRequest) {
         return { id: saved.id, revision: saved.revision, name, changed: result.revisionAdvanced };
       } catch (error) {
         if (!(error instanceof SkillHubError) || ![409, 503].includes(error.status)) throw error;
-        const latest = draftOf(await request(draftsPath + '/' + draft.id), name);
-        const file = await request(filePath + '/content?path=SKILL.md');
-        if (latest.id === draft.id && record(file) && file.path === 'SKILL.md' && file.sha256 === hash) {
-          const verified = draftOf(await request(draftsPath + '/' + draft.id), name);
-          if (verified.id === latest.id && verified.revision === latest.revision) {
-            return { id: draft.id, revision: latest.revision, name, changed: false };
-          }
-          fail(409, '草稿已被修改，请重新打开后核对本次内容');
-        }
-        if (error.status === 409) fail(409, '草稿已被修改，请重新打开后核对本次内容');
+        const latest = draftOf(await request(draftPath), name);
+        const revision = latest.id === draft.id && await matchingRevision(latest);
+        if (revision) return { id: draft.id, revision, name, changed: false };
+        if (error.status === 409) conflict(latest, '草稿已被修改，请重新打开后核对本次内容');
         throw error;
       }
     },

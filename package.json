@@ -27,6 +27,7 @@
     "diff": "9.0.0",
     "fflate": "0.8.4",
     "lucide-react": "^0.469.0",
+    "marked": "18.4.1",
     "partial-json": "0.1.7",
     "react": "19.2.0",
     "react-dom": "19.2.0",

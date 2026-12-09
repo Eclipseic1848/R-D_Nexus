@@ -252,19 +252,17 @@ export function AnalysisLearning({ thread, user, openRecord, canMaintainSkills }
   const [open, setOpen] = useState(false);
   const trigger = useRef(null);
   const knowledge = thread?.reuse?.knowledge || [];
-  const skills = thread?.reuse?.skills || [];
   const canLearn = user?.role !== 'viewer' && Object.keys(thread?.savedItems || {}).length > 0;
-  if (!canLearn && !knowledge.length && !skills.length) return null;
+  if (!canLearn && !knowledge.length) return null;
   return <section className="aln-entry" aria-label="知识与办理方法">
-    {(knowledge.length > 0 || skills.length > 0) && <details className="aln-reuse" open>
-      <summary><FileText size={15} />本轮引用的知识和采用的办法</summary>
+    {knowledge.length > 0 && <details className="aln-reuse" open>
+      <summary><FileText size={15} />最近回复引用的知识</summary>
       <ul>
         {knowledge.map(item => <li key={item.id}><BookOpen size={14} /><span>引用知识 v{item.version}</span>
           {item.recordId && openRecord
             ? <button type="button" className="text-button" onClick={() => openRecord(item.recordId)}>{item.title || item.sourceName}<ArrowUpRight size={13} /></button>
             : <strong>{item.title || item.sourceName}</strong>}
         </li>)}
-        {skills.map(item => <li key={item.id}><Sparkles size={14} /><span>办理方法 v{item.version}</span><strong>{item.name}</strong></li>)}
       </ul>
     </details>}
     {canLearn && <button ref={trigger} type="button" {...assistantPurposeProps('analysis.learn')} className="aln-open" onClick={() => setOpen(true)}><Sparkles size={16} aria-hidden="true" />整理知识与办理方法</button>}

@@ -83,6 +83,7 @@ test('摘要不读取正文，详情读取同一审核的原件并校验批准�
   let snapshot = {
     skill: { id: 11, namespace, slug: 'delivery-check', displayName: '交付核对', headlineVersion: { id: 22 } },
     activeVersion: '1.1.0', documentationPath: 'README.md', documentationContent: '另有 README',
+    versions: [{ id: 20, version: '1.0.0', changelog: '已发布的旧说明' }, { id: 22, version: '1.1.0', changelog: '本次补齐验收门槛' }],
   };
   const seen = [];
   const review = createSkillHubReview(async (role, path, method = 'GET', body) => {
@@ -99,6 +100,7 @@ test('摘要不读取正文，详情读取同一审核的原件并校验批准�
   assert.equal((await review.summary(29)).skillVersionId, 22);
   assert.equal(seen.length, 1);
   assert.equal((await review.read(29)).markdown, markdown);
+  assert.equal((await review.read(29)).changelog, '本次补齐验收门槛');
   assert.equal(seen.at(-1)[0], '/api/web/reviews/29/file?path=SKILL.md');
   snapshot = { ...snapshot, documentationPath: 'SKILL.md', documentationContent: markdown };
   assert.equal((await review.read(29)).displayName, '交付核对');
@@ -119,4 +121,20 @@ test('摘要不读取正文，详情读取同一审核的原件并校验批准�
   reviewTask = { ...task, namespace: 'other' };
   await assert.rejects(review.read(29), { status: 404 });
   assert.equal(seen.at(-1)[0], '/api/web/reviews/29');
+});
+
+test('重审时读取同一技能在本稿送审前最近的退回意见，包括被同版本替代的旧稿', async () => {
+  const old = { ...task, id: 25, status: 'REJECTED', reviewedAt: '2026-12-07T12:00:00Z', skillVersionId: null,
+    subjectVersionId: 17, reviewComment: '请补齐来源验收附件' };
+  const later = { ...old, id: 30, reviewedAt: '2026-12-08T11:00:00Z', reviewComment: '以后另一次的退回' };
+  const other = { ...old, id: 27, subjectId: 12, skillSlug: 'delivery-check-other', reviewComment: '其他技能的退回' };
+  const review = createSkillHubReview(async (_role, path) => {
+    if (path.endsWith('/scopes')) return [{ id: 1, slug: namespace }];
+    const { searchParams } = new URL(path, 'https://test.invalid');
+    assert.equal(searchParams.get('status'), 'REJECTED');
+    assert.equal(searchParams.get('q'), task.skillSlug);
+    return { items: [later, other, old], total: 3, size: 100, page: 0 };
+  }, [namespace]);
+  assert.deepEqual(await review.previousRejection({ ...task, slug: task.skillSlug, skillId: task.subjectId }),
+    { reason: old.reviewComment, version: old.version, reviewedAt: old.reviewedAt });
 });

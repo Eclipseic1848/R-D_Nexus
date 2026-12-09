@@ -64,8 +64,21 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
       return [
         step('[data-tour="skill-center-views"]', '打开你的收藏和办理记录', '在技能广场查找方法，点「我的技能」查看收藏和近期使用，回到对应的对话。'),
         step('[data-tour="skill-center-search"]', '查找办理方法', '按名称或适用场景搜索已发布的方法。'),
+        step('[data-tour="skill-center-star"]', '收藏常用方法', '收藏后，可从「我的技能」再次使用。'),
         step('[data-tour="skill-center-use"]', '用到需求分析', '打开需求分析后，这项方法会成为本次会话的优先选择。'),
         step('[data-tour="skill-center-maintenance"]', '办理方法维护', '从维护管理查看当前岗位可办理的技能事项。'),
+      ];
+    case 'skill-center/mine':
+      return [
+        step('[data-tour="skill-center-search"]', '查找已收藏的方法', '按名称或适用场景查找自己收藏的方法。'),
+        step('[data-tour="skill-center-recent"]', '回到实际使用的回复', '点一条使用记录，核对当时采用的版本。'),
+      ];
+    case 'skill-center/manage':
+      return [
+        step('[data-tour="skill-center-drafts"]', '处理退回草稿', '先看退回原因，修改原稿并重新送审。'),
+        step('[data-tour="skill-center-import"]', '导入办理方法', '核对文件内容、来源和版本后保存草稿。'),
+        step('[data-tour="skill-review-views"]', '找到待审核稿件', '打开待审稿，核对本次修订和有权查看的来源需求，再决定发布或退回。'),
+        step('[data-tour="skill-manage-release"]', '核对已发布的版本', '从这里查运行状态，确认新版本是否已经可用。'),
       ];
     case 'knowledge-library':
       return [

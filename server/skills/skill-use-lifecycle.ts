@@ -10,7 +10,7 @@ type Restriction = Decision & { status: 'paused' | 'archived' };
 type Entry = Restriction | (Decision & { status: 'active' });
 type Change = {
   registry: string; skillHubId: number | string; versionId: number;
-  action: 'pause' | 'resume' | 'archive'; actor: string; reason?: string;
+  action: 'pause' | 'resume' | 'activate' | 'archive'; actor: string; reason?: string;
 };
 
 function fail(status: number, message: string): never { throw Object.assign(new Error(message), { status }); }
@@ -56,15 +56,20 @@ export function createSkillUseLifecycle(store: Store) {
             if (previous.versionId !== versionId) fail(409, '停用时的版本已被替代，无法恢复');
             if (previous.status === 'active') return null;
             status = 'active';
+          } else if (action === 'activate') {
+            if (previous?.status === 'active' && previous.versionId === versionId) return null;
+            if (previous?.status !== 'paused' || previous.versionId === versionId) fail(409, '没有待启用的新版办理方法');
+            status = 'active';
           } else {
-            fail(400, '请选择停用、恢复或归档');
+            fail(400, '请选择停用、恢复、启用新版或归档');
           }
         }
         const changedAt = new Date().toISOString();
         save.run(registry, String(skillHubId), status, versionId, actor, changedAt, note);
-        const label = { pause: '停用', resume: '恢复', archive: '归档' }[action];
-      store.audit(actor, 'skill.use.' + action, '办理方法 #' + skillHubId, '成功',
-          `${label}办理方法，发布版本 ID ${versionId}${note ? '，' + note : ''}`);
+        const label = { pause: '停用办理方法', resume: '恢复办理方法', activate: '启用新版办理方法', archive: '归档办理方法' }[action];
+        const previousPause = action === 'activate' ? `，原停用版本 ID ${previous?.versionId}` : '';
+        store.audit(actor, 'skill.use.' + action, '办理方法 #' + skillHubId, '成功',
+          `${label}，发布版本 ID ${versionId}${previousPause}${note ? '，' + note : ''}`);
         return status === 'active' ? null : { status, versionId, actor, changedAt, reason: note };
       });
     },

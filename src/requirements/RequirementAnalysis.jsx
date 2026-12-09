@@ -178,23 +178,46 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
   const thread = threads.find(item => item.id === activeId);
   const { message = '', materials = [], skill = thread ? thread.selectedSkill || '' : initialSkill } = composers.get(composerKey) || {};
   const [skillCatalog, setSkillCatalog] = useState(null);
+  const [skillCatalogAttempt, setSkillCatalogAttempt] = useState(0);
+  const [selectedMethod, setSelectedMethod] = useState(null);
   const messageCount = thread?.messages?.length;
   useEffect(() => {
     if (!canUseSkills || (activeId && messageCount === undefined)) return;
     let active = true;
     api('/skill-center').then(result => {
-      if (active) setSkillCatalog(previous => result.issue && previous ? previous : result);
-    }).catch(() => { if (active) setSkillCatalog(previous => previous ?? { skills: [], issue: '暂时无法读取办理方法' }); });
+      if (active) setSkillCatalog(previous => result.issue ? { skills: previous?.skills || [], issue: result.issue } : result);
+    }).catch(error => {
+      if (active) setSkillCatalog(previous => ({ skills: previous?.skills || [], issue: error.message }));
+    });
     return () => { active = false; };
-  }, [canUseSkills, user?.id, activeId, messageCount]);
-  const skillOptions = (skillCatalog?.skills || []).filter(item => !item.lifecycle).map(item => ({
+  }, [canUseSkills, user?.id, activeId, messageCount, skillCatalogAttempt]);
+  useEffect(() => {
+    if (!canUseSkills || !skill) return;
+    let active = true;
+    api('/skill-center/selection?' + new URLSearchParams({ skill })).then(result => {
+      if (active) setSelectedMethod({ key: skill, skill: result.skill });
+    }).catch(error => {
+      const retryable = ![403, 404].includes(error.status);
+      if (active) setSelectedMethod(previous => ({ key: skill, issue: error.message, retryable,
+        skill: retryable && previous?.key === skill ? previous.skill : undefined }));
+    });
+    return () => { active = false; };
+  }, [canUseSkills, skill, activeId, messageCount, skillCatalogAttempt]);
+  const method = selectedMethod?.key === skill ? selectedMethod : null;
+  const skillOptions = (skillCatalog?.skills || []).filter(item => !item.lifecycle
+    && `${item.id}/${item.namespace}/${item.slug}` !== skill).map(item => ({
     value: `${item.id}/${item.namespace}/${item.slug}`, name: item.displayName, version: item.version,
     code: item.slug,
   }));
+  if (method?.skill) {
+    const { displayName, version, slug } = method.skill;
+    skillOptions.unshift({ value: skill, name: displayName || slug, version, code: slug });
+  }
   const editing = thread?.analysis?.requirements?.find(item => item.id === editingId);
   const messages = thread?.messages || [];
   const materialNames = new Map(thread?.materials?.map(item => [item.id, item.name]));
-  const canSend = !loading && !submitting && !saving && !loadError && (message.trim() || materials.length);
+  const canSend = !loading && !submitting && !saving && !loadError && (!canUseSkills || !skill || method?.skill && !method.issue)
+    && (message.trim() || materials.length);
 
   const load = useCallback(async (requestedId) => {
     const generation = Symbol();
@@ -335,7 +358,13 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
       if (composers.get(composerKey) === sentDraft) composers.delete(composerKey);
       refreshComposer();
     } catch (error) {
-      if (!isAssistantStreamAbort(error)) setInputError(error.message);
+      if (!isAssistantStreamAbort(error)) {
+        setInputError(error.message);
+        if (skill && error.status === 404) {
+          setSelectedMethod(null);
+          setSkillCatalogAttempt(value => value + 1);
+        }
+      }
     } finally {
       setPending(null);
       setSubmitting(false);
@@ -367,6 +396,10 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
             <strong>{item.role === 'user' ? '你' : '需求助手'}</strong>
             {item.role === 'assistant' && <AssistantProcessTrace trace={item.replyMeta?.trace} />}
             {item.content && (item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>)}
+            {item.role === 'assistant' && item.skillLoads?.length > 0 &&
+              <ul className="rna-turn-skills" aria-label="本轮采用的办理方法">
+                {item.skillLoads.map(methodUsed => <li key={methodUsed.id}>{methodUsed.name} · {methodUsed.version}</li>)}
+              </ul>}
             {names.length > 0 && <small>{names.join('、')}</small>}
             {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta}
               text={item.copyText ?? requirementReplyText(item.content, item === messages.at(-1) ? thread?.analysis : undefined)} />}
@@ -390,19 +423,24 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
         })}</ul>
       </details>}
       <form className="rna-composer" ref={form} onSubmit={send}>
-        {canUseSkills && (skillCatalog || skill) && <label className="rna-skill-picker" data-tour="analysis-skill">
+        {canUseSkills && <label className="rna-skill-picker" data-tour="analysis-skill">
           办理方法
           <select value={skill} disabled={loading || submitting} onChange={event => {
             updateComposer({ skill: event.target.value });
             setInputError('');
           }}>
             <option value="">自动选择</option>
-            {skill && !skillOptions.some(item => item.value === skill) && <option value={skill} disabled>请选择可用的办理方法</option>}
+            {skill && !method?.skill && <option value={skill} disabled>{method?.issue ? '请选择可用的办理方法' : '正在核对所选方法…'}</option>}
             {skillOptions.map(item => <option key={item.value} value={item.value}>{item.name} · {item.version}
               {skillOptions.some(other => other.value !== item.value && other.name === item.name) && ' · ' + item.code}
             </option>)}
           </select>
         </label>}
+        {canUseSkills && (method?.issue || skillCatalog?.issue) && <div className="rna-input-error" role="alert">
+          {method?.issue || skillCatalog?.issue}
+          {(method?.retryable || skillCatalog?.issue) && <button type="button" className="text-button"
+            onClick={() => setSkillCatalogAttempt(value => value + 1)}>重新读取办理方法</button>}
+        </div>}
         {materials.length > 0 && <div className="rna-attachments" aria-label="待发送资料">
           {materials.map(file => <span key={fileKey(file)}><FileText size={14} />{file.name}
             <button type="button" aria-label={`移除 ${file.name}`} disabled={submitting} onClick={() => { updateComposer({ materials: materials.filter(item => item !== file) }); setInputError(''); }}><X size={13} /></button>

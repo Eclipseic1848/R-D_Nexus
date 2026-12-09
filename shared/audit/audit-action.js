@@ -22,6 +22,7 @@ const actionNames = {
   'skill.source.claim': '关联办理方法来源',
   'skill.use.pause': '停用办理方法',
   'skill.use.resume': '恢复办理方法',
+  'skill.use.activate': '启用新版办理方法',
   'skill.use.archive': '归档办理方法',
   'account.create': '创建账户',
   'account.update': '更新账户授权',
