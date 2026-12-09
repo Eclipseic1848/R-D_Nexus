@@ -74,7 +74,7 @@ test('员工在窄屏用键盘搜索、收藏、回查和就地恢复读取', { 
   await press(page.getByRole('button', { name: '收藏：' + skill.displayName, exact: true }));
   assert.equal(await page.getByRole('button', { name: '取消收藏：' + skill.displayName, exact: true }).getAttribute('aria-pressed'), 'true');
   await press(page.getByRole('button', { name: '我的技能' }));
-  await page.waitForURL('**/#skill-center?favorite=1');
+  await page.waitForURL(url => decodeURIComponent(url.hash) === '#skill-center?favorite=1');
   await page.waitForFunction(() => document.querySelector('.skill-search input')?.value === '');
   const title = page.getByRole('heading', { name: '已收藏的办理方法' });
   const history = page.getByRole('region', { name: '近期使用' });
