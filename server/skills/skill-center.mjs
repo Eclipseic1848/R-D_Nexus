@@ -229,7 +229,8 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
         const binding = reviewSource.get(registry, space, draft.skillName);
         if (binding?.draftId !== draft.id || !binding.skillId) return { draft };
         const status = await review.status({ namespace: space, slug: draft.skillName, skillId: binding.skillId, version: binding.version });
-        const latest = status.status === 'REJECTED' ? (await review.submissions()).find(task => task.skillVersionId === status.id) : null;
+        const latest = status.status === 'REJECTED' ? (await review.list('REJECTED', draft.skillName))
+          .find(task => task.namespace === space && task.skillId === binding.skillId && task.skillVersionId === status.id) : null;
         return { draft: { ...draft, review: { status: reviewView(status).status, version: binding.version, reason: latest?.reason } } };
       });
     },

@@ -43,22 +43,25 @@ test('通过维护角色以原件 ZIP 送审，按精确位置查询扫描状态
   ]);
 });
 
-test('分页读取角色审核队列及维护人的原生送审结果，只保留指定空间内的技能版本', async () => {
+test('分页读取指定空间内的审核队列，按技能标识取回退回意见', async () => {
   const seen = [];
   const review = createSkillHubReview(async (role, path) => {
     seen.push([role, path]);
     const { pathname, searchParams } = new URL(path, 'http://test.invalid');
     if (pathname.endsWith('/scopes')) return [{ id: 1, slug: namespace }, { id: 2, slug: 'other' }];
     const page = Number(searchParams.get('page'));
-    if (pathname.endsWith('/my-submissions')) return { items: [{ ...task, status: 'REJECTED', reviewComment: '缺少验收环节' }], page, size: 100, total: 1 };
     assert.equal(searchParams.get('namespaceId'), '1');
-    assert.equal(searchParams.get('status'), 'APPROVED');
     assert.equal(searchParams.get('originType'), 'USER');
+    if (searchParams.get('status') === 'REJECTED') {
+      assert.equal(searchParams.get('q'), 'delivery-check');
+      return { items: [{ ...task, status: 'REJECTED', reviewComment: '缺少验收环节' }], page, size: 100, total: 1 };
+    }
+    assert.equal(searchParams.get('status'), 'APPROVED');
     return { items: page === 0 ? [{ ...task, namespace: 'other' }] : [{ ...task, status: 'APPROVED' }], page, size: 1, total: 2 };
   }, [namespace]);
   assert.deepEqual((await review.list('APPROVED')).map(row => [row.id, row.status]), [[29, 'APPROVED']]);
-  assert.deepEqual((await review.submissions()).map(row => [row.id, row.reason]), [[29, '缺少验收环节']]);
-  assert.deepEqual(seen.map(([role]) => role), ['reviewer', 'reviewer', 'reviewer', 'maintainer']);
+  assert.deepEqual((await review.list('REJECTED', 'delivery-check')).map(row => [row.id, row.reason]), [[29, '缺少验收环节']]);
+  assert.ok(seen.every(([role]) => role === 'reviewer'));
 });
 
 test('用相同版本号重送后，旧审核脱钩不挡住新待审记录', async () => {
@@ -69,7 +72,6 @@ test('用相同版本号重送后，旧审核脱钩不挡住新待审记录', as
     return { items: [replaced, task], page: 0, size: 100, total: 2 };
   }, [namespace]);
   assert.deepEqual((await review.list('ALL')).map(row => row.id), [29]);
-  assert.deepEqual((await review.submissions()).map(row => row.id), [29]);
   await assert.rejects(review.read(28), { status: 404, message: '该历史审核的原件已随版本替换，无法打开' });
   await assert.rejects(review.decide(28, 'approve'), { status: 404 });
   replaced = { ...replaced, status: 'PENDING' };

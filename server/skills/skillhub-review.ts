@@ -120,17 +120,14 @@ export function createSkillHubReview(request: SkillHubSessionRequest, namespaces
       if (!record(value) || !validId(value.id) || value.version !== version || !listed(versionStatuses, value.status)) throw new SkillHubError(502);
       return { id: value.id, version, status: value.status };
     },
-    submissions() {
-      return listTasks('maintainer', `${reviews}/my-submissions`, new URLSearchParams());
-    },
-    async list(status: ReviewStatus | 'ALL' = 'PENDING') {
+    async list(status: ReviewStatus | 'ALL' = 'PENDING', query = '') {
       if (status !== 'ALL' && !listed(reviewStatuses, status)) fail(400, '请选择有效的审核状态');
       const scopes = await request('reviewer', `${reviews}/scopes`);
       if (!Array.isArray(scopes)) throw new SkillHubError(502);
       const requested = scopes.filter(scope => record(scope) && typeof scope.slug === 'string' && spaces.has(scope.slug));
       const pages = await Promise.all(requested.map(scope => {
         if (!validId(scope.id)) throw new SkillHubError(502);
-        const params = new URLSearchParams({ status, namespaceId: String(scope.id), originType: 'USER' });
+        const params = new URLSearchParams({ status, namespaceId: String(scope.id), originType: 'USER', ...(query && { q: query }) });
         return listTasks('reviewer', reviews, params, scope.slug);
       }));
       return pages.flat().sort((a, b) => b.submittedAt.localeCompare(a.submittedAt) || b.id - a.id);
