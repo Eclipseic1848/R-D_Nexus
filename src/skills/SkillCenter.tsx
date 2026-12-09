@@ -359,6 +359,7 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
   }
 
   const tour = showingMaintenance ? 'skill-center/manage' : favorites ? 'skill-center/mine' : 'skill-center';
+  const showCards = !sourceRecordId && !managingPublished;
   return <div className="skill-center" data-tour-page={current || readError ? tour : undefined}>
     {!sourceRecordId && <nav className="skill-actions" aria-label="Skill 中心视图" data-tour="skill-center-views">
       <button type="button" className={!favorites && !showingMaintenance ? 'primary' : ''} aria-pressed={!favorites && !showingMaintenance} onClick={() => showFavorites(false)}>技能广场</button>
@@ -374,7 +375,7 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
         data-tour="skill-manage-release" aria-controls={managingPublished ? 'skill-list-panel' : undefined} aria-expanded={managingPublished}
         onClick={() => setShowPublished(value => !value)}>{managingPublished ? '收起已发布技能' : '管理已发布技能'}</button>}
     </section>}
-    {(!showingMaintenance || managingPublished) && <section id="skill-list-panel" className="panel content-panel" aria-labelledby="skill-list-title">
+    {(!showingMaintenance || managingPublished) && <section id="skill-list-panel" className={showCards ? 'skill-catalog' : 'panel content-panel'} aria-labelledby="skill-list-title">
       <div className="panel-title"><h2 id="skill-list-title" ref={listTitle} tabIndex={-1}>{managingPublished ? '已发布技能' : favorites ? '已收藏的办理方法' : '需求分析办理方法'}</h2></div>
       {sourceRecordId && catalog?.sourceTitle && <p>来源需求　<strong>{catalog.sourceTitle}</strong> <button type="button" className="text-button" onClick={() => openRecord(sourceRecordId)}>查看来源需求</button></p>}
       {claimed && <p role="status">{claimed}</p>}
@@ -393,9 +394,10 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
       {readError || (current && catalog?.issue) ? <div role="alert" className="error">{readError || catalog?.issue} <button type="button" onClick={() => setRevision(value => value + 1)}>重新读取</button></div>
         : !current ? <p role="status">正在读取办理方法…</p>
         : !catalog?.skills.length ? <p role="status">{page || catalog?.more ? '本页没有可查看的办理方法。' : query ? '没有找到匹配的办理方法。' : favorites ? '还没有收藏办理方法。' : '当前没有可用于需求分析的办理方法。'}</p>
-        : <ul className="skill-results">{catalog.skills.map(skill => <li key={skill.id}>
-          <div className="skill-result-heading"><h3>{skill.displayName || skill.slug}</h3><span className="muted">版本 {skill.version}</span>
-            {skill.lifecycle && <span>{lifecycleLabel(skill.lifecycle)}</span>}
+        : <ul className={showCards ? 'skill-cards' : 'skill-results'} aria-labelledby="skill-list-title">{catalog.skills.map(skill => <li key={skill.id} className={expanded === skill.id ? 'skill-expanded' : undefined}>
+          <div className="skill-result-heading"><h3>{skill.displayName || skill.slug}</h3>
+            <div className="skill-method-meta"><span className="muted">版本 {skill.version}</span>
+              {skill.lifecycle && <span>{lifecycleLabel(skill.lifecycle)}</span>}</div>
             {!sourceRecordId && !managingPublished && (!skill.lifecycle || skill.starred || favorites) &&
               <button type="button" className="skill-list-star" data-tour="skill-center-star" aria-pressed={skill.starred ?? favorites}
                 aria-label={((skill.starred ?? favorites) ? '取消收藏：' : '收藏：') + (skill.displayName || skill.slug)}

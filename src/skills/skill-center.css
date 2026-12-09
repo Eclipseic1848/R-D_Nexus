@@ -27,6 +27,25 @@
 .skill-lifecycle { margin-top: 12px; gap: 8px; }
 .skill-list-feedback:empty { margin: 0; }
 .skill-result-heading .skill-list-star { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; }
+.skill-method-meta { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+.skill-catalog > .panel-title { padding: 0 0 14px; }
+.skill-catalog .skill-search .field { flex: 1 1 11rem; max-width: 340px; }
+.skill-catalog > [role="status"]:not(:empty), .skill-catalog > [role="alert"] { margin: 10px 0; }
+.skill-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: 16px; list-style: none; margin: 0; padding: 0; }
+.skill-cards > li { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 18px; background: white; border: 1px solid var(--border); border-radius: 9px; overflow-wrap: anywhere; }
+.skill-cards > .skill-expanded { grid-column: 1 / -1; }
+.skill-cards .skill-result-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 12px; }
+.skill-cards h3 { font-size: 16px; line-height: 1.5; }
+.skill-cards .skill-method-meta { grid-column: 1; }
+.skill-cards .skill-list-star { grid-area: 1 / 2 / span 2; padding: 6px 8px; font-size: 12px; }
+.skill-cards .skill-list-star[aria-pressed="true"] { color: var(--primary); border-color: var(--primary-border); background: var(--primary-soft); }
+.skill-cards > li > p { color: var(--ink-soft); }
+.skill-cards > li > .skill-actions { gap: 6px 12px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border-soft); }
+.skill-cards [data-tour="skill-center-use"] { color: var(--primary); border-color: var(--primary-border); background: var(--primary-tint); }
+.skill-cards .skill-detail { margin-top: 0; }
+@media (max-width: 700px) {
+  .skill-cards .skill-list-star, .skill-cards > li > .skill-actions button { min-height: 44px; }
+}
 .skill-published-toggle { justify-self: start; }
 .skill-pagination { margin-top: 16px; }
 .skill-markdown { line-height: 1.6; overflow-wrap: anywhere; margin-bottom: 12px; }
