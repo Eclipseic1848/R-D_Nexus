@@ -769,6 +769,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
   }
   const skillCenter = skillHub && createSkillCenter(store, skillHub, {
     canReadSource: (user, id) => learning.published(user).some(entry => entry.recordId === id),
+    sourceSkillName: (user, id) => learning.published(user).find(entry => entry.recordId === id)?.skill?.name,
+    maintainerName: '系统管理员',
     canManageSource: canManageSkillSource,
     canImport: user => feedbackAdmin(user, administrator),
     canReview: user => !feedbackAdmin(user, administrator) && isManagementRole(user.role)
@@ -778,6 +780,26 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
   }, skillSources);
   const analysisWorkspace = createAnalysisWorkspace(store, learning, canReadAnalysisSources, sourceAccess.dependencies,
     skillCenter?.forTurn, recordId => !!skillSources.byRecordId(recordId));
+  async function recentSkillTurns(user) {
+    const recent = [], readableThreads = new Map();
+    const size = 30;
+    for (let offset = 0; recent.length < 8; offset += size) {
+      const turns = store.analysisSkillTurns(user.id, size, offset);
+      const allowed = turns.filter(turn => {
+        if (!/^skillhub-(\d+)-\d+$/u.test(turn.skillId)) return false;
+        if (!readableThreads.has(turn.threadId)) {
+          const thread = store.thread(user.id, turn.threadId);
+          readableThreads.set(turn.threadId, Boolean(thread && canReadAnalysisSources(user, thread)));
+        }
+        return readableThreads.get(turn.threadId);
+      });
+      const skillId = entry => entry.skillId.split('-')[1];
+      const visible = await skillCenter.visibleRecent(user, new Set(allowed.map(skillId)));
+      recent.push(...allowed.filter(entry => visible.has(skillId(entry))));
+      if (turns.length < size) break;
+    }
+    return recent.slice(0, 8);
+  }
   const feedback = createFeedback(store, (actor, thread, turn, username) => {
     const records = store.records(), byId = new Map(records.map(row => [row.id, row]));
     const readable = id => {
@@ -1151,17 +1173,20 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const query = (requestUrl.searchParams.get('q') || '').trim().slice(0, 120);
         const recordId = requestUrl.searchParams.get('source');
         const favorites = requestUrl.searchParams.get('favorite') === '1';
-        const catalog = await skillCenter.list(user, query, recordId, favorites);
-        const history = favorites && !recordId && !catalog.issue ? analysisWorkspace.threads(user.id, user).threads.flatMap(thread =>
-          thread.messages.slice().reverse().flatMap(message => (message.skillLoads || []).flatMap(skill =>
-            /^skillhub-(\d+)-\d+$/u.test(skill.id) ? [{
-              threadId: thread.id, title: thread.title, messageId: message.id, skillId: skill.id,
-              time: message.createdAt, name: skill.name, version: skill.version,
-            }] : []))).sort((a, b) => b.time.localeCompare(a.time)) : [];
-        const skillId = entry => entry.skillId.split('-')[1];
-        const visible = await skillCenter.visibleRecent(user, new Set(history.map(skillId)));
-        const recent = history.filter(entry => visible.has(skillId(entry))).slice(0, 8);
-        return send(200, { ...catalog, recent });
+        const page = Number(requestUrl.searchParams.get('page') || '0');
+        if (!Number.isSafeInteger(page) || page < 0) return send(400, { error: '页码无效' });
+        const catalog = await skillCenter.list(user, query, recordId, favorites, page);
+        if (!favorites || recordId) return send(200, catalog);
+        if (catalog.issue) return send(200, { ...catalog, recentIssue: '暂时无法读取近期使用。' });
+        try {
+          return send(200, { ...catalog, recent: await recentSkillTurns(user) });
+        } catch (error) {
+          if (error.status !== 502) throw error;
+          return send(200, { ...catalog, recentIssue: '暂时无法读取近期使用。' });
+        }
+      }
+      if (skillCenter && route === '/api/skill-center/selection' && req.method === 'GET') {
+        return send(200, { skill: await skillCenter.selected(user, requestUrl.searchParams.get('skill')) });
       }
       if (skillCenter && route === '/api/skill-center/preview' && req.method === 'POST') {
         return send(200, await skillCenter.preview(user, (await bodyOf(req)).markdown));
@@ -1176,24 +1201,24 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         return send(200, await skillCenter.submit(user, await bodyOf(req), readCurrentUser));
       }
       if (skillCenter && route === '/api/skill-center/reviews' && req.method === 'GET') {
-        return send(200, await skillCenter.reviews(user, requestUrl.searchParams.get('id')));
+        return send(200, await skillCenter.reviews(user, requestUrl.searchParams.get('id'), readCurrentUser));
       }
       if (skillCenter && route === '/api/skill-center/reviews' && req.method === 'PUT') {
         return send(200, await skillCenter.decide(user, await bodyOf(req), readCurrentUser));
       }
       if (skillCenter && route === '/api/skill-center/detail' && req.method === 'GET') {
-        return send(200, await skillCenter.detail(user, requestUrl.searchParams.get('skill')));
+        return send(200, await skillCenter.detail(user, requestUrl.searchParams.get('skill'), requestUrl.searchParams.get('source')));
       }
       if (skillCenter && route === '/api/skill-center/star' && ['PUT', 'DELETE'].includes(req.method)) {
         return send(200, await skillCenter.star(user, (await bodyOf(req)).skill, req.method));
       }
       if (skillCenter && route === '/api/skill-center/lifecycle' && req.method === 'PUT') {
         const input = await bodyOf(req);
-        return send(200, await skillCenter.change(user, input.skill, input.action, input.reason, readCurrentUser));
+        return send(200, await skillCenter.change(user, input.skill, input.action, input.reason, readCurrentUser, input.expectedVersionId));
       }
       if (skillCenter && route === '/api/skill-center/source' && req.method === 'PUT') {
         const input = await bodyOf(req);
-        return send(200, await skillCenter.claim(user, input.skill, input.recordId, readCurrentUser));
+        return send(200, await skillCenter.claim(user, input.skill, input.recordId, readCurrentUser, input.expectedVersionId));
       }
       if (route === '/api/knowledge-library' && ['GET', 'POST'].includes(req.method)) {
         return await handleKnowledgeLibrary(

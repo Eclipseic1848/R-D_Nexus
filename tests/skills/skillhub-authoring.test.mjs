@@ -67,7 +67,14 @@ test('同源重试沿用原生草稿和修订，中文原文原样保存，同�
   assert.deepEqual(await client.save(input), { ...first, changed: false });
   await assert.rejects(client.save({ ...input, license: '新的许可范围' }), { status: 409 });
   const edited = { ...input, markdown: input.markdown + '\n再核对负责人。' };
-  const updated = await client.save(edited);
+  const putCount = calls.filter(call => call[0] === 'PUT').length;
+  await assert.rejects(client.save(edited), {
+    status: 409, details: { existingDraft: { id: first.id, revision: first.revision, displayName: input.displayName } },
+  });
+  assert.equal(calls.filter(call => call[0] === 'PUT').length, putCount);
+  assert.equal(drafts.get(first.id).content, input.markdown);
+  await assert.rejects(client.save({ ...edited, expectedRevision: first.revision, expectedDraftId: first.id + 1 }), { status: 409 });
+  const updated = await client.save({ ...edited, expectedRevision: first.revision, expectedDraftId: first.id });
   assert.equal(updated.id, first.id);
   assert.equal(updated.revision, 3);
   await assert.rejects(client.save({ ...input, expectedRevision: 2 }), { status: 409 });

@@ -446,7 +446,7 @@ export function App() {
       }
       scheduledHash.current = '#' + encodeURIComponent(target);
       location.hash = scheduledHash.current;
-      setLocation(readWorkspaceHash(location.hash));
+      if (!(route === 'skill-center' && recordDirty.current)) setLocation(readWorkspaceHash(location.hash));
     }
   };
   function updateParams(patch) {
@@ -877,9 +877,12 @@ export function App() {
     <AssistantFeedbackAdmin key={state.user.id} />
   </Suspense> : <Empty text="当前账号无法打开此页面" />)}
   {route === 'skill-center' && (state.canUseSkills ? <Suspense fallback={<p role="status">正在打开 Skill 中心…</p>}>
-    <SkillCenter key={JSON.stringify([state.user.id, params.get('source')])} sourceRecordId={params.get('source') || ''} query={params.get('q') || ''} search={q => updateParams({ q })}
-      favorites={params.get('favorite') === '1'} showFavorites={active => updateParams({ favorite: active ? '1' : '' })}
-      openRecord={open} useSkill={skill => navigate(workspaceRoute('analysis', { skill, draft: newRequestId() }))} />
+    <SkillCenter key={JSON.stringify([state.user.id, params.get('source')])} sourceRecordId={params.get('source') || ''} query={params.get('q') || ''}
+      search={q => updateParams({ q, page: '' })} page={Math.max(0, Number.parseInt(params.get('page'), 10) || 0)}
+      changePage={nextPage => updateParams({ page: nextPage ? String(nextPage) : '' })}
+      favorites={params.get('favorite') === '1'} showFavorites={active => updateParams({ favorite: active ? '1' : '', manage: '', q: '', page: '' })}
+      maintenance={params.get('manage') === '1'} showMaintenance={() => updateParams({ manage: '1', favorite: '', page: '' })}
+      onDraftDirtyChange={markRecordDirty} openRecord={open} useSkill={skill => navigate(workspaceRoute('analysis', { skill, draft: newRequestId() }))} />
   </Suspense> : <Empty text="当前账号无法打开此页面" />)}
   {route === 'personal-memory' && <Suspense fallback={<p role="status">正在打开我的记忆…</p>}>
     <PersonalMemory key={state.user.id} notify={setToast} startPreference={() => {
@@ -1012,6 +1015,7 @@ export function App() {
       }
     }} />
   </Modal>}
+  {route === 'skill-center' && !modal && confirmDiscard && <Modal title="离开技能草稿" close={continueForm}><p>这份草稿还有未保存的修改。</p><div className="button-row"><button type="button" autoFocus onClick={continueForm}>继续编辑</button><button type="button" onClick={discardForm}>放弃修改</button></div></Modal>}
   {modal && modal.kind !== 'password' && <Modal title={modal.kind === 'edit' ? modal.record ? `编辑${businessName(modal.record.type)}` : `${modal.initialType === 'WorkLog' ? '填写' : '新建'}${businessName(modal.initialType)}` : modal.kind === 'action' ? modal.action.label : modal.kind === 'impact' ? '多层关联' : modal.kind === 'delete' ? '删除记录' : modal.kind === 'restore' ? '恢复记录' : '确认归档'} close={closeRecordModal} busy={busy} wide={['edit', 'impact'].includes(modal.kind)} onFocusCapture={event => { if (event.target.matches('form input, form select, form textarea')) lastFormField.current = event.target; }}>{confirmDiscard && <section className="form-intro" aria-label="离开已填写的表单"><p>这份表单还有未保存的填写。</p><div className="button-row"><button type="button" autoFocus onClick={continueForm}>继续填写</button><button type="button" onClick={discardForm}>放弃修改</button></div></section>}{error && <div className="error" role="alert">{error}{existingRecordId && <button type="button" className="text-button" onClick={() => { setModal(null); open(existingRecordId); }}>打开已提交的记录</button>}</div>}{modal.kind === 'edit' && <RecordForm catalog={catalog} records={records} record={modal.record} initialType={modal.initialType} initialData={modal.initialData} lockType workDatabase={state.workDatabase} latest={modal.latest} onResolve={() => setError('')} save={saveRecord} busy={busy} cancel={closeRecordModal} onDirtyChange={markRecordDirty} />}{modal.kind === 'action' && <ActionForm action={modal.action} catalog={catalog} record={modal.record} records={records} initialInput={modal.initialInput} onDirtyChange={markRecordDirty} busy={busy} save={(input, requestId) => executeAction(modal.record, modal.action, input, requestId)} />}{modal.kind === 'impact' && <><p className="form-intro">{titleOf(record)}的三层以内关联</p><div className="table-wrap"><table><thead><tr><th>关联对象</th><th>关系路径</th><th>距离</th></tr></thead><tbody>{impactOf(record.id, edges).map(item => <tr key={item.id}><td>{recordLink(item.id)}</td><td>{item.path.join(' / ')}</td><td>{item.depth} 层</td></tr>)}</tbody></table></div></>}{['delete', 'restore'].includes(modal.kind) && <><p>{modal.kind === 'delete' ? '将以下记录移入回收站。' : '将以下记录恢复到原业务列表。'}</p><p className="delete-record-name"><b>{titleOf(modal.record)}</b> · {businessName(modal.record.type)}</p><div className="form-footer"><button onClick={() => setModal(null)} disabled={busy}>取消</button><button className={modal.kind === 'delete' ? 'danger-button' : 'primary'} disabled={busy} onClick={() => perform(async () => { const result = modal.kind === 'delete' ? await api(`/records/${encodeURIComponent(modal.record.id)}`, { version: modal.record.version }, 'DELETE') : await api(`/records/${encodeURIComponent(modal.record.id)}/restore`, { version: modal.record.version }); if (record?.id === modal.record.id) navigate(homeRouteFor(modal.record.type, catalog)); return result; }, modal.kind === 'restore' ? () => open(modal.record.id) : undefined)}>{busy ? '正在处理…' : modal.kind === 'delete' ? '确认删除' : '确认恢复'}</button></div></>}{modal.kind === 'archive' && <><p>将归档“<b>{titleOf(modal.record)}</b>”（{modal.record.id}）。</p><div className="form-footer"><button type="button" onClick={closeRecordModal} disabled={busy}>取消</button><button type="button" className="danger-button" disabled={busy} onClick={archiveRecord}>{busy ? '正在归档…' : '确认归档'}</button></div></>}</Modal>}
   {toast && <div className="toast" role="status"><CheckCircle2 size={18} />{toast}<button aria-label="关闭提示" onClick={() => setToast('')}><X size={15} /></button></div>}</div></ConversationDraftContext.Provider></AssistantReplyFeedbackScope>;
 }

@@ -23,3 +23,14 @@
 .skill-detail-meta dd { margin: 3px 0 0; }
 .skill-detail .assistant-reply-body { margin-bottom: 12px; }
 .skill-lifecycle { margin-top: 12px; gap: 8px; }
+.skill-list-feedback:empty { margin: 0; }
+.skill-result-heading .skill-list-star { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; }
+.skill-published-toggle { justify-self: start; }
+.skill-pagination { margin-top: 16px; }
+.skill-markdown { line-height: 1.6; overflow-wrap: anywhere; margin-bottom: 12px; }
+.skill-markdown pre, .skill-markdown-table { max-width: 100%; overflow: auto; }
+.skill-markdown-table th { text-align: left; }
+.skill-author-drafts .panel-title { gap: 8px; }
+.skill-author-editor form:first-of-type { margin-top: 12px; }
+.skill-center .skill-author-body { width: min(100%, 48rem); }
+.skill-author-body textarea { font-size: 14px; }

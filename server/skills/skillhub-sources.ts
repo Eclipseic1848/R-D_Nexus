@@ -21,7 +21,16 @@ export function createSkillHubSources(store: SourceStore) {
   const complete = db.prepare(`UPDATE skillhub_sources SET registry=?,namespace=?,slug=?,registryVersionId=?,nativeSkillId=?
     WHERE recordId=? AND skillHubId=? AND registry IS NULL`);
 
+  function requirePublished(recordId: string, canClaim: CanClaim) {
+    const json = published.get(recordId)?.json;
+    const entry: PublishedEntry | null = typeof json === 'string' ? JSON.parse(json) : null;
+    if (entry?.recordId !== recordId || !entry.skill?.id) fail(404, '该需求没有已发布的办理方法');
+    if (canClaim(recordId, entry) !== true) fail(403, '当前账号无权认领该需求的办理方法');
+    return entry;
+  }
+
   return {
+    requirePublished,
     bySkillHubId(skillHubId: string): Source | null {
       const row = findRecord.get(skillHubId) as Source | undefined;
       return row ? { ...row } : null;
@@ -39,10 +48,7 @@ export function createSkillHubSources(store: SourceStore) {
         fail(400, '请选择办理方法和来源需求');
       }
       return store.transaction(() => {
-        const json = published.get(recordId)?.json;
-        const entry: PublishedEntry | null = typeof json === 'string' ? JSON.parse(json) : null;
-        if (entry?.recordId !== recordId || !entry.skill?.id) fail(404, '该需求没有已发布的办理方法');
-        if (canClaim(recordId, entry) !== true) fail(403, '当前账号无权认领该需求的办理方法');
+        const entry = requirePublished(recordId, canClaim);
         const existing = findSkill.get(recordId) as Source | undefined;
         if (existing?.skillHubId === skillHubId) {
           if (!existing.registry) {
