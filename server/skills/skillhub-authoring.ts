@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
 import { prepareSkillHubPackage } from './skillhub-import.ts';
 import { SkillHubError } from './skillhub.ts';
+import type { SkillHubSessionRequest } from './skillhub-session.ts';
 
 type DraftInput = {
-  userId: string; namespace: string; markdown: string; source: string;
+  namespace: string; markdown: string; source: string;
   license?: string; displayName?: string; expectedRevision?: number;
 };
-type SessionCookies = { cookie?: string; csrfToken?: string };
 type Draft = { id: number; revision: number; name: string; requirement: string };
-type Scope = { userId: string; namespace: string };
+type Scope = { namespace: string };
 type Request = (path: string, method?: string, body?: object) => Promise<unknown>;
 const draftsPath = '/authoring/drafts';
 
@@ -40,54 +40,8 @@ function parseOrigin(requirement: string) {
   return record(origin) ? origin : null;
 }
 
-function sessionHeaders({ cookie, csrfToken }: SessionCookies, writing: boolean): Record<string, string> {
-  const allowed = new Map<string, string>();
-  for (const field of (cookie ?? '').split(';')) {
-    const match = /^(SESSION|XSRF-TOKEN)=([A-Za-z0-9._%+/=-]+)$/u.exec(field.trim());
-    if (match) {
-      if (allowed.has(match[1])) fail(401, '请重新登录 SkillHub');
-      allowed.set(match[1], match[2]);
-    }
-  }
-  const session = allowed.get('SESSION'), csrf = allowed.get('XSRF-TOKEN');
-  if (!session) fail(401, '请先在此浏览器登录 SkillHub');
-  if (!writing) return { Cookie: `SESSION=${session}` };
-  if (!csrf) fail(401, '请先在此浏览器登录 SkillHub 后保存草稿');
-  let decoded: string;
-  try { decoded = decodeURIComponent(csrf); }
-  catch { fail(403, '请刷新 SkillHub 登录页面后再保存草稿'); }
-  if (!csrfToken || csrfToken !== decoded || /[^\x21-\x7e]/u.test(csrfToken)) {
-    fail(403, '请刷新页面后再保存 SkillHub 草稿');
-  }
-  return { Cookie: `SESSION=${session}; XSRF-TOKEN=${csrf}`, 'X-XSRF-TOKEN': csrfToken };
-}
-
-export function createSkillHubAuthoring(baseUrl: string, fetcher: typeof fetch = fetch) {
-  const base = URL.parse(baseUrl);
-  if (!base || !['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) {
-    throw new Error('请配置 SkillHub 服务地址');
-  }
-  const root = base.href.replace(/\/$/u, '') + '/api/v1';
-  async function openSession(userId: string, cookies: SessionCookies, writing: boolean): Promise<Request> {
-    const headers = sessionHeaders(cookies, writing);
-    async function request(path: string, method = 'GET', body?: object): Promise<unknown> {
-      const response = await fetcher(root + path, {
-        method, headers: body ? { ...headers, 'Content-Type': 'application/json' } : headers,
-        body: body ? JSON.stringify(body) : undefined, redirect: 'error', signal: AbortSignal.timeout(10_000),
-      }).catch(() => { throw new SkillHubError(503); });
-      if (!response.ok) {
-        await response.body?.cancel();
-        throw new SkillHubError(response.status);
-      }
-      const result: unknown = await response.json().catch(() => { throw new SkillHubError(502); });
-      if (!record(result) || result.code !== 0 || !('data' in result)) throw new SkillHubError(502);
-      return result.data;
-    }
-    const me = await request('/auth/me');
-    if (!record(me) || typeof me.userId !== 'string') throw new SkillHubError(502);
-    if (me.userId !== userId) fail(403, '请使用已关联的 SkillHub 账号登录');
-    return request;
-  }
+export function createSkillHubAuthoring(requestRole: SkillHubSessionRequest) {
+  const request: Request = (path, method, body) => requestRole('maintainer', '/api/v1' + path, method, body);
 
   async function namespaceId(request: Request, namespace: string) {
     if (typeof namespace !== 'string' || !namespace.trim() || namespace === '.' || namespace === '..') fail(400, '请填写技能空间');
@@ -114,28 +68,11 @@ export function createSkillHubAuthoring(baseUrl: string, fetcher: typeof fetch =
   }
 
   return {
-    async listStarred({ userId, namespace }: Scope, cookies: SessionCookies) {
-      if (!namespace?.trim()) fail(400, '请填写技能空间');
-      const request = await openSession(userId, cookies, false);
-      const stars = new Map<number, { id: number; namespace: string; slug: string }>();
-      for (let page = 0; ; page++) {
-        const data = await request(`/me/stars?page=${page}&size=100`);
-        if (!record(data) || !Array.isArray(data.items) || data.page !== page || !validId(data.size)
-            || typeof data.total !== 'number' || !Number.isSafeInteger(data.total) || data.total < 0) throw new SkillHubError(502);
-        for (const item of data.items) {
-          if (!record(item) || !validId(item.id) || typeof item.namespace !== 'string'
-              || typeof item.slug !== 'string' || !item.slug) throw new SkillHubError(502);
-          if (item.namespace === namespace) stars.set(item.id, { id: item.id, namespace, slug: item.slug });
-        }
-        if ((page + 1) * data.size >= data.total) return [...stars.values()];
-      }
+    async list({ namespace }: Scope) {
+      return ownedDrafts(request, namespace);
     },
-    async list({ userId, namespace }: Scope, cookies: SessionCookies) {
-      return ownedDrafts(await openSession(userId, cookies, false), namespace);
-    },
-    async read({ userId, namespace, id }: Scope & { id: number }, cookies: SessionCookies) {
+    async read({ namespace, id }: Scope & { id: number }) {
       if (!validId(id)) fail(400, '草稿编号无效');
-      const request = await openSession(userId, cookies, false);
       const draft = (await ownedDrafts(request, namespace)).find(row => row.id === id);
       if (!draft) fail(404, '当前空间找不到此草稿');
       const path = draftsPath + '/' + id;
@@ -146,10 +83,10 @@ export function createSkillHubAuthoring(baseUrl: string, fetcher: typeof fetch =
       if (latest.id !== id || latest.revision !== draft.revision) fail(409, '草稿已被修改，请重新打开');
       return { ...draft, markdown: file.content };
     },
-    async save(input: DraftInput, cookies: SessionCookies) {
+    async save(input: DraftInput) {
       const namespace = typeof input.namespace === 'string' ? input.namespace.trim() : '';
       const source = typeof input.source === 'string' ? input.source.trim() : '';
-      if (!input.userId || !namespace || !source) fail(400, '请填写技能空间和原始来源');
+      if (!namespace || !source) fail(400, '请填写技能空间和原始来源');
       if (typeof input.markdown !== 'string') fail(400, '请填写 SKILL.md 正文');
       if ((input.license !== undefined && typeof input.license !== 'string')
           || (input.displayName !== undefined && typeof input.displayName !== 'string')) fail(400, '中文名和许可须为文本');
@@ -158,9 +95,8 @@ export function createSkillHubAuthoring(baseUrl: string, fetcher: typeof fetch =
       const name = draftName(namespace, source);
       const identity = { from: 'rd-nexus', namespace, source };
       const requirement = JSON.stringify({ ...identity, skillName, displayName: input.displayName, license: input.license });
-      if (requirement.length > 8000) fail(400, '来源、中文名及许可说明合计超过 SkillHub 草稿的长度限制');
+      if (requirement.length > 8000) fail(400, '来源、中文名及许可说明合计超过草稿的长度限制');
 
-      const request = await openSession(input.userId, cookies, true);
       const spaceId = await namespaceId(request, namespace);
       async function findDraft() {
         const list = await request(draftsPath);
@@ -183,10 +119,11 @@ export function createSkillHubAuthoring(baseUrl: string, fetcher: typeof fetch =
       if (!origin || origin.from !== identity.from || origin.namespace !== namespace || origin.source !== source) {
         fail(409, '该草稿已存在，原始来源与此次导入不一致');
       }
+      if (origin.skillName !== skillName) fail(409, '此来源已有办理方法，请沿用原有英文标识');
       if ((input.license !== undefined && input.license !== (origin.license ?? ''))
           || (input.displayName !== undefined && input.displayName !== origin.displayName
             && (origin.displayName || input.displayName !== origin.skillName))) {
-        fail(409, 'SkillHub 已保存此来源的草稿，中文名和许可沿用建稿记录。本次正文尚未保存');
+        fail(409, '此来源已有草稿，中文名和许可沿用建稿记录。本次正文尚未保存');
       }
       const filePath = draftsPath + '/' + draft.id + '/files';
       const hash = createHash('sha256').update(input.markdown, 'utf8').digest('hex');

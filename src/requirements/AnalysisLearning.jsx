@@ -27,7 +27,7 @@ function TextField({ label, value, onChange, rows, maxLength }) {
   </label>;
 }
 
-function LearningDialog({ thread, onClose, canUseSkillHub }) {
+function LearningDialog({ thread, onClose, canMaintainSkills }) {
   const stream = useAssistantStream(thread.id);
   const dialog = useRef(null);
   const saved = Object.entries(thread.savedItems || {}).map(([itemId, value]) => ({
@@ -230,7 +230,7 @@ function LearningDialog({ thread, onClose, canUseSkillHub }) {
             <p>{entry.knowledge.scope}</p>
             <small>适用关键词 · {entry.keywords.join('、')}</small>
             <button type="button" {...assistantPurposeProps('analysis.learn.revise')} disabled={!!busy} onClick={() => generate(entry)}><Sparkles size={15} aria-hidden="true" />基于此版修改</button>
-            {canUseSkillHub && <a href={'#' + workspaceRoute('skill-center', { source: entry.recordId })}>关联到 Skill 中心</a>}
+            {canMaintainSkills && <a href={'#' + workspaceRoute('skill-center', { source: entry.recordId })}>关联到 Skill 中心</a>}
             <details className="aln-evidence"><summary>查看发布依据</summary>{citations(entry.id, entry.knowledge.evidence)}</details>
           </article>)}
         </section>}
@@ -248,7 +248,7 @@ function LearningDialog({ thread, onClose, canUseSkillHub }) {
   </dialog>;
 }
 
-export function AnalysisLearning({ thread, user, openRecord, canUseSkillHub }) {
+export function AnalysisLearning({ thread, user, openRecord, canMaintainSkills }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef(null);
   const knowledge = thread?.reuse?.knowledge || [];
@@ -268,7 +268,7 @@ export function AnalysisLearning({ thread, user, openRecord, canUseSkillHub }) {
       </ul>
     </details>}
     {canLearn && <button ref={trigger} type="button" {...assistantPurposeProps('analysis.learn')} className="aln-open" onClick={() => setOpen(true)}><Sparkles size={16} aria-hidden="true" />整理知识与办理方法</button>}
-    {open && canLearn && <LearningDialog key={thread.id} thread={thread} canUseSkillHub={canUseSkillHub} onClose={() => {
+    {open && canLearn && <LearningDialog key={thread.id} thread={thread} canMaintainSkills={canMaintainSkills} onClose={() => {
       setOpen(false);
       trigger.current?.focus();
     }} />}

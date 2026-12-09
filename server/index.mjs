@@ -764,11 +764,15 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     canReadSources: canReadAnalysisSources,
   });
   function canManageSkillSource(user, id) {
-    return learningAccess(user, id, true) && learning.published(user).some(entry => entry.recordId === id);
+    return feedbackAdmin(user, administrator) && learningAccess(user, id, true)
+      && learning.published(user).some(entry => entry.recordId === id);
   }
   const skillCenter = skillHub && createSkillCenter(store, skillHub, {
     canReadSource: (user, id) => learning.published(user).some(entry => entry.recordId === id),
     canManageSource: canManageSkillSource,
+    canImport: user => feedbackAdmin(user, administrator),
+    canReview: user => !feedbackAdmin(user, administrator) && isManagementRole(user.role)
+      && (skillHub.reviewers || []).includes(user.id.toLowerCase()),
     canClaim: (user, id, entry) => learningAccess(user, id, true) && canReadAnalysisSources(user, entry)
       && canReadAnalysisSources(user, store.analysisOrigin(id)),
   }, skillSources);
@@ -1147,9 +1151,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const query = (requestUrl.searchParams.get('q') || '').trim().slice(0, 120);
         const recordId = requestUrl.searchParams.get('source');
         const favorites = requestUrl.searchParams.get('favorite') === '1';
-        const catalog = await skillCenter.list(user, query, recordId, favorites,
-          { cookie: req.headers.cookie });
-        const history = favorites && !recordId && catalog.account && !catalog.issue ? analysisWorkspace.threads(user.id, user).threads.flatMap(thread =>
+        const catalog = await skillCenter.list(user, query, recordId, favorites);
+        const history = favorites && !recordId && !catalog.issue ? analysisWorkspace.threads(user.id, user).threads.flatMap(thread =>
           thread.messages.slice().reverse().flatMap(message => (message.skillLoads || []).flatMap(skill =>
             /^skillhub-(\d+)-\d+$/u.test(skill.id) ? [{
               threadId: thread.id, title: thread.title, messageId: message.id, skillId: skill.id,
@@ -1160,24 +1163,23 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const recent = history.filter(entry => visible.has(skillId(entry))).slice(0, 8);
         return send(200, { ...catalog, recent });
       }
-      if (skillCenter && route === '/api/skill-center/account' && req.method === 'PUT') {
-        return send(200, await skillCenter.connect(user, (await bodyOf(req)).token, readCurrentUser));
-      }
-      if (skillCenter && route === '/api/skill-center/account' && req.method === 'DELETE') {
-        return send(200, skillCenter.disconnect(user));
-      }
       if (skillCenter && route === '/api/skill-center/preview' && req.method === 'POST') {
         return send(200, await skillCenter.preview(user, (await bodyOf(req)).markdown));
       }
       if (skillCenter && route === '/api/skill-center/draft' && req.method === 'POST') {
-        return send(200, await skillCenter.saveDraft(user, await bodyOf(req), {
-          cookie: req.headers.cookie, csrfToken: req.headers['x-xsrf-token'],
-        }, readCurrentUser));
+        return send(200, await skillCenter.saveDraft(user, await bodyOf(req), readCurrentUser));
       }
       if (skillCenter && route === '/api/skill-center/draft' && req.method === 'GET') {
-        return send(200, await skillCenter.drafts(user, requestUrl.searchParams.get('source'), requestUrl.searchParams.get('id'), {
-          cookie: req.headers.cookie, csrfToken: req.headers['x-xsrf-token'],
-        }));
+        return send(200, await skillCenter.drafts(user, requestUrl.searchParams.get('source'), requestUrl.searchParams.get('id')));
+      }
+      if (skillCenter && route === '/api/skill-center/submit' && req.method === 'POST') {
+        return send(200, await skillCenter.submit(user, await bodyOf(req), readCurrentUser));
+      }
+      if (skillCenter && route === '/api/skill-center/reviews' && req.method === 'GET') {
+        return send(200, await skillCenter.reviews(user, requestUrl.searchParams.get('id')));
+      }
+      if (skillCenter && route === '/api/skill-center/reviews' && req.method === 'PUT') {
+        return send(200, await skillCenter.decide(user, await bodyOf(req), readCurrentUser));
       }
       if (skillCenter && route === '/api/skill-center/detail' && req.method === 'GET') {
         return send(200, await skillCenter.detail(user, requestUrl.searchParams.get('skill')));
@@ -2516,7 +2518,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           recycledKnowledgeDrafts, user, workDatabase, catalogVersion: catalog.version, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
           canUseWence: !!wenceProfile(user, administrator, all, store.accounts()),
           canManageAssistantFeedback: feedbackAdmin(user, administrator),
-          canUseSkillHub: !!skillCenter,
+          canUseSkills: !!skillCenter,
+          canMaintainSkills: !!skillCenter && feedbackAdmin(user, administrator),
           dailyTaskIds: dailyTaskIds(user, all, canWrite),
           workReportTaskIds: workReports.taskIds(user, all),
           dailyHistoryIds: [...new Set(store.workflowContextIds(user.id, 'daily.compose'))].filter(id => ids.has(id)),
@@ -2979,9 +2982,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (bind !== '127.0.0.1' && !publicOrigin) throw new Error('使用内网地址监听时，请在 RD_NEXUS_ORIGIN 填写用户访问的 HTTP 地址');
   const dataDirectory = resolve(root, process.env.RD_NEXUS_DATA_DIR || 'data');
   const skillHub = process.env.RD_NEXUS_SKILLHUB_URL && {
-    url: process.env.RD_NEXUS_SKILLHUB_URL, publicUrl: process.env.RD_NEXUS_SKILLHUB_PUBLIC_URL || undefined,
-    namespace: process.env.RD_NEXUS_SKILLHUB_NAMESPACE, tokenKey: process.env.RD_NEXUS_SKILLHUB_TOKEN_KEY,
+    url: process.env.RD_NEXUS_SKILLHUB_URL, namespace: process.env.RD_NEXUS_SKILLHUB_NAMESPACE,
+    readToken: process.env.RD_NEXUS_SKILLHUB_READ_TOKEN,
     sourceNamespace: process.env.RD_NEXUS_SKILLHUB_SOURCE_NAMESPACE, sourceToken: process.env.RD_NEXUS_SKILLHUB_SOURCE_TOKEN,
+    reviewers: (process.env.RD_NEXUS_SKILL_REVIEWERS || '').split(',').map(id => id.trim().toLowerCase()).filter(Boolean),
+    serviceAccounts: {
+      maintainer: { username: process.env.RD_NEXUS_SKILLHUB_MAINTAINER_USER, password: process.env.RD_NEXUS_SKILLHUB_MAINTAINER_PASSWORD },
+      reviewer: { username: process.env.RD_NEXUS_SKILLHUB_REVIEWER_USER, password: process.env.RD_NEXUS_SKILLHUB_REVIEWER_PASSWORD },
+    },
   };
   const app = work
     ? createApp({ filename: resolve(dataDirectory, 'work.sqlite'), publicOrigin, deploymentHold: deploymentHoldPath(dataDirectory), skillHub,

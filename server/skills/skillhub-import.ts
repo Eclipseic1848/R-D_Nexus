@@ -36,7 +36,7 @@ export function prepareSkillHubPackage(markdown: string | Uint8Array) {
   const version = fields.version ?? (record(fields.metadata) ? fields.metadata.version : undefined);
   if (version != null && ((typeof version !== 'string' && typeof version !== 'number')
       || !/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/u.test(String(version)))) invalid('SKILL.md 的版本标识格式有误');
-  return { name: fields.name, zip: zipSync({ 'SKILL.md': bytes }, { level: 0 }) };
+  return { name: fields.name, version: version == null ? null : String(version), zip: zipSync({ 'SKILL.md': bytes }, { level: 0 }) };
 }
 
 export function createSkillHubImporter(baseUrl: string, fetcher: typeof fetch = fetch) {

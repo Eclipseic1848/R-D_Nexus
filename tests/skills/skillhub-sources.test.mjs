@@ -8,7 +8,7 @@ test('旧工作库认领已发布的需求办理方法，保留稳定标识并�
   const store = openStore(':memory:', undefined, 'skillhub-test-password', { username: 'qa.admin', name: '验收管理员' });
   t.after(() => store.close());
   const { db } = store;
-  db.exec('DROP TABLE skill_source_stars; DROP TABLE skill_use_lifecycle; DROP TABLE skillhub_accounts; DROP TABLE skillhub_sources; PRAGMA user_version=5');
+  db.exec('DROP TABLE skill_review_sources; DROP TABLE skill_source_stars; DROP TABLE skill_use_lifecycle; DROP TABLE skillhub_accounts; DROP TABLE skillhub_sources; PRAGMA user_version=5');
   const recordId = 'REQ-A', skillHubId = '9007199254740993';
   store.save([recordId, 'REQ-B', 'REQ-C'].map(id => ({ id, type: 'Requirement', data: {} })));
   const add = db.prepare('INSERT INTO analysis_learning VALUES (?,?,?,?,?,?,?,?)');

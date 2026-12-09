@@ -876,7 +876,7 @@ export function App() {
   {route === 'feedback-admin' && (state.canManageAssistantFeedback ? <Suspense fallback={<p role="status">正在读取反馈…</p>}>
     <AssistantFeedbackAdmin key={state.user.id} />
   </Suspense> : <Empty text="当前账号无法打开此页面" />)}
-  {route === 'skill-center' && (state.canUseSkillHub ? <Suspense fallback={<p role="status">正在打开 Skill 中心…</p>}>
+  {route === 'skill-center' && (state.canUseSkills ? <Suspense fallback={<p role="status">正在打开 Skill 中心…</p>}>
     <SkillCenter key={JSON.stringify([state.user.id, params.get('source')])} sourceRecordId={params.get('source') || ''} query={params.get('q') || ''} search={q => updateParams({ q })}
       favorites={params.get('favorite') === '1'} showFavorites={active => updateParams({ favorite: active ? '1' : '' })}
       openRecord={open} useSkill={skill => navigate(workspaceRoute('analysis', { skill, draft: newRequestId() }))} />
@@ -888,7 +888,8 @@ export function App() {
     }} />
   </Suspense>}
   {isAnalysis && <RequirementAnalysis key={JSON.stringify([state.user.id, route, params.get('draft')])} user={state.user} threadId={analysisThreadId} incoming={analysisFromDraft}
-    initialSkill={state.canUseSkillHub ? params.get('skill') || '' : ''} initialTurn={params.get('turn')} canUseSkillHub={Boolean(state.canUseSkillHub)}
+    initialSkill={state.canUseSkills ? params.get('skill') || '' : ''} initialTurn={params.get('turn')} canUseSkills={Boolean(state.canUseSkills)}
+    canMaintainSkills={Boolean(state.canMaintainSkills)}
     entryId={params.get('draft') || route} analysisDrafts={analysisDrafts}
     onThreadDeleted={() => navigate('analysis')}
     onSaved={() => refresh().catch(failure => setToast(failure.message))} openRecord={open} />}
