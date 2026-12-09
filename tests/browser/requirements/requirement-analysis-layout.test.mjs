@@ -24,6 +24,9 @@ test('同一历史会话续问后更新当前技能版本，目录暂不可读�
   let version = '1.0.0';
   await page.route('**/api/skill-center', route => route.fulfill({ json: {
     skills: version ? [{ ...skill, version }] : [], ...(!version && { issue: '办理方法暂时不可用' }) } }));
+  await page.route('**/api/skill-center/selection?*', route => version
+    ? route.fulfill({ json: { skill: { ...skill, version } } })
+    : route.fulfill({ status: 503, json: { error: '办理方法暂时不可用' } }));
   await page.route('**/api/requirement-analysis/chat', route => {
     const { threadId, skill: selected, message } = route.request().postDataJSON();
     assert.deepEqual([threadId, selected], [first.id, first.selectedSkill]);
@@ -46,6 +49,9 @@ test('同一历史会话续问后更新当前技能版本，目录暂不可读�
   version = '';
   await Promise.all([page.waitForResponse('**/api/skill-center'), page.getByRole('button', { name: /^交付用例核对/u }).click()]);
   await visibleVersion('1.1.0');
+  await page.getByRole('button', { name: '重新读取办理方法' }).waitFor();
+  await page.getByRole('textbox', { name: '需求或追问' }).fill('接着核对交付清单。');
+  await page.getByRole('button', { name: '发送', exact: true }).and(page.locator('button:disabled')).waitFor();
   version = '1.2.0';
   await page.getByRole('button', { name: /^巡检用例核对/u }).click();
   await visibleVersion('1.2.0');

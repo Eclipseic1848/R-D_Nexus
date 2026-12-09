@@ -185,8 +185,10 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     if (!canUseSkills || (activeId && messageCount === undefined)) return;
     let active = true;
     api('/skill-center').then(result => {
-      if (active) setSkillCatalog(result);
-    }).catch(error => { if (active) setSkillCatalog({ skills: [], issue: error.message }); });
+      if (active) setSkillCatalog(previous => result.issue ? { skills: previous?.skills || [], issue: result.issue } : result);
+    }).catch(error => {
+      if (active) setSkillCatalog(previous => ({ skills: previous?.skills || [], issue: error.message }));
+    });
     return () => { active = false; };
   }, [canUseSkills, user?.id, activeId, messageCount, skillCatalogAttempt]);
   useEffect(() => {
@@ -195,23 +197,26 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     api('/skill-center/selection?' + new URLSearchParams({ skill })).then(result => {
       if (active) setSelectedMethod({ key: skill, skill: result.skill });
     }).catch(error => {
-      if (active) setSelectedMethod({ key: skill, issue: error.message, retryable: error.status !== 404 });
+      const retryable = ![403, 404].includes(error.status);
+      if (active) setSelectedMethod(previous => ({ key: skill, issue: error.message, retryable,
+        skill: retryable && previous?.key === skill ? previous.skill : undefined }));
     });
     return () => { active = false; };
   }, [canUseSkills, skill, activeId, messageCount, skillCatalogAttempt]);
   const method = selectedMethod?.key === skill ? selectedMethod : null;
-  const skillOptions = (skillCatalog?.skills || []).filter(item => !item.lifecycle).map(item => ({
+  const skillOptions = (skillCatalog?.skills || []).filter(item => !item.lifecycle
+    && `${item.id}/${item.namespace}/${item.slug}` !== skill).map(item => ({
     value: `${item.id}/${item.namespace}/${item.slug}`, name: item.displayName, version: item.version,
     code: item.slug,
   }));
-  if (method?.skill && !skillOptions.some(item => item.value === skill)) {
+  if (method?.skill) {
     const { displayName, version, slug } = method.skill;
     skillOptions.unshift({ value: skill, name: displayName || slug, version, code: slug });
   }
   const editing = thread?.analysis?.requirements?.find(item => item.id === editingId);
   const messages = thread?.messages || [];
   const materialNames = new Map(thread?.materials?.map(item => [item.id, item.name]));
-  const canSend = !loading && !submitting && !saving && !loadError && (!canUseSkills || !skill || method?.skill)
+  const canSend = !loading && !submitting && !saving && !loadError && (!canUseSkills || !skill || method?.skill && !method.issue)
     && (message.trim() || materials.length);
 
   const load = useCallback(async (requestedId) => {
@@ -426,7 +431,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
           }}>
             <option value="">自动选择</option>
             {skill && !method?.skill && <option value={skill} disabled>{method?.issue ? '请选择可用的办理方法' : '正在核对所选方法…'}</option>}
-            {skillOptions.filter(item => item.value !== skill || method?.skill).map(item => <option key={item.value} value={item.value}>{item.name} · {item.version}
+            {skillOptions.map(item => <option key={item.value} value={item.value}>{item.name} · {item.version}
               {skillOptions.some(other => other.value !== item.value && other.name === item.name) && ' · ' + item.code}
             </option>)}
           </select>
@@ -434,7 +439,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
         {canUseSkills && (method?.issue || skillCatalog?.issue) && <div className="rna-input-error" role="alert">
           {method?.issue || skillCatalog?.issue}
           {(method?.retryable || skillCatalog?.issue) && <button type="button" className="text-button"
-            onClick={() => { setSelectedMethod(null); setSkillCatalogAttempt(value => value + 1); }}>重新读取办理方法</button>}
+            onClick={() => setSkillCatalogAttempt(value => value + 1)}>重新读取办理方法</button>}
         </div>}
         {materials.length > 0 && <div className="rna-attachments" aria-label="待发送资料">
           {materials.map(file => <span key={fileKey(file)}><FileText size={14} />{file.name}

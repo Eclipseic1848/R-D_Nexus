@@ -206,9 +206,11 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
     },
     async list(user, query, recordId, onlyFavorites, page = 0) {
       const permissions = { canImport: canImport(user), canMaintain: canReview(user) };
+      let sourceTitle;
       try {
         if (recordId) {
           sourceScope(user, recordId);
+          sourceTitle = store.records().find(record => record.id === recordId)?.data.nameZh || recordId;
           const { skills: owned, more } = await fromHub(() => hub.searchPage(query, sourceToken, sourceNamespace, 20, page));
           const skills = owned.flatMap(skill => {
             const bound = sources.bySkillHubId(String(skill.id));
@@ -216,8 +218,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
             const use = lifecycle.get(registry, skill.id);
             return [{ ...skill, ...(bound?.registry && { sourceRecordId: bound.recordId }), ...(use && { lifecycle: use }) }];
           });
-          const source = store.records().find(record => record.id === recordId);
-          return { ...permissions, skills, more, sourceTitle: source?.data.nameZh || recordId };
+          return { ...permissions, skills, more, sourceTitle };
         }
         if (onlyFavorites) {
           const skills = await fromHub(() => favoritesOf(user, query));
@@ -246,7 +247,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
           permissions.canMaintain, permissions.canMaintain), more: pages.some(result => result.more) };
       } catch (error) {
         if (![403, 409, 502].includes(error.status)) throw error;
-        return { ...permissions, skills: [], issue: error.message };
+        return { ...permissions, skills: [], issue: error.message, ...(sourceTitle && { sourceTitle }) };
       }
     },
     async selected(user, value) {
