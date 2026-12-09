@@ -61,11 +61,12 @@ function catalogFixture() {
       if (path === 'skill-center') {
         const claiming = url.searchParams.has('source');
         const favorites = url.searchParams.has('favorite');
+        const managingPublished = canMaintain && url.searchParams.get('manage') === '1';
         const secondPage = url.searchParams.get('page') === '1';
         const skills = (claiming ? (associated ? [source] : [source, similar]) : secondPage || url.searchParams.get('q') === extra.displayName ? [extra]
           : [basic, ...(associated && sourceReadable ? [source] : [])])
           .map(mark).filter(skill => skill.displayName.includes(url.searchParams.get('q') || '')
-            && (!favorites || stars.has(skill.id)) && (canMaintain || skill.lifecycle?.status !== 'archived'));
+            && (!favorites || stars.has(skill.id)) && (managingPublished || skill.lifecycle?.status !== 'archived'));
         return respond({ skills: skills.map(skill => ({ ...skill, starred: stars.has(skill.id) })),
           more: !claiming && !favorites && !secondPage && !url.searchParams.get('q'),
           ...(claiming && { sourceTitle: '巡检验收需求' }), ...(favorites && { recent: [recent[0], later] }), canImport, canMaintain });
@@ -220,6 +221,12 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   const openMaintenance = page => page.getByRole('button', { name: '维护管理', exact: true }).click();
 
   await member.page.getByRole('heading', { name: basic.displayName }).waitFor();
+  const search = center(member.page).getByRole('search');
+  const inputBounds = await search.getByRole('searchbox').boundingBox();
+  const buttonBounds = await search.getByRole('button', { name: '搜索', exact: true }).boundingBox();
+  assert.ok(inputBounds && buttonBounds);
+  assert.ok(Math.abs(inputBounds.height - buttonBounds.height) <= 1, '搜索框和按钮应等高');
+  assert.ok(Math.abs(inputBounds.y + inputBounds.height / 2 - buttonBounds.y - buttonBounds.height / 2) <= 1, '搜索框和按钮应垂直对齐');
   assert.equal(await member.page.getByRole('button', { name: '维护管理', exact: true }).count(), 0);
   await openDetails(member.page);
   await detail(member.page).getByText('逐项核对验收条件和签字人。').waitFor();
@@ -393,6 +400,13 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   await detail(approver.page).getByRole('button', { name: '确认归档' }).click();
   await detail(approver.page).getByText('已归档办理方法。').waitFor();
   assert.equal(await detail(approver.page).getByRole('button', { name: '恢复使用' }).count(), 0);
+  await approver.page.getByRole('button', { name: '技能广场', exact: true }).click();
+  await card(approver.page).getByRole('button', { name: '收藏：' + basic.displayName, exact: true }).waitFor();
+  assert.equal(await card(approver.page, source).count(), 0);
+  await approver.page.reload();
+  await openMaintenance(approver.page);
+  await approver.page.getByRole('button', { name: '管理已发布技能', exact: true }).click();
+  await card(approver.page, source).getByText('已归档', { exact: true }).waitFor();
 
   for (const { page, assertNoRegistryRequest } of [member, author, approver]) {
     assert.equal(await center(page).getByText(/SkillHub|个人令牌|关联账户/iu).count(), 0);

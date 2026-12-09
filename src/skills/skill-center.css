@@ -5,6 +5,8 @@
 .skill-center .field { min-width: 0; width: min(100%, 340px); }
 .skill-center summary { cursor: pointer; }
 .skill-search { margin-bottom: 16px; }
+.skill-search .field { margin-bottom: 0; }
+.skill-search input, .skill-search > button[type="submit"] { min-height: 40px; }
 .skill-maintenance { display: grid; gap: 12px; }
 .skill-maintenance[hidden] { display: none; }
 .skill-maintenance > h2 { margin: 0; }

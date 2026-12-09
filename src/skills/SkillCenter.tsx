@@ -129,7 +129,7 @@ function SkillDetail({ skillKey, changed, onStar, starred: listStar, sourceRecor
         <button type="button" className="primary" disabled={busy || versionChanged} onClick={() => void update('associate')}>确认关联</button>
         <button type="button" disabled={busy} onClick={close}>取消关联</button>
       </div>}
-      {!sourceRecordId && <button type="button" disabled={busy || Boolean(detail.lifecycle && !(listStar ?? detail.starred))} aria-pressed={listStar ?? detail.starred} onClick={() => void update('star')}>
+      {!sourceRecordId && detail.lifecycle?.status !== 'archived' && <button type="button" disabled={busy || Boolean(detail.lifecycle && !(listStar ?? detail.starred))} aria-pressed={listStar ?? detail.starred} onClick={() => void update('star')}>
         {(listStar ?? detail.starred) ? '取消收藏' : '收藏办理方法'}
       </button>}
       {detail.canManage && activatingNewVersion && <p>此前停用的是旧版本。核对 {detail.skill.version} 的内容后，可以启用新版。</p>}
@@ -292,23 +292,24 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
   showMaintenance: () => void;
   onDraftDirtyChange: (dirty: boolean) => void;
 }) {
-  const [result, setResult] = useState<{ query: string; favorites: boolean; page: number; revision: number; catalog: Catalog }>();
+  const [result, setResult] = useState<{ query: string; favorites: boolean; published: boolean; page: number; revision: number; catalog: Catalog }>();
   const [revision, setRevision] = useState(0);
   const [readError, setReadError] = useState('');
   const [claimed, setClaimed] = useState('');
   const [expanded, setExpanded] = useState<number>();
   const [searchInput, setSearchInput] = useState(query);
-  const [favoriteFeedback, setFavoriteFeedback] = useState('');
+  const [listFeedback, setListFeedback] = useState('');
   const [favoriteError, setFavoriteError] = useState('');
   const [savingFavorite, setSavingFavorite] = useState<number>();
   const [showPublished, setShowPublished] = useState(false);
   const searchBox = useRef<HTMLInputElement>(null);
   const listTitle = useRef<HTMLHeadingElement>(null);
   const catalog = result?.catalog;
-  const current = result?.query === query && result.favorites === favorites && result.page === page && result.revision === revision;
   const canManage = catalog?.canImport || catalog?.canMaintain;
   const showingMaintenance = Boolean(maintenance && canManage && !sourceRecordId);
   const managingPublished = showingMaintenance && Boolean(catalog?.canMaintain && showPublished);
+  const current = result?.query === query && result.favorites === favorites && result.published === managingPublished
+    && result.page === page && result.revision === revision;
   useEffect(() => setSearchInput(query), [query]);
 
   useEffect(() => {
@@ -318,12 +319,13 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
     const params = new URLSearchParams({ q: query });
     if (sourceRecordId) params.set('source', sourceRecordId);
     if (favorites) params.set('favorite', '1');
+    if (managingPublished) params.set('manage', '1');
     if (page) params.set('page', String(page));
     api('/skill-center?' + params).then((catalog: Catalog) => {
-      if (active) setResult({ query, favorites, page, revision, catalog });
+      if (active) setResult({ query, favorites, published: managingPublished, page, revision, catalog });
     }).catch((error: Error) => { if (active) setReadError(error.message); });
     return () => { active = false; };
-  }, [query, sourceRecordId, favorites, page, revision]);
+  }, [query, sourceRecordId, favorites, managingPublished, page, revision]);
 
   function associated(skill: SkillHubSkill) {
     setClaimed('已将「' + (skill.displayName || skill.slug) + '」关联到来源需求。');
@@ -331,7 +333,7 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
   }
 
   function favoriteChanged(skill: Method, starred: boolean) {
-    setFavoriteFeedback(starred ? '已收藏办理方法。' : '已取消收藏。');
+    setListFeedback(starred ? '已收藏办理方法。' : '已取消收藏。');
     if (!starred && favorites) {
       listTitle.current?.focus();
       if (expanded === skill.id) setExpanded(undefined);
@@ -343,7 +345,7 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
   }
 
   async function toggleFavorite(skill: Method) {
-    setFavoriteFeedback('');
+    setListFeedback('');
     setFavoriteError('');
     setSavingFavorite(skill.id);
     try {
@@ -378,7 +380,7 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
       {claimed && <p role="status">{claimed}</p>}
       {catalog && <form className="skill-search" role="search" data-tour="skill-center-search" onSubmit={event => {
         event.preventDefault();
-        setFavoriteFeedback('');
+        setListFeedback('');
         search(searchInput.trim());
       }}>
         <label className="field"><span>查找办理方法</span><input ref={searchBox} type="search" name="q" value={searchInput}
@@ -386,7 +388,7 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
         <button type="submit"><Search size={15} aria-hidden="true" />搜索</button>
         {query && <button type="button" className="text-button" onClick={() => { setSearchInput(''); search(''); searchBox.current?.focus(); }}>清除搜索</button>}
       </form>}
-      <p role="status" className="skill-list-feedback">{favoriteFeedback || (current && !catalog?.issue && query && catalog?.skills.length ? `本页找到 ${catalog.skills.length} 项办理方法。` : '')}</p>
+      <p role="status" className="skill-list-feedback">{listFeedback || (current && !catalog?.issue && query && catalog?.skills.length ? `本页找到 ${catalog.skills.length} 项办理方法。` : '')}</p>
       {favoriteError && <p role="alert" className="error">{favoriteError}</p>}
       {readError || (current && catalog?.issue) ? <div role="alert" className="error">{readError || catalog?.issue} <button type="button" onClick={() => setRevision(value => value + 1)}>重新读取</button></div>
         : !current ? <p role="status">正在读取办理方法…</p>
@@ -417,9 +419,17 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
             sourceTitle={catalog.sourceTitle} onAssociated={associated} close={() => {
               setExpanded(undefined);
               document.getElementById('skill-detail-trigger-' + skill.id)?.focus();
-            }} changed={(lifecycle, detailSkill) => setResult(previous => previous && {
-            ...previous, catalog: { ...previous.catalog, skills: previous.catalog.skills.map(item => item.id === skill.id ? { ...item, ...detailSkill, lifecycle } : item) },
-          })} onStar={starred => favoriteChanged(skill, starred)} />}
+            }} changed={(lifecycle, detailSkill) => {
+              if (lifecycle?.status === 'archived' && !managingPublished) {
+                setListFeedback('已归档办理方法。');
+                listTitle.current?.focus();
+                setRevision(value => value + 1);
+                return;
+              }
+              setResult(previous => previous && {
+                ...previous, catalog: { ...previous.catalog, skills: previous.catalog.skills.map(item => item.id === skill.id ? { ...item, ...detailSkill, lifecycle } : item) },
+              });
+            }} onStar={starred => favoriteChanged(skill, starred)} />}
         </li>)}</ul>}
       {(page > 0 || catalog?.more) && <nav className="skill-actions skill-pagination" aria-label="技能列表分页">
         <button type="button" disabled={!page} onClick={() => changePage(page - 1)}>上一页</button>

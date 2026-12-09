@@ -204,7 +204,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
         throw error;
       }
     },
-    async list(user, query, recordId, onlyFavorites, page = 0) {
+    async list(user, query, recordId, onlyFavorites, page = 0, manage = false) {
       const permissions = { canImport: canImport(user), canMaintain: canReview(user) };
       let sourceTitle;
       try {
@@ -222,7 +222,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
         }
         if (onlyFavorites) {
           const skills = await fromHub(() => favoritesOf(user, query));
-          return { ...permissions, skills: catalogRows(user, skills, true, permissions.canMaintain) };
+          return { ...permissions, skills: catalogRows(user, skills, true, false) };
         }
         await favorites.importLegacy(user);
         const readableSources = sourceNamespace ? sources.list(registry, sourceNamespace)
@@ -244,7 +244,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
           for (const skill of rows) if (skill) listed.set(skill.id, skill);
         }
         return { ...permissions, skills: catalogRows(user, [...listed.values()],
-          permissions.canMaintain, permissions.canMaintain), more: pages.some(result => result.more) };
+          permissions.canMaintain, manage && permissions.canMaintain), more: pages.some(result => result.more) };
       } catch (error) {
         if (![403, 409, 502].includes(error.status)) throw error;
         return { ...permissions, skills: [], issue: error.message, ...(sourceTitle && { sourceTitle }) };

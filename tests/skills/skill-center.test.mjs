@@ -322,18 +322,28 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
     }
   });
 
-  await t.test('近期保留已停用及归档方法，目录下架和来源撤权分别隐藏对应记录', async () => {
+  await t.test('归档技能在发布管理中列出，近期记录按原权限回查', async () => {
     protectedSkill.publishedVersion.status = 'PUBLISHED';
     sourceReaders.add(member.id);
     const publicTarget = '4/delivery/method-4', ids = new Set(['4', '5']);
-    for (const action of ['pause', 'archive']) {
+    await center.star(reviewer, publicTarget, 'PUT');
+    await center.star(reviewer, picked, 'PUT');
+    for (const [action, status] of [['pause', 'paused'], ['archive', 'archived']]) {
       await center.change(reviewer, publicTarget, action, '迭代办理方式', () => reviewer, 14);
       await center.change(reviewer, picked, action, '迭代办理方式', () => reviewer, 45);
       assert.deepEqual(await center.visibleRecent(member, ids), ids);
-      const { skills } = await center.list(member, '');
-      assert.ok(skills.every(skill => !ids.has(String(skill.id))));
+      const restrictedSkills = ({ skills }) => skills.filter(skill => ids.has(String(skill.id)));
+      assert.deepEqual(restrictedSkills(await center.list(member, '', undefined, false, 0, true)), []);
+      const published = restrictedSkills(await center.list(reviewer, '', undefined, false, 0, true));
+      assert.deepEqual(published.map(skill => [skill.id, skill.lifecycle.status]), [[4, status], [5, status]]);
+      const browse = restrictedSkills(await center.list(reviewer, ''));
+      const saved = restrictedSkills(await center.list(reviewer, '', undefined, true, 0, true));
+      assert.deepEqual(browse.map(skill => skill.id), action === 'archive' ? [] : [4, 5]);
+      assert.deepEqual(saved.map(skill => skill.id), action === 'archive' ? [] : [4, 5]);
       await assert.rejects(center.forTurn(member, picked, [], question), { status: 404 });
     }
+    assert.equal((await center.detail(reviewer, publicTarget)).lifecycle.status, 'archived');
+    await assert.rejects(center.detail(member, publicTarget), { status: 404 });
     serviceAccess = false;
     assert.deepEqual(await center.visibleRecent(member, ids), new Set(['4']));
     serviceAccess = true;

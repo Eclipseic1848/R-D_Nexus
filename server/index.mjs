@@ -1173,9 +1173,10 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const query = (requestUrl.searchParams.get('q') || '').trim().slice(0, 120);
         const recordId = requestUrl.searchParams.get('source');
         const favorites = requestUrl.searchParams.get('favorite') === '1';
+        const manage = requestUrl.searchParams.get('manage') === '1';
         const page = Number(requestUrl.searchParams.get('page') || '0');
         if (!Number.isSafeInteger(page) || page < 0) return send(400, { error: '页码无效' });
-        const catalog = await skillCenter.list(user, query, recordId, favorites, page);
+        const catalog = await skillCenter.list(user, query, recordId, favorites, page, manage);
         if (!favorites || recordId) return send(200, catalog);
         if (catalog.issue) return send(200, { ...catalog, recentIssue: '暂时无法读取近期使用。' });
         try {
