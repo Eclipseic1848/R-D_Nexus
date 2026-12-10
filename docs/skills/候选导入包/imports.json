@@ -90,17 +90,17 @@
     "issue": 480,
     "name": "rd-nexus-knowledge-source-synthesis",
     "title": "对照多份研发知识原文",
-    "version": "1.0.0",
-    "previousVersion": null,
-    "action": "新建",
+    "version": "1.0.1",
+    "previousVersion": "1.0.0",
+    "action": "修订已有技能",
     "file": "rd-nexus-knowledge-source-synthesis/SKILL.md",
-    "sha256": "904ec3660cce6e6fdf55a32106eb4a5c23aa541a6781df7606c94200ecd98127",
+    "sha256": "7e8f484d7c106cfb9df54a633be9847786c35273c2c3c39743b58b21c6e2d03b",
     "original": "https://github.com/anthropics/knowledge-work-plugins/blob/ac1fedc80c3113d3e2dee55b7c5a17ff887d0c25/enterprise-search/skills/knowledge-synthesis/SKILL.md",
     "license": "Apache-2.0",
     "assistantIds": [
       "knowledge-search"
     ],
-    "changelog": "将跨来源综述限定为研枢当前账号可见的研发知识和原文段落，并保留双方依据。",
+    "changelog": "只有双方都有对应条款原文才判断一致或差异。仅查到标题或概述时列出缺失条款和单方已有依据。",
     "sources": [
       {
         "repository": "anthropics/knowledge-work-plugins",
