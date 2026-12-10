@@ -88,6 +88,9 @@ const parseLabels = new Map([
   ['parsed', '对象已解析'], ['unparseable', '终稿不可解析为对象'], ['missing', '未收到终稿'],
   ['refusal', '供应商标记拒答'], ['transport', '供应商连接异常'], ['failed', '运行未完成'],
 ]);
+const budgetLabels = {
+  turns: '模型轮数', steps: '运行步骤', toolCalls: '工具调用次数', toolFailures: '工具失败次数', tokens: '模型用量', costUsd: '模型费用',
+};
 
 export function modelParseAudit(runtime) {
   const rounds = runtime?.parseRounds;
@@ -95,7 +98,10 @@ export function modelParseAudit(runtime) {
   const summary = rounds.slice(0, 2).map((round, i) => parseLabels.has(round?.result)
     ? `，${i === 0 ? '首次' : '格式纠正'}：${round.final === true ? '收到终稿' : '无终稿'}/${parseLabels.get(round.result)}`
     : '').join('');
-  return summary + (rounds.length > 1 && rounds[0]?.runId ? '，首次运行编号 ' + rounds[0].runId : '');
+  const budget = runtime?.budgetExceeded;
+  const budgetDetails = budget && Object.hasOwn(budgetLabels, budget.dimension)
+    ? `，超过${budgetLabels[budget.dimension]}预算（实际 ${budget.actual}，上限 ${budget.limit}）` : '';
+  return summary + budgetDetails + (rounds.length > 1 && rounds[0]?.runId ? '，首次运行编号 ' + rounds[0].runId : '');
 }
 
 const modelText = content => typeof content === 'string' ? content
@@ -311,9 +317,11 @@ async function runCoreMindAttempt({
   } finally {
     subscription?.close();
   }
+  const budget = turn.events.findLast(event => event.type === 'budget_exceeded');
   const receipt = {
     framework: 'CoreMind', version, model: turn.events.findLast(event => event.type === 'provider_request')?.modelId,
     sessionId: id, runId: turn.run.runId, resumed, parseRounds, skillLoads: [...skillLoads], toolResults,
+    ...(budget && { budgetExceeded: { dimension: budget.dimension, limit: budget.limit, actual: budget.actual } }),
   };
   if (parseRounds.at(-1)?.result === 'refusal') throw Object.assign(runError(502, '本轮未收到可用答复，请调整问题后再试。'),
     { code: 'model_refusal', runtime: receipt });

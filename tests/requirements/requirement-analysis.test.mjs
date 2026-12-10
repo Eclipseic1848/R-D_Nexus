@@ -8,7 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { ChatSession, defineTool } from 'coremind-ai';
 import manifest from '../../package.json' with { type: 'json' };
-import { runCoreMindJson } from '../../server/assistants/coremind-runtime.mjs';
+import { modelParseAudit, runCoreMindJson } from '../../server/assistants/coremind-runtime.mjs';
 import { analyzeRequirement } from '../../server/requirements/requirement-analysis.mjs';
 import { createAnalysisWorkspace } from '../../server/requirements/analysis-workspace.mjs';
 import { chooseTurnSkills } from '../../server/skills/skill-selection.mjs';
@@ -39,16 +39,28 @@ test('真实模型请求携带多轮需求和本体，估算只保留逐字核�
     { id: 'question', role: 'assistant', content: '一期覆盖哪些图片？' },
     { id: 'follow-up', role: 'user', content: '一期只处理管线照片' },
   ];
-  const materials = [{ id: 'historical-work', sourceName: '历史工时.xlsx', locator: '管线项目第 4 行', text: '单类管线照片的同范围历史开发工时为 24 小时。' }];
+  const materials = [
+    { id: 'historical-work', materialId: 'workbook-a', sourceName: '历史工时.xlsx', locator: '工作表「管线项目」第 4 行', text: '单类管线照片的同范围历史开发工时为 24 小时。' },
+    { id: 'acceptance-row', materialId: 'workbook-a', sourceName: '历史工时.xlsx', locator: '工作表「管线项目」第 5 行', text: '验收时检查导出结果。' },
+    { id: 'separate-sheet', materialId: 'workbook-a', sourceName: '历史工时.xlsx', locator: '工作表「成本」第 4 行', text: '成本核算另走报批。' },
+    { id: 'another-file', materialId: 'workbook-b', sourceName: '历史工时.xlsx', locator: '工作表「管线项目」第 4 行', text: '同名文件采用不同的范围。' },
+  ];
   const previousAnalysis = { requirements: [{ id: 'scope-id', title: '标注功能' }] };
   const run = async ({ input, systemPrompt, tools }) => {
     assert.match(systemPrompt, /sourcedFrom/);
-    assert.equal(input.sources.length, 3);
+    assert.equal(input.sources.length, 6);
     assert.equal(input.turns[1].content, '一期覆盖哪些图片？');
     assert.equal(input.previousAnalysis.requirements[0].id, 'scope-id');
     assert.equal(tools[0].name, 'read_requirement_sources');
-    assert.equal((await tools[0].execute({ sourceId: 'historical-work' })).locator, '管线项目第 4 行');
+    assert.equal((await tools[0].execute({ sourceId: 'historical-work' })).locator, '工作表「管线项目」第 4 行');
     assert.deepEqual(await tools[0].execute({ sourceId: 'unknown-source' }), { found: false });
+    assert.deepEqual((await tools[0].execute({})).find(source => source.id === 'historical-work'), {
+      id: 'historical-work', materialId: 'workbook-a', sourceName: '历史工时.xlsx', locator: '工作表「管线项目」第 4 行',
+    });
+    assert.deepEqual(await tools[0].execute({ materialId: 'workbook-a', locatorPrefix: '工作表「管线项目」' }), {
+      passages: materials.slice(0, 2),
+    });
+    assert.deepEqual(await tools[0].execute({ materialId: 'unknown-file' }), { found: false });
     return completion([{
       id: 'scope-id', title: '管线照片标注', scope: '一期只处理管线照片',
       people: '两名研发', hours: '参照同范围历史记录，预计 24 小时', cost: '2400 元',
@@ -68,7 +80,7 @@ test('真实模型请求携带多轮需求和本体，估算只保留逐字核�
   assert.equal(item.people, null);
   assert.equal(item.cost, null);
   assert.equal(item.evidence.length, 2);
-  assert.equal(item.evidence[1].locator, '管线项目第 4 行');
+  assert.equal(item.evidence[1].locator, '工作表「管线项目」第 4 行');
 });
 
 test('缺少模型凭据时返回可公开的业务错误', async () => {
@@ -186,6 +198,8 @@ test('自动选用排除无关方法，旧会话重新判断，分类只计用�
   });
   assert.equal(checks[0].input.question, question);
   assert.match(checks[0].input.materials[0].text, /填报人/u);
+  const uploaded = replies[0].input.sources.find(source => source.sourceName === '备注说明.txt');
+  assert.equal(uploaded.materialId, first.materials[0].id);
   assert.deepEqual(checks[0].input.candidates, catalog.map(({ name, description }) => ({ name, description })));
   assert.doesNotMatch(output, /event: delta|内部分类结果/u);
   assert.equal(replies[0].preferredSkillId, undefined);
@@ -233,16 +247,18 @@ test('CoreMind 保留工具结果和会话，并在本轮恢复不完整的 JSON
   const dataRoot = await mkdtemp(join(tmpdir(), 'rd-coremind-test-'));
   const requests = [];
   let reads = 0;
+  let exhaustBudget = false;
   const server = createServer(async (request, response) => {
     const chunks = [];
     for await (const block of request) chunks.push(block);
     const wire = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     requests.push(wire);
     const step = requests.length;
-    const call = step === 1 || step === 4 ? { name: 'load_skill', arguments: JSON.stringify({ id: skillKey(step === 1 ? skill : correctionSkill) }) }
+    const call = exhaustBudget ? { name: 'read_fixture', arguments: '{}' }
+      : step === 1 || step === 4 ? { name: 'load_skill', arguments: JSON.stringify({ id: skillKey(step === 1 ? skill : correctionSkill) }) }
       : step === 2 || step === 5 ? { name: 'read_fixture', arguments: '{}' } : null;
     const content = requests.length === 3 ? '{"reply":"继续分析","items":[{"id":"one"}}' : '{"reply":"继续分析"}';
-    const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call-' + call.name, type: 'function', function: call }] }
+    const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: exhaustBudget ? 'budget-' + step : 'call-' + call.name, type: 'function', function: call }] }
       : { role: 'assistant', content };
     const frame = (part, reason) => `data: ${JSON.stringify({ id: 'fixture', model: 'deepseek-flash', choices: [{ index: 0, delta: part, finish_reason: reason }] })}\n\n`;
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -292,6 +308,13 @@ test('CoreMind 保留工具结果和会话，并在本轮恢复不完整的 JSON
   assert.equal(requests.length, 7);
   assert.match(JSON.stringify(requests[3].messages.at(-1)), /核对每个数组和对象都已闭合/);
   assert.ok(requests.at(-1).messages.some(message => JSON.stringify(message).includes('第一轮')));
+  exhaustBudget = true;
+  await assert.rejects(runCoreMindJson({ ...request, sessionId: 'budget-test' }, options), error => {
+    assert.equal(error.code, 'budget_exceeded');
+    assert.deepEqual(error.runtime.budgetExceeded, { dimension: 'turns', limit: 6, actual: 7 });
+    assert.match(modelParseAudit(error.runtime), /超过模型轮数预算（实际 7，上限 6）/u);
+    return true;
+  });
 });
 
 test('CoreMind 只在实际调用时读取收藏正文，撤销后的调用无正文、无成功回执', async t => {
