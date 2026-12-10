@@ -428,11 +428,10 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       const recordId = reviewRecord(task);
       const source = recordId && store.records().find(record => record.id === recordId);
       const scope = readSkillScopes(task.markdown) || scopes.get(task.skillId, task.skillVersionId);
-      const previous = task.status === 'PENDING' && await fromHub(() => hub.get(task.namespace, task.slug,
-        task.namespace === sourceNamespace ? sourceToken : readToken, task.skillId));
+      const previous = task.status === 'PENDING' && task.previous;
       return { review: {
         ...reviewView(task), markdown: skillBody(task.markdown), changelog: task.changelog, canDecide: task.canReview,
-        scope, ...(previous && { previousScope: scopes.get(previous.id, previous.versionId), previousVersion: previous.version }),
+        scope, ...(previous && { previousScope: scopes.get(task.skillId, previous.id), previousVersion: previous.version }),
         ...(source && { source: { id: source.id, name: source.data.nameZh || source.id } }),
         ...(previousRejection && { previousRejection }),
       } };

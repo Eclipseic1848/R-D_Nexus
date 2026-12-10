@@ -49,6 +49,7 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
     reviewer: { username: 'fixture-reviewer', password: 'fixture-reviewer-password' } };
   let serviceAccess = true, searchUnavailable = false, brokenFileId;
   let linkedReviewAvailable = false;
+  let firstEditionReview = false;
   const reviewTask = {
     id: 29, namespace: 'restricted', subjectId: protectedSkill.id, skillVersionId: 32, subjectVersionId: 32,
     subjectType: 'SKILL_VERSION', originType: 'USER', skillSlug: protectedSkill.slug, version: '1.1.0', status: 'PENDING',
@@ -80,7 +81,8 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
       if (url.pathname === '/api/web/reviews/scopes') return json(linkedReviewAvailable ? [{ id: 21, slug: 'restricted' }] : []);
       if (url.pathname === '/api/web/reviews/29') return json(reviewTask);
       if (url.pathname === '/api/web/reviews/29/skill-detail') return json({
-        skill: { ...protectedSkill, headlineVersion: { id: 32, status: 'PENDING_REVIEW' } },
+        skill: { ...protectedSkill, headlineVersion: { id: 32, status: 'PENDING_REVIEW' },
+          ...(firstEditionReview && { publishedVersion: null }) },
         activeVersion: '1.1.0', documentationPath: 'SKILL.md', documentationContent: '按原件重新核对。',
         versions: [{ id: 32, version: '1.1.0', changelog: '补齐回退条件' }],
       });
@@ -245,6 +247,7 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
     assert.equal(review.previousRejection.reason, '上一稿缺少回退条件');
     assert.deepEqual(review.source, { id: recordId, name: '巡检工单关单验收' });
     assert.equal(review.markdown, '按原件重新核对。');
+    assert.equal(review.previousVersion, '1.0.0');
     const reads = requests.filter(([, path]) => path === '/api/web/reviews/29/skill-detail').length;
     sourceReaders.delete(reviewer.id);
     await assert.rejects(center.reviews(reviewer, 29), { status: 404 });
@@ -258,6 +261,21 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
     assert.equal(permissionChecks, 2);
     assert.equal(requests.some(([method, path]) => method === 'POST' && path === '/api/web/reviews/29/approve'), false);
     sourceReaders.add(reviewer.id);
+  });
+
+  await t.test('首版没有可供员工查阅的已发布条目，负责人仍能读取并核对待审原件', async () => {
+    firstEditionReview = true;
+    serviceAccess = false;
+    try {
+      const before = requests.filter(([, path]) => path === '/api/v1/skills/restricted/acceptance-with-source').length;
+      const { review } = await center.reviews(reviewer, 29);
+      assert.equal(review.markdown, '按原件重新核对。');
+      assert.equal(review.previousVersion, undefined);
+      assert.equal(requests.filter(([, path]) => path === '/api/v1/skills/restricted/acceptance-with-source').length, before);
+    } finally {
+      firstEditionReview = false;
+      serviceAccess = true;
+    }
   });
 
   await t.test('目录和来源收藏按研枢账号隔离，撤销来源权限后隐藏收藏', async () => {
