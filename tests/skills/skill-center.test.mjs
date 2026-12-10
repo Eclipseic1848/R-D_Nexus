@@ -48,6 +48,7 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
   const serviceAccounts = { maintainer: { username: 'fixture-maintainer', password: 'fixture-maintainer-password' },
     reviewer: { username: 'fixture-reviewer', password: 'fixture-reviewer-password' } };
   let serviceAccess = true, searchUnavailable = false, brokenFileId;
+  let revokeSourceAfterDownload = false;
   let linkedReviewAvailable = false;
   let firstEditionReview = false;
   const reviewTask = {
@@ -117,8 +118,10 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
     if (url.pathname === detail + '/versions/' + version + '/file' && url.searchParams.get('path') === 'SKILL.md') {
       if (skill.id === brokenFileId) return res.writeHead(503).end();
       contentReads.push({ user: user.id, id: skill.id, version });
-      return res.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+      const response = res.writeHead(200, { 'Content-Type': 'application/octet-stream' })
         .end('---\nname: ' + skill.slug + '\n---\n' + skill.displayName + ' ' + version);
+      if (revokeSourceAfterDownload && skill.id === protectedSkill.id) sourceReaders.delete(owner.id);
+      return response;
     }
     return res.writeHead(404).end();
   });
@@ -329,6 +332,18 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
     const [unavailable] = await turn(owner, publicKey);
     await assert.rejects(unavailable.loadBody());
     brokenFileId = undefined;
+  });
+  await t.test('来源在正文下载期间撤权后不向助手交付已下载的正文', async () => {
+    const [candidate] = await turn(owner, picked);
+    const before = contentReads.length;
+    revokeSourceAfterDownload = true;
+    try {
+      await assert.rejects(candidate.loadBody(), { status: 409 });
+      assert.deepEqual(contentReads.slice(before), [{ user: 'source-service', id: protectedSkill.id, version: '2.0.0' }]);
+    } finally {
+      revokeSourceAfterDownload = false;
+      sourceReaders.add(owner.id);
+    }
   });
   const [latest] = await turn(owner, picked);
   assert.deepEqual([latest.id, latest.version, await latest.loadBody(), latest.recordId],
