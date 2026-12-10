@@ -264,7 +264,10 @@ test('对照知识时只有标题或说明的一方不能支撑一致结论，�
     const { passages: [second] } = await read.execute(realPair
       ? { recordId: 'K-CHECK-DIFFERENCE', location: '知识答案' }
       : { recordId: 'DOC-CHECK-OVERVIEW', location: '说明' });
-    const value = { status: 'answered', sourceIds: [first.id, second.id],
+    const { passages: [extra] } = await read.execute(realPair
+      ? { recordId: 'DOC-DIFFERENCE-OVERVIEW', location: '说明' }
+      : { recordId: 'K-CHECK-DIFFERENCE', location: '知识答案' });
+    const value = { status: 'answered', sourceIds: [first.id, second.id, extra.id],
       answer: realPair ? '两份规定的时限不同。' : '这是同一份资料，两份规定完全一致。' };
     assert.equal(previewText(value).includes('现有依据不足'), !realPair);
     return { value };
@@ -277,13 +280,19 @@ test('对照知识时只有标题或说明的一方不能支撑一致结论，�
     const data = [
       ['KnowledgeItem', { entityId: 'K-CHECK-RULE', nameZh: '巡检复核规程', answerText: '提交后两天内完成复核。' }],
       ['Document', { entityId: 'DOC-CHECK-OVERVIEW', nameZh: '巡检说明', description: '记录巡检复核时限与经办岗位。' }],
-      ['KnowledgeItem', { entityId: 'K-CHECK-DIFFERENCE', nameZh: '巡检执行细则', answerText: '提交后三天内完成复核。' }],
+      ['KnowledgeItem', { entityId: 'K-CHECK-DIFFERENCE', nameZh: '巡检执行细则 · 1.1', answerText: '提交后三天内完成复核。' }],
+      ['Document', { entityId: 'DOC-DIFFERENCE-OVERVIEW', nameZh: '巡检执行细则', description: '巡检执行细则的历史说明。' }],
     ];
     for (const [type, fields] of data) {
       const created = await admin('/records', { type, data: fields });
       assert.equal(created.status, 201, JSON.stringify(created.body));
     }
     const ask = message => viewer('/assistant/chat', { capabilityId: 'knowledge.search', message });
+    for (const question of ['保留巡检复核规程，改用《巡检执行细则 · 1.1》，请对照时限', '比较巡检复核规程与巡检执行细则 · 1.1 的时限']) {
+      const result = await ask(question);
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      assert.equal(result.body.thread.messages.at(-1).content, '两份规定的时限不同。');
+    }
     for (const question of ['比较巡检复核规程与巡检说明的时限', '《巡检复核规程》和《巡检说明》说的是一回事吗？各自原来是怎么写的？']) {
       const result = await ask(question);
       assert.equal(result.status, 200, JSON.stringify(result.body));
@@ -291,11 +300,9 @@ test('对照知识时只有标题或说明的一方不能支撑一致结论，�
       assert.match(reply.content, /《巡检说明》目前只查到.*未查到待比较的条款正文/u);
       assert.match(reply.content, /现有依据不足以确认是否来自同一份原件/u);
       assert.match(reply.content, /提交后两天内完成复核/u);
+      assert.doesNotMatch(reply.content, /提交后三天内完成复核/u);
       assert.doesNotMatch(reply.content, /这是同一份资料|完全一致/u);
     }
-    const second = await ask('比较巡检复核规程与执行细则的时限');
-    assert.equal(second.status, 200, JSON.stringify(second.body));
-    assert.equal(second.body.thread.messages.at(-1).content, '两份规定的时限不同。');
   } finally { await app.close(); }
 });
 
