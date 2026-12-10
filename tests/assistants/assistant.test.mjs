@@ -265,7 +265,7 @@ test('对照知识时只有标题或说明的一方不能支撑一致结论，�
       ? { recordId: 'K-CHECK-DIFFERENCE', location: '知识答案' }
       : { recordId: 'DOC-CHECK-OVERVIEW', location: '说明' });
     const value = { status: 'answered', sourceIds: [first.id, second.id],
-      answer: realPair ? '两份规定的时限不同。' : '两份规定完全一致。' };
+      answer: realPair ? '两份规定的时限不同。' : '这是同一份资料，两份规定完全一致。' };
     assert.equal(previewText(value).includes('现有依据不足'), !realPair);
     return { value };
   };
@@ -284,12 +284,15 @@ test('对照知识时只有标题或说明的一方不能支撑一致结论，�
       assert.equal(created.status, 201, JSON.stringify(created.body));
     }
     const ask = message => viewer('/assistant/chat', { capabilityId: 'knowledge.search', message });
-    const first = await ask('比较巡检复核规程与巡检说明的时限');
-    assert.equal(first.status, 200, JSON.stringify(first.body));
-    const reply = first.body.thread.messages.at(-1);
-    assert.match(reply.content, /《巡检说明》目前只查到.*未查到待比较的条款正文/u);
-    assert.match(reply.content, /提交后两天内完成复核/u);
-    assert.doesNotMatch(reply.content, /完全一致/u);
+    for (const question of ['比较巡检复核规程与巡检说明的时限', '《巡检复核规程》和《巡检说明》说的是一回事吗？各自原来是怎么写的？']) {
+      const result = await ask(question);
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      const reply = result.body.thread.messages.at(-1);
+      assert.match(reply.content, /《巡检说明》目前只查到.*未查到待比较的条款正文/u);
+      assert.match(reply.content, /现有依据不足以确认是否来自同一份原件/u);
+      assert.match(reply.content, /提交后两天内完成复核/u);
+      assert.doesNotMatch(reply.content, /这是同一份资料|完全一致/u);
+    }
     const second = await ask('比较巡检复核规程与执行细则的时限');
     assert.equal(second.status, 200, JSON.stringify(second.body));
     assert.equal(second.body.thread.messages.at(-1).content, '两份规定的时限不同。');

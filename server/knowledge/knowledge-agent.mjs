@@ -205,7 +205,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
     && Array.isArray(value.sourceIds) && value.sourceIds.every(key => citations.has(key))
     && (value.status !== 'answered' || value.sourceIds.length > 0) && (value.status !== 'not_found' || queried);
   function answerFromEvidence(value) {
-    if (!/对照|对比|比较|冲突|差异|是否一致|两份|两篇|两版/u.test(question)) return value.answer;
+    if (!/对照|对比|比较|冲突|差异|是否一致|两份|两篇|两版|(?:是|算)一回事/u.test(question)) return value.answer;
     const sources = new Map();
     for (const id of value.sourceIds) {
       const part = citations.get(id);
@@ -219,7 +219,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
     const names = missing.map(({ part }) => '《' + part.recordName + '》').join('、');
     const available = [...sources.values()].filter(source => !source.overview)
       .map(({ part }) => '《' + part.recordName + '》' + part.location + '：' + part.excerpt);
-    return [names + '目前只查到名称、问题或说明，未查到待比较的条款正文，现有依据不足以判断各份材料是否一致。', ...available].join('\n\n');
+    return [names + '目前只查到名称、问题或说明，未查到待比较的条款正文。现有依据不足以确认是否来自同一份原件，也无法判断条款是否一致。', ...available].join('\n\n');
   }
   const request = { assistantId: 'knowledge-search', sessionId: id, systemPrompt: prompt(), tools,
     previewText: value => supported(value) ? answerFromEvidence(value) : undefined,
