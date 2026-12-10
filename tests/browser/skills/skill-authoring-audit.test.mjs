@@ -42,6 +42,8 @@ test('维护人可保留未保存正文并核对同源草稿，再有意更新�
     assert.equal(input.expectedRevision, existing.revision);
     assert.equal(input.markdown, incoming);
     assert.equal(input.displayName, existing.displayName);
+    assert.deepEqual(input.assistantScenarios, { analysis: '核对材料', 'project-planning': '核对交付清单并列出待补原件。' });
+    assert.equal(input.capabilityChanges, '新增交付清单作为资料来源。');
     return route.fulfill({ json: { id: existing.id, revision: 3, changed: true } });
   });
   await page.goto(origin);
@@ -80,6 +82,9 @@ test('维护人可保留未保存正文并核对同源草稿，再有意更新�
   for (const name of ['原始来源', '许可说明', '中文名称']) {
     assert.equal(await page.getByLabel(name).evaluate(field => field.readOnly), true);
   }
+  await page.getByRole('checkbox', { name: '项目计划', exact: true }).check();
+  await page.getByLabel('项目计划的业务场景和预期结果').fill('核对交付清单并列出待补原件。');
+  await page.getByLabel('资料和工具变更').fill('新增交付清单作为资料来源。');
   await page.getByRole('button', { name: '保存草稿' }).click();
   await page.getByText('已保存草稿，第 3 次修订。').waitFor();
 });

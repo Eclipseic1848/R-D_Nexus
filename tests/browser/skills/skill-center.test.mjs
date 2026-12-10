@@ -14,13 +14,14 @@ const employee = { username: 'skill.member', name: '研枢经办人', role: 'mem
 const registryUrl = 'http://127.0.0.1:9';
 const recordId = 'REQ-SKILL';
 const basic = { id: 14, namespace: 'delivery', slug: 'check', displayName: '需求验收核对', summary: '检查验收条件',
-  ownerDisplayName: '交付组', version: '2.0.0', versionId: 502 };
+  ownerDisplayName: '交付组', version: '2.0.0', versionId: 502, assistantScopes: ['analysis'] };
 const source = { ...basic, id: 15, namespace: 'delivery-private', slug: 'source-check', summary: '核对来源需求的附件' };
 const similar = { ...source, id: 16, slug: 'another-source-check', displayName: '需求验收原件复核' };
 const recent = [{ threadId: 'source-chat', messageId: 'skill-reply', skillId: 'skillhub-14-501',
   name: basic.displayName, version: '1.0.0', title: '巡检验收需求', time: '2026-12-01T02:11:00Z' }];
 const later = { ...recent[0], messageId: 'new-version-reply', skillId: 'skillhub-14-502', version: '2.0.0' };
 const extra = { ...basic, id: 35, slug: 'last-method', displayName: '第 21 项办法' };
+const assistantOptions = [{ id: 'analysis', label: '需求分析' }, { id: 'project-planning', label: '项目计划助手' }];
 const preview = { name: source.slug, displayName: '导入的验收核对', description: '检查验收原文' };
 const submission = (version, body) => '---\nname: ' + source.slug + '\ndescription: 检查验收原文\nversion: ' + version + '\n---\n\n' + body;
 
@@ -37,12 +38,12 @@ function catalogFixture() {
   let failOtherReview = true;
   let publishedVersion = source.version;
   let publishedVersionId = source.versionId;
-  const stars = new Set();
   const lifecycle = new Map();
   const reviews = new Map();
   const otherReview = { id: 999, skillName: 'parallel-review', displayName: '并行待审稿', version: '3.0.0', status: 'PENDING', canDecide: true,
     submittedAt: '2026-12-01T02:11:00Z', markdown: '用于验证稿件切换。' };
   async function connect(page, role) {
+    const stars = new Set();
     const canImport = role === 'maintainer';
     const canMaintain = role === 'reviewer';
     const requestUrls = [];
@@ -54,24 +55,28 @@ function catalogFixture() {
       const input = req.postDataJSON();
       const respond = (json, status = 200) => route.fulfill({ status, json });
       const selected = input?.skill || url.searchParams.get('skill') || '';
-      const item = selected.startsWith('15/') ? source : selected.startsWith('16/') ? similar : basic;
+      const item = selected.startsWith('15/') ? source : selected.startsWith('16/') ? similar : selected.startsWith('35/') ? extra : basic;
       const mark = skill => ({ ...skill, ...(skill === source && { version: publishedVersion, versionId: publishedVersionId }), lifecycle: lifecycle.get(skill.id),
         ...(skill === source && associated && { sourceRecordId: recordId }) });
       const path = url.pathname.split('/').at(-1);
       if (path === 'skill-center') {
         const claiming = url.searchParams.has('source');
         const favorites = url.searchParams.has('favorite');
+        const assistant = url.searchParams.get('assistant');
         const managingPublished = canMaintain && url.searchParams.get('manage') === '1';
         const secondPage = url.searchParams.get('page') === '1';
-        const skills = (claiming ? (associated ? [source] : [source, similar]) : secondPage || url.searchParams.get('q') === extra.displayName ? [extra]
+        const skills = (claiming ? (associated ? [source] : [source, similar]) : favorites ? [basic, extra, ...(associated && sourceReadable ? [source] : [])]
+          : secondPage || url.searchParams.get('q') === extra.displayName ? [extra]
           : [basic, ...(associated && sourceReadable ? [source] : [])])
           .map(mark).filter(skill => skill.displayName.includes(url.searchParams.get('q') || '')
-            && (!favorites || stars.has(skill.id)) && (managingPublished || skill.lifecycle?.status !== 'archived'));
-        return respond({ skills: skills.map(skill => ({ ...skill, starred: stars.has(skill.id) })),
-          more: !claiming && !favorites && !secondPage && !url.searchParams.get('q'),
+            && (!assistant || skill.assistantScopes.includes(assistant))
+            && (!favorites || stars.has(skill.id)) && (managingPublished || favorites || skill.lifecycle?.status !== 'archived'));
+        return respond({ skills: skills.map(skill => ({ ...skill, starred: stars.has(skill.id) })), assistantOptions, hasFavorites: Boolean(stars.size),
+          more: !claiming && !favorites && !assistant && !secondPage && !url.searchParams.get('q'),
           ...(claiming && { sourceTitle: '巡检验收需求' }), ...(favorites && { recent: [recent[0], later] }), canImport, canMaintain });
       }
-      if (path === 'selection') return respond({ skill: selected.startsWith('35/') ? extra : item });
+      if (path === 'selection') return stars.has(item.id)
+        ? respond({ skill: item }) : respond({ error: '请先收藏并启用该办理方法。' }, 404);
       if (path === 'detail') {
         if (item === source && (!sourceReadable || !canMaintain && lifecycle.get(item.id)?.status === 'archived')) {
           return respond({ error: '当前账号无法查看此办理方法' }, 404);
@@ -233,8 +238,10 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   await detail(member.page).getByText('check', { exact: true }).waitFor();
   assert.equal(await detail(member.page).getByText('delivery/check').count(), 0);
   assert.equal(await detail(member.page).getByRole('button', { name: '停用方法' }).count(), 0);
-  await detail(member.page).getByRole('button', { name: '收藏办理方法' }).click();
-  await center(member.page).getByRole('status').filter({ hasText: '已收藏办理方法。' }).waitFor();
+  assert.equal(await card(member.page).getByRole('button', { name: '在需求分析中使用' }).count(), 0);
+  await detail(member.page).getByRole('button', { name: '收藏并启用' }).click();
+  await center(member.page).getByRole('status').filter({ hasText: '已收藏并启用办理方法。' }).waitFor();
+  await card(approver.page).getByRole('button', { name: '收藏并启用：' + basic.displayName, exact: true }).waitFor();
   await member.page.getByRole('button', { name: '我的技能', exact: true }).click();
   await openDetails(member.page);
   await detail(member.page).getByRole('button', { name: '取消收藏' }).click();
@@ -246,6 +253,30 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   await member.page.locator('article:focus').getByText('需求验收核对 · 1.0.0', { exact: true }).waitFor();
   await member.page.locator('#rna-message-new-version-reply').getByText('需求验收核对 · 2.0.0', { exact: true }).waitFor();
   assert.equal(await member.page.locator('#rna-message-last-reply').getByRole('list', { name: '本轮采用的办理方法' }).count(), 0);
+  const composer = member.page.getByRole('textbox', { name: '需求或追问' });
+  await composer.fill('补充实际验收记录');
+  await member.page.locator('.rna-composer input[type="file"]').setInputFiles({ name: '核对原件.txt', mimeType: 'text/plain', buffer: Buffer.from('验收原件', 'utf8') });
+  const browse = member.page.getByRole('button', { name: '找适用技能' });
+  await browse.focus();
+  await browse.press('Enter');
+  const assistantFilter = member.page.getByLabel('适用助手');
+  await assistantFilter.waitFor();
+  assert.equal(await assistantFilter.inputValue(), 'analysis');
+  await assistantFilter.selectOption('project-planning');
+  await member.page.getByText('没有找到匹配的办理方法。').waitFor();
+  await assistantFilter.selectOption('analysis');
+  await card(member.page).getByRole('button', { name: '收藏并启用：' + basic.displayName }).click();
+  await member.page.getByRole('button', { name: '返回原对话', exact: true }).click();
+  await member.page.waitForURL(url => decodeURIComponent(url.hash) === '#analysis/source-chat?turn=skill-reply');
+  assert.equal(await composer.inputValue(), '补充实际验收记录');
+  await member.page.getByText('核对原件.txt', { exact: true }).waitFor();
+  assert.equal(await browse.evaluate(element => element === document.activeElement), true);
+  const turnPicker = member.page.getByRole('combobox', { name: '办理方法' });
+  assert.equal(await turnPicker.inputValue(), '');
+  await turnPicker.selectOption('none');
+  assert.equal(await member.page.getByRole('button', { name: '发送', exact: true }).isEnabled(), true);
+  await turnPicker.selectOption('14/delivery/check');
+  assert.equal(await turnPicker.inputValue(), '14/delivery/check');
   await openSidebarItem(member.page, '平台能力', 'Skill 中心');
   await member.page.getByRole('searchbox').fill('无匹配');
   await member.page.getByRole('button', { name: '搜索', exact: true }).click();
@@ -256,6 +287,7 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   await member.page.getByRole('button', { name: '上一页' }).click();
   await member.page.getByRole('searchbox').fill(extra.displayName);
   await member.page.getByRole('button', { name: '搜索', exact: true }).click();
+  await card(member.page, extra).getByRole('button', { name: '收藏并启用：' + extra.displayName }).click();
   await card(member.page, extra).getByRole('button', { name: '在需求分析中使用' }).click();
   const selected = member.page.getByRole('combobox', { name: '办理方法' });
   await selected.locator('option', { hasText: extra.displayName }).waitFor({ state: 'attached' });
@@ -411,7 +443,7 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   await detail(approver.page).getByText('已归档办理方法。').waitFor();
   assert.equal(await detail(approver.page).getByRole('button', { name: '恢复使用' }).count(), 0);
   await approver.page.getByRole('button', { name: '技能广场', exact: true }).click();
-  await card(approver.page).getByRole('button', { name: '收藏：' + basic.displayName, exact: true }).waitFor();
+  await card(approver.page).getByRole('button', { name: '收藏并启用：' + basic.displayName, exact: true }).waitFor();
   assert.equal(await card(approver.page, source).count(), 0);
   await approver.page.reload();
   await openMaintenance(approver.page);

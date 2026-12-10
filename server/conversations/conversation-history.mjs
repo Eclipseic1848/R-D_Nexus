@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { workbenchHistoryLimit } from '../../shared/workbench/workbench.ts';
+import { includeConversation } from './conversation-page.mjs';
 
 const workbenchKind = 'workbench';
 const runKind = 'assistant-run';
@@ -46,6 +47,7 @@ function publicWorkbenchThread(thread, canReadReference, includeCommands = true)
 
 export async function handleConversationHistory({
   route, method, user, store, params, readBody, chatWorkbench, readWorkbenchContext, readCurrentUser, referenceReader, offerMemory, saveMemory, forgetMemory,
+  canReadSkillHistory = () => true,
 }) {
   const match = /^\/api\/assistant\/history\/([a-f0-9-]+)$/u.exec(route);
   if (method === 'DELETE' && match) {
@@ -62,8 +64,11 @@ export async function handleConversationHistory({
     const page = store.threads(user.id, runKind, contextId, capabilityId, {
       limit: 31, before: beforeAt ? { id: beforeId, updatedAt: beforeAt } : undefined,
     });
-    const threads = page.slice(0, 30)
-      .filter(thread => thread.sourceIds.every(canReadReference))
+    const threads = includeConversation(page.slice(0, 30), params.get('includeId'), id => {
+      const thread = store.thread(user.id, id);
+      return thread?.kind === runKind && thread.contextId === contextId && thread.capabilityId === capabilityId ? thread : null;
+    })
+      .filter(thread => thread.sourceIds.every(canReadReference) && canReadSkillHistory(user, { reuse: { skills: thread.result.skillLoads } }))
       .map(({ id, title, updatedAt, result, input: { text, history } }) => ({
         id, title, updatedAt, result, input: text,
         ...(Array.isArray(history) && result.answer && { previousTurns: [...history, { question: text, answer: result.answer }] }),

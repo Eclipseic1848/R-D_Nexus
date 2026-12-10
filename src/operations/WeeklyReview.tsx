@@ -10,6 +10,7 @@ import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort,
 import './WeeklyReview.css';
 import AssistantRunHistory, { RunReplyActions, type RunResult } from '../assistants/AssistantRunHistory.tsx';
 import type { DepartmentWeeklyView, ProjectWeeklyView } from '../../server/operations/weekly-review.ts';
+import { useConversationSkills } from '../skills/TurnSkillPicker.tsx';
 
 type SharedProps = { back: () => void; open: (id: string) => void };
 type LoadResponse<T> = { path: string; data: T | null; error: string };
@@ -33,11 +34,12 @@ function useReview<T>(path: string) {
   return { ...(result.path === path ? result : { data: null, error: '' }), retry: () => setLoadAttempt(attempt => attempt + 1) };
 }
 
-export function ProjectWeeklyReview({ accountId, projectId, back, open, refresh }: SharedProps & {
+export function ProjectWeeklyReview({ accountId, projectId, back, open, refresh, canUseSkills = false, initialDate = '', initialRunId }: SharedProps & {
   accountId: string; projectId: string; refresh: () => Promise<void>;
+  canUseSkills?: boolean; initialDate?: string; initialRunId?: string;
 }) {
   const root = '/weekly-review/project/' + encodeURIComponent(projectId);
-  const [date, setDate] = useState('');
+  const [date, setDate] = useState(initialDate);
   const { data, error, retry } = useReview<ProjectWeeklyView>(root + queryDate(date));
   return <section data-tour-ready={data ? 'project-week' : undefined}>
     <button className="back-link" type="button" onClick={back}><ArrowLeft size={14} />返回项目详情</button>
@@ -46,17 +48,20 @@ export function ProjectWeeklyReview({ accountId, projectId, back, open, refresh 
         onChange={event => setDate(event.target.value)} /></label>
       {error ? <div><p role="alert" className="error">{error}</p><button type="button" onClick={retry}>重新读取</button></div> : data
         ? <ProjectReport key={data.period.start} path={root} initial={data} open={open} refresh={refresh}
+          canUseSkills={canUseSkills} initialRunId={date === initialDate ? initialRunId : undefined}
           draftKey={JSON.stringify(['project-weekly-report', accountId, projectId, data.period.start])} />
         : <p role="status">正在读取项目周报依据…</p>}
     </div>
   </section>;
 }
 
-function ProjectReport({ path, initial, open, refresh, draftKey }: {
+function ProjectReport({ path, initial, open, refresh, draftKey, canUseSkills, initialRunId }: {
   path: string; initial: ProjectWeeklyView; open: SharedProps['open']; refresh: () => Promise<void>; draftKey: string;
+  canUseSkills: boolean; initialRunId?: string;
 }) {
   const [view, setView] = useState(initial);
   const stream = useAssistantStream(draftKey);
+  const skills = useConversationSkills('project-weekly-review', canUseSkills);
   const [description, setDescription] = useState(() => readDraft<string>(draftKey) ?? initial.saved?.description ?? '');
   const [proposal, setProposal] = useState<string | null>(null);
   const [question, setQuestion] = useState('');
@@ -106,14 +111,16 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
     if (operation || stale) return;
     const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
     const action = submitter?.value === 'organize' ? 'organize' : submitter?.value === 'revise' ? 'revise' : 'save';
+    if (action !== 'save' && skills.blocked) return;
     setOperation(action); setError(''); setNotice('');
     try {
       const send = action === 'save' ? api : stream.request;
       const result = await send(path + '/' + action, { date: view.period.start, basisToken: view.basisToken,
+        ...(action !== 'save' && skills.payload),
         ...(action === 'save' && { description }),
         ...(action === 'revise' && { description: proposal ?? description, question, selection: proposal === null ? selection : '',
           history: history.map(({ question, answer }) => ({ question, answer })) }) });
-      if (action !== 'save') setLastResult(result);
+      if (action !== 'save') { setLastResult(result); skills.reset(); }
       if (action === 'organize') setProposal(result.description);
       else if (action === 'revise') {
         setHistory(current => [...current, { question, answer: result.answer, result }]); setQuestion('');
@@ -137,7 +144,7 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
   }
   return <>
     <h2>{view.project.title} · {periodText(view.period)}</h2>
-    <AssistantRunHistory capabilityId="project-weekly-review" contextId={view.project.id + ':' + view.period.start} latestResult={lastResult} onContinue={
+    <AssistantRunHistory capabilityId="project-weekly-review" contextId={view.project.id + ':' + view.period.start} latestResult={lastResult} initialRunId={initialRunId} onContinue={
       operation || stale ? undefined : (description, turns, result) => {
         setLastResult(result);
         setProposal(description);
@@ -161,8 +168,9 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
       <label className="field"><span>周报正文</span><textarea value={description} rows={9} maxLength={6000}
         disabled={!!operation} onChange={event => editDescription(event.target.value)}
         onSelect={event => { const area = event.currentTarget; setSelection(area.value.slice(area.selectionStart, area.selectionEnd)); }} /></label>
+      {skills.controls(!!operation)}
       <div className="button-row">
-        <button type="submit" value="organize" {...assistantPurposeProps('project-weekly-review')} disabled={!!operation || stale || !view.facts.length}><Sparkles size={15} />
+        <button type="submit" value="organize" {...assistantPurposeProps('project-weekly-review')} disabled={!!operation || stale || !view.facts.length || skills.blocked}><Sparkles size={15} />
           {operation === 'organize' ? '正在整理…' : '整理项目周报'}</button>
         <button type="submit" value="save" disabled={!!operation || stale || !description.trim()} className="primary">
           {operation === 'save' ? '正在保存…' : '保存项目周报'}</button>
@@ -177,7 +185,7 @@ function ProjectReport({ path, initial, open, refresh, draftKey }: {
             onAccept={setQuestion} rows={2} maxLength={1500} value={question} disabled={!!operation}
             onChange={event => setQuestion(event.target.value)} placeholder="例如，只修改风险段，说明延期对交付的影响" /></div>
         {selection && !proposal && <p>选中原文：{selection}</p>}
-        <button type="submit" value="revise" {...assistantPurposeProps('weekly.revise')} disabled={!!operation || stale || !question.trim()}><Sparkles size={15} />
+        <button type="submit" value="revise" {...assistantPurposeProps('weekly.revise')} disabled={!!operation || stale || !question.trim() || skills.blocked}><Sparkles size={15} />
           {operation === 'revise' ? '正在调整…' : '发送调整要求'}</button>
       </>}
       <AssistantStreamFeedback stream={stream} />

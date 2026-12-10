@@ -8,6 +8,7 @@ import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from '../conversations/OlderConversations.tsx';
 import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import AssistantReplyActions from '../assistants/AssistantReplyActions.tsx';
+import { LoadedSkills, useConversationSkills, useSkillReceiptFocus } from '../skills/TurnSkillPicker.tsx';
 import { versionCoverage as coverage, versionDispositions as dispositions, versionPlanReplyText } from '../../shared/assistants/planning-reply-text.mjs';
 import '../projects/project-planning.css';
 
@@ -37,7 +38,7 @@ function VersionScopeItem({ item, change, openRecord, first }) {
   </details>;
 }
 
-export default function ProductVersionPlanning({ requirementId, openRecord, projectPlanningEntry, navigate, onSaved }) {
+export default function ProductVersionPlanning({ requirementId, openRecord, projectPlanningEntry, navigate, onSaved, canUseSkills, initialConversation, initialTurn }) {
   const url = `/product-version-planning/${encodeURIComponent(requirementId)}`;
   const [context, setContext] = useState(null);
   const [thread, setThread] = useState(null);
@@ -51,24 +52,28 @@ export default function ProductVersionPlanning({ requirementId, openRecord, proj
   const [busy, setBusy] = useState('');
   const stream = useAssistantStream(requirementId);
   const [error, setError] = useState('');
+  const skills = useConversationSkills('product-version-planning', Boolean(canUseSkills));
+  useSkillReceiptFocus(initialTurn, thread?.messages);
 
   useEffect(() => {
     let alive = true;
-    api(url).then(result => {
+    api(url + (initialConversation ? '?' + new URLSearchParams({ includeId: initialConversation }) : '')).then(result => {
       if (!alive) return;
       setContext(result);
       setThreads(result.threads || []);
       setNextCursor(result.nextCursor);
       setSavedPlan(result.latestPlan || null);
-      setSelection(initialSelection(result.products));
+      const reopened = initialConversation && result.threads?.find(item => item.id === initialConversation);
+      if (reopened) setThread(reopened);
+      setSelection(reopened?.selection ?? initialSelection(result.products));
     }).catch(err => { if (alive) setError(err.message); });
     return () => { alive = false; };
-  }, [url]);
+  }, [url, initialConversation]);
 
   function chooseConversation(id) {
     const outgoingId = thread?.id || '';
     if (id === outgoingId) return;
-    if (!thread?.receipt) drafts.current.set(outgoingId, { selection, edits, message });
+    if (!thread?.receipt) drafts.current.set(outgoingId, { selection, edits, message, skill: skills.choice });
     stream.cancel();
     setError('');
     const next = threads.find(item => item.id === id) || null;
@@ -77,6 +82,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, proj
     setSelection(draft?.selection ?? next?.selection ?? initialSelection(context.products));
     setEdits(draft?.edits ?? {});
     setMessage(draft?.message ?? '');
+    skills.setChoice(draft?.skill ?? '');
   }
 
   const product = context?.products.find(item => item.id === selection.productId);
@@ -89,11 +95,11 @@ export default function ProductVersionPlanning({ requirementId, openRecord, proj
 
   async function chat(input) {
     const content = input.trim();
-    if (!content || !canCheck || busy) return;
+    if (!content || !canCheck || busy || skills.blocked) return;
     setError('');
     setBusy('check');
     try {
-      const { thread: next } = await stream.request(`${url}/chat`, { ...selection, message: content, ...(matchesReview && { threadId: thread.id }) });
+      const { thread: next } = await stream.request(`${url}/chat`, { ...selection, ...skills.payload, message: content, ...(matchesReview && { threadId: thread.id }) });
       if (!matchesReview) {
         if (thread) drafts.current.set(thread.id, { selection: thread.selection, edits, message: '' });
         else drafts.current.delete('');
@@ -102,7 +108,13 @@ export default function ProductVersionPlanning({ requirementId, openRecord, proj
       setThreads(current => [next, ...current.filter(item => item.id !== next.id)]);
       if (!matchesReview) setEdits({});
       setMessage('');
-    } catch (err) { if (!isAssistantStreamAbort(err)) setError(err.message); }
+      skills.reset();
+    } catch (err) {
+      if (!isAssistantStreamAbort(err)) {
+        if (skills.choice && [403, 404, 409].includes(err.status)) skills.refresh();
+        setError(err.message);
+      }
+    }
     finally { setBusy(''); }
   }
 
@@ -130,10 +142,11 @@ export default function ProductVersionPlanning({ requirementId, openRecord, proj
   const { source } = context;
   const savedVersion = context.products.flatMap(item => item.versions).find(item => item.id === savedPlan?.targetVersionId);
   const conversation = matchesReview && !!thread.messages?.length && <ol className="pplan-messages" aria-live="polite">
-    {thread.messages.map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>
+    {thread.messages.map(item => <li key={item.id} tabIndex={-1} data-message-id={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>
       <strong>{item.role === 'user' ? '我' : '产品版本规划助手'}</strong>
       {item.role === 'assistant' && <AssistantProcessTrace trace={item.replyMeta?.trace} />}
       {item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>}
+      {item.role === 'assistant' && <LoadedSkills skills={item.skillLoads} />}
       {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta}
         text={item.copyText ?? versionPlanReplyText(item.content, item === thread.messages.at(-1) && !thread.receipt ? thread.items : undefined)} />}
     </li>)}
@@ -206,10 +219,11 @@ export default function ProductVersionPlanning({ requirementId, openRecord, proj
             event.preventDefault();
             chat(message.trim() || '请根据已确认需求核对对照版本的能力和缺口，拟订目标版本范围。');
           }}>
+            {skills.controls(Boolean(busy))}
             <FollowUpInput followUp={matchesReview && thread.selection.targetVersionId === selection.targetVersionId && !error && canCheck ? thread.messages.at(-1)?.replyMeta : undefined} onAccept={setMessage}
               aria-label="补充核对资料" placeholder="可补充版本说明、测试记录或已核实的差异" rows={3} maxLength={12000}
               value={message} onChange={event => setMessage(event.target.value)} disabled={!!busy} />
-            <button type="submit" className="primary" {...assistantPurposeProps('product-version-planning')} disabled={!canCheck || !!busy || (matchesReview && !message.trim())}>{matchesReview ? <SendHorizontal size={15} aria-hidden="true" /> : <Sparkles size={15} aria-hidden="true" />}{matchesReview ? '发送补充' : '核对已有能力'}</button>
+            <button type="submit" className="primary" {...assistantPurposeProps('product-version-planning')} disabled={!canCheck || !!busy || skills.blocked || (matchesReview && !message.trim())}>{matchesReview ? <SendHorizontal size={15} aria-hidden="true" /> : <Sparkles size={15} aria-hidden="true" />}{matchesReview ? '发送补充' : '核对已有能力'}</button>
           </form>
         </section>
         <section className="pplan-card" aria-label="核对版本范围">

@@ -397,7 +397,7 @@ export function assistantReply({ records, user, capabilityId, contextId, message
   return result;
 }
 
-export function visibleThread(thread, records, user, canRead) {
+export function visibleThread(thread, records, user, canRead, canReadSkillHistory = () => true) {
   const byId = new Map(records.map(record => [record.id, record]));
   const context = byId.get(thread.contextId);
   const scoped = usesRecordHistory(thread.capabilityId);
@@ -411,7 +411,7 @@ export function visibleThread(thread, records, user, canRead) {
   const messages = thread.messages.map(({ replay: _replay, businessReplay: _businessReplay, ...message }) => {
     const references = [...(message.references || []), ...(message.proposal?.preconditions || []),
       ...(message.knowledgeReadIds || []).map(id => ({ id })), ...(message.businessReadIds || []).map(id => ({ id }))];
-    if (hiddenSource || references.some(ref => {
+    if (hiddenSource || !canReadSkillHistory(user, { reuse: { skills: message.skillLoads } }, records) || references.some(ref => {
       const record = byId.get(ref.id);
       return !record || ((scoped || message.businessReadIds) && (record.deleted || record.archived)) || !canRead(user, record, records);
     })) {

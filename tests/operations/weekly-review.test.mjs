@@ -1,18 +1,38 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { createApp } from '../../server/index.mjs';
 import { nextCalendarDate, shanghaiDate } from '../../shared/time/time.mjs';
+import { createSkillScopes } from '../../server/skills/skill-scopes.mjs';
 
 test('项目周报沿用验收和日报依据，部门及中心投入按权限和状态独立计算', async () => {
   const password = randomBytes(18).toString('base64url');
   const initialAdmin = { username: 'weekly.admin', name: '隔离管理员' };
-  let modelCalls = 0;
-  const app = createApp({ filename: ':memory:', initialAdmin, initialPassword: password, weeklyReportRuntimeOptions: {
-    run: async ({ input }) => {
+  let modelCalls = 0, skillReads = 0;
+  const market = createServer((req, res) => {
+    const { pathname } = new URL(req.url, 'http://localhost');
+    const skill = { id: 75, namespace: 'delivery', slug: 'weekly-facts', displayName: '当周事实核对',
+      summary: '按周报核对项目事实', status: 'ACTIVE', hidden: false,
+      publishedVersion: { id: 81, version: '1.0.0', status: 'PUBLISHED' } };
+    if (pathname.endsWith('/file')) {
+      skillReads++;
+      return res.writeHead(200, { 'Content-Type': 'application/octet-stream' }).end('按本周验收事实和原件整理。');
+    }
+    return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ code: 0,
+      data: pathname === '/api/web/skills' ? { items: [skill], total: 1 } : skill }));
+  });
+  await new Promise(resolve => market.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + market.address().port;
+  const app = createApp({ filename: ':memory:', initialAdmin, initialPassword: password,
+    skillHub: { url, namespace: 'delivery', readToken: 'fixture-read' }, weeklyReportRuntimeOptions: {
+    run: async ({ input, skills }) => {
       modelCalls++;
       assert.ok(input.facts.some(item => item.category === '已验收产出'));
-      return { value: { rows: [{ index: 0, text: '已按验收记录完成接口联调。' }] } };
+      const selected = skills?.[0];
+      if (selected) assert.equal(await selected.loadBody(), '按本周验收事实和原件整理。');
+      return { value: { rows: [{ index: 0, text: selected ? '已对照本周验收原件核对接口联调。' : '已按验收记录完成接口联调。' }] },
+        ...(selected && { runtime: { skillLoads: [{ id: selected.id, name: selected.name, version: selected.version }] } }) };
     },
   } });
   try {
@@ -136,6 +156,31 @@ test('项目周报沿用验收和日报依据，部门及中心投入按权限�
     const modelAudits = app.store.audits().filter(audit => audit.action === 'assistant.model.run');
     assert.deepEqual(modelAudits.map(({ actor, subject, result }) => [actor, subject, result]),
       [['weekly.lead-a', 'project-weekly-review', '成功']]);
+    assert.equal(skillReads, 0);
+    assert.equal(organized.skillLoads, undefined);
+    const scopes = createSkillScopes(app.store.db, url);
+    scopes.prepare(75, 81, { assistantScopes: ['project-weekly-review'],
+      assistantScenarios: { 'project-weekly-review': '按本周原件核对是否已验收。' }, capabilityChanges: '' });
+    const method = '75/delivery/weekly-facts';
+    await a.client(base + '/organize', 409, { date: current, basisToken: fresh.basisToken, skillMode: 'manual', skill: method });
+    assert.equal(skillReads, 0);
+    await a.client('/api/skill-center/star', 200, { skill: method }, 'PUT');
+    const applied = await a.client(base + '/organize', 200, { date: current, basisToken: fresh.basisToken, skillMode: 'manual', skill: method });
+    assert.match(applied.description, /已对照本周验收原件核对接口联调/u);
+    assert.equal(applied.skillLoads[0].version, '1.0.0');
+    assert.equal(skillReads, 1);
+    await a.client('/api/skill-center/star', 200, { skill: method }, 'DELETE');
+    const skipped = await a.client(base + '/organize', 200, { date: current, basisToken: fresh.basisToken, skillMode: 'none' });
+    assert.equal(skipped.skillLoads, undefined);
+    assert.equal(skillReads, 1);
+    const recent = (await a.client('/api/skill-center?favorite=1')).recent;
+    assert.equal(recent.length, 1);
+    assert.equal(recent[0].version, '1.0.0');
+    assert.match(recent[0].route, /^project-weekly-review\/[^?]+\?.*conversation=/u);
+    const params = new URLSearchParams({ capabilityId: 'project-weekly-review', contextId: projectA.id + ':' + fresh.period.start,
+      includeId: recent[0].threadId });
+    const history = await a.client('/api/assistant/run-history?' + params);
+    assert.deepEqual(history.threads.find(item => item.id === recent[0].threadId).result.skillLoads, applied.skillLoads);
     const saved = await a.client(base + '/save', 200, { date: current, basisToken: fresh.basisToken, description: organized.description });
     assert.ok(saved.saved.references.length);
     const changed = await a.client(base + '/save', 200, { date: current, basisToken: saved.basisToken, description: organized.description + '\n负责人已复核。' });
@@ -143,5 +188,9 @@ test('项目周报沿用验收和日报依据，部门及中心投入按权限�
     assert.match(changed.saved.description, /负责人已复核/);
     await member('/api/records/' + changed.recordId, 404);
     await a.client('/api/records/' + changed.recordId);
-  } finally { await app.close(); }
+  } finally {
+    await app.close();
+    market.closeAllConnections();
+    await new Promise(resolve => market.close(resolve));
+  }
 });

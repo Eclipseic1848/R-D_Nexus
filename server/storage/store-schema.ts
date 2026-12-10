@@ -81,6 +81,12 @@ const migrations = [
       registry TEXT NOT NULL, skillHubId TEXT NOT NULL, PRIMARY KEY(username,registry,skillHubId)
     );`);
   },
+  (db: DatabaseSync) => {
+    db.exec(`CREATE TABLE skill_version_scopes(
+      registry TEXT NOT NULL, skillId INTEGER NOT NULL, versionId INTEGER NOT NULL, scope TEXT NOT NULL,
+      PRIMARY KEY(registry,skillId,versionId)
+    );`);
+  },
 ];
 
 export function migrateStoreSchema(db: DatabaseSync) {

@@ -8,6 +8,7 @@ import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from '../conversations/OlderConversations.tsx';
 import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import AssistantReplyActions from '../assistants/AssistantReplyActions.tsx';
+import { LoadedSkills, useConversationSkills, useSkillReceiptFocus } from '../skills/TurnSkillPicker.tsx';
 import { projectPlanReplyText } from '../../shared/assistants/planning-reply-text.mjs';
 import './project-planning.css';
 
@@ -107,7 +108,7 @@ function PlanItem({ item, index, type, people, tasks, recordSources, change, rem
   </details>;
 }
 
-export default function ProjectPlanning({ requirementId, openRecord, onSaved }) {
+export default function ProjectPlanning({ requirementId, openRecord, onSaved, canUseSkills, initialConversation, initialTurn }) {
   const url = `/project-planning/${encodeURIComponent(requirementId)}`;
   const [context, setContext] = useState(null);
   const [thread, setThread] = useState(null);
@@ -126,23 +127,27 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
   const [modified, setModified] = useState(false);
   const [newSuggestion, setNewSuggestion] = useState(false);
   const [error, setError] = useState('');
+  const skills = useConversationSkills('project-planning', Boolean(canUseSkills));
+  useSkillReceiptFocus(initialTurn, thread?.messages);
 
   useEffect(() => {
     let alive = true;
-    api(url).then(result => {
+    api(url + (initialConversation ? '?' + new URLSearchParams({ includeId: initialConversation }) : '')).then(result => {
       if (!alive) return;
       setContext(result);
       setThreads(result.threads || []);
       setNextCursor(result.nextCursor);
       if (result.source.project) setProject(result.source.project.id);
+      const reopened = initialConversation && result.threads?.find(item => item.id === initialConversation);
+      if (reopened) { setThread(reopened); setPlan(reopened.plan || null); setReceipt(reopened.receipt || null); }
     }).catch(err => { if (alive) setError(err.message); });
     return () => { alive = false; };
-  }, [url]);
+  }, [url, initialConversation]);
 
   function chooseConversation(id) {
     const outgoingId = thread?.id || '';
     if (id === outgoingId) return;
-    if (!receipt) drafts.current.set(outgoingId, { plan, modified, newSuggestion, targetKey, project, projectTitle, message });
+    if (!receipt) drafts.current.set(outgoingId, { plan, modified, newSuggestion, targetKey, project, projectTitle, message, skill: skills.choice });
     stream.cancel();
     setError('');
     const next = threads.find(item => item.id === id) || null;
@@ -156,15 +161,16 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
     setProject(draft?.project ?? context.source.project?.id ?? '');
     setProjectTitle(draft?.projectTitle ?? '');
     setMessage(draft?.message ?? '');
+    skills.setChoice(draft?.skill ?? '');
   }
 
   async function chat(input) {
     const content = input.trim();
-    if (!content || busy || receipt) return;
+    if (!content || busy || receipt || skills.blocked) return;
     setError('');
     setOperation('chat');
     try {
-      const { thread: next } = await stream.request(`${url}/chat`, { message: content, ...(thread && { threadId: thread.id }),
+      const { thread: next } = await stream.request(`${url}/chat`, { message: content, ...skills.payload, ...(thread && { threadId: thread.id }),
         ...(targetKey && { targetKey }) });
       if (!thread) drafts.current.delete('');
       setThread(next);
@@ -178,8 +184,12 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
       } else if (modified) setNewSuggestion(true);
       else setPlan(next.plan);
       setMessage('');
+      skills.reset();
     } catch (err) {
-      if (!isAssistantStreamAbort(err)) setError(err.message);
+      if (!isAssistantStreamAbort(err)) {
+        if (skills.choice && [403, 404, 409].includes(err.status)) skills.refresh();
+        setError(err.message);
+      }
     } finally {
       setOperation('');
     }
@@ -252,13 +262,14 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
         </ConversationHistory>
         {!receipt && !thread?.messages?.length && <div className="pplan-intro">
           <p>{editable ? '按已确认的范围和验收条件拟订计划。交期、人员或外部依赖已明确时，可一并补充。' : '查看已确认需求的任务与里程碑建议，也可以直接提问，核对交期、依赖或工时。'}</p>
-          <button type="button" className="primary" {...assistantPurposeProps(purpose)} disabled={!!busy} onClick={() => chat(context.source.project ? '请按当前项目目标和交期拆解任务，并核对已有安排。' : '请按这条需求给出任务和里程碑建议。')}><Sparkles size={16} aria-hidden="true" />{editable ? '拟订计划' : '生成计划建议'}</button>
+          <button type="button" className="primary" {...assistantPurposeProps(purpose)} disabled={!!busy || skills.blocked} onClick={() => chat(context.source.project ? '请按当前项目目标和交期拆解任务，并核对已有安排。' : '请按这条需求给出任务和里程碑建议。')}><Sparkles size={16} aria-hidden="true" />{editable ? '拟订计划' : '生成计划建议'}</button>
         </div>}
         <ol className="pplan-messages" aria-live="polite">
-          {(thread?.messages || []).map(item => <li key={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>
+          {(thread?.messages || []).map(item => <li key={item.id} tabIndex={-1} data-message-id={item.id} className={item.role === 'user' ? 'pplan-user-turn' : ''}>
             <strong>{item.role === 'user' ? '我' : '项目计划助手'}</strong>
             {item.role === 'assistant' && <AssistantProcessTrace trace={item.replyMeta?.trace} />}
             {item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>}
+            {item.role === 'assistant' && <LoadedSkills skills={item.skillLoads} />}
             {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta}
               text={item.copyText ?? projectPlanReplyText(item.content, item === thread.messages.at(-1) && !thread.receipt ? thread.plan : undefined, context.people || [])} />}
           </li>)}
@@ -266,6 +277,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
         <AssistantStreamFeedback stream={stream} />
         {operation === 'confirm' && <p className="pplan-status" role="status"><LoaderCircle size={15} />正在保存项目计划</p>}
         {!receipt && <form className="pplan-prompt" onSubmit={event => { event.preventDefault(); chat(message); }}>
+          {skills.controls(busy)}
           {thread?.plan && <label><span>{editable ? '本轮调整范围' : '本轮追问范围'}</span><select value={targetKey} disabled={!!busy} onChange={event => setTargetKey(event.target.value)}>
             <option value="">{editable ? '按对话要求调整' : '查看整份建议'}</option>
             {[...thread.plan.tasks, ...thread.plan.milestones].map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
@@ -273,7 +285,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved }) 
           <FollowUpInput followUp={error ? undefined : thread?.messages.at(-1)?.replyMeta} onAccept={setMessage}
             aria-label="给项目计划助手的消息" placeholder={editable ? '补充交期、人员可用性或任务依赖' : '想了解哪项任务、交期或依赖？'} rows={3}
             value={message} maxLength={12000} onChange={event => setMessage(event.target.value)} disabled={busy} />
-          <button type="submit" className="primary" {...assistantPurposeProps(purpose)} disabled={!message.trim() || !!busy}><SendHorizontal size={15} />发送</button>
+          <button type="submit" className="primary" {...assistantPurposeProps(purpose)} disabled={!message.trim() || !!busy || skills.blocked}><SendHorizontal size={15} />发送</button>
         </form>}
         {receipt && <p>计划已保存。交期或依赖变更请在承接项目办理。</p>}
       </section>

@@ -1,0 +1,10 @@
+.turn-skill-picker { margin-bottom: 8px; }
+.turn-skill-controls, .turn-skill-controls label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.turn-skill-controls label { max-width: 100%; color: var(--ink-soft); font-size: 12px; }
+.turn-skill-controls select { max-width: 100%; }
+.turn-skill-controls .text-button { white-space: nowrap; }
+.turn-skill-error { margin-top: 6px; color: var(--text-danger, #b45e52); font-size: 12px; }
+.assistant-skill-loads { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 8px 0; padding: 0; list-style: none; color: var(--ink-soft); font-size: 12px; }
+@media (max-width: 700px) {
+  .turn-skill-controls select, .turn-skill-controls button { min-height: 44px; }
+}

@@ -7,7 +7,7 @@ import { currentAssistantStream, currentAssistantUsage } from '../assistants/ass
 import { modelReplyExample, runCoreMindJson } from '../assistants/coremind-runtime.mjs';
 import { makeBusinessReplay } from '../assistants/business-replay.mjs';
 import { versionPlanReplyText } from '../../shared/assistants/planning-reply-text.mjs';
-import { conversationPage, conversationPageSize } from '../conversations/conversation-page.mjs';
+import { conversationPage, conversationPageSize, includeConversation } from '../conversations/conversation-page.mjs';
 
 const kind = 'product-version-planning';
 const publicThread = thread => ({ ...thread, messages: thread.messages.map(({ businessReplay: _receipt, ...message }) => message) });
@@ -142,7 +142,7 @@ function confirmedItems(items, draft) {
 }
 
 export function createProductVersionPlanningWorkspace({ store, canRead, canWrite, prepareCreate, commit, digest,
-  requirementContext, run = runCoreMindJson }) {
+  requirementContext, run = runCoreMindJson, canReadSkillHistory = () => true }) {
   const busy = new Set();
   const plans = store.db.prepare(`SELECT COALESCE(json_extract(json, '$.confirmedVersionPlan'), json) AS json FROM assistant_threads
     WHERE (json_extract(json, '$.kind')=? AND json_extract(json, '$.requirementId')=? AND json_type(json, '$.receipt.recordId')='text')
@@ -150,9 +150,9 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
   const attachedFiles = store.db.prepare('SELECT id,recordId,name,sha256 FROM files WHERE recordId=? ORDER BY createdAt DESC LIMIT 6');
   const fileContent = store.db.prepare('SELECT content FROM files WHERE id=?');
 
-  function readableThread(thread, byId, revisionOnly) {
+  function readableThread(user, thread, byId, revisionOnly) {
     return thread && (!revisionOnly || thread.revisionOnly === true)
-      && values(thread.accessIds).every(id => byId.has(id)) ? thread : null;
+      && values(thread.accessIds).every(id => byId.has(id)) && canReadSkillHistory(user, thread) ? thread : null;
   }
 
   function latestPlan(user, requirementId, records = store.records(), revisionOnly = false) {
@@ -160,7 +160,7 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
     if (!readable.some(record => record.id === requirementId)) return null;
     const byId = new Map(readable.map(record => [record.id, record]));
     for (const row of plans.iterate(kind, requirementId, requirementId)) {
-      const thread = readableThread(JSON.parse(row.json), byId, revisionOnly);
+      const thread = readableThread(user, JSON.parse(row.json), byId, revisionOnly);
       if (!thread) continue;
       const record = byId.get(thread.receipt.recordId);
       if (!isProductVersionPlan(record)) continue;
@@ -221,11 +221,16 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
 
   return {
     latestPlan,
-    get(user, requirementId, before) {
+    get(user, requirementId, before, includeId) {
       const records = store.records();
       const { source, products, canConfirm, byId, revisionOnly } = context(user, requirementId, records);
       const page = conversationPage(store.threads(user.id, kind, null, null, { requirementId, before, limit: conversationPageSize + 1 }),
-        thread => readableThread(thread, byId, revisionOnly) && publicThread(thread));
+        thread => readableThread(user, thread, byId, revisionOnly) && publicThread(thread));
+      page.threads = includeConversation(page.threads, includeId, id => {
+        const thread = store.thread(user.id, id);
+        return thread?.kind === kind && thread.requirementId === requirementId && readableThread(user, thread, byId, revisionOnly)
+          ? publicThread(thread) : null;
+      });
       return { source, products, canConfirm, thread: page.threads[0] || null, ...page,
         latestPlan: latestPlan(user, requirementId, records, revisionOnly) };
     },
@@ -237,7 +242,7 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
       const chosen = select(current, selection);
       const stored = input.threadId && store.thread(user.id, input.threadId);
       const previous = stored && stored.kind === kind && stored.requirementId === requirementId
-        && readableThread(stored, current.byId, current.revisionOnly);
+        && readableThread(user, stored, current.byId, current.revisionOnly);
       if (input.threadId && !previous) fail(404, '请重新发起本需求的版本核对');
       if (previous?.receipt) fail(409, '该方案已保存，请另拟新方案');
       const lock = `${user.id}:${requirementId}`;
@@ -312,7 +317,8 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
           result: `整理了 ${items.length} 个范围事项，其中 ${items.filter(item => item.disposition === 'include').length} 个建议本版补齐，${items.filter(item => item.disposition === 'verify').length} 个建议核实。` });
         const updatedAt = new Date().toISOString();
         const replyMessage = { id: randomUUID(), role: 'assistant', content: reply,
-          copyText: versionPlanReplyText(reply, items), createdAt: updatedAt };
+          copyText: versionPlanReplyText(reply, items), createdAt: updatedAt,
+          ...(runtime?.skillLoads?.length && { skillLoads: runtime.skillLoads }) };
         replyMessage.businessReplay = makeBusinessReplay({ capability: kind, user, reply: replyMessage,
           records: [...current.byId.values()], sourceIds: accessIds, digest });
         const thread = { id: previous?.id || randomUUID(), kind, requirementId, selection,
@@ -331,7 +337,7 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
       if (busy.has(`${user.id}:${requirementId}`)) fail(409, '请等本轮核对结束再保存');
       const stored = typeof input.threadId === 'string' && store.thread(user.id, input.threadId);
       const thread = stored && stored.kind === kind && stored.requirementId === requirementId
-        && readableThread(stored, current.byId, current.revisionOnly);
+        && readableThread(user, stored, current.byId, current.revisionOnly);
       if (!thread) fail(404, '请先发起本需求的版本核对');
       const confirmation = digest({ targetVersionId: input.targetVersionId, updatedAt: input.updatedAt, items: input.items });
       if (thread.receipt) {

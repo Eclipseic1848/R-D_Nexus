@@ -4,10 +4,12 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/api.js';
 import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
+import { LoadedSkills } from '../skills/TurnSkillPicker.tsx';
 
 export type RunResult = {
   replyMeta?: ReplyMeta; title?: string; answer?: string; description?: string; note?: string;
   rows?: { id: string; description: string; hours?: number | null }[];
+  skillLoads?: { id: string; name: string; version: string }[];
 };
 
 export function RunReplyActions({ result }: { result?: RunResult | null }) {
@@ -15,7 +17,7 @@ export function RunReplyActions({ result }: { result?: RunResult | null }) {
   const lines = result.rows?.map(row => row.hours == null ? row.description : `${row.description}（${row.hours} 人时）`) ?? [];
   const text = [result.title, result.answer, result.description, result.note, ...lines].filter(Boolean).join('\n')
     || (result.rows?.length === 0 ? '工作原文暂未整理出可填写的事项' : '');
-  return <AssistantReplyActions meta={result.replyMeta} text={text} />;
+  return <><LoadedSkills skills={result.skillLoads} /><AssistantReplyActions meta={result.replyMeta} text={text} /></>;
 }
 
 type Run = {
@@ -26,13 +28,14 @@ type Run = {
 type Cursor = { id: string; updatedAt: string } | null;
 type RunPage = { threads: Run[]; nextCursor: Cursor };
 
-export default function AssistantRunHistory({ capabilityId, contextId, latestResult, onContinue }: {
+export default function AssistantRunHistory({ capabilityId, contextId, latestResult, onContinue, initialRunId }: {
   capabilityId: string; contextId: string; latestResult?: RunResult | null;
   onContinue?: (description: string, turns: { question: string; answer: string }[], result: RunResult) => void;
+  initialRunId?: string;
 }) {
   const [open, setOpen] = useState(true);
   const [runs, setRuns] = useState<Run[]>([]);
-  const [activeId, setActiveId] = useState('');
+  const [activeId, setActiveId] = useState(initialRunId || '');
   const [message, setMessage] = useState('');
   const [cursor, setCursor] = useState<Cursor>(null);
   const current = runs.find(item => item.id === activeId);
@@ -41,6 +44,7 @@ export default function AssistantRunHistory({ capabilityId, contextId, latestRes
     if (!open) return;
     let current = true;
     const query = new URLSearchParams({ capabilityId, contextId });
+    if (initialRunId) query.set('includeId', initialRunId);
     setMessage('正在读取历史…');
     void api('/assistant/run-history?' + query).then(({ threads, nextCursor }: RunPage) => {
       if (!current) return;
@@ -54,7 +58,7 @@ export default function AssistantRunHistory({ capabilityId, contextId, latestRes
       setMessage(failure.message);
     });
     return () => { current = false; };
-  }, [capabilityId, contextId, open, latestResult]);
+  }, [capabilityId, contextId, open, latestResult, initialRunId]);
 
   async function loadOlder() {
     if (!cursor) return;
