@@ -161,7 +161,12 @@ export function createSkillHubReview(request: SkillHubSessionRequest, namespaces
       const { status: versionStatus } = snapshot.skill.headlineVersion;
       const version = Array.isArray(snapshot.versions)
         && snapshot.versions.find(value => record(value) && value.id === review.skillVersionId && value.version === review.version);
+      const published = snapshot.skill.publishedVersion;
+      const previous = record(published) && published.status === 'PUBLISHED' && validId(published.id)
+        && published.id !== review.skillVersionId && typeof published.version === 'string' && versionPattern.test(published.version)
+        ? { id: published.id, version: published.version } : undefined;
       return { ...review, displayName: typeof snapshot.skill.displayName === 'string' && snapshot.skill.displayName || review.displayName, markdown,
+        ...(previous && { previous }),
         ...(record(version) && typeof version.changelog === 'string' && { changelog: version.changelog }),
         ...(listed(versionStatuses, versionStatus) && { versionStatus }) };
     },
