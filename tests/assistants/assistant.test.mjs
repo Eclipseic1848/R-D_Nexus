@@ -875,6 +875,14 @@ test('测试经办人从已确认修订核对原文、编辑用例并保持适�
           changes: [{ action: 'add', title: '重复提交后核对', quote, steps: '连续两次提交同一修订', expected: '保留同一修订编号' }] } };
       }
       if (input.question === '引用其他资料') return { value: { answer: '其他记录', sourceIds: ['陌生记录'], changes: [] } };
+      if (input.question === '调整用例并说明重复上传的处理') {
+        if (systemPrompt.includes('没有有据的修改时')) {
+          return { value: { answer: '适用修订未规定重复上传的处理，待确认。', sourceIds, changes: [] } };
+        }
+        return { value: { answer: '重复上传会被拦截。', sourceIds, changes: [
+          { title: '重复上传被拦截', quote: '重复上传必须拦截', steps: '重复上传文件', expected: '拦截' },
+        ] }, runtime: { skillLoads: [{ id: 'skillhub-6-11', name: '测试场景', version: '1.0.0' }] } };
+      }
       assert.ok(input.history.some(item => item.content === '补充新的用例'));
       return { value: { answer: '已调整该条预期。', sourceIds, changes: [{ id: input.facts.cases.at(-1).id, expected: '两次返回相同修订编号' }] } };
     }
@@ -927,6 +935,13 @@ test('测试经办人从已确认修订核对原文、编辑用例并保持适�
     assert.equal(changed.status, 200, JSON.stringify(changed.body));
     const changedEntry = changed.body.thread.messages.at(-1);
     assert.deepEqual(changedEntry.testDesign.cases, [...manual, { ...addedEntry.testDesign.cases.at(-1), expected: '两次返回相同修订编号' }]);
+    const reconsidered = await review(changedEntry, '调整用例并说明重复上传的处理');
+    assert.equal(reconsidered.status, 200, JSON.stringify(reconsidered.body));
+    const reconsideredEntry = reconsidered.body.thread.messages.at(-1);
+    assert.match(reconsideredEntry.content, /未规定重复上传/u);
+    assert.equal(reconsideredEntry.proposal, undefined);
+    assert.deepEqual(reconsideredEntry.skillLoads, [{ id: 'skillhub-6-11', name: '测试场景', version: '1.0.0' }]);
+    assert.deepEqual(reconsidered.body.thread.messages.find(item => item.id === changedEntry.id).testDesign.cases, changedEntry.testDesign.cases);
     for (const entry of [changedEntry, addedEntry]) {
       const cancelled = await member('/assistant/proposals/' + entry.proposal.id + '/cancel', { threadId });
       assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
