@@ -256,6 +256,46 @@ test('知识查询可以跨条目找依据，切换来源保留旧会话，撤�
   } finally { await app.close(); }
 });
 
+test('对照知识时只有标题或说明的一方不能支撑一致结论，两份条款原文可保留差异', async () => {
+  const run = async ({ input, tools, previewText }) => {
+    const read = tools.find(tool => tool.name === 'read_knowledge_source');
+    const realPair = input.question.includes('执行细则');
+    const { passages: [first] } = await read.execute({ recordId: 'K-CHECK-RULE', location: '知识答案' });
+    const { passages: [second] } = await read.execute(realPair
+      ? { recordId: 'K-CHECK-DIFFERENCE', location: '知识答案' }
+      : { recordId: 'DOC-CHECK-OVERVIEW', location: '说明' });
+    const value = { status: 'answered', sourceIds: [first.id, second.id],
+      answer: realPair ? '两份规定的时限不同。' : '两份规定完全一致。' };
+    assert.equal(previewText(value).includes('现有依据不足'), !realPair);
+    return { value };
+  };
+  const { app, client } = await start(':memory:', { knowledgeRuntimeOptions: { run } });
+  try {
+    const admin = client(), viewer = client();
+    await login(admin, 'admin');
+    await login(viewer, 'viewer');
+    const data = [
+      ['KnowledgeItem', { entityId: 'K-CHECK-RULE', nameZh: '巡检复核规程', answerText: '提交后两天内完成复核。' }],
+      ['Document', { entityId: 'DOC-CHECK-OVERVIEW', nameZh: '巡检说明', description: '记录巡检复核时限与经办岗位。' }],
+      ['KnowledgeItem', { entityId: 'K-CHECK-DIFFERENCE', nameZh: '巡检执行细则', answerText: '提交后三天内完成复核。' }],
+    ];
+    for (const [type, fields] of data) {
+      const created = await admin('/records', { type, data: fields });
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+    }
+    const ask = message => viewer('/assistant/chat', { capabilityId: 'knowledge.search', message });
+    const first = await ask('比较巡检复核规程与巡检说明的时限');
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    const reply = first.body.thread.messages.at(-1);
+    assert.match(reply.content, /《巡检说明》目前只查到.*未查到待比较的条款正文/u);
+    assert.match(reply.content, /提交后两天内完成复核/u);
+    assert.doesNotMatch(reply.content, /完全一致/u);
+    const second = await ask('比较巡检复核规程与执行细则的时限');
+    assert.equal(second.status, 200, JSON.stringify(second.body));
+    assert.equal(second.body.thread.messages.at(-1).content, '两份规定的时限不同。');
+  } finally { await app.close(); }
+});
+
 test('知识问答核对文件出处、承接原件追问，拒绝过期会话和中途撤权后的回复', async () => {
   const fileText = '变更发布前，请生成恢复点。备份目录为 /srv/platform/backups。';
   let respond;
