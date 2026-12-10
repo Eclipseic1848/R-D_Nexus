@@ -221,13 +221,15 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
       unquoted = unquoted.replaceAll(name, ' ');
     }
     const namedParts = citedParts.filter(({ recordName, fileName }) => targetTitles.has(recordName) || targetTitles.has(fileName));
-    const comparisonParts = new Set(namedParts.map(part => part.recordId)).size >= 2 ? namedParts : citedParts;
+    const targetKey = part => targetTitles.has(part.fileName) ? `file:${part.fileId}` : part.recordId;
+    const hasNamedPair = new Set(namedParts.map(targetKey)).size >= 2;
     const sources = new Map();
-    for (const part of comparisonParts) {
+    for (const part of hasNamedPair ? namedParts : citedParts) {
+      const key = hasNamedPair ? targetKey(part) : part.recordId;
       const record = initial.byId.get(part.recordId);
       const overview = !part.fileId && (['名称', '知识问题', '资料位置'].includes(part.location)
         || (part.location === '说明' && ['Document', 'DocumentVersion', 'ResearchPaper'].includes(record?.type)));
-      if (!sources.has(part.recordId) || !overview) sources.set(part.recordId, { part, overview });
+      if (!sources.has(key) || !overview) sources.set(key, { part, overview });
     }
     const missing = [...sources.values()].filter(source => source.overview);
     if (sources.size < 2 || !missing.length) return value.answer;

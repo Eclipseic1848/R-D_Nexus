@@ -306,6 +306,37 @@ test('对照知识时只有标题或说明的一方不能支撑一致结论，�
   } finally { await app.close(); }
 });
 
+test('同一知识记录下两份指定附件可直接比较，附带的归档说明不算比较对象', async () => {
+  const files = [];
+  const run = async ({ tools, previewText }) => {
+    const read = tools.find(tool => tool.name === 'read_knowledge_source');
+    const { passages: [first] } = await read.execute({ recordId: 'K-ATTACHMENTS', fileId: files[0] });
+    const { passages: [second] } = await read.execute({ recordId: 'K-ATTACHMENTS', fileId: files[1] });
+    const { passages: [extra] } = await read.execute({ recordId: 'DOC-ARCHIVE-OVERVIEW', location: '说明' });
+    const value = { status: 'answered', sourceIds: [first.id, second.id, extra.id], answer: '新旧规定的复核时限分别是三天和两天。' };
+    assert.equal(previewText(value), value.answer);
+    return { value };
+  };
+  const { app, client } = await start(':memory:', { knowledgeRuntimeOptions: { run } });
+  try {
+    const admin = client(), viewer = client();
+    await login(admin, 'admin');
+    await login(viewer, 'viewer');
+    assert.equal((await admin('/records', { type: 'KnowledgeItem', data: { entityId: 'K-ATTACHMENTS', nameZh: '复核规程归档' } })).status, 201);
+    assert.equal((await admin('/records', { type: 'Document', data: { entityId: 'DOC-ARCHIVE-OVERVIEW', nameZh: '归档介绍', description: '登记复核规程的历史版本。' } })).status, 201);
+    for (const [name, content] of [['旧版规程.txt', '两天内复核。'], ['新版规程.txt', '三天内复核。']]) {
+      const uploaded = await admin('/files', { recordId: 'K-ATTACHMENTS', name, content: Buffer.from(content, 'utf8').toString('base64') });
+      assert.equal(uploaded.status, 201);
+      files.push(uploaded.body.file.id);
+    }
+    const result = await viewer('/assistant/chat', { capabilityId: 'knowledge.search', message: '对照《旧版规程.txt》与《新版规程.txt》的复核时限。' });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    const reply = result.body.thread.messages.at(-1);
+    assert.match(reply.content, /三天和两天/u);
+    assert.deepEqual(reply.knowledgeCitations.filter(source => source.fileId).map(source => source.fileId), files);
+  } finally { await app.close(); }
+});
+
 test('知识问答核对文件出处、承接原件追问，拒绝过期会话和中途撤权后的回复', async () => {
   const fileText = '变更发布前，请生成恢复点。备份目录为 /srv/platform/backups。';
   let respond;
