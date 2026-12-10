@@ -16,7 +16,7 @@ const reviewers = new Map([
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const text = value => typeof value === 'string' ? value.trim() : '';
 
-export async function continueReview(input, { store, currentUser, canRead, canWrite, digest, run, dataRoot }) {
+export async function continueReview(input, { store, currentUser, canRead, canWrite, digest, run, dataRoot, canReadSkillHistory }) {
   const kind = input.capabilityId, question = text(input.message), review = reviewers.get(kind);
   if (!review || !question || question.length > 6000 || typeof input.threadId !== 'string') fail(400, '请输入要追问或修改的内容');
   const [key, prepare] = review;
@@ -42,7 +42,7 @@ export async function continueReview(input, { store, currentUser, canRead, canWr
   };
   const start = current();
   if (!start.allowed(input.contextId) || source.references.some(ref => !start.allowed(ref.id))) fail(403, '当前无法查看这份草稿的业务依据');
-  const prior = visibleThread(thread, start.records, actor, canRead);
+  const prior = visibleThread(thread, start.records, actor, canRead, canReadSkillHistory);
   const history = prior.messages.slice(-12);
   const dependencies = new Set([...source.references.map(ref => ref.id),
     ...history.flatMap(msg => [...(msg.businessReadIds || []), ...(msg.references || []).map(ref => ref.id)])]);
@@ -74,7 +74,7 @@ export async function continueReview(input, { store, currentUser, canRead, canWr
   currentAssistantStream()?.setPreviewCheck(() => {
     const live = recheck(), latest = recheckConversation();
     if (!live.allowed(input.contextId) || live.byId.get(input.contextId).version !== start.byId.get(input.contextId).version) return false;
-    const visible = visibleThread(latest.thread, live.records, live.user, canRead);
+    const visible = visibleThread(latest.thread, live.records, live.user, canRead, canReadSkillHistory);
     const currentSource = visible.messages.find(message => message.id === source.id);
     return Boolean(currentSource?.[key])
       && JSON.stringify(modelHistory(visible.messages)) === JSON.stringify(modelHistory(history))
@@ -164,5 +164,5 @@ export async function continueReview(input, { store, currentUser, canRead, canWr
     store.audit(actor.id, 'assistant.chat', input.contextId, '成功', kind + ' 继续核对');
     if (corrected) store.audit(actor.id, 'assistant.review.contract', kind, '成功', '变更字段不合规，纠正通过');
   });
-  return { thread: visibleThread(latest.thread, live.records, live.user, canRead) };
+  return { thread: visibleThread(latest.thread, live.records, live.user, canRead, canReadSkillHistory) };
 }

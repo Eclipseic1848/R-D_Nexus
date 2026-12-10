@@ -4,6 +4,8 @@ import { randomBytes } from 'node:crypto';
 import { createSkillScopes, readSkillScopes, skillSupportsAssistant, withSkillScopes } from '../../server/skills/skill-scopes.mjs';
 import { prepareSkillHubPackage } from '../../server/skills/skillhub-import.ts';
 import { openStore } from '../../server/storage/store.mjs';
+import { visibleThread } from '../../server/assistants/assistant.mjs';
+import { analysisSourceAccess } from '../../server/requirements/analysis-source-access.mjs';
 
 test('同一技能只在发布的版本下提供审核过的助手范围', t => {
   const store = openStore(':memory:', undefined, randomBytes(18).toString('hex'), { username: 'scope.admin', name: '管理员' });
@@ -24,4 +26,22 @@ test('同一技能只在发布的版本下提供审核过的助手范围', t => 
   assert.equal(skillSupportsAssistant(data.get(12, 102), 'project-planning'), true);
   assert.equal(skillSupportsAssistant(data.get(12, 102), 'test-design'), false);
   assert.equal(skillSupportsAssistant(createSkillScopes(store.db, 'http://other.test').get(12, 102), 'project-planning'), false);
+});
+
+test('跨助手的历史答复和技能版本随原始材料的访问权限回查', () => {
+  const skillLoads = [{ id: 'skillhub-75-81', name: '条件核对', version: '1.0.0' }];
+  const thread = { title: '知识综述', capabilityId: 'knowledge.search', messages: [
+    { id: 'm1', role: 'assistant', content: '从受限原件整理的说明', skillLoads },
+    { id: 'm2', role: 'assistant', content: '未使用任何方法的答复' },
+  ] };
+  let canReadSource = true;
+  const access = analysisSourceAccess({ analysisOrigin: () => null }, (_user, id) => canReadSource && id === '来源需求',
+    id => id === '75' ? '来源需求' : null);
+  const user = { id: 'employee' };
+  assert.deepEqual(visibleThread(thread, [], user, () => true, access.canRead).messages[0].skillLoads, skillLoads);
+  canReadSource = false;
+  const next = visibleThread(thread, [], user, () => true, access.canRead);
+  assert.equal(next.messages[0].skillLoads, undefined);
+  assert.doesNotMatch(next.messages[0].content, /受限原件/u);
+  assert.equal(next.messages[1].content, '未使用任何方法的答复');
 });

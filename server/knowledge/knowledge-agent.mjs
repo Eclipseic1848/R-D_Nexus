@@ -30,7 +30,8 @@ function readTool(name, description, properties, required, execute) {
     effect: { operations: ['read'], reversible: true }, execute });
 }
 
-export async function chatWithKnowledge(input, { store, currentUser, canRead, readAttachments, run, dataRoot, personalCommand, sharedSearch, indexedSearch }) {
+export async function chatWithKnowledge(input, { store, currentUser, canRead, readAttachments, run, dataRoot, personalCommand, sharedSearch, indexedSearch,
+  canReadSkillHistory = () => true }) {
   const question = text(input.message);
   if (!question || question.length > 6000) fail(400, '请输入 1 至 6000 个字符的问题');
   if ([input.threadId, input.contextId, input.previousMessageId].some(id => id != null && typeof id !== 'string'))
@@ -89,9 +90,10 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
       personalLinks: personal.links, knowledgeCitations: [], knowledgeReadIds: [...knowledgeReadIds, ...linkedIds] });
     thread.updatedAt = at;
     store.saveThread(user.id, thread);
-    return { thread: visibleThread(thread, store.records(), initial.actor, canRead) };
+    return { thread: visibleThread(thread, store.records(), initial.actor, canRead, canReadSkillHistory) };
   }
   const history = thread.messages.filter(message => !message.personalCommand).slice(-12).flatMap(message => {
+    if (!canReadSkillHistory(initial.actor, { reuse: { skills: message.skillLoads } }, initial.records)) return [];
     const citations = message.knowledgeCitations || message.knowledgeSources || [];
     const sources = [...(message.knowledgeReadIds || []), ...(message.references || []).map(ref => ref.id), ...citations.map(ref => ref.recordId)];
     if (sources.some(id => !initial.byId.has(id))) return [];
@@ -252,5 +254,5 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
       ...(runtime?.skillLoads?.length && { skillLoads: runtime.skillLoads }) });
   thread.updatedAt = at;
   store.transaction(() => { store.saveThread(user.id, thread); store.audit(user.id, 'assistant.chat', contextId || '', '成功', '知识问答'); });
-  return { thread: visibleThread(thread, latest.records, latest.actor, canRead) };
+  return { thread: visibleThread(thread, latest.records, latest.actor, canRead, canReadSkillHistory) };
 }

@@ -16,7 +16,7 @@ import { validateAll, validDateTime } from './ontology/validate.mjs';
 import { seedRecords } from './fixtures/seed.mjs';
 import { workflowCatalog, getActions, runAction, openFollowUp, inboxItems, linkInspectionRectification } from './workflows/workflows.mjs';
 import { openStore, passwordCredentials } from './storage/store.mjs';
-import { assistantCapabilities, assistantDraftType, assistantReply, composeDailyReply, dailyTaskIds, usesRecordHistory, visibleThread } from './assistants/assistant.mjs';
+import { assistantCapabilities, assistantDraftType, assistantReply, composeDailyReply, dailyTaskIds, usesRecordHistory, visibleThread as projectVisibleThread } from './assistants/assistant.mjs';
 import { createAnalysisWorkspace } from './requirements/analysis-workspace.mjs';
 import { createSkillCenter } from './skills/skill-center.mjs';
 import { skillAssistantOptions } from '../shared/skills/skill-assistants.mjs';
@@ -759,6 +759,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     return (value?.feedbackIds || []).every(id => canRead(user, recordById(records, id), records))
       && sourceAccess.canRead(user, value, records);
   }
+  const visibleThread = (thread, records, user, readRecord) =>
+    projectVisibleThread(thread, records, user, readRecord, canReadAnalysisSources);
   const learning = createAnalysisLearning(store, {
     canReadRecord: (user, id) => learningAccess(user, id, false),
     canPublishRecord: (user, id) => learningAccess(user, id, true),
@@ -796,9 +798,15 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         assistantKey, skillMode: input.skillMode, skill: input.skill, query, history, currentUser,
         runtimeOptions, onQuestion: question => { clarification = question; },
       });
-      return run({ ...request, skills: [...(request.skills || []), ...skills], ...(manual && { preferredSkillId: skills[0]?.id }),
+      const result = await run({ ...request, skills: [...(request.skills || []), ...skills], ...(manual && { preferredSkillId: skills[0]?.id }),
         systemPrompt: clarification ? request.systemPrompt + '\n如需区分办理目标，请在答复中询问：' + clarification : request.systemPrompt,
       }, ...settings);
+      if (result.runtime?.skillLoads?.length) {
+        const actor = currentUser();
+        if (actor?.id !== user.id) fail(401, '请重新登录');
+        if (!canReadAnalysisSources(actor, { reuse: { skills: result.runtime.skillLoads } })) fail(403, '办理方法的来源权限已变化，请重新办理');
+      }
+      return result;
     };
   }
   async function recentSkillTurns(user) {
@@ -826,7 +834,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         }
       }
       if (thread.kind === 'assistant-run' && thread.capabilityId === 'project-weekly-review') {
-        if (!thread.sourceIds.every(canReadItem)) return null;
+        if (!thread.sourceIds.every(canReadItem) || !canReadAnalysisSources(user, { reuse: { skills: thread.result.skillLoads } }, records)) return null;
         const separator = thread.contextId.lastIndexOf(':');
         const page = 'project-weekly-review/' + encodeURIComponent(thread.contextId.slice(0, separator));
         return { page, date: thread.contextId.slice(separator + 1), thread };
@@ -906,6 +914,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
   });
   const planning = createProjectPlanningWorkspace({
     store, canRead, canWrite, prepareCreate, commit, digest, canReadOrigin: canReadAnalysisSources,
+    canReadSkillHistory: canReadAnalysisSources,
     generate: (request, actor, input = {}, currentUser = () => actor) => generateProjectPlan(request, {
       run: withTurnSkills(withModelAudit(actor, 'project-planning', projectPlanningRuntimeOptions?.run), actor,
         input, currentUser, 'project-planning', projectPlanningRuntimeOptions),
@@ -913,7 +922,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     getVersionPlan: (user, requirementId, records) => versionPlanning.latestPlan(user, requirementId, records),
   });
   const versionPlanning = createProductVersionPlanningWorkspace({
-    store, canRead, canWrite, prepareCreate, commit, digest, requirementContext: planning.get,
+    store, canRead, canWrite, prepareCreate, commit, digest, requirementContext: planning.get, canReadSkillHistory: canReadAnalysisSources,
   });
   function inspectQuote(records, user, opportunityId, quoteId) {
     const quote = quoteId ? recordOf(records, quoteId, user) : null;
@@ -1351,7 +1360,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         offerMemory: preference => personalMemory.suggestion(user.id, preference),
         saveMemory: preference => personalMemory.savePreference(user.id, preference),
         forgetMemory: (id, text) => personalMemory.forgetPreference(user.id, id, text),
-        readCurrentUser,
+        readCurrentUser, canReadSkillHistory: canReadAnalysisSources,
         readWorkbenchContext: (id, actor) => recordOf(store.records(), id, actor),
         referenceReader: () => {
           const actor = store.session(token);
@@ -2294,7 +2303,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           const run = input.capabilityId === testDesignCapability.id
             ? withTurnSkills(audited, user, input, readCurrentUser, 'test-design', options) : audited;
           return send(200, await continueReview(input, { store, currentUser: () => store.session(token) || fail(401, '请重新登录'),
-            canRead, canWrite, digest, run,
+            canRead, canWrite, digest, run, canReadSkillHistory: canReadAnalysisSources,
             dataRoot: options?.dataRoot ?? (workDatabase ? resolve(dirname(filename), 'coremind') : undefined) }));
         }
         if (input.discuss === true && [...discussionCapabilities, 'procurement.prepare', 'value.measure'].includes(input.capabilityId)) {
@@ -2344,6 +2353,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           sharedSearch: sharedMemory?.search,
           indexedSearch: weknora && searchIndexedKnowledge,
           store, currentUser: () => store.session(token) || fail(401, '请重新登录'), canRead, readAttachments: readKnowledgeAttachments,
+          canReadSkillHistory: canReadAnalysisSources,
           run: withTurnSkills(withModelAudit(user, 'knowledge.search', knowledgeRuntimeOptions?.run),
             user, input, readCurrentUser, 'knowledge-search', knowledgeRuntimeOptions),
           dataRoot: knowledgeRuntimeOptions?.dataRoot ?? (workDatabase ? resolve(dirname(filename), 'coremind') : undefined),

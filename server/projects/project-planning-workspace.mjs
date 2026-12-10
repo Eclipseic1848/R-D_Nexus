@@ -24,17 +24,18 @@ function confirmedView(thread) {
   return { ...thread, plan: null, messages: thread.messages.filter(message => message.createdAt <= savedAt) };
 }
 
-export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepareCreate, commit, digest, getVersionPlan, canReadOrigin = () => true, generate = generateProjectPlan }) {
+export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepareCreate, commit, digest, getVersionPlan,
+  canReadOrigin = () => true, canReadSkillHistory = () => true, generate = generateProjectPlan }) {
   const busy = new Set();
   const canConfirm = user => (user.role === 'admin' || isManagementRole(user.role));
-  function usableThread(thread, requirementId, { source, revisionOnly }) {
-    if (thread?.kind !== 'project-planning' || thread.requirementId !== requirementId) return null;
+  function usableThread(user, thread, requirementId, { source, revisionOnly }) {
+    if (thread?.kind !== 'project-planning' || thread.requirementId !== requirementId || !canReadSkillHistory(user, thread)) return null;
     if (source.project && thread.basisIds?.some(id => !source.records.some(item => item.id === id))) return null;
     return !revisionOnly || (thread.revisionOnly === true && thread.basisRevisionId === source.revision.id) ? thread : null;
   }
   function history(user, requirementId, data, before) {
     return conversationPage(store.threads(user.id, 'project-planning', null, null, { requirementId, before, limit: conversationPageSize + 1 }),
-      thread => confirmedView(usableThread(thread, requirementId, data)));
+      thread => confirmedView(usableThread(user, thread, requirementId, data)));
   }
 
   function context(user, requirementId, records) {
@@ -122,7 +123,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       const { fingerprint, tracePath, ...data } = context(user, requirementId, store.records());
       const page = history(user, requirementId, data, before);
       page.threads = includeConversation(page.threads, includeId, id =>
-        confirmedView(usableThread(store.thread(user.id, id), requirementId, data)));
+        confirmedView(usableThread(user, store.thread(user.id, id), requirementId, data)));
       return { ...data, thread: page.threads[0] || null, ...page, canConfirm: canConfirm(user),
         canEditDraft: Boolean(data.source.versionPlan) && user.role !== 'viewer' };
     },
@@ -131,7 +132,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       if (!message || message.length > 16_000) fail(400, '请输入计划问题或补充的交付条件');
       const { source, fingerprint, tracePath, revisionOnly, people } = context(user, requirementId, store.records());
       const data = { source, revisionOnly };
-      const previous = input.threadId ? usableThread(store.thread(user.id, input.threadId), requirementId, data) : null;
+      const previous = input.threadId ? usableThread(user, store.thread(user.id, input.threadId), requirementId, data) : null;
       const thread = previous || {
         id: randomUUID(), kind: 'project-planning', requirementId, messages: [], createdAt: time(),
       };
@@ -198,7 +199,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       if (busy.has(`${user.id}:${requirementId}`)) fail(409, '请等本轮拟订结束再确认');
       const before = store.records();
       const { source, fingerprint, projects, people, planningHold, revisionOnly } = context(user, requirementId, before);
-      const thread = typeof input.threadId === 'string' && usableThread(store.thread(user.id, input.threadId), requirementId, { source, revisionOnly });
+      const thread = typeof input.threadId === 'string' && usableThread(user, store.thread(user.id, input.threadId), requirementId, { source, revisionOnly });
       if (!thread || thread.id !== input.threadId) fail(404, '找不到这次项目计划会话');
       const confirmation = digest({ plan: input.plan, projectId: input.projectId, newProjectTitle: input.newProjectTitle, updatedAt: input.updatedAt });
       if (thread.receipt) {
