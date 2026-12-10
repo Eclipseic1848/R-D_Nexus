@@ -1591,7 +1591,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           const execute = withTurnSkills(withModelAudit(user, 'project-weekly-review', run), user, input,
             readCurrentUser, 'project-weekly-review', weeklyReportRuntimeOptions);
           const { value, runtime } = await execute({ assistantId: 'project-weekly-review', sessionId: randomUUID(),
-            systemPrompt: '依据所给项目事实改写周报。仅返回 JSON 对象 {"rows":[{"index":事实序号,"text":"一条可回查的周报陈述"}]}。按给定依据整理，保留日期、状态、数量和不确定性。不要新增验收、承诺、负责人或日期。没有把握时可省略该条，由系统保留原记录。每条不超过500字。',
+            systemPrompt: '依据所给项目事实改写周报。仅返回 JSON 对象 {"rows":[{"index":事实序号,"text":"一条可回查的周报陈述"}]}。里程碑偏差由平台按原记录展示，请省略该类条目。其余条目按给定依据整理，保留日期、状态、数量和不确定性。不要新增验收、承诺、负责人或日期。没有把握时可省略该条，由系统保留原记录。每条不超过500字。',
             input: { project: view.project.title, period: view.period,
               facts: view.facts.slice(0, 30).map((item, index) => ({ index, category: item.category, text: item.text.slice(0, 700) })) },
           }, { ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...options });
@@ -1599,13 +1599,14 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           if (!user) fail(401, '请先登录');
           if (inspect().view.basisToken !== view.basisToken) fail(409, '整理期间周报依据已更新，请重新核对');
           if (!Array.isArray(value?.rows) || value.rows.length > 30) fail(502, '项目周报未整理完成，请重试');
-          const edited = new Map();
+          const edited = new Map(), seen = new Set();
           for (const item of value.rows) {
             if (!Number.isInteger(item?.index) || item.index < 0 || item.index >= Math.min(30, view.facts.length)
-              || edited.has(item.index) || typeof item.text !== 'string' || !item.text.trim() || item.text.length > 500) {
+              || seen.has(item.index) || typeof item.text !== 'string' || !item.text.trim() || item.text.length > 500) {
               fail(502, '项目周报未整理完成，请重试');
             }
-            edited.set(item.index, item.text.trim());
+            seen.add(item.index);
+            if (view.facts[item.index].category !== '里程碑偏差') edited.set(item.index, item.text.trim());
           }
           const description = ['已验收产出', '里程碑偏差', '阻塞事项', '待协调事项'].map(category => {
             const lines = view.facts.flatMap((fact, index) => fact.category === category ? ['- ' + (edited.get(index) || fact.text)] : []);

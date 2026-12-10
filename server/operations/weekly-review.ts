@@ -104,7 +104,7 @@ export function projectWeeklyView(args: Source & { projectId: string }) {
     const deadline = dateOf(item.data.plannedEnd), label = stateAtEnd(item);
     const actual = dateOf(stateById.get(item.id)?.data.effectiveFrom);
     if (!deadline || deadline >= asOf || !label || (completed.has(label) && (!actual || actual <= deadline || !within(actual)))) continue;
-    facts.push({ category: '里程碑偏差', text: ref(item).title + '计划 ' + deadline + ' 完成，'
+    facts.push({ category: '里程碑偏差', text: '里程碑「' + ref(item).title + '」计划于 ' + deadline + ' 完成，'
       + (completed.has(label) ? '实际 ' + actual + ' 完成' : '截至 ' + asOf + ' 的状态为' + label),
     references: refs(item.id, stateById.get(item.id)?.id, item.data.supportedBy) });
   }
