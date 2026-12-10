@@ -902,7 +902,7 @@ export function App() {
       onDraftDirtyChange={markRecordDirty} openRecord={open} useSkill={(skill, assistant) => {
         if (finder?.assistant === assistant) returnFromSkills(skill);
         else if (assistant === 'analysis') navigate(workspaceRoute('analysis', { skill, draft: newRequestId() }));
-        else if (assistant === 'knowledge-search') navigate(workspaceRoute('assistant/knowledge/', { skill, source: 'entry' }));
+        else if (assistant === 'knowledge-search') navigate(workspaceRoute('assistant/knowledge/', { skill }));
       }} />
   </Suspense> : <Empty text="当前账号无法打开此页面" />)}
   {route === 'personal-memory' && <Suspense fallback={<p role="status">正在打开我的记忆…</p>}>
@@ -1009,7 +1009,7 @@ export function App() {
     canUseSkills={state.canUseSkills} initialConversation={params.get('conversation')} initialTurn={params.get('turn')}
     initialSkill={params.get('skill') || ''} clearSkillLink={() => updateParams({ skill: '' })}
     startAnalysis={description => { analysisFromDraft.current = description; navigate('analysis?draft=' + newRequestId()); }}
-    knowledgeSourceOnly={focusedCapability === 'knowledge.search' && params.get('source') === 'entry'}
+    knowledgeSourceOnly={focusedCapability === 'knowledge.search' && Boolean(assistantContextId) && params.get('source') === 'entry'}
     comparisonType={focusedCapability === 'contract.quote-diff' && !assistantContextId ? (parseWorkspaceRoute(assistantReturn).route === 'D08/quotes' ? 'Quote' : 'Contract') : undefined}
     testDesignRevisionIds={state.testDesignRevisionIds} inspectionRectificationFindingIds={state.inspectionRectificationFindingIds} costCheckContextIds={state.costCheckContextIds}
     addDeliveryReceipt={focusedCapability === 'delivery.check' && state.createTypes.includes('Document')

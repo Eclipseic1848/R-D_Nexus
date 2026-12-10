@@ -119,15 +119,22 @@ export async function continueReview(input, { store, currentUser, canRead, canWr
   try {
     update = draft.apply(value.changes, question);
   } catch (error) {
-    if (kind !== 'requirement.change-impact' || error.status !== 502) throw error;
+    if (!['requirement.change-impact', 'test.design'].includes(kind) || error.status !== 502) throw error;
+    const previousRuntime = runtime;
     try {
       currentAssistantStream()?.reset();
       ({ value, runtime } = await run({ ...request, sessionId: undefined, systemPrompt: request.systemPrompt
-        + '\n上次的变更字段未通过业务校验。请重新完成原请求。改稿时在 changes 中提交实际修改，纯查询时用空对象。' }, { dataRoot }));
+        + (kind === 'test.design'
+          ? '\n上次的用例修改未通过业务校验。重新对照适用修订，只提交有原文依据的修改。未约定的处理方式写在答复里，等经办人确认。没有有据的修改时，changes 返回空数组，保留原草稿。'
+          : '\n上次的变更字段未通过业务校验。请重新完成原请求。改稿时在 changes 中提交实际修改，纯查询时用空对象。') }, { dataRoot }));
       live = recheck();
       latest = recheckConversation();
       if (!supported(value)) fail(502, '本次答复的依据不完整，请重试');
       update = draft.apply(value.changes, question);
+      if (kind === 'test.design' && previousRuntime?.skillLoads?.length) {
+        const loads = [...previousRuntime.skillLoads, ...(runtime?.skillLoads || [])];
+        runtime = { ...(runtime || previousRuntime), skillLoads: [...new Map(loads.map(skill => [skill.id, skill])).values()] };
+      }
       corrected = true;
     } catch (correctionError) {
       store.audit(actor.id, 'assistant.review.contract', kind, '失败', '变更字段不合规，纠正未通过');

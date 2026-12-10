@@ -31,7 +31,9 @@ test('项目周报沿用验收和日报依据，部门及中心投入按权限�
       assert.ok(input.facts.some(item => item.category === '已验收产出'));
       const selected = skills?.[0];
       if (selected) assert.equal(await selected.loadBody(), '按本周验收事实和原件整理。');
-      return { value: { rows: [{ index: 0, text: selected ? '已对照本周验收原件核对接口联调。' : '已按验收记录完成接口联调。' }] },
+      const milestone = input.facts.find(item => item.category === '里程碑偏差');
+      return { value: { rows: [{ index: 0, text: selected ? '已对照本周验收原件核对接口联调。' : '已按验收记录完成接口联调。' },
+        ...(milestone ? [{ index: milestone.index, text: '复核阶段已完成，台账已经验收。' }] : [])] },
         ...(selected && { runtime: { skillLoads: [{ id: selected.id, name: selected.name, version: selected.version }] } }) };
     },
   } });
@@ -148,6 +150,10 @@ test('项目周报沿用验收和日报依据，部门及中心投入按权限�
     const fresh = await a.client(base);
     const organized = await a.client(base + '/organize', 200, { date: current, basisToken: fresh.basisToken });
     assert.match(organized.description, /已按验收记录完成接口联调/);
+    const milestoneFact = fresh.facts.find(item => item.category === '里程碑偏差');
+    assert.match(milestoneFact.text, /^里程碑「.+」计划于/u);
+    assert.ok(organized.description.includes(milestoneFact.text));
+    assert.doesNotMatch(organized.description, /复核阶段已完成，台账已经验收/u);
     const trace = organized.replyMeta.trace.filter(step => step.details);
     assert.ok(trace.some(step => step.details.source.includes(fresh.period.start)
       && step.details.result === `有 ${fresh.facts.length} 条事实可用于本周报告。`));

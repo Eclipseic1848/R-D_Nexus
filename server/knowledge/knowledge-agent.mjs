@@ -204,8 +204,25 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
   const supported = value => text(value?.answer) && ['answered', 'clarify', 'not_found'].includes(value.status)
     && Array.isArray(value.sourceIds) && value.sourceIds.every(key => citations.has(key))
     && (value.status !== 'answered' || value.sourceIds.length > 0) && (value.status !== 'not_found' || queried);
+  function answerFromEvidence(value) {
+    if (!/对照|对比|比较|冲突|差异|是否一致|两份|两篇|两版/u.test(question)) return value.answer;
+    const sources = new Map();
+    for (const id of value.sourceIds) {
+      const part = citations.get(id);
+      const record = initial.byId.get(part.recordId);
+      const overview = !part.fileId && (['名称', '知识问题', '资料位置'].includes(part.location)
+        || (part.location === '说明' && ['Document', 'DocumentVersion', 'ResearchPaper'].includes(record?.type)));
+      if (!sources.has(part.recordId) || !overview) sources.set(part.recordId, { part, overview });
+    }
+    const missing = [...sources.values()].filter(source => source.overview);
+    if (sources.size < 2 || !missing.length) return value.answer;
+    const names = missing.map(({ part }) => '《' + part.recordName + '》').join('、');
+    const available = [...sources.values()].filter(source => !source.overview)
+      .map(({ part }) => '《' + part.recordName + '》' + part.location + '：' + part.excerpt);
+    return [names + '目前只查到名称、问题或说明，未查到待比较的条款正文，现有依据不足以判断各份材料是否一致。', ...available].join('\n\n');
+  }
   const request = { assistantId: 'knowledge-search', sessionId: id, systemPrompt: prompt(), tools,
-    previewText: value => supported(value) ? value.answer : undefined,
+    previewText: value => supported(value) ? answerFromEvidence(value) : undefined,
     input: { question, history, ...(context && { context: { recordId: context.id, title: title(context) } }) } };
   currentAssistantStream()?.setPreviewCheck(() => { currentScope(); checkConversation(); return true; });
   let { value, runtime } = await run(request, { dataRoot });
@@ -250,7 +267,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
   progress?.recordStep('已核实最终答复采用的知识出处', knowledgeCitations.length
     ? { ...checked, source: citedLocations(knowledgeCitations) } : checked, undefined, checked);
   thread.messages.push({ id: randomUUID(), role: 'user', content: question, createdAt: at, steps: [], references: [], knowledgeReadIds },
-    { id, role: 'assistant', content: text(value.answer), createdAt: at, steps: [], references, knowledgeReadIds, knowledgeCitations, runtime,
+    { id, role: 'assistant', content: text(answerFromEvidence(value)), createdAt: at, steps: [], references, knowledgeReadIds, knowledgeCitations, runtime,
       ...(runtime?.skillLoads?.length && { skillLoads: runtime.skillLoads }) });
   thread.updatedAt = at;
   store.transaction(() => { store.saveThread(user.id, thread); store.audit(user.id, 'assistant.chat', contextId || '', '成功', '知识问答'); });

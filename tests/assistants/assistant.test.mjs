@@ -256,6 +256,46 @@ test('知识查询可以跨条目找依据，切换来源保留旧会话，撤�
   } finally { await app.close(); }
 });
 
+test('对照知识时只有标题或说明的一方不能支撑一致结论，两份条款原文可保留差异', async () => {
+  const run = async ({ input, tools, previewText }) => {
+    const read = tools.find(tool => tool.name === 'read_knowledge_source');
+    const realPair = input.question.includes('执行细则');
+    const { passages: [first] } = await read.execute({ recordId: 'K-CHECK-RULE', location: '知识答案' });
+    const { passages: [second] } = await read.execute(realPair
+      ? { recordId: 'K-CHECK-DIFFERENCE', location: '知识答案' }
+      : { recordId: 'DOC-CHECK-OVERVIEW', location: '说明' });
+    const value = { status: 'answered', sourceIds: [first.id, second.id],
+      answer: realPair ? '两份规定的时限不同。' : '两份规定完全一致。' };
+    assert.equal(previewText(value).includes('现有依据不足'), !realPair);
+    return { value };
+  };
+  const { app, client } = await start(':memory:', { knowledgeRuntimeOptions: { run } });
+  try {
+    const admin = client(), viewer = client();
+    await login(admin, 'admin');
+    await login(viewer, 'viewer');
+    const data = [
+      ['KnowledgeItem', { entityId: 'K-CHECK-RULE', nameZh: '巡检复核规程', answerText: '提交后两天内完成复核。' }],
+      ['Document', { entityId: 'DOC-CHECK-OVERVIEW', nameZh: '巡检说明', description: '记录巡检复核时限与经办岗位。' }],
+      ['KnowledgeItem', { entityId: 'K-CHECK-DIFFERENCE', nameZh: '巡检执行细则', answerText: '提交后三天内完成复核。' }],
+    ];
+    for (const [type, fields] of data) {
+      const created = await admin('/records', { type, data: fields });
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+    }
+    const ask = message => viewer('/assistant/chat', { capabilityId: 'knowledge.search', message });
+    const first = await ask('比较巡检复核规程与巡检说明的时限');
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    const reply = first.body.thread.messages.at(-1);
+    assert.match(reply.content, /《巡检说明》目前只查到.*未查到待比较的条款正文/u);
+    assert.match(reply.content, /提交后两天内完成复核/u);
+    assert.doesNotMatch(reply.content, /完全一致/u);
+    const second = await ask('比较巡检复核规程与执行细则的时限');
+    assert.equal(second.status, 200, JSON.stringify(second.body));
+    assert.equal(second.body.thread.messages.at(-1).content, '两份规定的时限不同。');
+  } finally { await app.close(); }
+});
+
 test('知识问答核对文件出处、承接原件追问，拒绝过期会话和中途撤权后的回复', async () => {
   const fileText = '变更发布前，请生成恢复点。备份目录为 /srv/platform/backups。';
   let respond;
@@ -875,6 +915,14 @@ test('测试经办人从已确认修订核对原文、编辑用例并保持适�
           changes: [{ action: 'add', title: '重复提交后核对', quote, steps: '连续两次提交同一修订', expected: '保留同一修订编号' }] } };
       }
       if (input.question === '引用其他资料') return { value: { answer: '其他记录', sourceIds: ['陌生记录'], changes: [] } };
+      if (input.question === '调整用例并说明重复上传的处理') {
+        if (systemPrompt.includes('没有有据的修改时')) {
+          return { value: { answer: '适用修订未规定重复上传的处理，待确认。', sourceIds, changes: [] } };
+        }
+        return { value: { answer: '重复上传会被拦截。', sourceIds, changes: [
+          { title: '重复上传被拦截', quote: '重复上传必须拦截', steps: '重复上传文件', expected: '拦截' },
+        ] }, runtime: { skillLoads: [{ id: 'skillhub-6-11', name: '测试场景', version: '1.0.0' }] } };
+      }
       assert.ok(input.history.some(item => item.content === '补充新的用例'));
       return { value: { answer: '已调整该条预期。', sourceIds, changes: [{ id: input.facts.cases.at(-1).id, expected: '两次返回相同修订编号' }] } };
     }
@@ -927,6 +975,13 @@ test('测试经办人从已确认修订核对原文、编辑用例并保持适�
     assert.equal(changed.status, 200, JSON.stringify(changed.body));
     const changedEntry = changed.body.thread.messages.at(-1);
     assert.deepEqual(changedEntry.testDesign.cases, [...manual, { ...addedEntry.testDesign.cases.at(-1), expected: '两次返回相同修订编号' }]);
+    const reconsidered = await review(changedEntry, '调整用例并说明重复上传的处理');
+    assert.equal(reconsidered.status, 200, JSON.stringify(reconsidered.body));
+    const reconsideredEntry = reconsidered.body.thread.messages.at(-1);
+    assert.match(reconsideredEntry.content, /未规定重复上传/u);
+    assert.equal(reconsideredEntry.proposal, undefined);
+    assert.deepEqual(reconsideredEntry.skillLoads, [{ id: 'skillhub-6-11', name: '测试场景', version: '1.0.0' }]);
+    assert.deepEqual(reconsidered.body.thread.messages.find(item => item.id === changedEntry.id).testDesign.cases, changedEntry.testDesign.cases);
     for (const entry of [changedEntry, addedEntry]) {
       const cancelled = await member('/assistant/proposals/' + entry.proposal.id + '/cancel', { threadId });
       assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
