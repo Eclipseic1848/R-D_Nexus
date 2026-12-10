@@ -16,3 +16,9 @@ export function conversationPage(rows, project) {
     nextCursor: rows.length > conversationPageSize ? { id: last.id, updatedAt: last.updatedAt } : null,
   };
 }
+
+export function includeConversation(threads, id, load) {
+  if (!id || threads.some(thread => thread.id === id)) return threads;
+  const thread = load(id);
+  return thread ? [thread, ...threads] : threads;
+}

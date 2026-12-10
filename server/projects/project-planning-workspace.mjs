@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { isA } from '../ontology/catalog.mjs';
 import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { generateProjectPlan, planningBasis, prepareProjectPlan } from './project-planning.mjs';
-import { conversationPage, conversationPageSize } from '../conversations/conversation-page.mjs';
+import { conversationPage, conversationPageSize, includeConversation } from '../conversations/conversation-page.mjs';
 
 const titleOf = record => record.data.nameZh || record.id;
 const time = () => new Date().toISOString();
@@ -118,9 +118,11 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       return records.filter(record => active(record) && isA(record.type, 'Requirement')
         && (revisions.has(record.id) || origins.has(record.id))).map(record => record.id);
     },
-    get(user, requirementId, before) {
+    get(user, requirementId, before, includeId) {
       const { fingerprint, tracePath, ...data } = context(user, requirementId, store.records());
       const page = history(user, requirementId, data, before);
+      page.threads = includeConversation(page.threads, includeId, id =>
+        confirmedView(usableThread(store.thread(user.id, id), requirementId, data)));
       return { ...data, thread: page.threads[0] || null, ...page, canConfirm: canConfirm(user),
         canEditDraft: Boolean(data.source.versionPlan) && user.role !== 'viewer' };
     },
@@ -171,7 +173,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
             action: '核对适用的计划依据', result: `${source.revision ? '有适用的需求修订' : '没有适用的需求修订'}，关联 ${source.versions.length} 个可见版本、${source.attachments.length} 份材料。` });
         const { reply, plan, runtime } = await generate({
           source, people, thread: { ...thread, messages }, targetKey: input.targetKey, sessionId: messages.at(-1).id,
-        }, user);
+        }, user, input, currentUser);
         currentAssistantUsage()?.status('正在复核计划所用的业务依据');
         review();
         currentAssistantUsage()?.recordStep('已整理项目计划草稿', { source: '本轮计划建议及经复核的项目或需求依据',
@@ -182,7 +184,8 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
           ...thread, sourceFingerprint: fingerprint, revisionOnly, basisRevisionId: source.revision?.id,
           ...(source.project && { basisIds: source.records.map(item => item.id) }), plan, runtime, updatedAt,
           messages: [...messages, { id: randomUUID(), role: 'assistant', content: reply,
-            copyText: projectPlanReplyText(reply, plan, people), createdAt: updatedAt }],
+            copyText: projectPlanReplyText(reply, plan, people), createdAt: updatedAt,
+            ...(runtime?.skillLoads?.length && { skillLoads: runtime.skillLoads }) }],
         };
         store.saveThread(user.id, updated);
         return updated;

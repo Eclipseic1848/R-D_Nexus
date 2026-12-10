@@ -9,6 +9,7 @@ import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from '../conversations/OlderConversations.tsx';
 import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import AssistantReplyActions from '../assistants/AssistantReplyActions.tsx';
+import { TurnSkillPicker, useTurnSkill } from '../skills/TurnSkillPicker.tsx';
 import { assessmentLabels, requirementReplyText } from '../../shared/assistants/planning-reply-text.mjs';
 import './requirement-analysis.css';
 
@@ -144,7 +145,7 @@ function ReviewDialog({ item, thread, changes, saved, saving, error, onChange, o
 const newComposerKey = entryId => 'new/' + entryId;
 const threadComposerKey = id => 'thread/' + id;
 
-export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, openRecord, onSaved, incoming, onThreadDeleted, initialSkill = '', initialTurn, canUseSkills, canMaintainSkills }) {
+export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, openRecord, onSaved, incoming, onThreadDeleted, initialSkill = '', initialTurn, canUseSkills, canMaintainSkills, browseSkills, skillReturned, clearSkillLink }) {
   const [threads, setThreads] = useState([]);
   const [nextCursor, setNextCursor] = useState(null);
   const [activeId, setActiveId] = useState(() => threadId ?? analysisDrafts.threads.get(entryId) ?? '');
@@ -173,50 +174,28 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
   const messageList = useRef(null);
   const openedTurn = useRef(null);
   const input = useRef(null);
+  const skillBrowse = useRef(null);
   const fileInput = useRef(null);
   const form = useRef(null);
   const thread = threads.find(item => item.id === activeId);
-  const { message = '', materials = [], skill = thread ? thread.selectedSkill || '' : initialSkill } = composers.get(composerKey) || {};
-  const [skillCatalog, setSkillCatalog] = useState(null);
-  const [skillCatalogAttempt, setSkillCatalogAttempt] = useState(0);
-  const [selectedMethod, setSelectedMethod] = useState(null);
-  const messageCount = thread?.messages?.length;
+  const { message = '', materials = [], skill = initialSkill } = composers.get(composerKey) || {};
+  const skillChoices = useTurnSkill('analysis', skill, Boolean(canUseSkills));
   useEffect(() => {
-    if (!canUseSkills || (activeId && messageCount === undefined)) return;
-    let active = true;
-    api('/skill-center').then(result => {
-      if (active) setSkillCatalog(previous => result.issue ? { skills: previous?.skills || [], issue: result.issue } : result);
-    }).catch(error => {
-      if (active) setSkillCatalog(previous => ({ skills: previous?.skills || [], issue: error.message }));
-    });
-    return () => { active = false; };
-  }, [canUseSkills, user?.id, activeId, messageCount, skillCatalogAttempt]);
-  useEffect(() => {
-    if (!canUseSkills || !skill) return;
-    let active = true;
-    api('/skill-center/selection?' + new URLSearchParams({ skill })).then(result => {
-      if (active) setSelectedMethod({ key: skill, skill: result.skill });
-    }).catch(error => {
-      const retryable = ![403, 404].includes(error.status);
-      if (active) setSelectedMethod(previous => ({ key: skill, issue: error.message, retryable,
-        skill: retryable && previous?.key === skill ? previous.skill : undefined }));
-    });
-    return () => { active = false; };
-  }, [canUseSkills, skill, activeId, messageCount, skillCatalogAttempt]);
-  const method = selectedMethod?.key === skill ? selectedMethod : null;
-  const skillOptions = (skillCatalog?.skills || []).filter(item => !item.lifecycle
-    && `${item.id}/${item.namespace}/${item.slug}` !== skill).map(item => ({
-    value: `${item.id}/${item.namespace}/${item.slug}`, name: item.displayName, version: item.version,
-    code: item.slug,
-  }));
-  if (method?.skill) {
-    const { displayName, version, slug } = method.skill;
-    skillOptions.unshift({ value: skill, name: displayName || slug, version, code: slug });
-  }
+    if (!canUseSkills || loading || loadError || missingThread || (!initialSkill && !skillReturned)) return;
+    if (initialSkill) {
+      composers.set(composerKey, { ...composers.get(composerKey), skill: initialSkill });
+      refreshComposer();
+    }
+    if (skillReturned) {
+      openedTurn.current = initialTurn;
+      skillBrowse.current?.focus();
+    }
+    clearSkillLink();
+  }, [canUseSkills, initialSkill, initialTurn, loading, loadError, missingThread, composers, composerKey, clearSkillLink, skillReturned]);
   const editing = thread?.analysis?.requirements?.find(item => item.id === editingId);
   const messages = thread?.messages || [];
   const materialNames = new Map(thread?.materials?.map(item => [item.id, item.name]));
-  const canSend = !loading && !submitting && !saving && !loadError && (!canUseSkills || !skill || method?.skill && !method.issue)
+  const canSend = !loading && !submitting && !saving && !loadError && (!canUseSkills || !skillChoices.unavailable)
     && (message.trim() || materials.length);
 
   const load = useCallback(async (requestedId) => {
@@ -269,6 +248,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     stream.cancel();
     if (!threadId) analysisDrafts.threads.set(entryId, id);
     setActiveId(id);
+    if (canUseSkills) skillChoices.refresh();
     setInputError('');
     input.current?.focus();
   }
@@ -350,20 +330,19 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
       const attached = await Promise.all(materials.map(encodeMaterial));
       if (generation !== loadGeneration.current) return;
       const { thread: updated } = await stream.request('/requirement-analysis/chat', {
-        ...(activeId && { threadId: activeId }), message: content, materials: attached, ...(canUseSkills && { skill }),
+        ...(activeId && { threadId: activeId }), message: content, materials: attached,
+        ...(canUseSkills && { skillMode: skillChoices.mode, skill: skillChoices.mode === 'manual' ? skill : '' }),
       });
       setThreads(current => [updated, ...current.filter(item => item.id !== updated.id)]);
       if (!threadId) analysisDrafts.threads.set(entryId, updated.id);
       setActiveId(updated.id);
       if (composers.get(composerKey) === sentDraft) composers.delete(composerKey);
       refreshComposer();
+      if (canUseSkills) skillChoices.refresh();
     } catch (error) {
       if (!isAssistantStreamAbort(error)) {
         setInputError(error.message);
-        if (skill && error.status === 404) {
-          setSelectedMethod(null);
-          setSkillCatalogAttempt(value => value + 1);
-        }
+        if (skillChoices.mode === 'manual' && [403, 404, 409].includes(error.status)) skillChoices.refresh();
       }
     } finally {
       setPending(null);
@@ -423,24 +402,8 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
         })}</ul>
       </details>}
       <form className="rna-composer" ref={form} onSubmit={send}>
-        {canUseSkills && <label className="rna-skill-picker" data-tour="analysis-skill">
-          办理方法
-          <select value={skill} disabled={loading || submitting} onChange={event => {
-            updateComposer({ skill: event.target.value });
-            setInputError('');
-          }}>
-            <option value="">自动选择</option>
-            {skill && !method?.skill && <option value={skill} disabled>{method?.issue ? '请选择可用的办理方法' : '正在核对所选方法…'}</option>}
-            {skillOptions.map(item => <option key={item.value} value={item.value}>{item.name} · {item.version}
-              {skillOptions.some(other => other.value !== item.value && other.name === item.name) && ' · ' + item.code}
-            </option>)}
-          </select>
-        </label>}
-        {canUseSkills && (method?.issue || skillCatalog?.issue) && <div className="rna-input-error" role="alert">
-          {method?.issue || skillCatalog?.issue}
-          {(method?.retryable || skillCatalog?.issue) && <button type="button" className="text-button"
-            onClick={() => setSkillCatalogAttempt(value => value + 1)}>重新读取办理方法</button>}
-        </div>}
+        {canUseSkills && <TurnSkillPicker choice={skill} skills={skillChoices} disabled={loading || submitting}
+          browse={browseSkills} browseRef={skillBrowse} setChoice={value => { updateComposer({ skill: value }); setInputError(''); }} />}
         {materials.length > 0 && <div className="rna-attachments" aria-label="待发送资料">
           {materials.map(file => <span key={fileKey(file)}><FileText size={14} />{file.name}
             <button type="button" aria-label={`移除 ${file.name}`} disabled={submitting} onClick={() => { updateComposer({ materials: materials.filter(item => item !== file) }); setInputError(''); }}><X size={13} /></button>

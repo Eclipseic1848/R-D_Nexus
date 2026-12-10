@@ -183,18 +183,24 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
       return { items, total, page: current, actions: [...new Set(options.map(row => row.action))].filter(Boolean), outcomes: [...new Set(options.map(row => row.result))].filter(Boolean) };
     },
     audits: () => db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 300').all().map(displayAudit),
-    analysisSkillTurns: (username, limit, offset) => db.prepare(`
+    skillTurns: (username, limit, offset) => db.prepare(`
       SELECT thread.id AS threadId, json_extract(thread.json, '$.title') AS title,
+        json_extract(thread.json, '$.kind') AS kind, json_extract(thread.json, '$.capabilityId') AS capability,
         json_extract(turn.value, '$.id') AS messageId, json_extract(turn.value, '$.createdAt') AS time,
         json_extract(skill.value, '$.id') AS skillId, json_extract(skill.value, '$.name') AS name,
         json_extract(skill.value, '$.version') AS version
       FROM assistant_threads AS thread, json_each(thread.json, '$.messages') AS turn,
         json_each(turn.value, '$.skillLoads') AS skill
-      WHERE thread.username=? AND json_extract(thread.json, '$.kind')='requirement-analysis'
-        AND json_extract(turn.value, '$.role')='assistant'
+      WHERE thread.username=? AND json_extract(turn.value, '$.role')='assistant'
         AND json_extract(skill.value, '$.id') LIKE 'skillhub-%'
-      ORDER BY time DESC, thread.id DESC, turn.key DESC, skill.key
-      LIMIT ? OFFSET ?`).all(username, limit, offset),
+      UNION ALL
+      SELECT thread.id, json_extract(thread.json, '$.title'), 'assistant-run', 'project-weekly-review',
+        thread.id, thread.updatedAt, json_extract(skill.value, '$.id'), json_extract(skill.value, '$.name'), json_extract(skill.value, '$.version')
+      FROM assistant_threads AS thread, json_each(thread.json, '$.result.skillLoads') AS skill
+      WHERE thread.username=? AND json_extract(thread.json, '$.kind')='assistant-run'
+        AND json_extract(thread.json, '$.capabilityId')='project-weekly-review' AND json_extract(skill.value, '$.id') LIKE 'skillhub-%'
+      ORDER BY time DESC, threadId DESC, messageId DESC, skillId
+      LIMIT ? OFFSET ?`).all(username, username, limit, offset),
     threads: (username, kind = 'workflow', contextId = null, capabilityId = null, { before, limit = 30, contextIds, requirementId = null } = {}) => db.prepare(`
       SELECT json FROM assistant_threads WHERE username=? AND COALESCE(json_extract(json, '$.kind'), 'workflow')=?
         AND (? IS NULL OR COALESCE(json_extract(json, '$.contextId'), '')=?) AND (? IS NULL OR json_extract(json, '$.capabilityId')=?)

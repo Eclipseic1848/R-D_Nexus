@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { ChatSession, CoreMindRuntime, parseAndValidate } from 'coremind-ai';
+import { ChatSession, CoreMindRuntime, defineTool, parseAndValidate } from 'coremind-ai';
 import { redactSensitiveText } from 'coremind-ai/internal';
 import { EnvHttpProxyAgent, setGlobalDispatcher } from 'undici';
 import { currentAssistantStream, currentAssistantUsage } from './assistant-stream.mjs';
@@ -159,16 +159,41 @@ async function runCoreMindAttempt({
   const id = hash(`${assistantId}\0${sessionId || randomUUID()}`).slice(0, 32);
   const workspace = resolve(dataRoot, id);
   await mkdir(workspace, { recursive: true });
-  const selectedSkills = await publishRunSkills(workspace, skills);
+  const personal = new Map(skills.filter(skill => typeof skill.loadBody === 'function').map(skill => [skill.id, skill]));
+  const standard = await publishRunSkills(workspace, skills.filter(skill => typeof skill.loadBody !== 'function'));
+  const selectedSkills = new Map(standard);
+  if (personal.size) {
+    for (const skill of personal.values()) selectedSkills.set(skill.id, { id: skill.id, name: skill.name, version: skill.version });
+    const loader = defineTool({
+      name: 'load_personal_skill', description: '读取本轮适用且本人已收藏的办理方法。按给出的编号读取当前版本。',
+      parameters: { type: 'object', properties: { id: { type: 'string', enum: [...personal.keys()] } },
+        required: ['id'], additionalProperties: false },
+      effect: { operations: ['read'], reversible: true },
+      execute: async args => {
+        const skill = personal.get(args.id);
+        if (!skill) return { text: '本轮无法读取此办理方法。', isError: true };
+        try { return await skill.loadBody(); }
+        catch (error) {
+          if ([401, 403, 404, 409, 429, 502].includes(error.status)) return { text: error.message, isError: true };
+          throw error;
+        }
+      },
+    });
+    tools = [...tools, loader];
+  }
   const toolNames = new Set(tools.filter(tool => tool.effect?.operations.length === 1
     && tool.effect.operations[0] === 'read').map(tool => tool.name));
   if (tools.length !== toolNames.size) throw runError(500, '此助手的业务工具配置无效。');
   const markdownField = stream && changeMarkdownField(assistantId);
   let instructions = systemPrompt;
   if (selectedSkills.size) {
-    instructions += '\n已授权的办理方法通过 load_skill 按需读取。适用时必须先读取对应 Skill，再按其步骤办理。';
+    if (standard.size) instructions += '\n基础办理方法通过 load_skill 按需读取。';
+    if (personal.size) instructions += '\n个人办理方法清单为 ' + JSON.stringify([...personal.values()].map(skill =>
+      ({ id: skill.id, name: skill.name, description: skill.description })))
+      + '。适用时先通过 load_personal_skill 读取，读取成功才按其中的步骤办理。';
+    instructions += '只采用本轮实际读取成功的办理方法。';
     const preferred = [...selectedSkills].find(([, skill]) => skill.id === preferredSkillId);
-    if (preferred) instructions += '\n本会话优先选用 id 为 ' + preferred[0] + ' 的办理方法。本轮问题适用时，先加载这项方法。';
+    if (preferred) instructions += '\n用户本轮指定了编号 ' + preferred[0] + ' 的办理方法。办理本轮事项时优先读取该项，若用户明确排除它适用的事项，则按实际任务作答。';
     if (!markdownField) instructions += '最终回复只返回一个 JSON 对象。';
   }
   const fields = streamedFields(assistantId, previewText, input);
@@ -208,7 +233,7 @@ async function runCoreMindAttempt({
         model: coreMindModel,
         ...(baseUrl ? { baseUrl, contextWindow: 128_000, maxTokens: 8000 } : { apiKeyEnv: 'DEEPSEEK_API_KEY' }),
       },
-      agents: { [assistantId]: { systemPrompt: toModelRefText(instructions), tools: [], skills: [...selectedSkills.keys()] } },
+      agents: { [assistantId]: { systemPrompt: toModelRefText(instructions), tools: [], skills: [...standard.keys()] } },
       defaultAgent: assistantId,
       options: { maxTokens: 7000, temperature: 0.2, thinkingLevel: 'off' },
       permissions: { mode: 'ask', workspaceOnly: true, network: 'deny' },
@@ -248,10 +273,11 @@ async function runCoreMindAttempt({
       const runId = turn.run.runId;
       const skillCalls = new Map(), skillIds = new Set();
       for (const event of turn.events) {
-        if (event.tool === 'load_skill' && event.type === 'tool_call') {
+        const loadingSkill = event.tool === 'load_skill' || event.tool === 'load_personal_skill';
+        if (loadingSkill && event.type === 'tool_call') {
           skillCalls.set(event.callId, selectedSkills.get(event.args?.id));
         } else if (event.type === 'tool_result' && !event.isError) {
-          if (event.tool === 'load_skill') {
+          if (loadingSkill) {
             const skill = skillCalls.get(event.callId);
             if (skill) {
               skillLoads.add(skill);

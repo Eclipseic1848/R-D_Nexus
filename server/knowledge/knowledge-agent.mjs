@@ -228,6 +228,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
       input: { ...request.input, previousAnswer: text(value?.answer), previousSourceIds: value?.sourceIds, availablePassages } }, { dataRoot });
     value = corrected.value;
     if (corrected.runtime) runtime = { ...corrected.runtime, sourceRunId: runtime?.runId,
+      skillLoads: [...new Map([...(runtime?.skillLoads || []), ...(corrected.runtime.skillLoads || [])].map(skill => [skill.id, skill])).values()],
       toolResults: [...(runtime?.toolResults || []), ...(corrected.runtime.toolResults || [])] };
   }
   if (citations.size) currentAssistantUsage()?.status('正在核对答复引用的原文段落');
@@ -247,7 +248,8 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
   progress?.recordStep('已核实最终答复采用的知识出处', knowledgeCitations.length
     ? { ...checked, source: citedLocations(knowledgeCitations) } : checked, undefined, checked);
   thread.messages.push({ id: randomUUID(), role: 'user', content: question, createdAt: at, steps: [], references: [], knowledgeReadIds },
-    { id, role: 'assistant', content: text(value.answer), createdAt: at, steps: [], references, knowledgeReadIds, knowledgeCitations, runtime });
+    { id, role: 'assistant', content: text(value.answer), createdAt: at, steps: [], references, knowledgeReadIds, knowledgeCitations, runtime,
+      ...(runtime?.skillLoads?.length && { skillLoads: runtime.skillLoads }) });
   thread.updatedAt = at;
   store.transaction(() => { store.saveThread(user.id, thread); store.audit(user.id, 'assistant.chat', contextId || '', '成功', '知识问答'); });
   return { thread: visibleThread(thread, latest.records, latest.actor, canRead) };

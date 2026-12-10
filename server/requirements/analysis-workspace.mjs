@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { analyzeRequirement } from './requirement-analysis.mjs';
 import { parseAnalysisMaterial } from './analysis-materials.mjs';
 import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
-import { runCoreMindJson } from '../assistants/coremind-runtime.mjs';
 import { conversationPage, conversationPageSize } from '../conversations/conversation-page.mjs';
 import { requirementReplyText } from '../../shared/assistants/planning-reply-text.mjs';
 
@@ -17,24 +16,6 @@ function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
 
-async function applicableSkills(candidates, message, history, materials, { run = runCoreMindJson, ...options } = {}) {
-  if (!candidates.length) return [];
-  const { value } = await run({
-    assistantId: 'requirement-skill-selection',
-    systemPrompt: '判断本轮需求要做的业务与各项办理方法的适用范围。先确定用户本轮要交付的事项，只有该方法能帮助完成其中一项才选用。'
-      + '区分被明确排除、仅用于对比的事项，以及用户真正要求处理的问题。未完成、异常或否定判断也可能正是要办理的业务。'
-      + '本轮和新材料优先，上文只用于识别指代和续办事项。按候选顺序返回 JSON 对象 {"uses":[true,false]}，每项一个布尔值。',
-    input: { question: message, history: history.filter(item => typeof item.content === 'string').slice(-4)
-      .map(({ role, content }) => ({ role, content: content.slice(0, 800) })),
-      materials: materials.map(({ name, excerpts }) => ({ name, text: excerpts.map(item => item.text).join('\n').slice(0, 800) })),
-      candidates: candidates.map(({ name, description }) => ({ name: name.slice(0, 200), description: description.slice(0, 1000) })) },
-    previewText: () => undefined,
-  }, options);
-  if (!Array.isArray(value?.uses) || value.uses.length !== candidates.length || !value.uses.every(flag => typeof flag === 'boolean')) {
-    fail(502, '暂时无法判断办理方法的适用范围，请重试');
-  }
-  return candidates.filter((_, index) => value.uses[index]).map(item => item.id);
-}
 
 function view(store, thread) {
   const available = new Set(store.availableAnalysisMaterials(thread.id, thread.materials.filter(material => !material.feedbackId).map(material => material.id)));
@@ -51,7 +32,7 @@ function view(store, thread) {
   };
 }
 
-export function createAnalysisWorkspace(store, learning, canReadSources = () => true, dependencies = () => [], platformSkills, claimed = () => false) {
+export function createAnalysisWorkspace(store, learning, canReadSources = () => true, dependencies = () => [], platformSkills) {
   const busyUsers = new Set();
   function findThread(username, id) {
     const thread = store.thread(username, id);
@@ -144,27 +125,42 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           ...addedMaterials.flatMap(material => material.excerpts.map(excerpt => excerpt.text)),
         ].join('\n');
         currentAssistantUsage()?.status('正在查找适用于本次需求的知识和办理方法');
-        const { skills: learned, knowledge } = learning.retrieve(user, topics);
-        const nativeSkills = learned.filter(skill => !claimed(skill.recordId));
-        const selectedSkill = platformSkills ? input.skill ?? thread.selectedSkill ?? '' : '';
-        const skills = platformSkills ? await platformSkills(user, selectedSkill, nativeSkills, message || topics,
-          candidates => applicableSkills(candidates, message, thread.messages,
-            addedMaterials.length ? addedMaterials : materials.slice(-2), runtimeOptions)) : nativeSkills;
+        const { knowledge } = learning.retrieve(user, topics);
+        const selectedSkill = input.skill || '';
+        const skillMode = input.skillMode ?? (selectedSkill ? 'manual' : 'auto');
+        if (!platformSkills && skillMode === 'manual') fail(409, '当前无法使用指定的办理方法，请重新选择。');
+        let clarification;
+        const skills = platformSkills ? await platformSkills(user, {
+          assistantKey: 'analysis', skillMode, skill: selectedSkill, query: message || topics, history: thread.messages,
+          materials: addedMaterials.length ? addedMaterials : materials.slice(-2), runtimeOptions, currentUser,
+          onQuestion: (question, runtime) => { clarification = { question, runtime }; },
+        }) : [];
         const selectedId = Number(selectedSkill.split('/')[0]);
         const preferred = selectedId && skills.find(skill => skill.id.startsWith('skillhub-' + selectedId + '-'));
         const priorDependencies = [...dependencies(thread), ...knowledge.map(entry => entry.recordId),
-          ...nativeSkills.map(entry => entry.recordId), ...sources.filter(entry => entry.sourceType === 'confirmed-assessment').map(entry => entry.id.slice('confirmed-'.length))];
-        const candidateDependencies = [...new Set([...priorDependencies, ...skills.map(entry => entry.recordId)].filter(Boolean))];
-        const usedIds = new Set([...candidateDependencies, ...(thread.feedbackIds || [])]);
+          ...sources.filter(entry => entry.sourceType === 'confirmed-assessment').map(entry => entry.id.slice('confirmed-'.length))];
+        const readSources = new Set(priorDependencies.filter(Boolean));
+        const usedIds = new Set([...readSources, ...skills.map(entry => entry.recordId), ...(thread.feedbackIds || [])]);
         const versions = new Map(store.records().filter(record => usedIds.has(record.id)).map(record => [record.id, record.version]));
+        const turnSkills = skills.map(skill => {
+          if (!skill.recordId || !skill.loadBody) return skill;
+          return { ...skill, async loadBody() {
+            const body = await skill.loadBody();
+            readSources.add(skill.recordId);
+            checkSources();
+            return body;
+          } };
+        });
         function checkSources() {
           const actor = currentUser();
           if (actor?.id !== username) fail(401, '请重新登录后分析需求');
           if (input.threadId) findThread(username, input.threadId);
           const records = store.records();
-          if (!canReadSources(actor, { ...thread, knowledgeDependencies: candidateDependencies }, records)) fail(403, '来源权限已更新，请重新分析');
-          const live = records.filter(record => versions.has(record.id) && versions.get(record.id) === record.version);
-          if (live.length !== versions.size) fail(409, '来源资料已更新，请重新分析');
+          if (!canReadSources(actor, { ...thread, knowledgeDependencies: [...readSources] }, records)) fail(403, '来源权限已更新，请重新分析');
+          const current = new Map(records.map(record => [record.id, record.version]));
+          if ([...readSources, ...(thread.feedbackIds || [])].some(id => versions.has(id) && current.get(id) !== versions.get(id))) {
+            fail(409, '来源资料已更新，请重新分析');
+          }
           return actor;
         }
         currentAssistantStream()?.setPreviewCheck(() => Boolean(checkSources()));
@@ -173,16 +169,20 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           action: '保留当前账号能查看的依据，用最近的需求描述和新材料查找相关知识和办理方法',
           result: `本轮新增 ${addedMaterials.length} 份材料，可用的材料段落和历史评估共 ${sources.length} 条。找到 ${knowledge.length} 条知识、${skills.length} 项办理方法。`,
         });
-        const { reply, analysis, model, runtime } = await analyzeRequirement({
+        if (clarification) currentAssistantStream()?.delta(clarification.question);
+        const { reply, analysis, model, runtime } = clarification ? {
+          reply: clarification.question, analysis: thread.analysis ?? { summary: '', requirements: [] },
+          model: clarification.runtime?.model, runtime: clarification.runtime,
+        } : await analyzeRequirement({
           messages, materials: sources, previousAnalysis: thread.analysis,
-          sessionId: userMessage.id, skills, knowledge, ...(preferred && { preferredSkillId: preferred.id }),
+          sessionId: userMessage.id, skills: turnSkills, knowledge, ...(preferred && { preferredSkillId: preferred.id }),
         }, runtimeOptions);
         const cited = new Set(analysis.requirements.flatMap(item => item.evidence.map(evidence => evidence.sourceId)));
         const reuse = {
           knowledge: knowledge.filter(entry => cited.has(entry.id)).map(entry => ({
             id: entry.id, title: entry.sourceName, version: entry.version, recordId: entry.recordId,
           })),
-          skills: runtime.skillLoads || [],
+          skills: runtime?.skillLoads || [],
         };
         const loaded = new Set(reuse.skills.map(skill => skill.id));
         const knowledgeDependencies = [...new Set([...priorDependencies, ...skills
@@ -195,7 +195,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
             copyText: requirementReplyText(reply, analysis), createdAt: updatedAt,
             ...(reuse.skills.length && { skillLoads: reuse.skills }) }],
           materials, analysis, model, runtime, reuse, knowledgeDependencies, updatedAt,
-          ...(platformSkills && { selectedSkill }),
+          selectedSkill: '',
         };
         const actor = checkSources();
         if (!canReadSources(actor, updated)) fail(403, '来源权限已更新，请重新分析');

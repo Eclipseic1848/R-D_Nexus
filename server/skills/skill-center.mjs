@@ -6,6 +6,8 @@ import { createSkillHubSession } from './skillhub-session.ts';
 import { createSkillFavorites } from './skill-favorites.ts';
 import { createSkillHubSources } from './skillhub-sources.ts';
 import { createSkillUseLifecycle } from './skill-use-lifecycle.ts';
+import { chooseTurnSkills } from './skill-selection.mjs';
+import { createSkillScopes, readSkillScopes, skillAssistantOptions, skillSupportsAssistant, withSkillScopes } from './skill-scopes.mjs';
 
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
@@ -38,6 +40,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
   const authoring = createSkillHubAuthoring(session);
   const review = createSkillHubReview(session, [namespace, sourceNamespace].filter(Boolean));
   const lifecycle = createSkillUseLifecycle(store);
+  const scopes = createSkillScopes(store.db, registry);
   const reviewSource = store.db.prepare('SELECT recordId,draftId,skillId,version,revision,submitter FROM skill_review_sources WHERE registry=? AND namespace=? AND slug=?');
   const knownDraft = store.db.prepare('SELECT slug FROM skill_review_sources WHERE registry=? AND namespace=? AND draftId=?');
   const saveReviewSource = store.db.prepare('INSERT OR IGNORE INTO skill_review_sources(registry,namespace,slug,draftId,recordId) VALUES (?,?,?,?,?)');
@@ -62,25 +65,9 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
     if (use && !includePaused) return null;
     const displayName = source && (!skill.displayName || skill.displayName === skill.slug)
       ? sourceSkillName?.(user, source.recordId) || skill.displayName || skill.slug : skill.displayName || skill.slug;
-    return { ...skill, displayName, ownerDisplayName: maintainerName || '系统管理员',
+    const { assistantScopes, assistantScenarios } = scopes.get(skill.id, skill.versionId);
+    return { ...skill, displayName, assistantScopes, assistantScenarios, ownerDisplayName: maintainerName || '系统管理员',
       ...(source && { sourceRecordId: source.recordId }), ...(use && { lifecycle: use }) };
-  }
-
-  async function lookup(user, query, token, size = 20) {
-    const released = hub.search(query, token, namespace, size);
-    const linked = sourceNamespace && sources.list(registry, sourceNamespace).some(source => canReadSource(user, source.recordId))
-      ? hub.search(query, sourceToken, sourceNamespace, size) : [];
-    return (await Promise.all([released, linked])).flat();
-  }
-
-  async function relatedForTurn(user, query, token) {
-    const terms = Array.from(new Intl.Segmenter('zh', { granularity: 'word' }).segment(query.slice(0, 1000)))
-      .filter(term => term.isWordLike && term.segment.length >= 2).map(term => term.segment);
-    const found = await lookup(user, [...new Set(terms)].slice(-6).join(' '), token);
-    const score = skill => new Set(terms.filter(term => (skill.displayName + ' ' + skill.summary).includes(term))).size;
-    return (found.length ? found : await lookup(user, '', token, 60))
-      .filter(skill => visible(user, skill)).map(skill => ({ skill, score: score(skill) }))
-      .sort((a, b) => b.score - a.score).slice(0, 3).map(row => row.skill);
   }
 
   async function targetOf(user, target, token, includePaused = false) {
@@ -109,7 +96,11 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       if (!more) break;
     }
     const linked = await Promise.all(scoped.filter(source => saved.has(source.skillHubId) && canReadSource(user, source.recordId))
-      .map(source => targetOf(user, { id: Number(source.skillHubId), namespace: source.namespace, slug: source.slug }, readToken, true)));
+      .map(source => targetOf(user, { id: Number(source.skillHubId), namespace: source.namespace, slug: source.slug }, readToken, true)
+        .catch(error => {
+          if (error instanceof SkillHubError && error.status === 403) return null;
+          throw error;
+        })));
     return [...native, ...linked.flatMap(item => item?.skill && (item.skill.displayName + ' ' + item.skill.summary + ' ' + item.skill.slug)
       .toLowerCase().includes(query.toLowerCase()) ? [item.skill] : [])];
   }
@@ -124,6 +115,81 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       if (error.status === 429) fail(429, '办理请求较多，请稍后重试');
       fail(502, '办理方法服务暂时不可用，请稍后重试');
     }
+  }
+
+  function eligible(user, row, assistantKey) {
+    const skill = row && visible(user, row);
+    return skill && favorites.favorite(user, skill.id) && skillSupportsAssistant(skill, assistantKey) ? skill : null;
+  }
+
+  async function selectable(user, assistantKey = 'analysis', query = '') {
+    const rows = await fromHub(() => favoritesOf(user, query));
+    return rows.map(row => eligible(user, row, assistantKey)).filter(Boolean).map(skill => ({ ...skill, starred: true }));
+  }
+
+  async function selectedForAssistant(user, value, assistantKey = 'analysis') {
+    const target = selection(value);
+    await favorites.importLegacy(user);
+    const found = await fromHub(() => targetOf(user, target, readToken, true).catch(error => {
+      if (error instanceof SkillHubError && error.status === 403) return null;
+      throw error;
+    }));
+    if (!found) fail(404, '此办理方法已不可用或来源权限已变更，请重新选择。');
+    if (found.skill.lifecycle) fail(404, '此办理方法已停用或归档，请重新选择。');
+    if (!favorites.favorite(user, target.id)) fail(409, '请先在技能广场收藏并启用此办理方法。');
+    if (!skillSupportsAssistant(found.skill, assistantKey)) fail(409, '此办理方法不适用当前助手，请重新选择。');
+    return found.skill;
+  }
+
+  async function selectForTurn(user, { assistantKey = 'analysis', skill = '', skillMode = skill ? 'manual' : 'auto',
+    query = '', choose, history = [], materials = [], runtimeOptions, currentUser = () => user, onQuestion } = {}) {
+    if (skillMode === 'none') return [];
+    if (!['auto', 'manual'].includes(skillMode)) fail(400, '请选择本轮使用办理方法的方式。');
+    const manual = skillMode === 'manual';
+    let rows;
+    try {
+      rows = manual ? [await selectedForAssistant(user, skill, assistantKey)] : await selectable(user, assistantKey);
+    } catch (error) {
+      if (!manual && error.status === 502) return [];
+      throw error;
+    }
+    if (!rows.length) return [];
+    const metadata = rows.map(item => ({ id: item.id, name: item.displayName,
+      description: item.assistantScenarios?.[assistantKey] || item.summary, selected: manual }));
+    let decision = { ids: [rows[0].id] };
+    if (!manual) {
+      const words = [...new Intl.Segmenter('zh', { granularity: 'word' }).segment(query.slice(0, 1000).toLowerCase())];
+      const terms = new Set(words.filter(word => word.isWordLike && word.segment.length >= 2).map(word => word.segment));
+      const ranked = metadata.map(item => {
+        const description = (item.name + ' ' + item.description).toLowerCase();
+        return { item, score: [...terms].filter(term => description.includes(term)).length };
+      }).sort((left, right) => right.score - left.score).map(row => row.item);
+      decision = choose ? await choose(ranked) : await chooseTurnSkills(ranked, { message: query, history, materials }, runtimeOptions);
+    }
+    const actor = currentUser();
+    if (actor?.id !== user.id) fail(401, '请重新登录。');
+    if (manual && !eligible(actor, rows[0], assistantKey)) {
+      fail(409, '此办理方法的收藏或来源权限已变化，请重新选择。');
+    }
+    const ids = new Set(Array.isArray(decision) ? decision : decision.ids);
+    if (decision.question && !ids.size) onQuestion?.(decision.question, decision.runtime);
+    const candidates = new Map(rows.map(item => [item.id, item]));
+    return [...ids].map(id => candidates.get(id)).filter(item => item && eligible(actor, item, assistantKey)).map(item => {
+      function mayRead(row) {
+        const reader = currentUser();
+        return reader?.id === user.id && row.versionId === item.versionId && !!eligible(reader, row, assistantKey);
+      }
+      return { id: 'skillhub-' + item.id + '-' + item.versionId, name: item.displayName, description: item.summary,
+        version: item.version, ...(item.sourceRecordId && { recordId: item.sourceRecordId }),
+        async loadBody() {
+          if (mayRead(item)) {
+            const reader = item.namespace === sourceNamespace ? sourceToken : readToken;
+            const published = await fromHub(() => hub.loadPublished(item.namespace, item.slug, reader, item.id, mayRead));
+            if (published && mayRead(published)) return skillBody(published.markdown);
+          }
+          fail(409, '此办理方法的收藏、发布版本或来源权限已变化，请重新选择。');
+        } };
+    });
   }
 
   function draftScope(user, recordId) {
@@ -204,8 +270,10 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
         throw error;
       }
     },
-    async list(user, query, recordId, onlyFavorites, page = 0, manage = false) {
-      const permissions = { canImport: canImport(user), canMaintain: canReview(user) };
+    async list(user, query, recordId, onlyFavorites, page = 0, manage = false, assistant = '') {
+      const permissions = { canImport: canImport(user), canMaintain: canReview(user), assistantOptions: skillAssistantOptions };
+      if (assistant && !skillAssistantOptions.some(option => option.id === assistant)) fail(400, '请选择研枢中的助手');
+      const matching = skill => !assistant || (!skill.lifecycle && skillSupportsAssistant(skill, assistant));
       let sourceTitle;
       try {
         if (recordId) {
@@ -222,7 +290,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
         }
         if (onlyFavorites) {
           const skills = await fromHub(() => favoritesOf(user, query));
-          return { ...permissions, skills: catalogRows(user, skills, true, false) };
+          return { ...permissions, hasFavorites: favorites.ids(user).size > 0, skills: catalogRows(user, skills, true, true).filter(matching) };
         }
         await favorites.importLegacy(user);
         const readableSources = sourceNamespace ? sources.list(registry, sourceNamespace)
@@ -243,32 +311,28 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
             }))));
           for (const skill of rows) if (skill) listed.set(skill.id, skill);
         }
-        return { ...permissions, skills: catalogRows(user, [...listed.values()],
-          permissions.canMaintain, manage && permissions.canMaintain), more: pages.some(result => result.more) };
+        return { ...permissions, hasFavorites: favorites.ids(user).size > 0, skills: catalogRows(user, [...listed.values()],
+          permissions.canMaintain, manage && permissions.canMaintain).filter(matching), more: pages.some(result => result.more) };
       } catch (error) {
         if (![403, 409, 502].includes(error.status)) throw error;
         return { ...permissions, skills: [], issue: error.message, ...(sourceTitle && { sourceTitle }) };
       }
     },
-    async selected(user, value) {
-      const target = selection(value);
-      const result = await fromHub(() => targetOf(user, target, readToken).catch(error => {
-        if (error instanceof SkillHubError && error.status === 403) return null;
-        throw error;
-      }));
-      if (!result) fail(404, '此办理方法已停用或不在你的使用范围内，请重新选择。');
-      return result.skill;
-    },
+    selected: selectedForAssistant, selectable, selectForTurn,
     async preview(user, markdown) {
       draftScope(user);
       if (typeof markdown !== 'string' || Buffer.byteLength(markdown) > 1024 * 1024) fail(400, '请选择 1 MB 以内的 SKILL.md 或填写正文');
       const preview = await fromHub(() => importer.preview(markdown));
-      return { preview, missingFiles: missingSkillResources(markdown) };
+      const scope = readSkillScopes(markdown);
+      return { preview, missingFiles: missingSkillResources(markdown), scope, assistantOptions: skillAssistantOptions };
     },
     async saveDraft(user, input, currentUser = () => user) {
-      const { markdown, displayName, license, expectedRevision, expectedDraftId } = input;
+      const { displayName, license, expectedRevision, expectedDraftId } = input;
+      let { markdown } = input;
       if (typeof markdown !== 'string' || Buffer.byteLength(markdown) > 1024 * 1024) fail(400, '请选择 1 MB 以内的 SKILL.md 或填写正文');
       const space = draftScope(user, input.recordId);
+      if (input.assistantScenarios !== undefined) markdown = withSkillScopes(markdown, input.assistantScenarios, input.capabilityChanges);
+      const scope = readSkillScopes(markdown);
       const source = input.recordId ? '研枢需求/' + input.recordId : input.source;
       const files = missingSkillResources(markdown);
       if (files.length) fail(400, '请先补齐技能中引用的文件或把对应步骤写入正文：' + files.join('、'));
@@ -277,7 +341,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       draftScope(actor, input.recordId);
       const result = await fromHub(() => authoring.save({ namespace: space, markdown, source, displayName, license, expectedRevision, expectedDraftId }));
       if (result.changed) store.audit(actor.id, 'skill.draft.save', source, '成功', `保存办理方法草稿，第 ${result.revision} 次修订`);
-      return result;
+      return { ...result, scope, markdown };
     },
     async drafts(user, recordId, id) {
       const space = draftScope(user, recordId);
@@ -303,7 +367,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
         const saved = await authoring.read({ namespace: space, id: Number(id) });
         const draft = { ...saved, version: prepareSkillHubPackage(saved.markdown).version };
         if (!belongs(draft)) fail(404, '当前需求下没有此草稿');
-        return { draft: { ...draft, review: await reviewState(draft, true) } };
+        return { draft: { ...draft, scope: readSkillScopes(draft.markdown), review: await reviewState(draft, true) } };
       });
     },
     async submit(user, input, currentUser) {
@@ -363,8 +427,12 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       if (!canSeeReview(currentReviewer(), task)) fail(404, '当前账号无法查看该审核记录');
       const recordId = reviewRecord(task);
       const source = recordId && store.records().find(record => record.id === recordId);
+      const scope = readSkillScopes(task.markdown) || scopes.get(task.skillId, task.skillVersionId);
+      const previous = task.status === 'PENDING' && await fromHub(() => hub.get(task.namespace, task.slug,
+        task.namespace === sourceNamespace ? sourceToken : readToken, task.skillId));
       return { review: {
         ...reviewView(task), markdown: skillBody(task.markdown), changelog: task.changelog, canDecide: task.canReview,
+        scope, ...(previous && { previousScope: scopes.get(previous.id, previous.versionId), previousVersion: previous.version }),
         ...(source && { source: { id: source.id, name: source.data.nameZh || source.id } }),
         ...(previousRejection && { previousRejection }),
       } };
@@ -384,6 +452,11 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
         return actor;
       }
       let actor = authorize(task);
+      if (input.action === 'approve' && task.status === 'PENDING') {
+        const candidate = await fromHub(() => review.read(task.id));
+        actor = authorize(candidate);
+        scopes.prepare(candidate.skillId, candidate.skillVersionId, readSkillScopes(candidate.markdown));
+      }
       const needsSource = task.status === 'APPROVED' && input.action === 'approve' && task.namespace === sourceNamespace
         && !sources.byRecordId(reviewRecord(task));
       const result = needsSource ? task : await fromHub(() => review.decide(task.id, input.action, input.reason, currentTask => {
@@ -439,16 +512,16 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       if (!result) fail(404, '当前账号无法查看此办理方法');
       const { skill, reader } = result;
       const canManage = canReview(user);
-      const archived = skill.lifecycle?.status === 'archived';
-      if (archived && !canManage) fail(404, '当前账号无法查看此办理方法');
-      const published = (!skill.lifecycle || canManage)
-        ? await fromHub(() => hub.loadPublished(target.namespace, target.slug, reader, target.id)) : null;
-      const latest = published ? visible(user, published, true) : visible(user, skill, true);
-      if (!latest || (latest.lifecycle?.status === 'archived' && !canManage)) fail(404, '当前账号无法查看此办理方法');
-      const { markdown, ...detail } = latest;
-      const body = (!latest.lifecycle || canManage) && markdown ? skillBody(markdown) : '';
       await favorites.importLegacy(user);
       const starred = favorites.favorite(user, target.id);
+      const archived = skill.lifecycle?.status === 'archived';
+      if (archived && !canManage && !starred) fail(404, '当前账号无法查看此办理方法');
+      const published = (!skill.lifecycle || canManage || (archived && starred))
+        ? await fromHub(() => hub.loadPublished(target.namespace, target.slug, reader, target.id)) : null;
+      const latest = published ? visible(user, published, true) : visible(user, skill, true);
+      if (!latest || (latest.lifecycle?.status === 'archived' && !canManage && !starred)) fail(404, '当前账号无法查看此办理方法');
+      const { markdown, ...detail } = latest;
+      const body = markdown ? skillBody(markdown) : '';
       return { skill: detail, body, starred, canManage, lifecycle: latest.lifecycle || null };
     },
     async star(user, value, method) {
@@ -470,50 +543,6 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       if (!canReview(actor) || scopedSource(actor, target) === null) fail(403, '当前账号无权维护此办理方法');
       return { lifecycle: lifecycle.change({ registry, skillHubId: target.id, versionId: expectedVersionId,
         action, actor: user.id, reason }) };
-    },
-    /** @param {(metadata: {id: number, name: string, description: string, selected: boolean}[]) => number[] | Promise<number[]>} [choose] */
-    async forTurn(user, selected, available, query, choose) {
-      const picked = selected ? selection(selected) : null;
-      const unavailable = () => fail(404, '当前办理方法已停用或不在你的使用范围内，请重新选用');
-      try {
-        const candidates = new Map();
-        if (picked) {
-          const current = await targetOf(user, picked, readToken).catch(error => {
-            if (error instanceof SkillHubError && error.status === 403) return null;
-            throw error;
-          });
-          if (!current) unavailable();
-          candidates.set(picked.id, current.skill);
-        }
-        const matches = await relatedForTurn(user, query, readToken).catch(error => {
-          if (picked && error instanceof SkillHubError) return [];
-          throw error;
-        });
-        for (const skill of matches) if (!candidates.has(skill.id)) candidates.set(skill.id, skill);
-        if (!candidates.size) return available;
-        const metadata = [...candidates.values()].map(skill => ({
-          id: skill.id, name: skill.displayName, description: skill.summary, selected: skill.id === picked?.id,
-        }));
-        const allowed = choose ? new Set(await choose(metadata)) : new Set(candidates.keys());
-        const actual = await Promise.all([...candidates.values()].filter(target => allowed.has(target.id)).map(async target => {
-          const source = scopedSource(user, target);
-          if (source === null || lifecycle.get(registry, target.id)) return target.id === picked?.id ? unavailable() : null;
-          const published = await hub.loadPublished(target.namespace, target.slug, source ? sourceToken : readToken, target.id)
-            .catch(error => {
-              if (error instanceof SkillHubError && (target.id !== picked?.id || error.status === 403)) return null;
-              throw error;
-            });
-          const item = visible(user, published);
-          const body = item && skillBody(item.markdown);
-          if (!body) return target.id === picked?.id ? unavailable() : null;
-          return { id: 'skillhub-' + item.id + '-' + item.versionId, name: item.displayName, description: item.summary,
-            version: item.version, body, ...(item.sourceRecordId && { recordId: item.sourceRecordId }) };
-        }));
-        return [...actual.filter(Boolean), ...available];
-      } catch (error) {
-        if (!picked && (error instanceof SkillHubError || error.status === 409)) return available;
-        return fromHub(() => { throw error; });
-      }
     },
   };
 }

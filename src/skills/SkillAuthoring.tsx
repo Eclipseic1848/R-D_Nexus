@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SkillHubPackagePreview } from '../../server/skills/skillhub-import.ts';
+import { skillAssistantOptions } from '../../shared/skills/skill-assistants.mjs';
 import { api } from '../api/api.js';
 
 type Props = { sourceRecordId: string; active?: boolean; onDirtyChange?: (dirty: boolean) => void };
 export type ReviewState = { status: string; reason?: string; version?: string };
 type SavedDraft = { id: number; revision: number };
 type Draft = SavedDraft & { source: string; license: string; displayName: string; skillName: string; recordId?: string; version?: string; review?: ReviewState };
-type DraftContent = Draft & { markdown: string };
+export type SkillScope = { assistantScopes: string[]; assistantScenarios: Record<string, string>; capabilityChanges: string };
+type DraftContent = Draft & { markdown: string; scope?: SkillScope | null };
 type ExistingDraft = SavedDraft & { displayName: string };
-type Preview = { preview: SkillHubPackagePreview; missingFiles: string[] };
+type Preview = { preview: SkillHubPackagePreview; missingFiles: string[]; scope?: SkillScope | null };
 
 const reviewStatuses: Record<string, string> = {
   SCANNING: '检查中', SCAN_FAILED: '检查未通过', PENDING: '待审核', REJECTED: '已退回', PUBLISHED: '已发布',
@@ -24,6 +26,8 @@ export default function SkillAuthoring({ sourceRecordId, active = true, onDirtyC
   const [license, setLicense] = useState('');
   const [displayName, setDisplayName] = useState<string>();
   const [markdown, setMarkdown] = useState('');
+  const [assistantScenarios, setAssistantScenarios] = useState<Record<string, string>>({});
+  const [capabilityChanges, setCapabilityChanges] = useState('');
   const [saved, setSaved] = useState<SavedDraft>();
   const [review, setReview] = useState<ReviewState>();
   const [fileVersion, setFileVersion] = useState('');
@@ -89,14 +93,18 @@ export default function SkillAuthoring({ sourceRecordId, active = true, onDirtyC
       const value: Preview = await api('/skill-center/preview', { markdown });
       setResult(value);
       setFileVersion(value.preview.version || '');
+      setAssistantScenarios(value.scope?.assistantScenarios || { analysis: value.preview.description.slice(0, 300) });
+      setCapabilityChanges(value.scope?.capabilityChanges || '');
     });
   }
   function save() {
     return run(async () => {
-      const value: SavedDraft & { changed: boolean } = await api('/skill-center/draft', {
-        recordId, source, license, displayName: name, markdown, expectedRevision: saved?.revision, expectedDraftId: saved?.id,
+      const value: SavedDraft & { changed: boolean; markdown: string } = await api('/skill-center/draft', {
+        recordId, source, license, displayName: name, markdown, assistantScenarios, capabilityChanges,
+        expectedRevision: saved?.revision, expectedDraftId: saved?.id,
       });
       setSaved(value);
+      if (value.markdown) setMarkdown(value.markdown);
       setDirty(false);
       setDisplayName(name);
       setExisting(undefined);
@@ -136,6 +144,8 @@ export default function SkillAuthoring({ sourceRecordId, active = true, onDirtyC
       setSource(draft.source);
       setLicense(draft.license || '');
       setDisplayName(draft.displayName || undefined);
+      setAssistantScenarios(draft.scope?.assistantScenarios || {});
+      setCapabilityChanges(draft.scope?.capabilityChanges || '');
       focusEditor();
     });
   }
@@ -151,6 +161,7 @@ export default function SkillAuthoring({ sourceRecordId, active = true, onDirtyC
   function newDraft() {
     edit(''); setSaved(undefined); setReview(undefined); setFileVersion(''); setChangelog(''); setDisplayName(undefined);
     setLicense(''); setSource(''); setRecordId(sourceRecordId); setFileName(''); setDirty(false);
+    setAssistantScenarios({}); setCapabilityChanges('');
     focusEditor();
   }
   function adoptDraft(draft: DraftContent) {
@@ -237,7 +248,28 @@ export default function SkillAuthoring({ sourceRecordId, active = true, onDirtyC
           }} /></label>}
           <label className="field"><span>许可说明</span><input value={license} readOnly={Boolean(saved)} disabled={busy} onChange={event => { setLicense(event.target.value); setDirty(true); }} /></label>
           <label className="field"><span>中文名称</span><input value={name} readOnly={Boolean(saved)} disabled={busy} onChange={event => { setDisplayName(event.target.value); setDirty(true); }} /></label>
-          <button type="submit" disabled={busy || result.missingFiles.length > 0}>保存草稿</button>
+          <fieldset className="skill-author-body">
+            <legend>适用助手</legend>
+            {skillAssistantOptions.map(({ id, label }) => <div key={id}>
+              <label><input type="checkbox" checked={Object.hasOwn(assistantScenarios, id)} disabled={busy} onChange={event => {
+                const next = { ...assistantScenarios };
+                if (event.target.checked) next[id] = '';
+                else delete next[id];
+                setAssistantScenarios(next);
+                setDirty(true);
+              }} /> {label}</label>
+              {Object.hasOwn(assistantScenarios, id) && <label className="field">
+                <span>{label}的业务场景和预期结果</span>
+                <textarea required maxLength={300} rows={2} value={assistantScenarios[id]} disabled={busy} onChange={event => {
+                  setAssistantScenarios(current => ({ ...current, [id]: event.target.value }));
+                  setDirty(true);
+                }} />
+              </label>}
+            </div>)}
+          </fieldset>
+          <label className="field"><span>资料和工具变更</span><textarea rows={2} value={capabilityChanges} maxLength={500}
+            disabled={busy} onChange={event => { setCapabilityChanges(event.target.value); setDirty(true); }} /></label>
+          <button type="submit" disabled={busy || result.missingFiles.length > 0 || !Object.keys(assistantScenarios).length}>保存草稿</button>
         </form>
       </section>}
       {saved && <section aria-label="送审记录" className="skill-submission">

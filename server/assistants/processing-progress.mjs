@@ -36,6 +36,7 @@ const toolActions = {
   read_project_weekly_facts: '查找本周项目进展及对应记录',
   find_business_entry: '查找这项业务的办理入口',
   load_skill: '查看已发布的办理方法',
+  load_personal_skill: '查看已收藏的办理方法',
 };
 
 export function toolProgress(name, args) {

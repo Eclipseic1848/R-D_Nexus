@@ -12,7 +12,7 @@ test('员工在窄屏用键盘搜索、收藏、回查和就地恢复读取', { 
   const password = randomBytes(18).toString('hex');
   const employee = { username: 'qa.skill.member', name: '验证员工', role: 'member', personId: 'SKILL-AUDIT-MEMBER' };
   const skill = { id: 7, namespace: 'delivery', slug: 'inspection-check', displayName: '巡检工单验收核对',
-    summary: '核对关单原件与签字条件。', version: '1.1.0', versionId: 21 };
+    summary: '核对关单原件与签字条件。', version: '1.1.0', versionId: 21, assistantScopes: ['analysis'] };
   const recent = { threadId: 'member-skill-history', messageId: 'skill-review', skillId: 'skillhub-7-20',
     name: skill.displayName, version: '1.0.0', title: '巡检来源需求回查', time: '2026-12-01T02:11:00Z' };
   const markdown = '## 验收清单\n\n[原件检查说明](https://example.invalid/reference)\n\n'
@@ -51,6 +51,7 @@ test('员工在窄屏用键盘搜索、收藏、回查和就地恢复读取', { 
     }
     const favorites = searchParams.has('favorite'), query = searchParams.get('q') || '';
     return route.fulfill({ json: { skills: (!favorites || starred) && skill.displayName.includes(query) ? [{ ...skill, starred }] : [],
+      assistantOptions: [{ id: 'analysis', label: '需求分析' }], hasFavorites: starred,
       ...(favorites && { recent: [recent] }) } });
   });
   const press = async control => { await control.focus(); await page.keyboard.press('Enter'); };
@@ -71,9 +72,9 @@ test('员工在窄屏用键盘搜索、收藏、回查和就地恢复读取', { 
   await search.fill('巡检');
   await search.press('Enter');
   await page.getByRole('status').filter({ hasText: '本页找到 1 项办理方法' }).waitFor();
-  await press(page.getByRole('button', { name: '收藏：' + skill.displayName, exact: true }));
+  await press(page.getByRole('button', { name: '收藏并启用：' + skill.displayName, exact: true }));
   assert.equal(await page.getByRole('button', { name: '取消收藏：' + skill.displayName, exact: true }).getAttribute('aria-pressed'), 'true');
-  await press(page.getByRole('button', { name: '我的技能' }));
+  await press(page.getByRole('button', { name: '我的技能', exact: true }));
   await page.waitForURL(url => decodeURIComponent(url.hash) === '#skill-center?favorite=1');
   await page.waitForFunction(() => document.querySelector('.skill-search input')?.value === '');
   const title = page.getByRole('heading', { name: '已收藏的办理方法' });
@@ -109,6 +110,7 @@ test('员工在窄屏用键盘搜索、收藏、回查和就地恢复读取', { 
       await page.waitForFunction(node => node.scrollLeft > 0, await table.elementHandle(), { timeout: 2000 });
     }
   }
+  await press(page.getByRole('button', { name: '收藏并启用：' + skill.displayName, exact: true }));
   await press(page.getByRole('button', { name: '在需求分析中使用' }));
   const retry = page.getByRole('button', { name: '重新读取办理方法' });
   await press(retry);

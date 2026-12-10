@@ -27,7 +27,7 @@ async function legacyPath(t) {
 test('全新工作库记录迁移版本，真实附件查询和查重均可使用索引', async () => {
   const store = openStore(':memory:', undefined, password, { username: 'qa.admin', name: '验收管理员' });
   try {
-    assert.equal(schemaVersion(store.db), 8);
+    assert.equal(schemaVersion(store.db), 9);
     assert.equal((await store.authenticate('qa.admin', password)).role, 'admin');
     for (const [filter, bindings] of [
       ['recordId=?', ['FILE-RECORD']],
@@ -45,7 +45,7 @@ test('版本三会话库升级后使用历史索引，保留旧会话的账号�
   const store = openStore(':memory:', undefined, password, { username: 'qa.admin', name: '验收管理员' });
   try {
     const { db } = store;
-    db.exec(`DROP TABLE skill_favorite_removals; DROP TABLE skill_favorite_imports; DROP TABLE skill_review_sources;
+    db.exec(`DROP TABLE skill_version_scopes; DROP TABLE skill_favorite_removals; DROP TABLE skill_favorite_imports; DROP TABLE skill_review_sources;
       DROP TABLE skill_source_stars; DROP TABLE skill_use_lifecycle; DROP TABLE skillhub_accounts; DROP TABLE skillhub_sources;
       DROP INDEX assistant_threads_history_order; ALTER TABLE users DROP COLUMN version; PRAGMA user_version=3;
       INSERT INTO users(username) VALUES ('other.member');`);
@@ -62,7 +62,7 @@ test('版本三会话库升级后使用历史索引，保留旧会话的账号�
 
     migrateStoreSchema(db);
 
-    assert.equal(schemaVersion(db), 8);
+    assert.equal(schemaVersion(db), 9);
     assert.match(queryPlan(), /SEARCH assistant_threads USING INDEX assistant_threads_history_order/u);
     assert.doesNotMatch(queryPlan(), /TEMP B-TREE/u);
     assert.deepEqual(store.threads('qa.admin', 'workflow', null, null, { limit: 2 }).map(row => row.id), ['THREAD-C', 'THREAD-B']);
@@ -109,7 +109,7 @@ test('旧库升级和再次打开保留账户授权、附件内容、审计及�
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const store = openStore(filename);
     try {
-      assert.equal(schemaVersion(store.db), 8);
+      assert.equal(schemaVersion(store.db), 9);
       assert.equal(store.db.prepare("SELECT COUNT(*) AS count FROM sqlite_schema WHERE name='files_record_id'").get().count, 1);
       assert.deepEqual(store.records(), [record]);
       assert.deepEqual(await store.authenticate('old.manager', password), { id: 'old.manager', name: '旧经理', role: 'manager', personId: 'PERSON-1', expiresAt, managementOrgId: 'ORG-1' });
@@ -154,7 +154,7 @@ test('索引创建失败会回滚已执行的建表和补列，改正旧库后�
   }
   const retried = openStore(filename);
   try {
-    assert.equal(schemaVersion(retried.db), 8);
+    assert.equal(schemaVersion(retried.db), 9);
     assert.deepEqual(columns(retried.db, 'users').slice(-4), ['active', 'expiresAt', 'managementOrgId', 'version']);
     assert.equal(retried.accounts()[0].name, '旧经办人');
     assert.equal(retried.accounts()[0].active, true);

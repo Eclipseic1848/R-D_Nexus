@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Search, Sparkles, Star } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Search, Sparkles, Star } from 'lucide-react';
 import type { SkillHubSkill } from '../../server/skills/skillhub.ts';
 import SkillAuthoring, { reviewStatusLabel } from './SkillAuthoring.js';
+import type { SkillScope } from './SkillAuthoring.js';
+import { skillAssistantOptions } from '../../shared/skills/skill-assistants.mjs';
 import { api } from '../api/api.js';
 import { Badge } from '../components/Badge.jsx';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
@@ -11,23 +13,29 @@ import { shanghaiDateTime } from '../../shared/time/time.mjs';
 import './skill-center.css';
 
 type Lifecycle = { status: 'paused' | 'archived'; versionId: number; reason: string } | null;
-type Method = SkillHubSkill & { sourceRecordId?: string; lifecycle?: Lifecycle; starred?: boolean };
+type Method = SkillHubSkill & { sourceRecordId?: string; lifecycle?: Lifecycle; starred?: boolean;
+  assistantScopes?: string[]; assistantScenarios?: Record<string, string> };
 type Detail = { skill: Method; body: string; starred: boolean; canManage: boolean; lifecycle: Lifecycle; canAssociate?: boolean };
 type Catalog = {
   issue?: string;
   canImport?: boolean;
   canMaintain?: boolean;
   more?: boolean;
+  hasFavorites?: boolean;
+  assistantOptions?: { id: string; label: string }[];
   sourceTitle?: string;
   recentIssue?: string;
   skills: Method[];
-  recent?: { threadId: string; messageId: string; skillId: string; title: string; time: string; name: string; version: string }[];
+  recent?: { threadId: string; messageId: string; skillId: string; title: string; time: string; name: string; version: string; route?: string }[];
 };
 type Review = { id: number; skillName: string; displayName: string; version: string; status: string; submittedAt: string; submitter?: string; reason?: string; needsSourceLink?: boolean };
 type ReviewDetail = Review & {
   markdown: string;
   changelog?: string;
   canDecide: boolean;
+  scope?: SkillScope;
+  previousScope?: SkillScope;
+  previousVersion?: string;
   source?: { id: string; name: string };
   previousRejection?: { reason: string; version: string; reviewedAt: string };
 };
@@ -129,8 +137,8 @@ function SkillDetail({ skillKey, changed, onStar, starred: listStar, sourceRecor
         <button type="button" className="primary" disabled={busy || versionChanged} onClick={() => void update('associate')}>确认关联</button>
         <button type="button" disabled={busy} onClick={close}>取消关联</button>
       </div>}
-      {!sourceRecordId && detail.lifecycle?.status !== 'archived' && <button type="button" disabled={busy || Boolean(detail.lifecycle && !(listStar ?? detail.starred))} aria-pressed={listStar ?? detail.starred} onClick={() => void update('star')}>
-        {(listStar ?? detail.starred) ? '取消收藏' : '收藏办理方法'}
+      {!sourceRecordId && (!detail.lifecycle || (listStar ?? detail.starred)) && <button type="button" disabled={busy} aria-pressed={listStar ?? detail.starred} onClick={() => void update('star')}>
+        {(listStar ?? detail.starred) ? '取消收藏' : '收藏并启用'}
       </button>}
       {detail.canManage && activatingNewVersion && <p>此前停用的是旧版本。核对 {detail.skill.version} 的内容后，可以启用新版。</p>}
       {detail.canManage && detail.lifecycle?.status !== 'archived' && <form className="skill-lifecycle" onSubmit={event => {
@@ -256,6 +264,17 @@ function SkillReviews({ active, onPublished }: { active: boolean; onPublished: (
             来源需求：{source.name} <ArrowUpRight size={14} aria-hidden="true" />
           </a></p>}
           {selected.changelog && <p>修订说明　{selected.changelog}</p>}
+          {selected.scope && <section aria-label="版本适用范围">
+            {selected.previousScope && <p>已发布 {selected.previousVersion}　{skillAssistantOptions
+              .filter(option => selected.previousScope?.assistantScopes.includes(option.id)).map(option => option.label).join('、')}</p>}
+            <p>本稿适用助手</p>
+            <ul>{skillAssistantOptions.filter(option => selected.scope?.assistantScopes.includes(option.id)).map(option =>
+              <li key={option.id}>{option.label}{selected.scope?.assistantScenarios[option.id] && '　' + selected.scope.assistantScenarios[option.id]}</li>)}</ul>
+            {(selected.previousScope?.capabilityChanges || selected.scope.capabilityChanges) && <dl className="skill-detail-meta">
+              {selected.previousScope?.capabilityChanges && <div><dt>已发布版资料和工具说明</dt><dd>{selected.previousScope.capabilityChanges}</dd></div>}
+              <div><dt>本稿资料和工具变更</dt><dd>{selected.scope.capabilityChanges || '沿用原有资料和工具'}</dd></div>
+            </dl>}
+          </section>}
           {selected.previousRejection && <p>上次退回（版本 {selected.previousRejection.version}，{shanghaiDateTime(selected.previousRejection.reviewedAt)}）　{selected.previousRejection.reason}</p>}
           {selected.reason && <p>审核说明　{selected.reason}</p>}
         <SkillMarkdown text={selected.markdown} />
@@ -278,11 +297,12 @@ function SkillReviews({ active, onPublished }: { active: boolean; onPublished: (
   </section>;
 }
 
-export default function SkillCenter({ query, search, useSkill, openRecord, sourceRecordId, favorites, showFavorites, page, changePage, maintenance, showMaintenance, onDraftDirtyChange }: {
+export default function SkillCenter({ query, search, useSkill, openRecord, sourceRecordId, favorites, showFavorites, page, changePage, maintenance, showMaintenance, onDraftDirtyChange,
+  assistant, filterAssistant, returnAssistant, onReturn }: {
   query: string;
   search: (query: string) => void;
-  useSkill: (selection: string) => void;
-  openRecord: (id: string) => void;
+  useSkill: (selection: string, assistant: string) => void;
+  openRecord?: (id: string) => void;
   sourceRecordId: string;
   favorites: boolean;
   showFavorites: (value: boolean) => void;
@@ -291,8 +311,12 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
   maintenance: boolean;
   showMaintenance: () => void;
   onDraftDirtyChange: (dirty: boolean) => void;
+  assistant: string;
+  filterAssistant: (assistant: string) => void;
+  returnAssistant?: string;
+  onReturn?: () => void;
 }) {
-  const [result, setResult] = useState<{ query: string; favorites: boolean; published: boolean; page: number; revision: number; catalog: Catalog }>();
+  const [result, setResult] = useState<{ query: string; assistant: string; favorites: boolean; published: boolean; page: number; revision: number; catalog: Catalog }>();
   const [revision, setRevision] = useState(0);
   const [readError, setReadError] = useState('');
   const [claimed, setClaimed] = useState('');
@@ -304,28 +328,31 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
   const [showPublished, setShowPublished] = useState(false);
   const searchBox = useRef<HTMLInputElement>(null);
   const listTitle = useRef<HTMLHeadingElement>(null);
+  const returnButton = useRef<HTMLButtonElement>(null);
   const catalog = result?.catalog;
-  const canManage = catalog?.canImport || catalog?.canMaintain;
+  const canManage = (catalog?.canImport || catalog?.canMaintain) && Boolean(openRecord);
   const showingMaintenance = Boolean(maintenance && canManage && !sourceRecordId);
   const managingPublished = showingMaintenance && Boolean(catalog?.canMaintain && showPublished);
-  const current = result?.query === query && result.favorites === favorites && result.published === managingPublished
+  const current = result?.query === query && result.assistant === assistant && result.favorites === favorites && result.published === managingPublished
     && result.page === page && result.revision === revision;
   useEffect(() => setSearchInput(query), [query]);
+  useEffect(() => { if (returnAssistant) returnButton.current?.focus(); }, [returnAssistant]);
 
   useEffect(() => {
     let active = true;
     setReadError('');
     setExpanded(undefined);
     const params = new URLSearchParams({ q: query });
+    if (assistant && !managingPublished && !sourceRecordId) params.set('assistant', assistant);
     if (sourceRecordId) params.set('source', sourceRecordId);
     if (favorites) params.set('favorite', '1');
     if (managingPublished) params.set('manage', '1');
     if (page) params.set('page', String(page));
     api('/skill-center?' + params).then((catalog: Catalog) => {
-      if (active) setResult({ query, favorites, published: managingPublished, page, revision, catalog });
+      if (active) setResult({ query, assistant, favorites, published: managingPublished, page, revision, catalog });
     }).catch((error: Error) => { if (active) setReadError(error.message); });
     return () => { active = false; };
-  }, [query, sourceRecordId, favorites, managingPublished, page, revision]);
+  }, [query, assistant, sourceRecordId, favorites, managingPublished, page, revision]);
 
   function associated(skill: SkillHubSkill) {
     setClaimed('已将「' + (skill.displayName || skill.slug) + '」关联到来源需求。');
@@ -333,12 +360,12 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
   }
 
   function favoriteChanged(skill: Method, starred: boolean) {
-    setListFeedback(starred ? '已收藏办理方法。' : '已取消收藏。');
+    setListFeedback(starred ? '已收藏并启用办理方法。' : '已取消收藏。');
     if (!starred && favorites) {
       listTitle.current?.focus();
       if (expanded === skill.id) setExpanded(undefined);
     }
-    setResult(previous => previous && { ...previous, catalog: { ...previous.catalog,
+    setResult(previous => previous && { ...previous, catalog: { ...previous.catalog, ...(starred && { hasFavorites: true }),
       skills: previous.catalog.skills.flatMap(item => item.id !== skill.id ? [item]
         : !starred && favorites ? [] : [{ ...item, starred }]),
     } });
@@ -360,8 +387,10 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
 
   const tour = showingMaintenance ? 'skill-center/manage' : favorites ? 'skill-center/mine' : 'skill-center';
   const showCards = !sourceRecordId && !managingPublished;
+  const assistantNames = new Map((catalog?.assistantOptions || []).map(item => [item.id, item.label]));
   return <div className="skill-center" data-tour-page={current || readError ? tour : undefined}>
     {!sourceRecordId && <nav className="skill-actions" aria-label="Skill 中心视图" data-tour="skill-center-views">
+      {onReturn && <button type="button" ref={returnButton} onClick={onReturn}><ArrowLeft size={15} aria-hidden="true" />返回原对话</button>}
       <button type="button" className={!favorites && !showingMaintenance ? 'primary' : ''} aria-pressed={!favorites && !showingMaintenance} onClick={() => showFavorites(false)}>技能广场</button>
       <button type="button" className={favorites && !showingMaintenance ? 'primary' : ''} aria-pressed={favorites && !showingMaintenance} onClick={() => showFavorites(true)}>我的技能</button>
       {canManage && <button type="button" className={showingMaintenance ? 'primary' : ''} aria-pressed={showingMaintenance} data-tour="skill-center-maintenance" onClick={showMaintenance}>维护管理</button>}
@@ -376,8 +405,11 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
         onClick={() => setShowPublished(value => !value)}>{managingPublished ? '收起已发布技能' : '管理已发布技能'}</button>}
     </section>}
     {(!showingMaintenance || managingPublished) && <section id="skill-list-panel" className={showCards ? 'skill-catalog' : 'panel content-panel'} aria-labelledby="skill-list-title">
-      <div className="panel-title"><h2 id="skill-list-title" ref={listTitle} tabIndex={-1}>{managingPublished ? '已发布技能' : favorites ? '已收藏的办理方法' : '需求分析办理方法'}</h2></div>
-      {sourceRecordId && catalog?.sourceTitle && <p>来源需求　<strong>{catalog.sourceTitle}</strong> <button type="button" className="text-button" onClick={() => openRecord(sourceRecordId)}>查看来源需求</button></p>}
+      <div className="panel-title"><h2 id="skill-list-title" ref={listTitle} tabIndex={-1}>{managingPublished ? '已发布技能' : favorites ? '已收藏的办理方法' : sourceRecordId ? '需求分析办理方法' : '办理方法'}</h2></div>
+      {showCards && catalog?.hasFavorites && <p className="skill-favorite-intro">收藏的技能可供适用助手选用。
+        {!favorites && <button type="button" className="text-button" onClick={() => showFavorites(true)}>管理我的技能</button>}
+      </p>}
+      {sourceRecordId && catalog?.sourceTitle && <p>来源需求　<strong>{catalog.sourceTitle}</strong> {openRecord && <button type="button" className="text-button" onClick={() => openRecord(sourceRecordId)}>查看来源需求</button>}</p>}
       {claimed && <p role="status">{claimed}</p>}
       {catalog && <form className="skill-search" role="search" data-tour="skill-center-search" onSubmit={event => {
         event.preventDefault();
@@ -386,6 +418,12 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
       }}>
         <label className="field"><span>查找办理方法</span><input ref={searchBox} type="search" name="q" value={searchInput}
           onChange={event => setSearchInput(event.target.value)} placeholder="输入方法名称或业务场景" /></label>
+        {showCards && !!catalog.assistantOptions?.length && <label className="field skill-assistant-filter"><span>适用助手</span>
+          <select value={assistant} data-tour="skill-center-assistant" onChange={event => filterAssistant(event.target.value)}>
+            <option value="">全部助手</option>
+            {catalog.assistantOptions.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+        </label>}
         <button type="submit"><Search size={15} aria-hidden="true" />搜索</button>
         {query && <button type="button" className="text-button" onClick={() => { setSearchInput(''); search(''); searchBox.current?.focus(); }}>清除搜索</button>}
       </form>}
@@ -393,28 +431,36 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
       {favoriteError && <p role="alert" className="error">{favoriteError}</p>}
       {readError || (current && catalog?.issue) ? <div role="alert" className="error">{readError || catalog?.issue} <button type="button" onClick={() => setRevision(value => value + 1)}>重新读取</button></div>
         : !current ? <p role="status">正在读取办理方法…</p>
-        : !catalog?.skills.length ? <p role="status">{page || catalog?.more ? '本页没有可查看的办理方法。' : query ? '没有找到匹配的办理方法。' : favorites ? '还没有收藏办理方法。' : '当前没有可用于需求分析的办理方法。'}</p>
-        : <ul className={showCards ? 'skill-cards' : 'skill-results'} aria-labelledby="skill-list-title">{catalog.skills.map(skill => <li key={skill.id} className={expanded === skill.id ? 'skill-expanded' : undefined}>
+        : !catalog?.skills.length ? <p role="status">{page || catalog?.more ? '本页没有可查看的办理方法。' : query || assistant ? '没有找到匹配的办理方法。' : favorites ? '还没有收藏办理方法。' : '当前没有可用的办理方法。'}</p>
+        : <ul className={showCards ? 'skill-cards' : 'skill-results'} aria-labelledby="skill-list-title">{catalog.skills.map(skill => {
+          const scopes = skill.assistantScopes || [];
+          const destination = assistant || returnAssistant || (scopes.includes('analysis') ? 'analysis' : 'knowledge-search');
+          const fromConversation = destination === returnAssistant;
+          const useHere = showCards && !skill.lifecycle && (skill.starred ?? favorites) && scopes.includes(destination)
+            && (fromConversation || Boolean(openRecord) && ['analysis', 'knowledge-search'].includes(destination));
+          const scenario = skill.assistantScenarios?.[destination];
+          return <li key={skill.id} className={expanded === skill.id ? 'skill-expanded' : undefined}>
           <div className="skill-result-heading"><h3>{skill.displayName || skill.slug}</h3>
             <div className="skill-method-meta"><span className="muted">版本 {skill.version}</span>
               {skill.lifecycle && <span>{lifecycleLabel(skill.lifecycle)}</span>}</div>
             {!sourceRecordId && !managingPublished && (!skill.lifecycle || skill.starred || favorites) &&
               <button type="button" className="skill-list-star" data-tour="skill-center-star" aria-pressed={skill.starred ?? favorites}
-                aria-label={((skill.starred ?? favorites) ? '取消收藏：' : '收藏：') + (skill.displayName || skill.slug)}
+                aria-label={((skill.starred ?? favorites) ? '取消收藏：' : '收藏并启用：') + (skill.displayName || skill.slug)}
                 aria-disabled={savingFavorite !== undefined} onClick={() => { if (savingFavorite === undefined) void toggleFavorite(skill); }}>
                 <Star size={16} aria-hidden="true" fill={(skill.starred ?? favorites) ? 'currentColor' : 'none'} />
-                {(skill.starred ?? favorites) ? '已收藏' : '收藏'}
+                {(skill.starred ?? favorites) ? '已收藏' : '收藏并启用'}
               </button>}
           </div>
-          {skill.summary && <p>{skill.summary}</p>}
+          {showCards && scopes.length > 0 && <p className="skill-card-scopes">适用助手　{scopes.map(id => assistantNames.get(id)).filter(Boolean).join('、')}</p>}
+          {(scenario || skill.summary) && <p>{scenario || skill.summary}</p>}
           <div className="skill-actions">
-            {!skill.lifecycle && !sourceRecordId && !managingPublished && <button type="button" data-tour="skill-center-use" {...assistantPurposeProps('analysis')}
-              onClick={() => useSkill(selection(skill))}>
-              <Sparkles size={15} aria-hidden="true" />在需求分析中使用
+            {useHere && <button type="button" data-tour="skill-center-use" {...assistantPurposeProps(destination)}
+              onClick={() => useSkill(selection(skill), destination)}>
+              <Sparkles size={15} aria-hidden="true" />{fromConversation ? '返回原对话并选用' : `在${assistantNames.get(destination) || '需求分析'}中使用`}
             </button>}
             <button type="button" id={'skill-detail-trigger-' + skill.id} className="text-button" aria-expanded={expanded === skill.id}
               onClick={() => setExpanded(expanded === skill.id ? undefined : skill.id)}>{expanded === skill.id ? '收起技能详情' : '查看技能详情'}</button>
-            {skill.sourceRecordId && !sourceRecordId && <button type="button" className="text-button" onClick={() => openRecord(skill.sourceRecordId!)}>查看来源需求</button>}
+            {openRecord && skill.sourceRecordId && !sourceRecordId && <button type="button" className="text-button" onClick={() => openRecord(skill.sourceRecordId!)}>查看来源需求</button>}
             {skill.sourceRecordId && sourceRecordId && <span>已关联来源</span>}
           </div>
           {expanded === skill.id && <SkillDetail skillKey={selection(skill)} sourceRecordId={sourceRecordId} starred={skill.starred}
@@ -432,14 +478,14 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
                 ...previous, catalog: { ...previous.catalog, skills: previous.catalog.skills.map(item => item.id === skill.id ? { ...item, ...detailSkill, lifecycle } : item) },
               });
             }} onStar={starred => favoriteChanged(skill, starred)} />}
-        </li>)}</ul>}
+        </li>; })}</ul>}
       {(page > 0 || catalog?.more) && <nav className="skill-actions skill-pagination" aria-label="技能列表分页">
         <button type="button" disabled={!page} onClick={() => changePage(page - 1)}>上一页</button>
         <span role="status">第 {page + 1} 页</span>
         <button type="button" disabled={!current || !catalog?.more} onClick={() => changePage(page + 1)}>下一页</button>
       </nav>}
     </section>}
-    {!showingMaintenance && favorites && <section className="panel content-panel" aria-label="近期使用" data-tour="skill-center-recent">
+    {!showingMaintenance && favorites && openRecord && <section className="panel content-panel" aria-label="近期使用" data-tour="skill-center-recent">
       <div className="panel-title"><h2>近期使用</h2></div>
       {readError || (current && catalog?.recentIssue) ? <div className="error" role="alert">{catalog?.recentIssue || '暂时无法读取近期使用。'}{' '}
         <button type="button" onClick={() => setRevision(value => value + 1)}>重新读取近期使用</button></div>
@@ -448,7 +494,7 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
           <div className="skill-result-heading">
             <strong>{item.name} · {item.version}</strong><span className="muted">{shanghaiDateTime(item.time)}</span>
           </div>
-          <a href={'#' + workspaceRoute('analysis/' + item.threadId, new URLSearchParams({ turn: item.messageId }))}>{item.title || '打开原对话'} <ArrowUpRight size={14} /></a>
+          <a href={'#' + (item.route || workspaceRoute('analysis/' + item.threadId, new URLSearchParams({ turn: item.messageId })))}>{item.title || '打开原对话'} <ArrowUpRight size={14} /></a>
         </li>)}</ul>}
     </section>}
   </div>;

@@ -129,9 +129,9 @@ export function createSkillHubClient(baseUrl: string, fetcher: typeof fetch = fe
     },
     searchPage,
     get,
-    async loadPublished(namespace: string, slug: string, token: string, skillId?: number) {
+    async loadPublished(namespace: string, slug: string, token: string, skillId?: number, mayRead?: (skill: SkillHubSkill) => boolean) {
       const skill = await get(namespace, slug, token, skillId);
-      if (!skill) return null;
+      if (!skill || (mayRead && !mayRead(skill))) return null;
       const path = skillPath(namespace, slug) + '/versions/' + segment(skill.version) + '/file?'
         + new URLSearchParams({ path: 'SKILL.md', skillId: String(skill.id) });
       try {

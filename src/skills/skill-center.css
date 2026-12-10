@@ -6,7 +6,7 @@
 .skill-center summary { cursor: pointer; }
 .skill-search { margin-bottom: 16px; }
 .skill-search .field { margin-bottom: 0; }
-.skill-search input, .skill-search > button[type="submit"] { min-height: 40px; }
+.skill-search input, .skill-search select, .skill-search > button[type="submit"] { min-height: 40px; }
 .skill-maintenance { display: grid; gap: 12px; }
 .skill-maintenance[hidden] { display: none; }
 .skill-maintenance > h2 { margin: 0; }
@@ -30,6 +30,8 @@
 .skill-method-meta { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
 .skill-catalog > .panel-title { padding: 0 0 14px; }
 .skill-catalog .skill-search .field { flex: 1 1 11rem; max-width: 340px; }
+.skill-catalog .skill-search .skill-assistant-filter { flex: 0 1 12rem; }
+.skill-favorite-intro { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 12px; color: var(--ink-soft); }
 .skill-catalog > [role="status"]:not(:empty), .skill-catalog > [role="alert"] { margin: 10px 0; }
 .skill-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: 16px; list-style: none; margin: 0; padding: 0; }
 .skill-cards > li { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 18px; background: white; border: 1px solid var(--border); border-radius: 9px; overflow-wrap: anywhere; }
@@ -40,6 +42,7 @@
 .skill-cards .skill-list-star { grid-area: 1 / 2 / span 2; padding: 6px 8px; font-size: 12px; }
 .skill-cards .skill-list-star[aria-pressed="true"] { color: var(--primary); border-color: var(--primary-border); background: var(--primary-soft); }
 .skill-cards > li > p { color: var(--ink-soft); }
+.skill-cards .skill-card-scopes { font-size: 12px; color: var(--muted); }
 .skill-cards > li > .skill-actions { gap: 6px 12px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border-soft); }
 .skill-cards [data-tour="skill-center-use"] { color: var(--primary); border-color: var(--primary-border); background: var(--primary-tint); }
 .skill-cards .skill-detail { margin-top: 0; }

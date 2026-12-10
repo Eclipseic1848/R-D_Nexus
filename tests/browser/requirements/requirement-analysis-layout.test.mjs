@@ -22,14 +22,14 @@ test('同一历史会话续问后更新当前技能版本，目录暂不可读�
   const page = await returningUserPage(browser, app);
   page.setDefaultTimeout(5_000);
   let version = '1.0.0';
-  await page.route('**/api/skill-center', route => route.fulfill({ json: {
+  await page.route('**/api/skill-center?*', route => route.fulfill({ json: {
     skills: version ? [{ ...skill, version }] : [], ...(!version && { issue: '办理方法暂时不可用' }) } }));
   await page.route('**/api/skill-center/selection?*', route => version
     ? route.fulfill({ json: { skill: { ...skill, version } } })
     : route.fulfill({ status: 503, json: { error: '办理方法暂时不可用' } }));
   await page.route('**/api/requirement-analysis/chat', route => {
-    const { threadId, skill: selected, message } = route.request().postDataJSON();
-    assert.deepEqual([threadId, selected], [first.id, first.selectedSkill]);
+    const { threadId, skill: selected, skillMode, message } = route.request().postDataJSON();
+    assert.deepEqual([threadId, selected, skillMode], [first.id, first.selectedSkill, 'manual']);
     const thread = { ...first, messages: [...first.messages, { id: randomUUID(), role: 'user', content: message },
       { id: randomUUID(), role: 'assistant', content: '已核对修订版。' }] };
     return route.fulfill({ contentType: 'text/event-stream', body: 'event: result\ndata: ' + JSON.stringify({ value: { thread } }) + '\n\n' });
@@ -39,18 +39,23 @@ test('同一历史会话续问后更新当前技能版本，目录暂不可读�
   await page.getByLabel('密码', { exact: true }).fill(password);
   await page.getByRole('button', { name: '登录', exact: true }).click();
   const picker = page.getByRole('combobox', { name: '办理方法' });
-  const visibleVersion = value => picker.getByRole('option', { name: '验收核对 · ' + value, selected: true }).waitFor({ state: 'attached' });
+  const visibleVersion = value => picker.getByRole('option', { name: '验收核对 · ' + value }).waitFor({ state: 'attached' });
   await visibleVersion('1.0.0');
+  assert.equal(await picker.inputValue(), '');
+  await picker.selectOption(first.selectedSkill);
   version = '1.1.0';
   await page.getByRole('textbox', { name: '需求或追问' }).fill('请按新版核对验收清单。');
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await page.getByText('已核对修订版。', { exact: true }).waitFor();
   await visibleVersion('1.1.0');
+  assert.equal(await picker.inputValue(), '');
   version = '';
-  await Promise.all([page.waitForResponse('**/api/skill-center'), page.getByRole('button', { name: /^交付用例核对/u }).click()]);
+  await Promise.all([page.waitForResponse('**/api/skill-center?*'), page.getByRole('button', { name: /^交付用例核对/u }).click()]);
   await visibleVersion('1.1.0');
   await page.getByRole('button', { name: '重新读取办理方法' }).waitFor();
   await page.getByRole('textbox', { name: '需求或追问' }).fill('接着核对交付清单。');
+  assert.equal(await page.getByRole('button', { name: '发送', exact: true }).isEnabled(), true);
+  await picker.selectOption(second.selectedSkill);
   await page.getByRole('button', { name: '发送', exact: true }).and(page.locator('button:disabled')).waitFor();
   version = '1.2.0';
   await page.getByRole('button', { name: /^巡检用例核对/u }).click();

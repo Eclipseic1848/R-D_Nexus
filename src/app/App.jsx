@@ -285,6 +285,7 @@ export function App() {
   const sessionGeneration = state?.sessionGeneration;
   const conversationDrafts = useMemo(createConversationDrafts, [sessionGeneration]);
   const analysisDrafts = useMemo(() => ({ composers: new Map(), threads: new Map() }), [sessionGeneration]);
+  const skillFinder = useRef(null);
   const sameSession = useCallback(() => sessionGeneration === session.current.generation, [sessionGeneration]);
   const setToast = useCallback(value => { if (sameSession()) setToastText(value); }, [sameSession]);
   const applyWorkspace = useCallback(workspace => {
@@ -460,6 +461,20 @@ export function App() {
     window.history.replaceState(window.history.state, '', hash);
     workspaceHistory.current = { ...workspaceHistory.current, hash };
     setLocation({ route, params: next });
+  }
+  const finder = skillFinder.current?.key === params.get('finder') && skillFinder.current.generation === sessionGeneration
+    ? skillFinder.current : null;
+  function browseSkills(assistant) {
+    const key = newRequestId();
+    skillFinder.current = { key, assistant, route, params: new URLSearchParams(params), generation: sessionGeneration };
+    navigate(workspaceRoute('skill-center', { assistant, finder: key }));
+  }
+  function returnFromSkills(skill) {
+    if (!finder) return;
+    const original = new URLSearchParams(finder.params);
+    if (skill) original.set('skill', skill);
+    original.set('skillBack', '1');
+    navigate(workspaceRoute(finder.route, original));
   }
   const setFilter = (name, value) => updateParams({ [name]: value, page: null });
   const setPage = value => updateParams({ page: value > 1 ? value : null });
@@ -882,7 +897,13 @@ export function App() {
       changePage={nextPage => updateParams({ page: nextPage ? String(nextPage) : '' })}
       favorites={params.get('favorite') === '1'} showFavorites={active => updateParams({ favorite: active ? '1' : '', manage: '', q: '', page: '' })}
       maintenance={params.get('manage') === '1'} showMaintenance={() => updateParams({ manage: '1', favorite: '', page: '' })}
-      onDraftDirtyChange={markRecordDirty} openRecord={open} useSkill={skill => navigate(workspaceRoute('analysis', { skill, draft: newRequestId() }))} />
+      assistant={params.get('assistant') || ''} filterAssistant={assistant => updateParams({ assistant, page: '' })}
+      returnAssistant={finder?.assistant} onReturn={finder ? () => returnFromSkills() : undefined}
+      onDraftDirtyChange={markRecordDirty} openRecord={open} useSkill={(skill, assistant) => {
+        if (finder?.assistant === assistant) returnFromSkills(skill);
+        else if (assistant === 'analysis') navigate(workspaceRoute('analysis', { skill, draft: newRequestId() }));
+        else if (assistant === 'knowledge-search') navigate(workspaceRoute('assistant/knowledge/', { skill, source: 'entry' }));
+      }} />
   </Suspense> : <Empty text="当前账号无法打开此页面" />)}
   {route === 'personal-memory' && <Suspense fallback={<p role="status">正在打开我的记忆…</p>}>
     <PersonalMemory key={state.user.id} notify={setToast} startPreference={() => {
@@ -892,14 +913,17 @@ export function App() {
   </Suspense>}
   {isAnalysis && <RequirementAnalysis key={JSON.stringify([state.user.id, route, params.get('draft')])} user={state.user} threadId={analysisThreadId} incoming={analysisFromDraft}
     initialSkill={state.canUseSkills ? params.get('skill') || '' : ''} initialTurn={params.get('turn')} canUseSkills={Boolean(state.canUseSkills)}
+    browseSkills={() => browseSkills('analysis')} skillReturned={params.get('skillBack') === '1'} clearSkillLink={() => updateParams({ skill: '', skillBack: '' })}
     canMaintainSkills={Boolean(state.canMaintainSkills)}
     entryId={params.get('draft') || route} analysisDrafts={analysisDrafts}
     onThreadDeleted={() => navigate('analysis')}
     onSaved={() => refresh().catch(failure => setToast(failure.message))} openRecord={open} />}
 
   {versionRequirementId && !invalidRouteReturn && <ProductVersionPlanning key={versionRequirementId} requirementId={versionRequirementId} openRecord={open}
+    canUseSkills={state.canUseSkills} initialConversation={params.get('conversation')} initialTurn={params.get('turn')}
     projectPlanningEntry={nextProjectPlan} navigate={navigate} onSaved={async () => { await refresh(); setToast('已保存版本范围规划'); }} />}
   {planningRequirementId && !invalidRouteReturn && <ProjectPlanning key={planningRequirementId} requirementId={planningRequirementId}
+    canUseSkills={state.canUseSkills} initialConversation={params.get('conversation')} initialTurn={params.get('turn')}
     onSaved={() => refresh().catch(failure => setToast(failure.message))} openRecord={open} />}
 
   {valueRecordId && <ValueMeasurement key={valueRecordId} recordId={valueRecordId} open={open} refresh={refresh} />}
@@ -911,7 +935,8 @@ export function App() {
       back={() => workReportContextId ? open(workReportContextId) : navigate(fromWorkbench ? workspaceRoute(reportReturn, { conversation: params.get('conversation') || '' }) : workReportSource === 'organization' ? 'D01/worklogs' : 'work')}
       open={open} refresh={refresh} />
   </Suspense> : <Empty text="当前账号可查看授权范围内的日报" />)}
-  {weeklyProjectId && <ProjectWeeklyReview key={weeklyProjectId} accountId={state.user.id} projectId={weeklyProjectId} open={open} refresh={refresh} back={() => open(weeklyProjectId)} />}
+  {weeklyProjectId && <ProjectWeeklyReview key={weeklyProjectId} accountId={state.user.id} projectId={weeklyProjectId} open={open} refresh={refresh} back={() => open(weeklyProjectId)}
+    canUseSkills={state.canUseSkills} initialDate={params.get('date') || ''} initialRunId={params.get('conversation') || ''} />}
   {isDepartmentWeekly && <DepartmentWeeklyReview open={open} fromAllocations={weeklyOrigin === 'allocations'} back={() => navigate(weeklyOrigin === 'allocations' ? 'D01/allocations' : 'D01/worklogs')} />}
   {isStaffing && <StaffingMatch key={route} initialTaskId={staffingTaskId} plan={params.toString()} open={open} refresh={refresh}
     back={() => staffingTaskId ? open(staffingTaskId) : navigate(staffingFromWork ? 'work/allocations' : 'D01/allocations')} />}
@@ -981,6 +1006,8 @@ export function App() {
   })}</div>{actionLoad === 'loading' && <p role="status">正在读取办理事项…</p>}{actionLoad === 'loaded' && !actions.length && <Empty text="暂无可办理事项" />}{record.canEdit && !record.frozen && <div className="archive-area"><div><b>归档当前对象</b><p>归档后从业务列表移除。</p></div><button className="danger-button" onClick={() => openModal({ kind: 'archive', record })}>归档对象</button></div>}</section>}
   </WorkspaceTabs></>}
   {route.split('/')[0] === 'assistant' && <Suspense fallback={<p role="status" className="panel content-panel">正在打开研发工作助手…</p>}><AssistantWorkspace key={route} catalog={catalog} records={visible} user={state.user} contextId={assistantContextId} focusedCapability={focusedCapability}
+    canUseSkills={state.canUseSkills} initialConversation={params.get('conversation')} initialTurn={params.get('turn')}
+    initialSkill={params.get('skill') || ''} clearSkillLink={() => updateParams({ skill: '' })}
     startAnalysis={description => { analysisFromDraft.current = description; navigate('analysis?draft=' + newRequestId()); }}
     knowledgeSourceOnly={focusedCapability === 'knowledge.search' && params.get('source') === 'entry'}
     comparisonType={focusedCapability === 'contract.quote-diff' && !assistantContextId ? (parseWorkspaceRoute(assistantReturn).route === 'D08/quotes' ? 'Quote' : 'Contract') : undefined}

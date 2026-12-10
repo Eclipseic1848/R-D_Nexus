@@ -1,0 +1,141 @@
+[
+  {
+    "issue": 477,
+    "name": "rd-nexus-delivery-task-planning",
+    "title": "实施任务拆解",
+    "version": "1.1.0",
+    "previousVersion": "1.0.1",
+    "action": "修订已有技能",
+    "file": "rd-nexus-delivery-task-planning/SKILL.md",
+    "sha256": "52d03d40f71f381a5f8950c0ab040ec708ca6ee8fdafa1da3c6a0a17b3e05db0",
+    "original": "https://github.com/obra/superpowers/blob/v7.0.2/skills/writing-plans/SKILL.md",
+    "license": "MIT",
+    "assistantIds": [
+      "analysis",
+      "project-planning"
+    ],
+    "changelog": "保留需求分析的原有任务拆解；新增项目计划入口，按实际容量核对人日、依赖和可行排期。",
+    "sources": [
+      {
+        "repository": "obra/superpowers",
+        "version": "v7.0.2",
+        "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+        "path": "skills/writing-plans/SKILL.md",
+        "url": "https://github.com/obra/superpowers/blob/22f0b463e7a5e579904dd6211a520321035526f7/skills/writing-plans/SKILL.md",
+        "license": "MIT"
+      },
+      {
+        "repository": "phuryn/pm-skills",
+        "version": "v2.3.0",
+        "commit": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+        "path": "pm-execution/skills/sprint-plan/SKILL.md",
+        "url": "https://github.com/phuryn/pm-skills/blob/9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef/pm-execution/skills/sprint-plan/SKILL.md",
+        "license": "MIT"
+      }
+    ]
+  },
+  {
+    "issue": 478,
+    "name": "rd-nexus-acceptance-test-scenarios",
+    "title": "按验收条件设计测试场景",
+    "version": "1.0.0",
+    "previousVersion": null,
+    "action": "新建",
+    "file": "rd-nexus-acceptance-test-scenarios/SKILL.md",
+    "sha256": "e092c5758967030d19f3a0d9b339e989a345d831434222f6ddbe856a9347bd6a",
+    "original": "https://github.com/phuryn/pm-skills/blob/9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef/pm-execution/skills/test-scenarios/SKILL.md",
+    "license": "MIT",
+    "assistantIds": [
+      "test-design"
+    ],
+    "changelog": "根据研枢获批修订细化测试前态、操作岗位、可观察结果及依据。",
+    "sources": [
+      {
+        "repository": "phuryn/pm-skills",
+        "version": "v2.3.0",
+        "commit": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+        "path": "pm-execution/skills/test-scenarios/SKILL.md",
+        "url": "https://github.com/phuryn/pm-skills/blob/9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef/pm-execution/skills/test-scenarios/SKILL.md",
+        "license": "MIT"
+      }
+    ]
+  },
+  {
+    "issue": 479,
+    "name": "rd-nexus-version-outcome-roadmap",
+    "title": "按业务结果规划版本范围",
+    "version": "1.0.0",
+    "previousVersion": null,
+    "action": "新建",
+    "file": "rd-nexus-version-outcome-roadmap/SKILL.md",
+    "sha256": "6eaa8f0c0f105acc00fef31ff018854a6b1382e650c40a006adc993a91d98707",
+    "original": "https://github.com/phuryn/pm-skills/blob/9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef/pm-execution/skills/outcome-roadmap/SKILL.md",
+    "license": "MIT",
+    "assistantIds": [
+      "product-version-planning"
+    ],
+    "changelog": "将成果路线图适配到研枢的需求、产品能力及版本范围，按范围变化重算结果归属。",
+    "sources": [
+      {
+        "repository": "phuryn/pm-skills",
+        "version": "v2.3.0",
+        "commit": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+        "path": "pm-execution/skills/outcome-roadmap/SKILL.md",
+        "url": "https://github.com/phuryn/pm-skills/blob/9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef/pm-execution/skills/outcome-roadmap/SKILL.md",
+        "license": "MIT"
+      }
+    ]
+  },
+  {
+    "issue": 480,
+    "name": "rd-nexus-knowledge-source-synthesis",
+    "title": "对照多份研发知识原文",
+    "version": "1.0.0",
+    "previousVersion": null,
+    "action": "新建",
+    "file": "rd-nexus-knowledge-source-synthesis/SKILL.md",
+    "sha256": "904ec3660cce6e6fdf55a32106eb4a5c23aa541a6781df7606c94200ecd98127",
+    "original": "https://github.com/anthropics/knowledge-work-plugins/blob/ac1fedc80c3113d3e2dee55b7c5a17ff887d0c25/enterprise-search/skills/knowledge-synthesis/SKILL.md",
+    "license": "Apache-2.0",
+    "assistantIds": [
+      "knowledge-search"
+    ],
+    "changelog": "将跨来源综述限定为研枢当前账号可见的研发知识和原文段落，并保留双方依据。",
+    "sources": [
+      {
+        "repository": "anthropics/knowledge-work-plugins",
+        "version": "ac1fedc80c3113d3e2dee55b7c5a17ff887d0c25",
+        "commit": "ac1fedc80c3113d3e2dee55b7c5a17ff887d0c25",
+        "path": "enterprise-search/skills/knowledge-synthesis/SKILL.md",
+        "url": "https://github.com/anthropics/knowledge-work-plugins/blob/ac1fedc80c3113d3e2dee55b7c5a17ff887d0c25/enterprise-search/skills/knowledge-synthesis/SKILL.md",
+        "license": "Apache-2.0"
+      }
+    ]
+  },
+  {
+    "issue": 481,
+    "name": "rd-nexus-project-weekly-evidence",
+    "title": "按当周项目事实整理周报",
+    "version": "1.0.0",
+    "previousVersion": null,
+    "action": "新建",
+    "file": "rd-nexus-project-weekly-evidence/SKILL.md",
+    "sha256": "22c94874d43ade58bc01c2cfacc829ef93ea3af4d1675043a28afaf35389ebfd",
+    "original": "https://github.com/anthropics/knowledge-work-plugins/blob/ac1fedc80c3113d3e2dee55b7c5a17ff887d0c25/operations/skills/status-report/SKILL.md",
+    "license": "Apache-2.0",
+    "assistantIds": [
+      "project-weekly-review"
+    ],
+    "changelog": "将进度报告适配到研枢项目、周区间、状态及证据；由项目负责人核对后保存。",
+    "sources": [
+      {
+        "repository": "anthropics/knowledge-work-plugins",
+        "version": "ac1fedc80c3113d3e2dee55b7c5a17ff887d0c25",
+        "commit": "ac1fedc80c3113d3e2dee55b7c5a17ff887d0c25",
+        "path": "operations/skills/status-report/SKILL.md",
+        "url": "https://github.com/anthropics/knowledge-work-plugins/blob/ac1fedc80c3113d3e2dee55b7c5a17ff887d0c25/operations/skills/status-report/SKILL.md",
+        "license": "Apache-2.0"
+      }
+    ]
+  }
+]

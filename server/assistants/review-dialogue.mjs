@@ -136,6 +136,7 @@ export async function continueReview(input, { store, currentUser, canRead, canWr
   }
   const at = new Date().toISOString(), businessReadIds = [...versions.keys()];
   const reply = { id: messageId, role: 'assistant', content: value.answer.trim(), createdAt: at, steps: [], runtime, businessReadIds,
+    ...(runtime?.skillLoads?.length && { skillLoads: runtime.skillLoads }),
     references: [...new Set(value.sourceIds)].map(id => ({ id, name: live.byId.get(id).data.nameZh || id, type: live.byId.get(id).type })) };
   if (update) {
     const old = latest.source.proposal;

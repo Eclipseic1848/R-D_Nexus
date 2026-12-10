@@ -264,11 +264,11 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
       // 工作台和问策在获准执行时记录；其余工具由此记录每次调用，包括连续查询同一工具。
       if (!selfReporting.has(event.tool)) {
         const started = meter?.status?.(toolProgress(event.tool, event.args), true);
-        if (event.tool === 'load_skill') skillCalls.set(event.callId, { started, skill: selectedSkills?.get(event.args?.id) });
+        if (event.tool === 'load_skill' || event.tool === 'load_personal_skill') skillCalls.set(event.callId, { started, skill: selectedSkills?.get(event.args?.id) });
       }
     } else if (event.type === 'tool_result') {
       queried = true;
-      const load = event.tool === 'load_skill' && skillCalls.get(event.callId);
+      const load = (event.tool === 'load_skill' || event.tool === 'load_personal_skill') && skillCalls.get(event.callId);
       if (load) {
         skillCalls.delete(event.callId);
         const received = !event.isError && load.skill;

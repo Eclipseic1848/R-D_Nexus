@@ -187,18 +187,6 @@
   border-color: var(--primary);
 }
 
-.rna-skill-picker {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 6px;
-}
-
-.rna-skill-picker select {
-  max-width: 100%;
-}
-
 .rna-composer textarea {
   display: block;
   width: 100%;
