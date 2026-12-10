@@ -21,7 +21,9 @@ const recent = [{ threadId: 'source-chat', messageId: 'skill-reply', skillId: 's
   name: basic.displayName, version: '1.0.0', title: '巡检验收需求', time: '2026-12-01T02:11:00Z' }];
 const later = { ...recent[0], messageId: 'new-version-reply', skillId: 'skillhub-14-502', version: '2.0.0' };
 const extra = { ...basic, id: 35, slug: 'last-method', displayName: '第 21 项办法' };
-const assistantOptions = [{ id: 'analysis', label: '需求分析' }, { id: 'project-planning', label: '项目计划助手' }];
+const knowledge = { ...basic, id: 36, slug: 'knowledge-synthesis', displayName: '对照多份研发知识', assistantScopes: ['knowledge-search'] };
+const assistantOptions = [{ id: 'analysis', label: '需求分析' }, { id: 'project-planning', label: '项目计划助手' },
+  { id: 'knowledge-search', label: '查研发知识' }];
 const preview = { name: source.slug, displayName: '导入的验收核对', description: '检查验收原文' };
 const submission = (version, body) => '---\nname: ' + source.slug + '\ndescription: 检查验收原文\nversion: ' + version + '\n---\n\n' + body;
 
@@ -55,7 +57,8 @@ function catalogFixture() {
       const input = req.postDataJSON();
       const respond = (json, status = 200) => route.fulfill({ status, json });
       const selected = input?.skill || url.searchParams.get('skill') || '';
-      const item = selected.startsWith('15/') ? source : selected.startsWith('16/') ? similar : selected.startsWith('35/') ? extra : basic;
+      const item = selected.startsWith('15/') ? source : selected.startsWith('16/') ? similar
+        : selected.startsWith('35/') ? extra : selected.startsWith('36/') ? knowledge : basic;
       const mark = skill => ({ ...skill, ...(skill === source && { version: publishedVersion, versionId: publishedVersionId }), lifecycle: lifecycle.get(skill.id),
         ...(skill === source && associated && { sourceRecordId: recordId }) });
       const path = url.pathname.split('/').at(-1);
@@ -65,7 +68,8 @@ function catalogFixture() {
         const assistant = url.searchParams.get('assistant');
         const managingPublished = canMaintain && url.searchParams.get('manage') === '1';
         const secondPage = url.searchParams.get('page') === '1';
-        const skills = (claiming ? (associated ? [source] : [source, similar]) : favorites ? [basic, extra, ...(associated && sourceReadable ? [source] : [])]
+        const skills = (claiming ? (associated ? [source] : [source, similar]) : favorites ? [basic, extra, knowledge, ...(associated && sourceReadable ? [source] : [])]
+          : assistant === 'knowledge-search' ? [knowledge]
           : secondPage || url.searchParams.get('q') === extra.displayName ? [extra]
           : [basic, ...(associated && sourceReadable ? [source] : [])])
           .map(mark).filter(skill => skill.displayName.includes(url.searchParams.get('q') || '')
@@ -457,6 +461,22 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
     assert.equal(page.context().pages().length, 1);
     assert.equal(new URL(page.url()).origin, origin);
     assertNoRegistryRequest();
+    if (page === member.page) {
+      await page.getByLabel('适用助手').selectOption('knowledge-search');
+      await card(page, knowledge).getByRole('button', { name: '收藏并启用：' + knowledge.displayName }).click();
+      await card(page, knowledge).getByRole('button', { name: '在查研发知识中使用' }).click();
+      await page.waitForURL(url => decodeURIComponent(url.hash).startsWith('#assistant/knowledge/'));
+      await page.getByRole('combobox', { name: '办理方法' }).locator('option:checked').filter({ hasText: knowledge.displayName }).waitFor({ state: 'attached' });
+      await page.route('**/api/assistant/chat', route => route.fulfill({ status: 400, json: { error: '已核对发送请求' } }));
+      await page.locator('.aw-composer textarea').fill('请对照两份关单规程。');
+      const sent = page.waitForRequest(request => new URL(request.url()).pathname === '/api/assistant/chat');
+      await page.locator('.aw-send').click();
+      const input = (await sent).postDataJSON();
+      assert.equal(input.capabilityId, 'knowledge.search');
+      assert.equal(input.skillMode, 'manual');
+      assert.equal(input.sourceOnly, undefined);
+      assert.ok(!input.contextId);
+    }
     await page.close();
   }
 });
