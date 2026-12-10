@@ -206,13 +206,30 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
     && (value.status !== 'answered' || value.sourceIds.length > 0) && (value.status !== 'not_found' || queried);
   function answerFromEvidence(value) {
     if (!/对照|对比|比较|冲突|差异|是否一致|两份|两篇|两版|(?:是|算)一回事/u.test(question)) return value.answer;
+    const citedParts = value.sourceIds.map(key => citations.get(key));
+    const targetTitles = new Set();
+    let unquoted = question.replace(/《([^》]+)》/gu, (_, name) => {
+      targetTitles.add(name.trim());
+      return ' ';
+    });
+    const citedTitles = [...new Set(citedParts.flatMap(({ recordName, fileName }) => [recordName, fileName]).filter(Boolean))]
+      .sort((a, b) => b.length - a.length);
+    // 优先匹配较长的名称，避免把版本标题中的原始条目也当成比较对象。
+    for (const name of citedTitles) {
+      if (!unquoted.includes(name)) continue;
+      targetTitles.add(name);
+      unquoted = unquoted.replaceAll(name, ' ');
+    }
+    const namedParts = citedParts.filter(({ recordName, fileName }) => targetTitles.has(recordName) || targetTitles.has(fileName));
+    const targetKey = part => targetTitles.has(part.fileName) ? `file:${part.fileId}` : part.recordId;
+    const hasNamedPair = new Set(namedParts.map(targetKey)).size >= 2;
     const sources = new Map();
-    for (const id of value.sourceIds) {
-      const part = citations.get(id);
+    for (const part of hasNamedPair ? namedParts : citedParts) {
+      const key = hasNamedPair ? targetKey(part) : part.recordId;
       const record = initial.byId.get(part.recordId);
       const overview = !part.fileId && (['名称', '知识问题', '资料位置'].includes(part.location)
         || (part.location === '说明' && ['Document', 'DocumentVersion', 'ResearchPaper'].includes(record?.type)));
-      if (!sources.has(part.recordId) || !overview) sources.set(part.recordId, { part, overview });
+      if (!sources.has(key) || !overview) sources.set(key, { part, overview });
     }
     const missing = [...sources.values()].filter(source => source.overview);
     if (sources.size < 2 || !missing.length) return value.answer;
