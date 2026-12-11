@@ -228,11 +228,14 @@ export async function analyzeRequirement({
           closeoutReply = named.size <= 1 && (!locatorPrefix || /^工作表「[^」]+」$/u.test(locatorPrefix))
             ? summarizeCloseout(passages, [...named][0]) : '';
         }
+        const summary = closeoutSummary && closeoutReply;
         currentAssistantUsage()?.recordStep('已回查需求分析材料', {
-          source: passages[0]?.sourceName || '本轮附件', action: '按附件和原文位置一次读取相关段落',
-          result: passages.length ? `已读取 ${passages.length} 段原文。` : '未找到对应的原文位置。',
+          source: passages[0]?.sourceName || '本轮附件',
+          action: summary ? '一次读取工作表，核对计划和实际关单日' : '按附件和原文位置一次读取相关段落',
+          result: summary ? summary.split('\n\n').at(-1)
+            : passages.length ? `已读取 ${passages.length} 段原文。` : '未找到对应的原文位置。',
         });
-        return passages.length ? { passages, ...(closeoutSummary && closeoutReply && { closeoutSummary: closeoutReply }) } : { found: false };
+        return passages.length ? { passages, ...(summary && { closeoutSummary: summary }) } : { found: false };
       }
       currentAssistantUsage()?.recordStep('已查看需求资料目录', { source: '本轮可引用的对话、附件摘录和知识',
         action: '列出可供分析的来源及其位置', result: `本轮有 ${allSources.length} 条来源可查。` });
