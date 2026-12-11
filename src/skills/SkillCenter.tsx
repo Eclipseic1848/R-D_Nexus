@@ -28,7 +28,7 @@ type Catalog = {
   skills: Method[];
   recent?: { threadId: string; messageId: string; skillId: string; title: string; time: string; name: string; version: string; route?: string }[];
 };
-type Review = { id: number; skillName: string; displayName: string; version: string; status: string; submittedAt: string; submitter?: string; reason?: string; needsSourceLink?: boolean };
+type Review = { id: number; skillName: string; displayName: string; version: string; status: string; submittedAt: string; submitter?: string; reason?: string };
 type ReviewDetail = Review & {
   markdown: string;
   changelog?: string;
@@ -176,7 +176,7 @@ function SkillReviews({ active, onPublished }: { active: boolean; onPublished: (
   const source = selected?.source;
   const reading = queue?.revision !== queueRevision;
   const reviews = reading ? undefined : queue.reviews;
-  const needsReview = (review: Review) => review.status === 'PENDING' || Boolean(review.needsSourceLink);
+  const needsReview = (review: Review) => review.status === 'PENDING';
   const visibleReviews = reviews?.filter(review => needsReview(review) !== processed);
 
   useEffect(() => {
@@ -205,8 +205,7 @@ function SkillReviews({ active, onPublished }: { active: boolean; onPublished: (
   }
 
   async function decide(action: 'approve' | 'reject') {
-    if (busy || !selected || (!(selected.status === 'PENDING' && selected.canDecide)
-        && !(action === 'approve' && selected.needsSourceLink))
+    if (busy || !selected || selected.status !== 'PENDING' || !selected.canDecide
         || (action === 'reject' && !reason.trim())) return;
     setBusy(true);
     setOpened({ id: selected.id, review: selected });
@@ -215,11 +214,12 @@ function SkillReviews({ active, onPublished }: { active: boolean; onPublished: (
       const decisionReason = action === 'reject' ? reason.trim() : '';
       const { status } = await api('/skill-center/reviews', { id: selected.id, action, reason: decisionReason }, 'PUT');
       setQueue(current => current && {
-        ...current, reviews: current.reviews?.map(review => review.id === selected.id ? { ...review, status, needsSourceLink: false } : review),
+        ...current, reviews: current.reviews?.map(review => review.id === selected.id ? { ...review, status } : review),
       });
       setOpened(undefined);
       heading.current?.focus();
-      setNotice(action === 'reject' ? '已退回修改。' : status === 'PUBLISHED' ? '已通过审核并发布。' : '已通过审核，等待发布。');
+      setNotice(action === 'reject' ? '已退回修改。'
+        : status === 'PENDING_SOURCE_LINK' ? '已通过审核，等待维护人关联来源。' : '已通过审核并发布。');
       if (status === 'PUBLISHED') onPublished();
       setReason('');
     } catch (cause) {
@@ -248,7 +248,7 @@ function SkillReviews({ active, onPublished }: { active: boolean; onPublished: (
     {notice && <p role="status">{notice}</p>}
     {visibleReviews && (visibleReviews.length ? <ul className="skill-results" aria-label="审核列表">{visibleReviews.map(review => <li key={review.id}>
       <div className="skill-result-heading"><strong>{review.displayName || review.skillName}</strong>
-        <span className="muted">版本 {review.version}</span><Badge>{review.needsSourceLink ? '待关联来源' : reviewStatusLabel(review.status)}</Badge>
+        <span className="muted">版本 {review.version}</span><Badge>{reviewStatusLabel(review.status)}</Badge>
       </div>
       {review.submittedAt && <p className="muted">{shanghaiDateTime(review.submittedAt)}{review.submitter && ' · ' + review.submitter}</p>}
       <button type="button" aria-expanded={opened?.id === review.id} className="text-button" disabled={busy}
@@ -278,7 +278,6 @@ function SkillReviews({ active, onPublished }: { active: boolean; onPublished: (
           {selected.previousRejection && <p>上次退回（版本 {selected.previousRejection.version}，{shanghaiDateTime(selected.previousRejection.reviewedAt)}）　{selected.previousRejection.reason}</p>}
           {selected.reason && <p>审核说明　{selected.reason}</p>}
         <SkillMarkdown text={selected.markdown} />
-          {selected.needsSourceLink && <button type="button" disabled={busy} onClick={() => void decide('approve')}>完成来源关联</button>}
           {selected.status === 'SCANNING' && <p role="status">稿件正在检查，完成后刷新审核列表。</p>}
           {selected.status === 'SCAN_FAILED' && <p role="status">稿件检查未通过，等待维护人修改。</p>}
           {selected.status === 'PENDING' && selected.canDecide && <>

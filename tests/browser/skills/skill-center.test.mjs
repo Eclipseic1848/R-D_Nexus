@@ -38,10 +38,12 @@ async function login(page, origin, user, password) {
 function catalogFixture() {
   let draft, draftReview, associated = false, sourceReadable = true;
   let failOtherReview = true;
-  let publishedVersion = source.version;
+  const firstSourceReview = { id: 998, skillName: source.slug, displayName: source.displayName, version: '1.0.0',
+    status: 'PENDING', submittedAt: '2026-12-01T02:10:00Z', markdown: '核对该需求附件中的验收清单。' };
+  let publishedVersion = firstSourceReview.version;
   let publishedVersionId = source.versionId;
   const lifecycle = new Map();
-  const reviews = new Map();
+  const reviews = new Map([[firstSourceReview.id, firstSourceReview]]);
   const otherReview = { id: 999, skillName: 'parallel-review', displayName: '并行待审稿', version: '3.0.0', status: 'PENDING', canDecide: true,
     submittedAt: '2026-12-01T02:11:00Z', markdown: '用于验证稿件切换。' };
   async function connect(page, role) {
@@ -68,7 +70,7 @@ function catalogFixture() {
         const assistant = url.searchParams.get('assistant');
         const managingPublished = canMaintain && url.searchParams.get('manage') === '1';
         const secondPage = url.searchParams.get('page') === '1';
-        const skills = (claiming ? (associated ? [source] : [source, similar]) : favorites ? [basic, extra, knowledge, ...(associated && sourceReadable ? [source] : [])]
+        const skills = (claiming ? (associated ? [source] : firstSourceReview.status === 'PENDING_SOURCE_LINK' ? [source, similar] : [similar]) : favorites ? [basic, extra, knowledge, ...(associated && sourceReadable ? [source] : [])]
           : assistant === 'knowledge-search' ? [knowledge]
           : secondPage || url.searchParams.get('q') === extra.displayName ? [extra]
           : [basic, ...(associated && sourceReadable ? [source] : [])])
@@ -98,7 +100,9 @@ function catalogFixture() {
       }
       if (path === 'source' && canImport) {
         assert.deepEqual(input, { skill: '15/delivery-private/source-check', recordId, expectedVersionId: publishedVersionId });
+        assert.equal(firstSourceReview.status, 'PENDING_SOURCE_LINK');
         associated = true;
+        firstSourceReview.status = 'PUBLISHED';
         return respond({ recordId });
       }
       if (path === 'lifecycle' && canMaintain) {
@@ -139,7 +143,7 @@ function catalogFixture() {
           const changed = reviews.get(input.id);
           assert.equal(changed.status, 'PENDING');
           assert.equal(input.reason, input.action === 'reject' ? '需补充通过条件' : '');
-          Object.assign(changed, { status: input.action === 'reject' ? 'REJECTED' : 'PUBLISHED', reason: input.reason });
+          Object.assign(changed, { status: input.action === 'reject' ? 'REJECTED' : associated ? 'PUBLISHED' : 'PENDING_SOURCE_LINK', reason: input.reason });
           if (changed.status === 'PUBLISHED') advanceSourceVersion(changed.version);
           draftReview = { status: changed.status, version: changed.version, reason: changed.reason };
           return respond({ status: changed.status });
@@ -211,6 +215,10 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
       { id: 'follow-up', role: 'user', content: '验收由谁签字？', createdAt: '2026-12-01T02:12:00Z' },
       { id: 'last-reply', role: 'assistant', content: '请项目负责人签字。', createdAt: '2026-12-01T02:13:00Z' },
     ] });
+  app.store.saveAnalysisOrigin(recordId, { username: employee.username, threadId: 'source-chat', itemId: 'inspection',
+    customerText: '请核对巡检验收条件。', materials: [] });
+  app.store.db.prepare('INSERT INTO analysis_learning VALUES(?,?,?,?,?,?,?,?)').run('source-method', employee.username,
+    'source-chat', recordId, 'published', 1, recent[0].time, JSON.stringify({ recordId, skill: { name: source.slug } }));
 
   const fixture = catalogFixture();
   async function signedIn(user, role) {
@@ -297,20 +305,43 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   await selected.locator('option', { hasText: extra.displayName }).waitFor({ state: 'attached' });
   assert.equal(await selected.inputValue(), '35/delivery/last-method');
 
-  await author.page.goto(origin + '/#skill-center?source=' + recordId);
+  await openMaintenance(approver.page);
+  const queue = approver.page.getByRole('region', { name: '审核与发布' });
+  const reviewFile = approver.page.getByRole('region', { name: '审核稿件' });
+  const originalReview = queue.getByRole('listitem').filter({ has: approver.page.getByText('版本 1.0.0', { exact: true }) });
+  await originalReview.getByRole('button', { name: '审阅技能' }).click();
+  await reviewFile.getByText('核对该需求附件中的验收清单。').waitFor();
+  await reviewFile.getByRole('button', { name: '通过并发布', exact: true }).click();
+  await queue.getByText('已通过审核，等待维护人关联来源。', { exact: true }).waitFor();
+  assert.equal(await originalReview.count(), 0);
+  await queue.getByRole('button', { name: '已处理' }).click();
+  await originalReview.getByText('待关联来源', { exact: true }).waitFor();
+  await originalReview.getByRole('button', { name: '查看审核记录' }).click();
+  await reviewFile.getByText('核对该需求附件中的验收清单。').waitFor();
+  assert.equal(await reviewFile.getByRole('button', { name: '完成来源关联' }).count(), 0);
+  assert.equal(fixture.sourceLinked(), false);
+  await queue.getByRole('button', { name: '待我审核' }).click();
+
+  await openSidebarItem(author.page, '研发交付', '需求管理');
+  await author.page.getByRole('button', { name: '巡检验收需求', exact: true }).click();
+  await author.page.getByRole('link', { name: '关联到 Skill 中心', exact: true }).click();
   await author.page.getByRole('button', { name: '查看来源需求', exact: true }).waitFor();
   await author.page.getByText('巡检验收需求', { exact: true }).waitFor();
-  await center(author.page).getByRole('listitem').filter({ hasText: similar.displayName }).getByRole('button', { name: '查看技能详情' }).click();
-  await detail(author.page).getByText('核对附录中的交付明细。').waitFor();
+  await author.page.getByRole('heading', { name: similar.displayName, exact: true }).waitFor();
+  const approvedCandidate = center(author.page).getByRole('listitem').filter({
+    has: author.page.getByRole('heading', { name: source.displayName, exact: true }),
+  }).getByRole('button', { name: '查看技能详情' });
+  await approvedCandidate.click();
+  await detail(author.page).getByText('核对该需求附件中的验收清单。').waitFor();
+  await detail(author.page).getByText(/1\.0\.0 关联到「巡检验收需求」/u).waitFor();
   await detail(author.page).getByRole('button', { name: '取消关联' }).click();
   assert.equal(fixture.sourceLinked(), false);
-  await center(author.page).getByRole('listitem').filter({ has: author.page.getByRole('heading', { name: source.displayName, exact: true }) })
-    .getByRole('button', { name: '查看技能详情' }).click();
+  await approvedCandidate.click();
   await detail(author.page).getByText('核对该需求附件中的验收清单。').waitFor();
-  await detail(author.page).getByText(/2\.0\.0 关联到「巡检验收需求」/u).waitFor();
   assert.equal(fixture.sourceLinked(), false);
   await detail(author.page).getByRole('button', { name: '确认关联' }).click();
   await author.page.getByRole('status').filter({ hasText: '关联到来源需求' }).waitFor();
+  assert.equal(fixture.sourceLinked(), true);
   await author.page.getByText('导入 SKILL.md', { exact: true }).click();
   const markdown = author.page.getByLabel('或粘贴 SKILL.md 内容');
   async function saveDraft(version, body, receipt, attachFile = false) {
@@ -340,9 +371,7 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   await submissionRecord.getByText('版本 2.1.0 · 待审核', { exact: true }).waitFor();
   assert.equal(await submit.isDisabled(), true);
 
-  await openMaintenance(approver.page);
-  const queue = approver.page.getByRole('region', { name: '审核与发布' });
-  const reviewFile = approver.page.getByRole('region', { name: '审核稿件' });
+  await queue.getByRole('button', { name: '刷新审核列表' }).click();
   assert.equal(await queue.getByRole('button', { name: '待我审核' }).getAttribute('aria-pressed'), 'true');
   const firstReview = queue.getByRole('listitem').filter({ has: approver.page.getByText('版本 2.1.0', { exact: true }) });
   await firstReview.getByRole('button', { name: '审阅技能' }).click();

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
+import { unzipSync } from 'fflate';
 import { createSkillCenter } from '../../server/skills/skill-center.mjs';
 import { openStore } from '../../server/storage/store.mjs';
 
@@ -43,6 +45,9 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
   const alternative = { ...protectedSkill, id: 6, slug: 'second-acceptance', displayName: '需求验收材料核验',
     publishedVersion: { id: 16, version: '1.0.0', status: 'PUBLISHED' } };
   const picked = '5/restricted/acceptance-with-source';
+  const firstRecordId = 'REQ-首次关联', otherRecordId = 'REQ-其他待关联';
+  const nativeSkills = new Map([[recordId, 'native-1'], [firstRecordId, 'native-2'], [otherRecordId, 'native-3']]);
+  const firstSkill = { ...protectedSkill, id: 7, slug: 'first-source-acceptance', displayName: '首次来源验收', publishedVersion: null };
   const contentReads = [], requests = [], logins = [];
   const sourceReaders = new Set([owner.id, reviewer.id]), marketHiddenIds = new Set();
   const serviceAccounts = { maintainer: { username: 'fixture-maintainer', password: 'fixture-maintainer-password' },
@@ -56,6 +61,10 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
     subjectType: 'SKILL_VERSION', originType: 'USER', skillSlug: protectedSkill.slug, version: '1.1.0', status: 'PENDING',
     submittedAt: '2026-12-08T10:00:00Z', canReview: true,
   };
+  const firstTask = { ...reviewTask, id: 30, subjectId: firstSkill.id, skillSlug: firstSkill.slug,
+    skillVersionId: 33, subjectVersionId: 33, version: '1.0.0' };
+  let sourceDraft, draftMarkdown, reviewedMarkdown;
+  const draftDigest = () => createHash('sha256').update(draftMarkdown, 'utf8').digest('hex');
   const hub = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     requests.push([req.method, url.pathname]);
@@ -76,7 +85,32 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
     if (req.headers.cookie?.includes('SESSION=fixture-maintainer')) {
       if (url.pathname === '/api/v1/namespaces/delivery') return json({ id: 20, slug: 'delivery' });
       if (url.pathname === '/api/v1/namespaces/restricted') return json({ id: 21, slug: 'restricted' });
-      if (url.pathname === '/api/v1/authoring/drafts') return json([]);
+      if (url.pathname === '/api/v1/authoring/drafts') {
+        if (req.method === 'GET') return json(sourceDraft ? [sourceDraft] : []);
+        const body = await new Response(req).json();
+        assert.equal(body.namespaceSlug, 'restricted');
+        sourceDraft = { id: 13, revision: 1, namespaceId: 21, name: body.name, requirement: body.requirement };
+        return json(sourceDraft);
+      }
+      if (url.pathname === '/api/v1/authoring/drafts/13') return json(sourceDraft);
+      if (url.pathname === '/api/v1/authoring/drafts/13/files') {
+        const body = await new Response(req).json();
+        assert.equal(body.expectedRevision, sourceDraft.revision);
+        draftMarkdown = body.content;
+        sourceDraft.revision++;
+        return json({ draft: sourceDraft, file: { path: 'SKILL.md', sha256: draftDigest() }, revisionAdvanced: true });
+      }
+      if (url.pathname === '/api/v1/authoring/drafts/13/files/content') {
+        return json({ path: 'SKILL.md', encoding: 'text', content: draftMarkdown, sha256: draftDigest() });
+      }
+      if (url.pathname === '/api/web/skills/restricted/publish' && req.method === 'POST') {
+        const form = await new Response(req, { headers: { 'Content-Type': req.headers['content-type'] } }).formData();
+        assert.equal(form.get('visibility'), 'NAMESPACE_ONLY');
+        assert.equal(form.get('expectedSlug'), firstSkill.slug);
+        reviewedMarkdown = Buffer.from(unzipSync(new Uint8Array(await form.get('file').arrayBuffer()))['SKILL.md']).toString('utf8');
+        assert.equal(reviewedMarkdown, draftMarkdown);
+        return json({ skillId: firstSkill.id, namespace: 'restricted', slug: firstSkill.slug, version: firstTask.version, status: 'PENDING_REVIEW' });
+      }
     }
     if (req.headers.cookie?.includes('SESSION=fixture-reviewer')) {
       if (url.pathname === '/api/web/reviews/scopes') return json(linkedReviewAvailable ? [{ id: 21, slug: 'restricted' }] : []);
@@ -87,6 +121,17 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
         activeVersion: '1.1.0', documentationPath: 'SKILL.md', documentationContent: '按原件重新核对。',
         versions: [{ id: 32, version: '1.1.0', changelog: '补齐回退条件' }],
       });
+      if (reviewedMarkdown && url.pathname === '/api/web/reviews/30') return json(firstTask);
+      if (reviewedMarkdown && url.pathname === '/api/web/reviews/30/skill-detail') return json({
+        skill: { ...firstSkill, headlineVersion: { id: firstTask.skillVersionId, status: 'PENDING_REVIEW' } },
+        activeVersion: firstTask.version, documentationPath: 'SKILL.md', documentationContent: reviewedMarkdown,
+      });
+      if (reviewedMarkdown && url.pathname === '/api/web/reviews/30/approve' && req.method === 'POST') {
+        firstTask.status = 'APPROVED';
+        firstTask.canReview = false;
+        firstSkill.publishedVersion = { id: firstTask.skillVersionId, version: firstTask.version, status: 'PUBLISHED' };
+        return json(firstTask);
+      }
       if (url.pathname === '/api/web/reviews' && url.searchParams.get('status') === 'REJECTED') {
         return json({ items: [{ ...reviewTask, id: 28, skillVersionId: null, subjectVersionId: 31,
           status: 'REJECTED', reviewComment: '上一稿缺少回退条件', reviewedAt: '2026-12-08T09:00:00Z' }],
@@ -99,14 +144,15 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
     if (url.pathname === '/api/web/skills') {
       if (searchUnavailable) return res.writeHead(503).end();
       const query = url.searchParams.get('q');
-      if (url.searchParams.get('namespace') === 'restricted') return json({ items: user.id === 'source-service' && serviceAccess ? [protectedSkill, alternative] : [] });
+      if (url.searchParams.get('namespace') === 'restricted') return json({ items: user.id === 'source-service' && serviceAccess
+        ? [protectedSkill, alternative, ...(firstSkill.publishedVersion ? [firstSkill] : [])] : [] });
       if (url.searchParams.get('namespace') !== 'delivery' || user.id !== 'market-service') return json({ items: [] });
       const results = (query ? (query.includes('验收') ? [target] : []) : catalog)
         .filter(skill => !marketHiddenIds.has(skill.id));
       const size = Number(url.searchParams.get('size')), page = Number(url.searchParams.get('page'));
       return json({ items: results.slice(page * size, (page + 1) * size), total: results.length });
     }
-    const skill = [...catalog, protectedSkill, alternative].find(item => item.id === Number(url.searchParams.get('skillId')));
+    const skill = [...catalog, protectedSkill, alternative, firstSkill].find(item => item.id === Number(url.searchParams.get('skillId')));
     if (!skill) return res.writeHead(404).end();
     if (skill.namespace === 'restricted' ? user.id !== 'source-service' || !serviceAccess : user.id !== 'market-service') {
       return res.writeHead(403).end();
@@ -114,12 +160,13 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
     if (marketHiddenIds.has(skill.id)) return res.writeHead(404).end();
     const detail = '/api/v1/skills/' + skill.namespace + '/' + skill.slug;
     if (url.pathname === detail) return json(skill);
+    if (!skill.publishedVersion) return res.writeHead(404).end();
     const version = skill.publishedVersion.version;
     if (url.pathname === detail + '/versions/' + version + '/file' && url.searchParams.get('path') === 'SKILL.md') {
       if (skill.id === brokenFileId) return res.writeHead(503).end();
       contentReads.push({ user: user.id, id: skill.id, version });
       const response = res.writeHead(200, { 'Content-Type': 'application/octet-stream' })
-        .end('---\nname: ' + skill.slug + '\n---\n' + skill.displayName + ' ' + version);
+        .end(skill === firstSkill ? reviewedMarkdown : '---\nname: ' + skill.slug + '\n---\n' + skill.displayName + ' ' + version);
       if (revokeSourceAfterDownload && skill.id === protectedSkill.id) sourceReaders.delete(owner.id);
       return response;
     }
@@ -131,10 +178,10 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
     url: 'http://127.0.0.1:' + hub.address().port, namespace: 'delivery', readToken: 'market-reader',
     sourceNamespace: 'restricted', sourceToken: 'service-reader', serviceAccounts,
   }, {
-    canReadSource: (user, id) => sourceReaders.has(user.id) && id === recordId,
+    canReadSource: (user, id) => sourceReaders.has(user.id) && nativeSkills.has(id),
     canImport: user => user.id === owner.id,
     canReview: user => user.id === reviewer.id,
-    canClaim: (user, id, entry) => user.id === owner.id && id === recordId && entry.skill.id === 'native-1',
+    canClaim: (user, id, entry) => user.id === owner.id && nativeSkills.get(id) === entry.skill.id,
   });
   const draft = { markdown: '---\nname: acceptance-check\ndescription: 验收核对\n---\n按原件核对。', source: '正式来源' };
   await t.test('目录第二页和精确选择均能找到首屏之外的技能', async () => {
@@ -413,5 +460,41 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
     assert.deepEqual(await center.visibleRecent(member, ids), new Set(['4']));
     marketHiddenIds.add(target.id);
     assert.deepEqual(await center.visibleRecent(member, ids), new Set());
+  });
+
+  await t.test('同源首版批准后只成为待关联候选，维护人核对并确认后才进入广场', async () => {
+    for (const id of [firstRecordId, otherRecordId]) {
+      store.save([{ id, type: 'Requirement', data: { nameZh: id } }]);
+      store.db.prepare('INSERT INTO analysis_learning VALUES(?,?,?,?,?,?,?,?)').run('learning-' + id, owner.id, 'thread', id,
+        'published', 1, '2026-12-08T00:00:00Z', JSON.stringify({ recordId: id, skill: { id: nativeSkills.get(id) } }));
+    }
+    const key = '7/restricted/first-source-acceptance';
+    const saved = await center.saveDraft(owner, { recordId: firstRecordId, displayName: firstSkill.displayName,
+      markdown: '---\nname: first-source-acceptance\ndescription: 核对来源验收\nmetadata:\n  version: 1.0.0\n---\n先核对原需求的验收条件。' });
+    assert.deepEqual(await center.submit(owner, { id: saved.id, expectedRevision: saved.revision, recordId: firstRecordId }, () => owner),
+      { status: 'PENDING' });
+    assert.ok(!(await center.list(owner, '', firstRecordId)).skills.some(skill => skill.id === firstSkill.id));
+    const association = () => store.db.prepare('SELECT recordId FROM skillhub_sources WHERE skillHubId=?').get('7');
+    const decision = await center.decide(reviewer, { id: firstTask.id, action: 'approve' }, () => reviewer);
+    assert.equal(association(), undefined);
+    assert.equal(decision.status, 'PENDING_SOURCE_LINK');
+    assert.ok(!(await center.list(owner, '')).skills.some(skill => skill.id === firstSkill.id));
+    await assert.rejects(center.detail(owner, key), { status: 404 });
+    await assert.rejects(center.star(owner, key, 'PUT'), { status: 404 });
+    assert.ok((await center.list(owner, '', firstRecordId)).skills.some(skill => skill.id === firstSkill.id));
+    const inspected = await center.detail(owner, key, firstRecordId);
+    assert.equal(inspected.body, '先核对原需求的验收条件。');
+    assert.equal(inspected.canAssociate, true);
+    assert.equal(association(), undefined);
+    assert.ok(!(await center.list(owner, '', otherRecordId)).skills.some(skill => skill.id === firstSkill.id));
+    await assert.rejects(center.claim(owner, key, otherRecordId, () => owner, inspected.skill.versionId), { status: 409 });
+    await assert.rejects(center.claim(reviewer, key, firstRecordId, () => reviewer, inspected.skill.versionId), { status: 403 });
+    await assert.rejects(center.claim(owner, key, firstRecordId, () => owner, inspected.skill.versionId + 1), { status: 409 });
+    assert.equal(association(), undefined);
+    await center.claim(owner, key, firstRecordId, () => owner, inspected.skill.versionId);
+    assert.equal(association().recordId, firstRecordId);
+    assert.equal((await center.detail(owner, key, firstRecordId)).canAssociate, false);
+    assert.ok((await center.list(owner, '')).skills.some(skill => skill.sourceRecordId === firstRecordId));
+    assert.ok(!(await center.list(member, '')).skills.some(skill => skill.id === firstSkill.id));
   });
 });

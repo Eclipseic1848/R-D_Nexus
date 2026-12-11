@@ -233,13 +233,18 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       : task.namespace === sourceNamespace && !!recordId && canReadSource(user, recordId);
   }
 
+  function reviewStatus(phase, recordId) {
+    if (phase === 'APPROVED' || phase === 'PUBLISHED') {
+      return recordId && !sources.byRecordId(recordId)?.registry ? 'PENDING_SOURCE_LINK' : 'PUBLISHED';
+    }
+    return phase === 'PENDING_REVIEW' ? 'PENDING' : phase;
+  }
+
   function reviewView(task) {
     const phase = task.status === 'PENDING' && ['SCANNING', 'SCAN_FAILED'].includes(task.versionStatus) ? task.versionStatus : task.status;
-    const status = { APPROVED: 'PUBLISHED', PENDING_REVIEW: 'PENDING' }[phase] || phase;
     const binding = task.namespace && task.slug && reviewSource.get(registry, task.namespace, task.slug);
     return { id: task.id, skillName: task.slug, displayName: task.displayName, version: task.version,
-      status, submittedAt: task.submittedAt, reason: task.reason,
-      ...(task.status === 'APPROVED' && binding?.recordId && !sources.byRecordId(binding.recordId) && { needsSourceLink: true }),
+      status: reviewStatus(phase, binding?.recordId), submittedAt: task.submittedAt, reason: task.reason,
       ...(binding && binding.version === task.version && { submitter: binding.submitter }) };
   }
 
@@ -352,7 +357,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
         const status = await review.status({ namespace: draft.namespace, slug: draft.skillName, skillId: binding.skillId, version: binding.version });
         const latest = reason && status.status === 'REJECTED' ? (await review.list('REJECTED', draft.skillName))
           .find(task => task.namespace === draft.namespace && task.skillId === binding.skillId && task.skillVersionId === status.id) : null;
-        return { status: reviewView(status).status, version: binding.version, reason: latest?.reason };
+        return { status: reviewStatus(status.status, binding.recordId), version: binding.version, reason: latest?.reason };
       }
       return fromHub(async () => {
         if (!id) {
@@ -396,14 +401,14 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       try {
         if (previous.skillId && previous.version === version && previous.revision === draft.revision) {
           const status = await fromHub(() => review.status({ namespace: space, slug, skillId: previous.skillId, version }));
-          if (!['REJECTED', 'SCAN_FAILED'].includes(status.status)) return { status: reviewView(status).status };
+          if (!['REJECTED', 'SCAN_FAILED'].includes(status.status)) return { status: reviewStatus(status.status, recordId) };
         }
         const result = await fromHub(() => review.submit({ namespace: space, markdown: draft.markdown,
           displayName: draft.displayName, version, changelog: input.changelog,
           skillId: linked ? Number(linked.skillHubId) : previous.skillId ?? undefined }));
         updateReviewSource.run(result.skillId, result.version, draft.revision, actor.name || actor.id, ...key);
         store.audit(actor.id, 'skill.review.submit', recordId || slug, '成功', `送审办理方法 ${draft.displayName} ${result.version}`);
-        return { status: reviewView(result).status };
+        return { status: reviewStatus(result.status, recordId) };
       } finally {
         submitting.delete(draft.id);
       }
@@ -456,21 +461,15 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
         actor = authorize(candidate);
         scopes.prepare(candidate.skillId, candidate.skillVersionId, readSkillScopes(candidate.markdown));
       }
-      const needsSource = task.status === 'APPROVED' && input.action === 'approve' && task.namespace === sourceNamespace
-        && !sources.byRecordId(reviewRecord(task));
-      const result = needsSource ? task : await fromHub(() => review.decide(task.id, input.action, input.reason, currentTask => {
+      const result = await fromHub(() => review.decide(task.id, input.action, input.reason, currentTask => {
         actor = authorize(currentTask);
       }));
       const recordId = reviewRecord(result);
-      if (!needsSource) store.audit(actor.id, 'skill.review.' + input.action, recordId || result.slug, '成功',
-        `${input.action === 'approve' ? '批准发布' : '退回修订'} ${result.displayName} ${result.version}${result.reason ? '，' + result.reason : ''}`);
-      if (input.action === 'approve' && result.status === 'APPROVED' && recordId) {
-        sources.claim({ skillHubId: String(result.skillId), recordId, registry,
-          namespace: result.namespace, slug: result.slug, registryVersionId: String(result.skillVersionId) },
-        id => canReadSource(actor, id),
-        () => store.audit(actor.id, 'skill.source.claim', recordId, '成功', `关联办理方法 ${result.displayName} ${result.version}`));
-      }
-      return { status: reviewView(result).status };
+      const status = reviewStatus(result.status, recordId);
+      const action = input.action === 'reject' ? '退回修订' : status === 'PENDING_SOURCE_LINK' ? '通过审核，待关联来源' : '批准发布';
+      store.audit(actor.id, 'skill.review.' + input.action, recordId || result.slug, '成功',
+        `${action} ${result.displayName} ${result.version}${result.reason ? '，' + result.reason : ''}`);
+      return { status };
     },
     async claim(user, value, recordId, currentUser, expectedVersionId) {
       const target = selection(value);
