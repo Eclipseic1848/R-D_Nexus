@@ -54,7 +54,7 @@ const revisionOriginal = (assistantId, input) =>
   (assistantId === 'quote-preparation' || assistantId === 'governance-review') && input?.原文;
 
 export function streamedFields(assistantId, previewText, input) {
-  if (previewText) return ['answer'];
+  if (previewText && assistantId !== 'requirement-analysis') return ['answer'];
   if (revisionOriginal(assistantId, input)) return [];
   if (assistantId === 'workbench') return ['message'];
   if (assistantId === 'daily-worklog') return ['progress', 'blockers'];
@@ -216,7 +216,7 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
         if (!partial || Object.getPrototypeOf(partial) !== Object.prototype) return;
         value = original || draftPreviews.has(assistantId) ? parsePartial(json, Allow.OBJ | Allow.ARR) : partial;
         // 自撰文稿的栏目只有标题和正文，随已生成的段落展示；需查证的其他回复继续等待引用数组闭合。
-        if (previewText && assistantId !== 'workbench-compose') {
+        if (previewText && !['workbench-compose', 'requirement-analysis'].includes(assistantId)) {
           value = parsePartial(json, Allow.OBJ | Allow.STR);
           if (Object.hasOwn(partial, 'answer')) value.answer = partial.answer;
         }

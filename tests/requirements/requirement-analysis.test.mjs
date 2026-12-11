@@ -9,6 +9,7 @@ import test from 'node:test';
 import { ChatSession, defineTool } from 'coremind-ai';
 import manifest from '../../package.json' with { type: 'json' };
 import { modelParseAudit, runCoreMindJson } from '../../server/assistants/coremind-runtime.mjs';
+import { subscribeModelStream } from '../../server/assistants/model-stream.mjs';
 import { analyzeRequirement } from '../../server/requirements/requirement-analysis.mjs';
 import { createAnalysisWorkspace } from '../../server/requirements/analysis-workspace.mjs';
 import { chooseTurnSkills } from '../../server/skills/skill-selection.mjs';
@@ -136,6 +137,67 @@ test('附件核对可以只保存答复，沿用含人工字段的原评估', as
   });
   assert.equal(amended.analysis.requirements[0].id, draft.requirements[0].id);
   assert.equal(amended.analysis.requirements[0].acceptanceCriteria, '保留原件出处并记录复核人。');
+});
+
+test('关单分组的标题和总数来自同一份原件明细', async () => {
+  const materials = [
+    'A: 工单号 ｜ C: 计划关单日 ｜ D: 实际关单日',
+    'A: XJ-001 ｜ C: 2026-11-21 ｜ D: 2026-11-20',
+    'A: XJ-002 ｜ C: 2026-11-21 ｜ D: 2026-11-21',
+    'A: XJ-003 ｜ C: 2026-11-21 ｜ D: 2026-11-23',
+    'A: XJ-004 ｜ C: 2026-11-21',
+  ].map((text, index) => ({ id: String(index), materialId: 'workbook', sourceName: '关单台账.xlsx',
+    locator: `工作表「工单明细」第 ${index + 4} 行`, text }));
+  materials.push({ ...materials[0], id: 'totals', locator: '工作表「工单明细」第 10 行', text: 'A: 4 ｜ C: 0.5 ｜ D: 2026-11-21' });
+  const previousAnalysis = { requirements: [{ id: 'original', title: '巡检关单', evidence: [] }] };
+  const input = { messages: [{ id: 'question', role: 'user', content: '沿用原评估，按台账对照计划和实际关单日。' }], materials, previousAnalysis };
+  const incorrect = { reply: '提前关单（9 张）', analysis: null };
+  let verified;
+  const run = async request => {
+    const reading = await request.tools[0].execute({ materialId: 'workbook', locatorPrefix: '工作表「工单明细」', closeoutSummary: true });
+    assert.equal(reading.passages.length, 6);
+    verified = reading.closeoutSummary;
+    const events = new EventEmitter();
+    const deltas = [];
+    const stream = { signal: new AbortController().signal, reset() {}, delta: text => deltas.push(text) };
+    const preview = subscribeModelStream({ onEvent: listener => {
+      events.on('model', listener);
+      return () => events.off('model', listener);
+    } }, stream, request);
+    try {
+      preview.start();
+      events.emit('model', { type: 'text_delta', delta: '{"reply":["提前关单（9 张）"],' });
+      assert.deepEqual(deltas, []);
+      events.emit('model', { type: 'text_delta', delta: '"analysis":null}' });
+      events.emit('model', { type: 'turn_end' });
+      assert.equal(deltas.join(''), verified);
+    } finally { preview.close(); }
+    return { value: incorrect };
+  };
+  const first = await analyzeRequirement(input, { run });
+  assert.equal(first.reply, verified);
+  assert.equal(first.analysis, previousAnalysis);
+  assert.match(first.reply, /提前关单（1 张）[^\n]*XJ-001[^\n]*第 5 行/u);
+  assert.match(first.reply, /当天关单（1 张）[^\n]*XJ-002/u);
+  assert.match(first.reply, /逾期关单（1 张）[^\n]*XJ-003/u);
+  assert.match(first.reply, /待核对日期（1 张）[^\n]*XJ-004/u);
+  assert.match(first.reply, /共 4 张，按时关单 2 张/u);
+  materials[3] = { ...materials[3], text: 'A: XJ-003 ｜ C: 2026-11-21 ｜ D: 2026-11-20' };
+  const second = await analyzeRequirement(input, { run });
+  assert.match(second.reply, /提前关单（2 张）[^\n]*XJ-001[^\n]*XJ-003/u);
+  assert.match(second.reply, /共 4 张，按时关单 3 张/u);
+  await analyzeRequirement(input, { run: async request => {
+    const reading = await request.tools[0].execute({ materialId: 'workbook', locatorPrefix: '工作表「工单明细」第 ', closeoutSummary: true });
+    assert.equal(reading.closeoutSummary, undefined);
+    return { value: incorrect };
+  } });
+  materials[0] = { ...materials[0], materialTruncated: true };
+  const incomplete = await analyzeRequirement(input, { run: async request => {
+    const actual = await request.tools[0].execute({ materialId: 'workbook', closeoutSummary: true });
+    assert.equal(actual.closeoutSummary, undefined);
+    return { value: { reply: '台账只读到部分行，请补齐原件。', analysis: null } };
+  } });
+  assert.equal(incomplete.reply, '台账只读到部分行，请补齐原件。');
 });
 
 test('判断依据只标记原文支持的投入字段', async () => {

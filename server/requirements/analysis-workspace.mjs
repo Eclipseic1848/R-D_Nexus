@@ -109,6 +109,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
         const messages = [...thread.messages, userMessage];
         const sources = materials.flatMap(material => material.excerpts.map(excerpt => ({
           id: excerpt.id, materialId: material.id, sourceName: material.name, locator: excerpt.location, text: excerpt.text,
+          ...(material.truncated && { materialTruncated: true }),
         })));
         for (const { recordId } of Object.values(thread.savedItems || {})) {
           const origin = store.analysisOrigin(recordId);
