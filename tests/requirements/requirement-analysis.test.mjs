@@ -147,15 +147,18 @@ test('关单分组的标题和总数来自同一份原件明细', async () => {
     'A: XJ-003 ｜ C: 2026-11-21 ｜ D: 2026-11-23',
     'A: XJ-004 ｜ C: 2026-11-21',
   ].map((text, index) => ({ id: String(index), materialId: 'workbook', sourceName: '关单台账.xlsx',
-    locator: `工作表「工单明细」第 ${index + 4} 行`, text }));
-  materials.push({ ...materials[0], id: 'totals', locator: '工作表「工单明细」第 10 行', text: 'A: 4 ｜ C: 0.5 ｜ D: 2026-11-21' });
+    locator: `工作表「工单明细」第 ${index + (index > 1 ? 5 : 4)} 行`, text }));
+  materials.push({ ...materials[0], id: 'totals-heading', locator: '工作表「工单明细」第 10 行',
+    text: 'A: 到期总数 ｜ B: 按时关单数 ｜ C: 按时关单率 ｜ D: 统计起始' });
+  materials.push({ ...materials[0], id: 'totals', locator: '工作表「工单明细」第 11 行', text: 'A: 4 ｜ C: 0.5 ｜ D: 2026-11-21' });
+  materials.push(...materials.slice(0, 5).map(row => ({ ...row, id: `other-${row.id}`, locator: row.locator.replace('工单明细', '对照表') })));
   const previousAnalysis = { requirements: [{ id: 'original', title: '巡检关单', evidence: [] }] };
-  const input = { messages: [{ id: 'question', role: 'user', content: '沿用原评估，按台账对照计划和实际关单日。' }], materials, previousAnalysis };
+  const input = { messages: [{ id: 'question', role: 'user', content: '沿用原评估，按工单明细对照计划和实际关单日。' }], materials, previousAnalysis };
   const incorrect = { reply: '提前关单（9 张）', analysis: null };
   let verified;
   const run = async request => {
     const reading = await request.tools[0].execute({ materialId: 'workbook', locatorPrefix: '工作表「工单明细」', closeoutSummary: true });
-    assert.equal(reading.passages.length, 6);
+    assert.equal(reading.passages.length, 7);
     verified = reading.closeoutSummary;
     const events = new EventEmitter();
     const deltas = [];
@@ -189,15 +192,18 @@ test('关单分组的标题和总数来自同一份原件明细', async () => {
   await analyzeRequirement(input, { run: async request => {
     const reading = await request.tools[0].execute({ materialId: 'workbook', locatorPrefix: '工作表「工单明细」第 ', closeoutSummary: true });
     assert.equal(reading.closeoutSummary, undefined);
+    const otherSheet = await request.tools[0].execute({ materialId: 'workbook', locatorPrefix: '工作表「对照表」', closeoutSummary: true });
+    assert.equal(otherSheet.closeoutSummary, undefined);
     return { value: incorrect };
   } });
   materials[0] = { ...materials[0], materialTruncated: true };
   const incomplete = await analyzeRequirement(input, { run: async request => {
-    const actual = await request.tools[0].execute({ materialId: 'workbook', closeoutSummary: true });
-    assert.equal(actual.closeoutSummary, undefined);
-    return { value: { reply: '台账只读到部分行，请补齐原件。', analysis: null } };
+    const actual = await request.tools[0].execute({ materialId: 'workbook', locatorPrefix: '工作表「工单明细」', closeoutSummary: true });
+    assert.match(actual.closeoutSummary, /只读到部分原文，无法核对全表总数/u);
+    return { value: { reply: '共 100 张，按时关单 100 张。', analysis: null } };
   } });
-  assert.equal(incomplete.reply, '台账只读到部分行，请补齐原件。');
+  assert.match(incomplete.reply, /只读到部分原文，无法核对全表总数/u);
+  assert.doesNotMatch(incomplete.reply, /100/u);
 });
 
 test('判断依据只标记原文支持的投入字段', async () => {

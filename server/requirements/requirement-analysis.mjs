@@ -81,15 +81,19 @@ function estimateText(value, field, basis) {
   return currencies.size === 1 ? `${value} ${[...currencies][0]}` : null;
 }
 
-function summarizeCloseout(passages) {
-  if (!passages.length || passages.some(row => row.materialTruncated)) return '';
+const sheetLocation = /^(工作表「([^」]+)」)第 (\d+) 行$/u;
+
+function summarizeCloseout(passages, namedSheet) {
+  if (!passages.length) return '';
   const rows = passages.map(row => ({
-    position: /^(工作表「[^」]+」)第 (\d+) 行$/u.exec(row.locator),
+    position: sheetLocation.exec(row.locator),
     cells: new Map([...row.text.matchAll(/(?:^| ｜ )([A-Z]+): (.*?)(?= ｜ [A-Z]+: |$)/gsu)]
       .map(([, column, value]) => [column, value.trim()])),
   }));
   const sheet = rows[0].position?.[1];
-  if (!sheet || rows.some(row => row.position?.[1] !== sheet)) return '';
+  if (!sheet || (namedSheet && rows[0].position[2] !== namedSheet) || rows.some(row => row.position?.[1] !== sheet)) return '';
+  const source = `《${passages[0].sourceName}》${sheet}`;
+  if (passages.some(row => row.materialTruncated)) return `${source}只读到部分原文，无法核对全表总数。请提供完整的工单明细。`;
   const labels = [/^(?:工单号|工单编号)$/u, /^计划关单日期?$/u, /^实际关单日期?$/u];
   const columns = rows.map(row => labels.map(label => [...row.cells].find(([, value]) => label.test(value))?.[0]));
   const heading = columns.findIndex(group => group.every(Boolean));
@@ -100,11 +104,20 @@ function summarizeCloseout(passages) {
     return validCalendarDate(day) ? day : '';
   };
   const orders = [];
-  for (const [offset, row] of rows.slice(heading + 1).entries()) {
+  for (const row of rows.slice(heading + 1)) {
+    const values = [...row.cells.values()];
+    if (values.includes('到期总数') && values.includes('按时关单数')) break;
     const code = row.cells.get(id);
-    const line = Number(row.position[2]);
-    if (line !== Number(rows[heading].position[2]) + offset + 1 || !/^(?=.*\d)[\p{L}\d._/-]+$/u.test(code || '')) break;
-    orders.push({ code, line, plan: businessDate(row.cells.get(plan)), actual: businessDate(row.cells.get(actual)) });
+    const planCell = row.cells.get(plan), actualCell = row.cells.get(actual);
+    const planned = businessDate(planCell), closed = businessDate(actualCell);
+    if (!/^(?=.*\d)[\p{L}\d._/-]+$/u.test(code || '')) {
+      if (planned || closed) return '';
+      continue;
+    }
+    if ((planCell && !planned) || (actualCell && !closed)) {
+      return `${source}第 ${row.position[3]} 行的关单日期无法识别，核对日期后才能确定各组数量。`;
+    }
+    orders.push({ code, line: row.position[3], plan: planned, actual: closed });
   }
   if (!orders.length || new Set(orders.map(row => row.code)).size !== orders.length) return '';
   const groups = [[], [], [], []];
@@ -114,7 +127,7 @@ function summarizeCloseout(passages) {
   }
   const names = ['提前关单', '当天关单', '逾期关单', '待核对日期'];
   const lines = groups.map((items, i) => `- ${names[i]}（${items.length} 张）${items.length ? ' ' + items.join('、') : ''}`);
-  return [`《${passages[0].sourceName}》${sheet}`, lines.join('\n'),
+  return [source, lines.join('\n'),
     `共 ${orders.length} 张，按时关单 ${groups[0].length + groups[1].length} 张。`].join('\n\n');
 }
 
@@ -183,6 +196,7 @@ export async function analyzeRequirement({
     previousAnalysis,
   };
   const hasDraft = Boolean(previousAnalysis?.requirements?.length);
+  const question = messages.findLast(message => message.role === 'user')?.content || '';
   let closeoutReply;
   const readSources = defineTool({
     name: 'read_requirement_sources',
@@ -209,7 +223,10 @@ export async function analyzeRequirement({
         const passages = allSources.filter(source => source.materialId === requestedMaterialId
           && (!locatorPrefix || source.locator?.startsWith(locatorPrefix)));
         if (hasDraft && closeoutSummary) {
-          closeoutReply = !locatorPrefix || /^工作表「[^」]+」$/u.test(locatorPrefix) ? summarizeCloseout(passages) : '';
+          const named = new Set(allSources.map(source => sheetLocation.exec(source.locator)?.[2])
+            .filter(sheet => sheet && question.includes(sheet)));
+          closeoutReply = named.size <= 1 && (!locatorPrefix || /^工作表「[^」]+」$/u.test(locatorPrefix))
+            ? summarizeCloseout(passages, [...named][0]) : '';
         }
         currentAssistantUsage()?.recordStep('已回查需求分析材料', {
           source: passages[0]?.sourceName || '本轮附件', action: '按附件和原文位置一次读取相关段落',
