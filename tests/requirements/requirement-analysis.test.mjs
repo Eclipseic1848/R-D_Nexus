@@ -153,7 +153,7 @@ test('关单分组的标题和总数来自同一份原件明细', async () => {
   materials.push({ ...materials[0], id: 'totals', locator: '工作表「工单明细」第 11 行', text: 'A: 4 ｜ C: 0.5 ｜ D: 2026-11-21' });
   materials.push(...materials.slice(0, 5).map(row => ({ ...row, id: `other-${row.id}`, locator: row.locator.replace('工单明细', '对照表') })));
   const previousAnalysis = { requirements: [{ id: 'original', title: '巡检关单', evidence: [] }] };
-  const input = { messages: [{ id: 'question', role: 'user', content: '沿用原评估，按工单明细对照计划和实际关单日。' }], materials, previousAnalysis };
+  const input = { messages: [{ id: 'question', role: 'user', content: '沿用原评估。按工单明细的计划和实际日期列出提前、当天、逾期各组的工单号和数量，再给总数和按时数。' }], materials, previousAnalysis };
   const incorrect = { reply: '提前关单（9 张）', analysis: null };
   let verified;
   const run = async request => {
@@ -189,6 +189,26 @@ test('关单分组的标题和总数来自同一份原件明细', async () => {
   const second = await analyzeRequirement(input, { run });
   assert.match(second.reply, /提前关单（2 张）[^\n]*XJ-001[^\n]*XJ-003/u);
   assert.match(second.reply, /共 4 张，按时关单 3 张/u);
+  const taskReply = '前置为派单记录。处理人提交凭证，交付设备编号和记录，复核人从工单明细核验。';
+  for (const [content, includeSummary] of [
+    ['沿用原评估。请只根据本次需求分析里的原始需求和台账，把 XJ-007 的办理拆成可独立交付的实施任务建议。每项写前置、实际业务岗位、交付物、验法和原文位置。本轮只出工作建议。', false],
+    ['先汇总工单明细中提前、当天、逾期各组数量，再把 XJ-003 的办理拆成实施任务。', true],
+    ['不用汇总提前、当天、逾期的总数，请回查 XJ-003 的日期。', false],
+  ]) {
+    let expectedReply;
+    const result = await analyzeRequirement({ ...input, messages: [...input.messages, { id: 'follow-up', role: 'user', content }] }, { run: async request => {
+      const reading = await request.tools[0].execute({ materialId: 'workbook', locatorPrefix: '工作表「工单明细」', closeoutSummary: true });
+      assert.equal(reading.passages.length, 7);
+      if (includeSummary) assert.match(reading.closeoutSummary, /共 4 张，按时关单 3 张/u);
+      else assert.equal(reading.closeoutSummary, undefined);
+      expectedReply = includeSummary ? `${reading.closeoutSummary}\n\n${taskReply}` : taskReply;
+      const value = { reply: expectedReply, analysis: null };
+      assert.equal(request.previewText(value), expectedReply);
+      return { value };
+    } });
+    assert.equal(result.reply, expectedReply);
+    assert.equal(result.analysis, previousAnalysis);
+  }
   await analyzeRequirement(input, { run: async request => {
     const reading = await request.tools[0].execute({ materialId: 'workbook', locatorPrefix: '工作表「工单明细」第 ', closeoutSummary: true });
     assert.equal(reading.closeoutSummary, undefined);
