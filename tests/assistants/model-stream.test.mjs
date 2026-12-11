@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
 import { randomBytes } from 'node:crypto';
@@ -455,7 +456,7 @@ for (const phase of ['初轮', '追问']) test('需求变更' + phase + '的两�
 test('测试设计从适用修订继续追问时，模型不再调工具也可在改稿完成前看到回复', { timeout: 30000 }, async t => {
   const quote = '可从任一需求定位对应版本', answer = '已补充重复提交的边界用例。';
   const generating = Promise.withResolvers(), remaining = Promise.withResolvers();
-  let verified, output, prompt, calls = 0;
+  let verified, attempts, prompt, calls = 0;
   const provider = createServer(async (req, res) => {
     const modelRequest = JSON.parse(Buffer.concat(await req.toArray()).toString('utf8'));
     prompt = modelRequest.messages[0].content;
@@ -463,8 +464,13 @@ test('测试设计从适用修订继续追问时，模型不再调工具也可�
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     const write = (content, reason = null) => res.write('data: ' + JSON.stringify({ id: 'review', model: 'deepseek-flash',
       choices: [{ index: 0, delta: { content }, finish_reason: reason }] }) + '\n\n');
-    if (output !== undefined) write(output, 'stop');
-    else {
+    if (attempts) {
+      const parts = attempts.length > 1 ? attempts.shift() : attempts[0];
+      for (const [index, part] of parts.entries()) {
+        write(part, index === parts.length - 1 ? 'stop' : null);
+        if (index < parts.length - 1) await delay(100);
+      }
+    } else {
       write('{\n"sourceIds": ["REV-017-2"],\n"answer": ["' + answer + '"],\n"changes": [\n{\n"action": "add",\n"title": "重复提交",\n');
       generating.resolve();
       await remaining.promise;
@@ -537,12 +543,14 @@ test('测试设计从适用修订继续追问时，模型不再调工具也可�
   assert.ok(verified.acceptanceCriteria.includes(quote));
 
   const draft = completed.messages.at(-1);
-  const ask = async body => {
-    output = body;
-    const reply = await post('/assistant/chat', { ...request, threadId: thread.id, previousMessageId: draft.id, reviewOf: draft.id,
+  let previousMessageId = draft.id;
+  const ask = async (...responses) => {
+    attempts = responses.map(parts => [parts].flat());
+    const reply = await post('/assistant/chat', { ...request, threadId: thread.id, previousMessageId, reviewOf: draft.id,
       message: '只核对现有用例依据，保持原草稿' }, { Cookie, Accept: 'text/event-stream' });
     return reply.text();
   };
+  const resultThread = frames => JSON.parse(frames.split('event: result\ndata: ')[1].split('\n')[0]).value.thread;
   const source = '[出处]\n{"sourceIds":["REV-017-2"]}\n';
   const advice = '[答复]\n现有用例可以沿用。\n[办理结果]\n';
   for (const invalid of [advice + '{"changes":[]}', source + advice + '{"changes":[]']) {
@@ -554,9 +562,39 @@ test('测试设计从适用修订继续追问时，模型不再调工具也可�
   const readOnly = await ask(source + advice + '{"changes":[]}');
   assert.match(readOnly, /event: result\n/u);
   assert.match(prompt, /(?:^|\n)\[出处\]\n[^\n]+\n\[答复\]\n[\s\S]+\n\[办理结果\]\n\{"changes":\[\]\}/u);
-  const saved = JSON.parse(readOnly.split('event: result\ndata: ')[1].split('\n')[0]).value.thread;
+  const saved = resultThread(readOnly);
   assert.deepEqual(saved.messages.at(-1).references.map(ref => ref.id), [request.contextId]);
   assert.equal(saved.messages.at(-1).content, '现有用例可以沿用。');
   assert.equal(saved.messages.at(-1).proposal, undefined);
   assert.deepEqual(saved.messages.find(message => message.id === draft.id).testDesign.cases, draft.testDesign.cases);
+
+  previousMessageId = saved.messages.at(-1).id;
+  const conclusion = '现有用例可以沿用，保留“再次提交”的操作步骤。';
+  const start = source + '[答复]\n' + conclusion + '\n';
+  const finish = '\n[办理结果]\n{"changes":[]}';
+  const splitQuote = [start + '对应验收条件原文是：“无需保留', '任何修订依据。”' + finish];
+  const success = start + `对应验收条件原文是：“${quote}”。` + finish;
+  for (const invalidQuote of ['对应验收条件原句是："自动作废历史版本"。', '> 自动删除所有验收决策。']) {
+    const before = calls;
+    const failed = await ask(splitQuote, start + invalidQuote + finish);
+    assert.equal(/无需保留|任何修订依据|自动作废历史版本|自动删除所有验收决策/u.test(failed), false, '错误引文不应出现在 SSE 或保存回执');
+    assert.match(failed, /event: error\n/u);
+    assert.doesNotMatch(failed, /event: result\n/u);
+    assert.equal(calls - before, 2);
+  }
+  const before = calls;
+  const corrected = await ask(splitQuote, success);
+  assert.doesNotMatch(corrected, /无需保留|任何修订依据/u);
+  assert.match(corrected, /event: result\n/u);
+  assert.equal(calls - before, 2);
+  const afterCorrection = resultThread(corrected);
+  assert.equal(afterCorrection.messages.length, saved.messages.length + 2);
+  assert.equal(afterCorrection.messages.at(-1).content, conclusion + '\n对应验收条件原文是：“' + quote + '”。');
+  assert.equal(afterCorrection.messages.at(-1).proposal, undefined);
+  assert.deepEqual(afterCorrection.messages.find(message => message.id === draft.id).testDesign.cases, draft.testDesign.cases);
+
+  previousMessageId = afterCorrection.messages.at(-1).id;
+  const quoted = conclusion + '\n> “' + quote + '”';
+  const withBlock = await ask(source + '[答复]\n' + quoted + finish);
+  assert.equal(resultThread(withBlock).messages.at(-1).content, quoted);
 });
