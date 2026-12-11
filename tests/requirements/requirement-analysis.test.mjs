@@ -9,7 +9,7 @@ import test from 'node:test';
 import { ChatSession, defineTool } from 'coremind-ai';
 import manifest from '../../package.json' with { type: 'json' };
 import { modelParseAudit, runCoreMindJson } from '../../server/assistants/coremind-runtime.mjs';
-import { subscribeModelStream } from '../../server/assistants/model-stream.mjs';
+import { restoreModelText, subscribeModelStream } from '../../server/assistants/model-stream.mjs';
 import { analyzeRequirement } from '../../server/requirements/requirement-analysis.mjs';
 import { createAnalysisWorkspace } from '../../server/requirements/analysis-workspace.mjs';
 import { chooseTurnSkills } from '../../server/skills/skill-selection.mjs';
@@ -119,7 +119,6 @@ test('附件核对可以只保存答复，沿用含人工字段的原评估', as
   const input = { threadId: first.id, message: '沿用原评估，只核对附件日期。', materials: [
     { name: '核对原件.txt', content: Buffer.from('计划和实际均为11月21日。', 'utf8').toString('base64') },
   ] };
-  await assert.rejects(workspace.chat(user, input, { run: async () => ({ value: { reply } }) }), { status: 502 });
   const row = await workspace.chat(user, input, { run: async request => {
     assert.match(request.systemPrompt, /"analysis":null/u);
     const uploaded = request.input.sources.find(source => source.sourceName === '核对原件.txt');
@@ -132,6 +131,20 @@ test('附件核对可以只保存答复，沿用含人工字段的原评估', as
   assert.equal(row.messages.at(-1).copyText, reply);
   assert.equal(row.materials.length, 1);
   assert.equal(Buffer.from(workspace.material(user, first.id, row.materials[0].id).content).toString('utf8'), '计划和实际均为11月21日。');
+  const workAdvice = { threadId: first.id, message: '沿用原评估。请只根据本次需求分析里的原始需求和台账，把 XJ-007 的办理拆成可独立交付的实施任务建议。每项写前置、实际业务岗位、交付物、验法和原文位置。本轮只出工作建议。' };
+  const taskParts = ['前置为已派单。', '处理人交付风道清理记录，复核人按台账第 11 行核对。'];
+  const omitted = async () => ({ value: restoreModelText({ reply: taskParts, composerPrediction: '换一张工单呢？' }, ['reply'], 'requirement-analysis') });
+  const advised = await workspace.chat(user, workAdvice, { run: omitted });
+  assert.deepEqual(advised.analysis, draft);
+  assert.equal(advised.messages.at(-1).copyText, taskParts.join(''));
+  assert.equal(store.thread(user.id, first.id).messages.at(-1).copyText, taskParts.join(''));
+  await assert.rejects(workspace.chat(user, { ...workAdvice,
+    message: '沿用原评估。把验收条件改为登记复核人，本轮只出工作建议。',
+  }, { run: omitted }), { status: 502 });
+  await assert.rejects(workspace.chat(user, workAdvice, {
+    run: async () => ({ value: { reply, analysis: {} } }),
+  }), { status: 502 });
+  await assert.rejects(workspace.chat(user, { message: workAdvice.message }, { run: omitted }), { status: 502 });
   const amended = await workspace.chat(user, { threadId: first.id, message: '验收再补一项：记录复核人。' }, {
     run: async () => completion([{ id: draft.requirements[0].id, title: '凭证核对', acceptanceCriteria: '保留原件出处并记录复核人。' }]),
   });
