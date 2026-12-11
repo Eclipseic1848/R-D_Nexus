@@ -1,0 +1,17 @@
+services:
+  runner:
+    build: .
+    init: true
+    cpus: ${RUNNER_CPUS:-4}
+    mem_limit: ${RUNNER_MEMORY:-6g}
+    shm_size: 1g
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+    networks: [ci]
+
+networks:
+  ci:
+    external: true
+    name: rd-nexus-ci
