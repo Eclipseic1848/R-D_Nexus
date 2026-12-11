@@ -170,14 +170,14 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           result: `本轮新增 ${addedMaterials.length} 份材料，可用的材料段落和历史评估共 ${sources.length} 条。找到 ${knowledge.length} 条知识、${skills.length} 项办理方法。`,
         });
         if (clarification) currentAssistantStream()?.delta(clarification.question);
-        const { reply, analysis, model, runtime } = clarification ? {
+        const { reply, analysis, model, runtime, analysisRetained } = clarification ? {
           reply: clarification.question, analysis: thread.analysis ?? { summary: '', requirements: [] },
           model: clarification.runtime?.model, runtime: clarification.runtime,
         } : await analyzeRequirement({
           messages, materials: sources, previousAnalysis: thread.analysis,
           sessionId: userMessage.id, skills: turnSkills, knowledge, ...(preferred && { preferredSkillId: preferred.id }),
         }, runtimeOptions);
-        const cited = new Set(analysis.requirements.flatMap(item => item.evidence.map(evidence => evidence.sourceId)));
+        const cited = new Set(analysisRetained ? [] : analysis.requirements.flatMap(item => item.evidence.map(evidence => evidence.sourceId)));
         const reuse = {
           knowledge: knowledge.filter(entry => cited.has(entry.id)).map(entry => ({
             id: entry.id, title: entry.sourceName, version: entry.version, recordId: entry.recordId,
@@ -192,14 +192,17 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           ...thread,
           title: thread.title || (message ? message.split(/\r?\n/)[0].slice(0, 46) : addedMaterials[0].name),
           messages: [...messages, { id: randomUUID(), role: 'assistant', content: reply,
-            copyText: requirementReplyText(reply, analysis), createdAt: updatedAt,
+            copyText: analysisRetained ? reply : requirementReplyText(reply, analysis), createdAt: updatedAt,
             ...(reuse.skills.length && { skillLoads: reuse.skills }) }],
           materials, analysis, model, runtime, reuse, knowledgeDependencies, updatedAt,
           selectedSkill: '',
         };
         const actor = checkSources();
         if (!canReadSources(actor, updated)) fail(403, '来源权限已更新，请重新分析');
-        currentAssistantUsage()?.recordStep('已核对需求分析的出处', {
+        if (analysisRetained) currentAssistantUsage()?.recordStep('已保留原需求评估', {
+          source: '本轮核对用到的资料和原评估', action: '核对相关资料的访问权限与版本', result: '新答复随原会话保存，继续沿用原评估。',
+        });
+        else currentAssistantUsage()?.recordStep('已核对需求分析的出处', {
           source: '本轮分析结果和仍可查看的原始依据', action: '按每项需求核对引用，并确认来源权限及版本',
           result: `整理了 ${analysis.requirements.length} 项需求，引用了 ${cited.size} 处不同来源，其中有 ${reuse.knowledge.length} 条已发布知识。`,
         });
