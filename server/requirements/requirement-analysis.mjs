@@ -3,6 +3,7 @@ import { defineTool } from 'coremind-ai';
 import { catalog } from '../ontology/catalog.mjs';
 import { coreMindModel, modelReplyExample, runCoreMindJson } from '../assistants/coremind-runtime.mjs';
 import { currentAssistantUsage } from '../assistants/assistant-stream.mjs';
+import { validCalendarDate } from '../../shared/time/time.mjs';
 
 const estimateFields = ['people', 'hours', 'cost'];
 const evidenceFields = new Set(['description', 'scope', 'acceptanceCriteria', 'capability', 'feasibility', ...estimateFields]);
@@ -31,7 +32,7 @@ const instructions = hasDraft => `
 每条 evidence 的 sourceId 必须来自 inputs 中的 sources 或 confirmedAssessments。quote 只摘录直接支持判断的连续业务事实、明确的业务要求或计算参数。遇到“请分析”“如何引用”“按什么格式输出”和询问句时，只摘录其中已经明确的业务内容，例如原文中的费率，其余内容作为本轮办理要求。fields 只列该段原文实际支持的字段。
 分析前使用 read_requirement_sources 核对本轮授权的材料。要核对同一附件的多行或多段时，用 materialId 一次读取。若仅核对其中一张表，把资料位置共同的工作表名称前缀传给 locatorPrefix，例如“工作表「工单明细」”。引用时仍使用每行原有的 sourceId 和原文。引用获准的知识条目时，先核对其适用范围。旧消息与当前材料矛盾时，以本轮材料为准。
 用中文输出 JSON。reply 和 summary 使用普通文字。reply 先回答用户本轮的问题，评估有更新时再说明改了什么。缺依据时，问一个最能推进评估的问题。直接用销售、产品和研发办理需求时使用的语言，写结论、待确认事项和下一步。工具、模型配置、内部处理步骤及预先澄清与本次业务无关的内容不写入对话。reply、summary 和 feasibility 写主要结论，具体投入和依据填入各自字段。
-${hasDraft ? `已有评估且本轮只核对、计算或解释资料，没有要求改评估时，analysis 必须为 null，由平台保留原评估。只回答本轮问题并给出原文位置。示例：
+${hasDraft ? `已有评估且本轮只核对、计算或解释资料，没有要求改评估时，analysis 必须为 null，由平台保留原评估。只回答本轮问题并给出原文位置。本轮只要求按计划和实际关单日汇总整张工单明细时，批读该工作表并传 closeoutSummary: true。有核算结果时，reply 只需简短确认，平台会展示分组明细。示例：
 {"reply":${modelReplyExample('已核对工单明细第 5 行，计划和实际是同一天。')},"analysis":null}
 ` : ''}首次分析或本轮确需更新评估时，按以下完整格式返回。示例仅用于说明字段：
 {"reply":${modelReplyExample('现有材料确认了图片范围。', '现有产品支持这两类图片吗？')},"analysis":{"summary":"范围已缩小，待核对产品能力。","requirements":[{"id":"","title":"导入图片","description":"上传图片供标注","scope":"首期支持两类图片","acceptanceCriteria":"等用户确认这两类图片的规格及抽检口径","capability":"待查产品说明","feasibility":"待确认已有能力和研发排期","people":null,"hours":null,"cost":null,"missingInformation":"需明确两类图片的规格及抽检口径","evidence":[{"sourceId":"输入已有的来源编号","quote":"首期支持两类图片","fields":["scope"]}]}]}}
@@ -78,6 +79,56 @@ function estimateText(value, field, basis) {
     if (/(?:美元|\bUSD\b|US\$)/iu.test(quote)) currencies.add('美元');
   }
   return currencies.size === 1 ? `${value} ${[...currencies][0]}` : null;
+}
+
+const sheetLocation = /^(工作表「([^」]+)」)第 (\d+) 行$/u;
+
+function summarizeCloseout(passages, namedSheet) {
+  if (!passages.length) return '';
+  const rows = passages.map(row => ({
+    position: sheetLocation.exec(row.locator),
+    cells: new Map([...row.text.matchAll(/(?:^| ｜ )([A-Z]+): (.*?)(?= ｜ [A-Z]+: |$)/gsu)]
+      .map(([, column, value]) => [column, value.trim()])),
+  }));
+  const sheet = rows[0].position?.[1];
+  if (!sheet || (namedSheet && rows[0].position[2] !== namedSheet) || rows.some(row => row.position?.[1] !== sheet)) return '';
+  const source = `《${passages[0].sourceName}》${sheet}`;
+  if (passages.some(row => row.materialTruncated)) return `${source}只读到部分原文，无法核对全表总数。请提供完整的工单明细。`;
+  const labels = [/^(?:工单号|工单编号)$/u, /^计划关单日期?$/u, /^实际关单日期?$/u];
+  const columns = rows.map(row => labels.map(label => [...row.cells].find(([, value]) => label.test(value))?.[0]));
+  const heading = columns.findIndex(group => group.every(Boolean));
+  if (heading < 0) return '';
+  const [id, plan, actual] = columns[heading];
+  const businessDate = value => {
+    const day = value?.match(/^\d{4}-\d\d-\d\d(?=$|[ T])/u)?.[0];
+    return validCalendarDate(day) ? day : '';
+  };
+  const orders = [];
+  for (const row of rows.slice(heading + 1)) {
+    const values = [...row.cells.values()];
+    if (values.includes('到期总数') && values.includes('按时关单数')) break;
+    const code = row.cells.get(id);
+    const planCell = row.cells.get(plan), actualCell = row.cells.get(actual);
+    const planned = businessDate(planCell), closed = businessDate(actualCell);
+    if (!/^(?=.*\d)[\p{L}\d._/-]+$/u.test(code || '')) {
+      if (planned || closed) return '';
+      continue;
+    }
+    if ((planCell && !planned) || (actualCell && !closed)) {
+      return `${source}第 ${row.position[3]} 行的关单日期无法识别，核对日期后才能确定各组数量。`;
+    }
+    orders.push({ code, line: row.position[3], plan: planned, actual: closed });
+  }
+  if (!orders.length || new Set(orders.map(row => row.code)).size !== orders.length) return '';
+  const groups = [[], [], [], []];
+  for (const row of orders) {
+    const index = !row.plan || !row.actual ? 3 : row.actual < row.plan ? 0 : row.actual === row.plan ? 1 : 2;
+    groups[index].push(`${row.code}（第 ${row.line} 行）`);
+  }
+  const names = ['提前关单', '当天关单', '逾期关单', '待核对日期'];
+  const lines = groups.map((items, i) => `- ${names[i]}（${items.length} 张）${items.length ? ' ' + items.join('、') : ''}`);
+  return [source, lines.join('\n'),
+    `共 ${orders.length} 张，按时关单 ${groups[0].length + groups[1].length} 张。`].join('\n\n');
 }
 
 function resultOf(result, sources, previousAnalysis) {
@@ -144,6 +195,9 @@ export async function analyzeRequirement({
     sources: allSources.filter(source => source.sourceType !== 'confirmed-assessment'),
     previousAnalysis,
   };
+  const hasDraft = Boolean(previousAnalysis?.requirements?.length);
+  const question = messages.findLast(message => message.role === 'user')?.content || '';
+  let closeoutReply;
   const readSources = defineTool({
     name: 'read_requirement_sources',
     description: '按资料编号读单段，或按附件编号一次读多段。不填写编号时返回资料清单。',
@@ -153,11 +207,12 @@ export async function analyzeRequirement({
         sourceId: { type: 'string', description: '本轮资料段落编号' },
         materialId: { type: 'string', description: '本轮资料清单中的附件编号' },
         locatorPrefix: { type: 'string', description: '与附件编号一起使用，仅返回位置以此开头的段落' },
+        closeoutSummary: { type: 'boolean', description: '本轮只求整张工单明细的关单日期分组时，请随附件编号和工作表传 true' },
       },
       additionalProperties: false,
     },
     effect: { operations: ['read'], reversible: true },
-    execute: async ({ sourceId, materialId: requestedMaterialId, locatorPrefix }) => {
+    execute: async ({ sourceId, materialId: requestedMaterialId, locatorPrefix, closeoutSummary }) => {
       if (sourceId) {
         const found = sources.get(sourceId);
         currentAssistantUsage()?.recordStep('已回查需求分析材料', { source: '本轮可引用的对话、附件摘录和知识',
@@ -167,11 +222,20 @@ export async function analyzeRequirement({
       if (requestedMaterialId) {
         const passages = allSources.filter(source => source.materialId === requestedMaterialId
           && (!locatorPrefix || source.locator?.startsWith(locatorPrefix)));
+        if (hasDraft && closeoutSummary) {
+          const named = new Set(allSources.map(source => sheetLocation.exec(source.locator)?.[2])
+            .filter(sheet => sheet && question.includes(sheet)));
+          closeoutReply = named.size <= 1 && (!locatorPrefix || /^工作表「[^」]+」$/u.test(locatorPrefix))
+            ? summarizeCloseout(passages, [...named][0]) : '';
+        }
+        const summary = closeoutSummary && closeoutReply;
         currentAssistantUsage()?.recordStep('已回查需求分析材料', {
-          source: passages[0]?.sourceName || '本轮附件', action: '按附件和原文位置一次读取相关段落',
-          result: passages.length ? `已读取 ${passages.length} 段原文。` : '未找到对应的原文位置。',
+          source: passages[0]?.sourceName || '本轮附件',
+          action: summary ? '一次读取工作表，核对计划和实际关单日' : '按附件和原文位置一次读取相关段落',
+          result: summary ? summary.split('\n\n').at(-1)
+            : passages.length ? `已读取 ${passages.length} 段原文。` : '未找到对应的原文位置。',
         });
-        return passages.length ? { passages } : { found: false };
+        return passages.length ? { passages, ...(summary && { closeoutSummary: summary }) } : { found: false };
       }
       currentAssistantUsage()?.recordStep('已查看需求资料目录', { source: '本轮可引用的对话、附件摘录和知识',
         action: '列出可供分析的来源及其位置', result: `本轮有 ${allSources.length} 条来源可查。` });
@@ -180,9 +244,16 @@ export async function analyzeRequirement({
   });
   const { value, runtime } = await run({
     assistantId: 'requirement-analysis', sessionId, skills, tools: [{ ...readSources, reportsProgress: true }],
-    systemPrompt: `${instructions(Boolean(previousAnalysis?.requirements?.length))}\n本体业务定义：${JSON.stringify(ontology)}`,
+    systemPrompt: `${instructions(hasDraft)}\n本体业务定义：${JSON.stringify(ontology)}`,
+    ...(hasDraft && { previewText: partial => {
+      if (!closeoutReply) return partial.reply;
+      if (partial.analysis === null) return closeoutReply;
+      if (partial.analysis?.requirements?.length) return partial.reply;
+    } }),
     ...(preferredSkillId && { preferredSkillId }),
     input,
   }, runtimeOptions);
-  return { ...resultOf(value, sources, previousAnalysis), model: runtime?.model ?? coreMindModel, runtime };
+  const result = resultOf(value, sources, previousAnalysis);
+  if (result.analysisRetained && closeoutReply) result.reply = closeoutReply;
+  return { ...result, model: runtime?.model ?? coreMindModel, runtime };
 }

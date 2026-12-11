@@ -1,0 +1,15 @@
+[Unit]
+Description=R&D Nexus GitHub Actions Runner
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/rd-nexus-actions-runner
+ExecStartPre=/usr/bin/bash /opt/rd-nexus-actions-runner/network.sh
+ExecStart=/usr/bin/env docker compose up --no-build --no-recreate --abort-on-container-exit --exit-code-from runner
+ExecStop=/usr/bin/env docker compose stop --timeout 25
+Restart=always
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

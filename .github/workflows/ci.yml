@@ -4,16 +4,30 @@ on: pull_request
 permissions:
   contents: read
 
+# 服务器到 GitHub 的 Git 连接偶尔中断，缩短停滞等待以便检出步骤重试。
+env:
+  GIT_CONFIG_COUNT: '3'
+  GIT_CONFIG_KEY_0: http.version
+  GIT_CONFIG_VALUE_0: HTTP/1.1
+  GIT_CONFIG_KEY_1: http.lowSpeedLimit
+  GIT_CONFIG_VALUE_1: '256'
+  GIT_CONFIG_KEY_2: http.lowSpeedTime
+  GIT_CONFIG_VALUE_2: '25'
+
 jobs:
   dependency-audit:
     name: 依赖安全检查
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, linux, rd-nexus-ci]
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
+          package-manager-cache: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -29,18 +43,20 @@ jobs:
           python -m pip_audit --strict --no-deps --disable-pip -r requirements.txt
 
   verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, linux, rd-nexus-ci]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
-          cache: npm
+          package-manager-cache: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-          cache: pip
       - run: npm ci
       - run: python -m pip install -r requirements.txt
       - run: npm run lint
@@ -48,5 +64,5 @@ jobs:
       - run: npm run eval:agents -- --variants-only
       - run: npm run build
       - run: npm run test:sites
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install chromium
       - run: npm run test:browser
