@@ -93,6 +93,51 @@ test('缺少模型凭据时返回可公开的业务错误', async () => {
   }), { status: 503, message: '助手服务暂不可用，请联系管理员。' });
 });
 
+test('附件核对可以只保存答复，沿用含人工字段的原评估', async t => {
+  const user = { id: 'reader' };
+  const store = openStore(':memory:', undefined, 'requirement-fixture-password', { username: user.id, name: '经办人' });
+  t.after(() => store.close());
+  const policy = { id: 'policy', recordId: 'published-policy', sourceName: '验收记录规则', version: 1, locator: '第一条', text: '保留原件出处。' };
+  let knowledge = [policy];
+  const workspace = createAnalysisWorkspace(store, { retrieve: () => ({ skills: [], knowledge }) }, undefined,
+    thread => thread.knowledgeDependencies || []);
+  const reply = '工作表第 5 行的计划和实际为同一天。';
+  const readOnly = { value: { reply, analysis: null } };
+  await assert.rejects(workspace.chat(user, { message: '分析一期范围。' }, { run: async () => readOnly }), { status: 502 });
+  const first = await workspace.chat(user, { message: '第一期只做凭证核对。' }, {
+    run: async () => completion([{ title: '凭证核对', acceptanceCriteria: policy.text,
+      evidence: [{ sourceId: policy.id, quote: policy.text, fields: ['acceptanceCriteria'] }] }]),
+  });
+  assert.equal(first.reuse.knowledge[0].id, policy.id);
+  knowledge = [];
+  const original = store.thread(user.id, first.id);
+  const draft = { ...original.analysis, requirements: original.analysis.requirements.map(item => ({
+    ...item, estimateBasis: '经办人按原件确认的口径', editedFields: ['estimateBasis'],
+  })) };
+  store.saveThread(user.id, { ...original, analysis: draft });
+  const input = { threadId: first.id, message: '沿用原评估，只核对附件日期。', materials: [
+    { name: '核对原件.txt', content: Buffer.from('计划和实际均为11月21日。', 'utf8').toString('base64') },
+  ] };
+  await assert.rejects(workspace.chat(user, input, { run: async () => ({ value: { reply } }) }), { status: 502 });
+  const row = await workspace.chat(user, input, { run: async request => {
+    assert.match(request.systemPrompt, /"analysis":null/u);
+    const uploaded = request.input.sources.find(source => source.sourceName === '核对原件.txt');
+    assert.equal((await request.tools[0].execute({ materialId: uploaded.materialId })).passages[0].text, '计划和实际均为11月21日。');
+    return readOnly;
+  } });
+  assert.deepEqual(row.analysis, draft);
+  assert.deepEqual(row.reuse.knowledge, []);
+  assert.ok(row.knowledgeDependencies.includes(policy.recordId));
+  assert.equal(row.messages.at(-1).copyText, reply);
+  assert.equal(row.materials.length, 1);
+  assert.equal(Buffer.from(workspace.material(user, first.id, row.materials[0].id).content).toString('utf8'), '计划和实际均为11月21日。');
+  const amended = await workspace.chat(user, { threadId: first.id, message: '验收再补一项：记录复核人。' }, {
+    run: async () => completion([{ id: draft.requirements[0].id, title: '凭证核对', acceptanceCriteria: '保留原件出处并记录复核人。' }]),
+  });
+  assert.equal(amended.analysis.requirements[0].id, draft.requirements[0].id);
+  assert.equal(amended.analysis.requirements[0].acceptanceCriteria, '保留原件出处并记录复核人。');
+});
+
 test('判断依据只标记原文支持的投入字段', async () => {
   const request = '给每一项投入、范围和验收标记可逐字核对的附件原文。';
   const scope = '首期只覆盖仓库巡检。';
