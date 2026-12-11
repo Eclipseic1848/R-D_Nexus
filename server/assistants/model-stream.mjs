@@ -24,7 +24,7 @@ const draftPreviews = new Set(['analysis-learning', 'analysis-learning-review', 
 
 export function changeMarkdownField(assistantId) {
   if (assistantId === 'requirement-change-impact') return 'summary';
-  if (assistantId === 'requirement-change-impact-review') return 'answer';
+  if (assistantId === 'requirement-change-impact-review' || assistantId === 'test-design-review') return 'answer';
 }
 
 // 正文先随已脱敏事件送达，办理结果只在整轮结束后解析。追问沿用业务层的出处校验。

@@ -455,17 +455,21 @@ for (const phase of ['初轮', '追问']) test('需求变更' + phase + '的两�
 test('测试设计从适用修订继续追问时，模型不再调工具也可在改稿完成前看到回复', { timeout: 30000 }, async t => {
   const quote = '可从任一需求定位对应版本', answer = '已补充重复提交的边界用例。';
   const generating = Promise.withResolvers(), remaining = Promise.withResolvers();
-  let verified, calls = 0;
+  let verified, output, prompt, calls = 0;
   const provider = createServer(async (req, res) => {
-    await req.toArray();
+    const modelRequest = JSON.parse(Buffer.concat(await req.toArray()).toString('utf8'));
+    prompt = modelRequest.messages[0].content;
     calls++;
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     const write = (content, reason = null) => res.write('data: ' + JSON.stringify({ id: 'review', model: 'deepseek-flash',
       choices: [{ index: 0, delta: { content }, finish_reason: reason }] }) + '\n\n');
-    write('{\n"sourceIds": ["REV-017-2"],\n"answer": ["' + answer + '"],\n"changes": [\n{\n"action": "add",\n"title": "重复提交",\n');
-    generating.resolve();
-    await remaining.promise;
-    write('"quote": "' + quote + '",\n"steps": "再次提交。",\n"expected": "保留一条修订。"\n}\n],\n"composerPrediction":"重复提交时如何核对结果？"\n}', 'stop');
+    if (output !== undefined) write(output, 'stop');
+    else {
+      write('{\n"sourceIds": ["REV-017-2"],\n"answer": ["' + answer + '"],\n"changes": [\n{\n"action": "add",\n"title": "重复提交",\n');
+      generating.resolve();
+      await remaining.promise;
+      write('"quote": "' + quote + '",\n"steps": "再次提交。",\n"expected": "保留一条修订。"\n}\n],\n"composerPrediction":"重复提交时如何核对结果？"\n}', 'stop');
+    }
     res.end('data: [DONE]\n\n');
   });
   await new Promise(done => provider.listen(0, '127.0.0.1', done));
@@ -531,4 +535,28 @@ test('测试设计从适用修订继续追问时，模型不再调工具也可�
   assert.equal(calls, 1);
   assert.equal(verified.id, request.contextId);
   assert.ok(verified.acceptanceCriteria.includes(quote));
+
+  const draft = completed.messages.at(-1);
+  const ask = async body => {
+    output = body;
+    const reply = await post('/assistant/chat', { ...request, threadId: thread.id, previousMessageId: draft.id, reviewOf: draft.id,
+      message: '只核对现有用例依据，保持原草稿' }, { Cookie, Accept: 'text/event-stream' });
+    return reply.text();
+  };
+  const source = '[出处]\n{"sourceIds":["REV-017-2"]}\n';
+  const advice = '[答复]\n现有用例可以沿用。\n[办理结果]\n';
+  for (const invalid of [advice + '{"changes":[]}', source + advice + '{"changes":[]']) {
+    const failed = await ask(invalid);
+    assert.match(failed, /event: error\n/u);
+    assert.doesNotMatch(failed, /event: result\n/u);
+    if (invalid.startsWith('[答复]')) assert.doesNotMatch(failed, /event: delta\n/u);
+  }
+  const readOnly = await ask(source + advice + '{"changes":[]}');
+  assert.match(readOnly, /event: result\n/u);
+  assert.match(prompt, /(?:^|\n)\[出处\]\n[^\n]+\n\[答复\]\n[\s\S]+\n\[办理结果\]\n\{"changes":\[\]\}/u);
+  const saved = JSON.parse(readOnly.split('event: result\ndata: ')[1].split('\n')[0]).value.thread;
+  assert.deepEqual(saved.messages.at(-1).references.map(ref => ref.id), [request.contextId]);
+  assert.equal(saved.messages.at(-1).content, '现有用例可以沿用。');
+  assert.equal(saved.messages.at(-1).proposal, undefined);
+  assert.deepEqual(saved.messages.find(message => message.id === draft.id).testDesign.cases, draft.testDesign.cases);
 });
