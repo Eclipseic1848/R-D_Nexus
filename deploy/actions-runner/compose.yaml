@@ -3,6 +3,7 @@ services:
     build: .
     init: true
     cpus: ${RUNNER_CPUS:-4}
+    cpuset: ${RUNNER_CPUSET:-0-3}
     mem_limit: ${RUNNER_MEMORY:-6g}
     shm_size: 1g
     cap_drop: [ALL]
