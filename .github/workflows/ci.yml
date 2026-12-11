@@ -4,12 +4,22 @@ on: pull_request
 permissions:
   contents: read
 
+# 服务器到 GitHub 的 Git 连接偶尔中断，缩短停滞等待以便检出步骤重试。
+env:
+  GIT_CONFIG_COUNT: '3'
+  GIT_CONFIG_KEY_0: http.version
+  GIT_CONFIG_VALUE_0: HTTP/1.1
+  GIT_CONFIG_KEY_1: http.lowSpeedLimit
+  GIT_CONFIG_VALUE_1: '256'
+  GIT_CONFIG_KEY_2: http.lowSpeedTime
+  GIT_CONFIG_VALUE_2: '25'
+
 jobs:
   dependency-audit:
     name: 依赖安全检查
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, linux, rd-nexus-ci]
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with:
@@ -35,7 +45,7 @@ jobs:
   verify:
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, linux, rd-nexus-ci]
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
