@@ -147,6 +147,34 @@ function LearningDialog({ thread, onClose, canMaintainSkills }) {
     </blockquote>);
   }
 
+  function publishedCitations(entry) {
+    const materialIds = new Map(), uniqueNames = new Map();
+    for (const material of thread.materials || []) {
+      uniqueNames.set(material.name, uniqueNames.has(material.name) ? null : material.id);
+      for (const part of material.excerpts || []) materialIds.set(part.id, material.id);
+    }
+    const documents = new Map();
+    for (const reference of entry.knowledge.evidence) {
+      const materialId = materialIds.get(reference.originalId) ?? uniqueNames.get(reference.sourceName);
+      const key = materialId ? `attachment:${materialId}` : `name:${reference.sourceName}`;
+      if (!documents.has(key)) documents.set(key, { title: reference.sourceName, locations: new Map() });
+      const { locations } = documents.get(key);
+      if (!locations.has(reference.locator)) locations.set(reference.locator, []);
+      locations.get(reference.locator).push(reference);
+    }
+    return [...documents].map(([key, { title, locations }]) => <section className="aln-evidence-document" key={key}>
+      <h4>{title}</h4>
+      {[...locations].map(([location, references]) => <div className="aln-evidence-location" key={location}>
+        {location && <h5>{location}</h5>}
+        {references.map((item, index) => <blockquote key={index}>
+          <button type="button" className="text-button" disabled={!!busy} onClick={() => openSource(entry.id, item)}>
+            <span>{item.quote}</span><ArrowUpRight size={14} aria-hidden="true" />
+          </button>
+        </blockquote>)}
+      </div>)}
+    </section>);
+  }
+
   function update(group, field) {
     return value => { setReview(null); setEdits(current => ({ ...current, [group]: { ...current[group], [field]: value } })); };
   }
@@ -225,13 +253,27 @@ function LearningDialog({ thread, onClose, canMaintainSkills }) {
         {published.length > 0 && <section className="aln-published" aria-label="已发布">
           <h3>已发布</h3>
           {published.map(entry => <article key={entry.id}>
-            <div><BookOpen size={15} /><strong>{entry.knowledge.title}</strong><span>知识 v{entry.version}</span></div>
-            <div><Sparkles size={15} /><strong>{entry.skill.name}</strong><span>办理方法 v{entry.skill.version}</span></div>
-            <p>{entry.knowledge.scope}</p>
-            <small>适用关键词 · {entry.keywords.join('、')}</small>
-            <button type="button" {...assistantPurposeProps('analysis.learn.revise')} disabled={!!busy} onClick={() => generate(entry)}><Sparkles size={15} aria-hidden="true" />基于此版修改</button>
-            {canMaintainSkills && <a href={'#' + workspaceRoute('skill-center', { source: entry.recordId })}>关联到 Skill 中心</a>}
-            <details className="aln-evidence"><summary>查看发布依据</summary>{citations(entry.id, entry.knowledge.evidence)}</details>
+            <div className="aln-publication-results">
+              <section className="aln-publication-result" aria-label="已发布知识">
+                <BookOpen size={16} aria-hidden="true" />
+                <h4>{entry.knowledge.title}</h4>
+                <small>知识 v{entry.version}</small>
+                <p>{entry.knowledge.scope}</p>
+              </section>
+              <section className="aln-publication-result" aria-label="已发布办理方法">
+                <Sparkles size={16} aria-hidden="true" />
+                <h4>{entry.skill.name}</h4>
+                <small>办理方法 v{entry.skill.version}</small>
+              </section>
+            </div>
+            <small className="aln-publication-keywords">适用关键词 · {entry.keywords.join('、')}</small>
+            <div className="aln-publication-actions">
+              <button type="button" {...assistantPurposeProps('analysis.learn.revise')} disabled={!!busy} onClick={() => generate(entry)}><Sparkles size={15} aria-hidden="true" />基于此版修改</button>
+              {canMaintainSkills && <a className="text-button" href={'#' + workspaceRoute('skill-center', { source: entry.recordId })}>关联到 Skill 中心</a>}
+            </div>
+            <details className="aln-evidence aln-publication-evidence"><summary>查看发布依据</summary>
+              {publishedCitations(entry)}
+            </details>
           </article>)}
         </section>}
         {source && <section aria-label="依据原文" className="aln-evidence" aria-live="polite">

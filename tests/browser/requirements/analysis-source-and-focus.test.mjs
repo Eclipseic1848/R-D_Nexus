@@ -57,7 +57,14 @@ test('维护人从需求池关联其他经办人已发布的方法，观察员�
 
 test('需求可打开本人原会话并下载原件，删除对话后正式采纳依据仍可核对', { timeout: 60_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
-  const evidence = [{ sourceId: 'evidence-2', quote: '原始需求定稿' }];
+  const acceptanceMaterial = { id: randomUUID(), name: '巡检工单闭环及关单标准、设备原始编号与现场凭证验收材料核对说明.pdf', excerpts: [
+    { id: 'requirement-p3-1', location: '第 3 页', quote: '复核人先核对设备编号', text: '关单前，复核人先核对设备编号。' },
+    { id: 'requirement-p3-2', location: '第 3 页', quote: '处理人提交现场凭证', text: '处理人提交现场凭证，供复核人查验。' },
+    { id: 'requirement-p4', location: '第 4 页', quote: '复核通过后登记关单日期', text: '复核通过后登记关单日期，并保存记录。' },
+  ] };
+  const evidence = [{ sourceId: 'evidence-2', quote: '原始需求定稿' }, ...acceptanceMaterial.excerpts.map((part, index) => ({
+    sourceId: `evidence-${index + 3}`, quote: part.quote,
+  }))];
   const continueDraft = Promise.withResolvers(), continueReview = Promise.withResolvers();
   const prediction = '请补充逐项核对验收条件的步骤。';
   const run = async request => {
@@ -67,8 +74,8 @@ test('需求可打开本人原会话并下载原件，删除对话后正式采�
       stream.delta('按客户定稿核对');
       await continueDraft.promise;
       return { value: {
-        knowledge: { title: '确认巡检范围', body: '按客户定稿核对', scope: '巡检需求', evidence },
-        skill: { name: '巡检材料核实', description: '核实设备需求时使用', body: '1. 核对范围\n2. 阅读验收条件' }, keywords: ['巡检材料'],
+        knowledge: { title: '确认巡检工单的设备编号、原件复核和退回补件范围', body: '按客户定稿核对', scope: '巡检需求', evidence },
+        skill: { name: '巡检材料核实：按设备编号、处理凭证及退回补件记录核对', description: '核实设备需求时使用', body: '1. 核对范围\n2. 阅读验收条件' }, keywords: ['巡检材料'],
       } };
     }
     stream.delta('正在说明第二步的修订');
@@ -92,7 +99,7 @@ test('需求可打开本人原会话并下载原件，删除对话后正式采�
     excerpts: [{ id: 'paragraph', location: '第 1 行', text: bytes.toString('utf8') }] };
   app.store.saveThread('manager', {
     id: threadId, kind: 'requirement-analysis', title: '巡检设备需求原文', updatedAt: '2026-11-24T00:00:00.000Z',
-    messages: [{ id: 'customer-msg', role: 'user', content: '请核对巡检需求定稿' }], materials: [material],
+    messages: [{ id: 'customer-msg', role: 'user', content: '请核对巡检需求定稿' }], materials: [material, acceptanceMaterial],
     analysis: { requirements: [{ id: 'inspection-requirement', title: '巡检设备需求', evidence: [
       { sourceId: 'customer-msg', sourceName: '客户原话', locator: '第 1 次输入', quote: '核对巡检需求', fields: ['scope'] },
       { sourceId: 'paragraph', sourceName: '客户需求原件.txt', locator: '第 1 行', quote: '需求定稿', fields: ['scope'] },
@@ -108,9 +115,12 @@ test('需求可打开本人原会话并下载原件，删除对话后正式采�
     });
   }
   app.store.saveAnalysisOrigin('REQ-017', { threadId, itemId: 'inspection-requirement', username: 'manager', fingerprint: 'v1', customerText: '请核对巡检需求定稿',
-    confirmedAt: '2026-11-24T00:05:00.000Z', materials: [{ ...material, downloadUrl: '/api/files/' + savedFileId }],
-    assessment: { title: '巡检设备需求', hours: '2 人时', evidence: [{ sourceId: 'paragraph', quote: '原始需求定稿',
-      sourceName: '客户需求原件.txt', locator: '第 1 行', fields: ['hours'] }] } });
+    confirmedAt: '2026-11-24T00:05:00.000Z', materials: [{ ...material, downloadUrl: '/api/files/' + savedFileId }, acceptanceMaterial],
+    assessment: { title: '巡检设备需求', hours: '2 人时', evidence: [
+      { sourceId: 'paragraph', quote: '原始需求定稿', sourceName: '客户需求原件.txt', locator: '第 1 行', fields: ['hours'] },
+      ...acceptanceMaterial.excerpts.map(part => ({ sourceId: part.id, quote: part.quote, sourceName: acceptanceMaterial.name,
+        locator: part.location, fields: ['scope'] })),
+    ] } });
   browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
   const page = await returningUserPage(browser, app);
   await page.addInitScript(() => {
@@ -213,8 +223,35 @@ test('需求可打开本人原会话并下载原件，删除对话后正式采�
   assert.deepEqual(await readFile(await sourceFile.path()), bytes);
   await dialog.getByRole('button', { name: '确认发布' }).click();
   await dialog.getByText('知识 v1', { exact: true }).waitFor();
-  await dialog.getByText('查看发布依据').click();
-  await dialog.getByRole('button', { name: '客户需求原件.txt · 第 1 行' }).click();
+  await page.keyboard.press('Escape');
+  const requirementUrl = origin + '/#record/REQ-017';
+  await page.goto(requirementUrl);
+  const basis = page.getByRole('region', { name: '需求来源与估算依据' });
+  const resume = basis.getByRole('link', { name: '继续追问' });
+  await resume.click();
+  await trigger.click();
+  const publication = dialog.getByRole('region', { name: '已发布', exact: true });
+  const publishedKnowledge = publication.getByRole('region', { name: '已发布知识' });
+  const publishedMethod = publication.getByRole('region', { name: '已发布办理方法' });
+  await publishedKnowledge.getByText('知识 v1', { exact: true }).waitFor();
+  await publishedMethod.getByText('办理方法 v1', { exact: true }).waitFor();
+  await publication.getByText('查看发布依据').click();
+  assert.equal(await publication.getByRole('heading', { name: acceptanceMaterial.name }).count(), 1);
+  assert.equal(await publication.getByRole('heading', { name: '第 3 页', exact: true }).count(), 1);
+  for (const part of acceptanceMaterial.excerpts) {
+    await publication.getByRole('button', { name: part.quote, exact: true }).press('Enter');
+    await source.getByText(part.text, { exact: true }).waitFor();
+    await source.getByText(part.location, { exact: true }).waitFor();
+  }
+  const desktop = page.viewportSize();
+  const desktopKnowledge = await publishedKnowledge.boundingBox(), desktopMethod = await publishedMethod.boundingBox();
+  assert.ok(desktopKnowledge && desktopMethod && desktopMethod.x > desktopKnowledge.x && desktopMethod.y === desktopKnowledge.y);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileKnowledge = await publishedKnowledge.boundingBox(), mobileMethod = await publishedMethod.boundingBox();
+  assert.ok(mobileKnowledge && mobileMethod && mobileMethod.x === mobileKnowledge.x && mobileMethod.y > mobileKnowledge.y);
+  assert.equal(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+  await page.setViewportSize(desktop);
+  await publication.getByRole('button', { name: '原始需求定稿', exact: true }).click();
   await source.getByText('原始需求定稿', { exact: true }).waitFor();
   await dialog.getByRole('button', { name: '基于此版修改' }).click();
   await knowledge.waitFor();
@@ -230,10 +267,7 @@ test('需求可打开本人原会话并下载原件，删除对话后正式采�
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(await trigger.evaluate(element => element === document.activeElement), true);
 
-  const requirementUrl = origin + '/#record/REQ-017';
   await page.goto(requirementUrl);
-  const basis = page.getByRole('region', { name: '需求来源与估算依据' });
-  const resume = basis.getByRole('link', { name: '继续追问' });
   const savedChat = await resume.getAttribute('href');
   await resume.click();
   await page.getByRole('log', { name: '对话消息' }).getByText('请核对巡检需求定稿', { exact: true }).waitFor();
