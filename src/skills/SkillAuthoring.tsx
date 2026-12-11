@@ -14,6 +14,7 @@ type Preview = { preview: SkillHubPackagePreview; missingFiles: string[]; scope?
 
 const reviewStatuses: Record<string, string> = {
   SCANNING: '检查中', SCAN_FAILED: '检查未通过', PENDING: '待审核', REJECTED: '已退回', PUBLISHED: '已发布',
+  PENDING_SOURCE_LINK: '待关联来源',
   SUPERSEDED: '已被新稿替代', DRAFT: '草稿', UPLOADED: '待检查', YANKED: '已撤回',
 };
 export function reviewStatusLabel(status: string) {
@@ -49,7 +50,7 @@ export default function SkillAuthoring({ sourceRecordId, active = true, onDirtyC
   const [listRevision, setListRevision] = useState(0);
   const name = displayName ?? result?.preview.displayName ?? result?.preview.name ?? '';
   const awaitingReview = review?.status === 'SCANNING' || review?.status === 'PENDING';
-  const alreadyPublished = review?.status === 'PUBLISHED' && review.version === fileVersion;
+  const alreadyPublished = (review?.status === 'PUBLISHED' || review?.status === 'PENDING_SOURCE_LINK') && review.version === fileVersion;
   const hasChanges = dirty || Boolean(changelog.trim());
 
   useEffect(() => {
