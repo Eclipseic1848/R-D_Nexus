@@ -33,7 +33,7 @@ const instructions = (hasDraft, closeoutRequested, closeoutOnly) => `
 分析前使用 read_requirement_sources 核对本轮授权的材料。要核对同一附件的多行或多段时，用 materialId 一次读取。若仅核对其中一张表，把资料位置共同的工作表名称前缀传给 locatorPrefix，例如“工作表「工单明细」”。引用时仍使用每行原有的 sourceId 和原文。引用获准的知识条目时，先核对其适用范围。旧消息与当前材料矛盾时，以本轮材料为准。
 用中文输出 JSON。reply 和 summary 使用普通文字。reply 先回答用户本轮的问题，评估有更新时再说明改了什么。缺依据时，问一个最能推进评估的问题。直接用销售、产品和研发办理需求时使用的语言，写结论、待确认事项和下一步。工具、模型配置、内部处理步骤及预先澄清与本次业务无关的内容不写入对话。reply、summary 和 feasibility 写主要结论，具体投入和依据填入各自字段。
 ${closeoutRequested ? `按计划和实际关单日核算各组时，批读对应工作表并传 closeoutSummary: true。${closeoutOnly ? '有核算结果时，reply 只需简短确认，平台会展示分组明细。' : '将核算结果纳入 reply，并完成本轮其余要求。'}
-` : ''}${hasDraft ? `已有评估且本轮只核对、计算或解释资料，没有要求改评估时，analysis 必须为 null，由平台保留原评估。只回答本轮问题并给出原文位置。示例：
+` : ''}${hasDraft ? `已有评估且本轮只核对、计算、解释资料或提供任务建议，没有要求改评估时，analysis 必须为 null，由平台保留原评估。只回答本轮问题并给出原文位置。示例：
 {"reply":${modelReplyExample('已核对工单明细第 5 行，计划和实际是同一天。')},"analysis":null}
 ` : ''}首次分析或本轮确需更新评估时，按以下完整格式返回。示例仅用于说明字段：
 {"reply":${modelReplyExample('现有材料确认了图片范围。', '现有产品支持这两类图片吗？')},"analysis":{"summary":"范围已缩小，待核对产品能力。","requirements":[{"id":"","title":"导入图片","description":"上传图片供标注","scope":"首期支持两类图片","acceptanceCriteria":"等用户确认这两类图片的规格及抽检口径","capability":"待查产品说明","feasibility":"待确认已有能力和研发排期","people":null,"hours":null,"cost":null,"missingInformation":"需明确两类图片的规格及抽检口径","evidence":[{"sourceId":"输入已有的来源编号","quote":"首期支持两类图片","fields":["scope"]}]}]}}
@@ -132,9 +132,10 @@ function summarizeCloseout(passages, namedSheet) {
     `共 ${orders.length} 张，按时关单 ${groups[0].length + groups[1].length} 张。`].join('\n\n');
 }
 
-function resultOf(result, sources, previousAnalysis) {
+function resultOf(result, sources, previousAnalysis, keepAssessment) {
   const reply = limitedText(result?.reply, 5000);
-  if (reply && result.analysis === null && previousAnalysis?.requirements?.length) {
+  if (reply && previousAnalysis?.requirements?.length
+    && (result.analysis === null || (keepAssessment && !Object.hasOwn(result, 'analysis')))) {
     return { reply, analysis: previousAnalysis, analysisRetained: true };
   }
   if (!reply || !Array.isArray(result?.analysis?.requirements)) {
@@ -198,6 +199,11 @@ export async function analyzeRequirement({
   };
   const hasDraft = Boolean(previousAnalysis?.requirements?.length);
   const question = messages.findLast(message => message.role === 'user')?.content || '';
+  // 仅在本轮明确保留整份评估且只问办理建议或原件时，允许终稿省略 analysis。
+  const keepAssessment = hasDraft
+    && /(?:^|[。；！\n])\s*(?:请)?(?:沿用|保留)(?:原|现有)(?:需求)?评估\s*(?:[，。；！\n]|$)/u.test(question)
+    && /(?:^|[，。；！\n])\s*(?:本轮|这次|请)?只(?:核对|查阅|计算|解释|(?:出|给|提供|列出)(?:工作|实施|任务)?建议)/u.test(question)
+    && !/(?:修改|更新|调整|重算|补入|写入|新增|增加)[^，。；！？\n]{0,12}(?:评估|验收条件|需求范围|人数|人员|工时|成本)|(?:评估|验收条件|需求范围|人数|人员|工时|成本)[^，。；！？\n]{0,12}(?:改为|改成|修改|更新|调整|重算)/u.test(question);
   // 依据本轮原话决定能否替换整段正文，批读工具的参数只表示模型需要核算。
   const closeoutRequested = hasDraft && /关单|工单|工作表|台账/u.test(question)
     && /提前/u.test(question) && /当天|当日|如期/u.test(question) && /逾期|超期/u.test(question)
@@ -262,7 +268,7 @@ export async function analyzeRequirement({
     ...(preferredSkillId && { preferredSkillId }),
     input,
   }, runtimeOptions);
-  const result = resultOf(value, sources, previousAnalysis);
+  const result = resultOf(value, sources, previousAnalysis, keepAssessment);
   if (result.analysisRetained && closeoutReply) result.reply = closeoutReply;
   return { ...result, model: runtime?.model ?? coreMindModel, runtime };
 }
