@@ -21,7 +21,7 @@ const ontology = {
   concepts: conceptIds.map(id => ({ id, name: catalog.classes[id].name, definition: catalog.classes[id].definition })),
   relations: relationIds.map(id => ({ id, name: catalog.relations[id].name, definition: catalog.relations[id].definition })),
 };
-const instructions = hasDraft => `
+const instructions = (hasDraft, closeoutRequested, closeoutOnly) => `
 你在研发中心协助员工澄清并评估需求。综合对话、已有条目以及用户给出的材料。分析因本轮输入改变的条目，同时保留本轮仍适用的条目。复用已有条目的 id，新增条目将 id 留空。
 以客户的业务目标作为需求边界。同一目标下的操作能力、项目任务和多项验收条件放在同一个候选需求中。按客户明确的条数和归并要求组织。需要合并既有候选时，保留主条目的 id，合并相关范围、验收条件和可核对的依据。每条写清业务范围、适用条件和客户可检验的验收条件，并区分客户要求、现场确认的事实、初步推断和待确认事项。
 填写评估时，按原文保留完整范围和全部仍适用的验收条件。评估里的 acceptanceCriteria 逐项记录原文约定，例如查询正确和导出完整是两个独立条件。用户或材料明确调整时，只更新受影响的条件。
@@ -32,7 +32,8 @@ const instructions = hasDraft => `
 每条 evidence 的 sourceId 必须来自 inputs 中的 sources 或 confirmedAssessments。quote 只摘录直接支持判断的连续业务事实、明确的业务要求或计算参数。遇到“请分析”“如何引用”“按什么格式输出”和询问句时，只摘录其中已经明确的业务内容，例如原文中的费率，其余内容作为本轮办理要求。fields 只列该段原文实际支持的字段。
 分析前使用 read_requirement_sources 核对本轮授权的材料。要核对同一附件的多行或多段时，用 materialId 一次读取。若仅核对其中一张表，把资料位置共同的工作表名称前缀传给 locatorPrefix，例如“工作表「工单明细」”。引用时仍使用每行原有的 sourceId 和原文。引用获准的知识条目时，先核对其适用范围。旧消息与当前材料矛盾时，以本轮材料为准。
 用中文输出 JSON。reply 和 summary 使用普通文字。reply 先回答用户本轮的问题，评估有更新时再说明改了什么。缺依据时，问一个最能推进评估的问题。直接用销售、产品和研发办理需求时使用的语言，写结论、待确认事项和下一步。工具、模型配置、内部处理步骤及预先澄清与本次业务无关的内容不写入对话。reply、summary 和 feasibility 写主要结论，具体投入和依据填入各自字段。
-${hasDraft ? `已有评估且本轮只核对、计算或解释资料，没有要求改评估时，analysis 必须为 null，由平台保留原评估。只回答本轮问题并给出原文位置。本轮只要求按计划和实际关单日汇总整张工单明细时，批读该工作表并传 closeoutSummary: true。有核算结果时，reply 只需简短确认，平台会展示分组明细。示例：
+${closeoutRequested ? `按计划和实际关单日核算各组时，批读对应工作表并传 closeoutSummary: true。${closeoutOnly ? '有核算结果时，reply 只需简短确认，平台会展示分组明细。' : '将核算结果纳入 reply，并完成本轮其余要求。'}
+` : ''}${hasDraft ? `已有评估且本轮只核对、计算或解释资料，没有要求改评估时，analysis 必须为 null，由平台保留原评估。只回答本轮问题并给出原文位置。示例：
 {"reply":${modelReplyExample('已核对工单明细第 5 行，计划和实际是同一天。')},"analysis":null}
 ` : ''}首次分析或本轮确需更新评估时，按以下完整格式返回。示例仅用于说明字段：
 {"reply":${modelReplyExample('现有材料确认了图片范围。', '现有产品支持这两类图片吗？')},"analysis":{"summary":"范围已缩小，待核对产品能力。","requirements":[{"id":"","title":"导入图片","description":"上传图片供标注","scope":"首期支持两类图片","acceptanceCriteria":"等用户确认这两类图片的规格及抽检口径","capability":"待查产品说明","feasibility":"待确认已有能力和研发排期","people":null,"hours":null,"cost":null,"missingInformation":"需明确两类图片的规格及抽检口径","evidence":[{"sourceId":"输入已有的来源编号","quote":"首期支持两类图片","fields":["scope"]}]}]}}
@@ -197,6 +198,13 @@ export async function analyzeRequirement({
   };
   const hasDraft = Boolean(previousAnalysis?.requirements?.length);
   const question = messages.findLast(message => message.role === 'user')?.content || '';
+  // 依据本轮原话决定能否替换整段正文，批读工具的参数只表示模型需要核算。
+  const closeoutRequested = hasDraft && /关单|工单|工作表|台账/u.test(question)
+    && /提前/u.test(question) && /当天|当日|如期/u.test(question) && /逾期|超期/u.test(question)
+    && /数量|张数|单数|几张|几单|多少|总数|合计|按时数|汇总|统计/u.test(question)
+    && !/(?:别|不要|不用|不必|无需|不需要)[^。；！？\n]{0,12}(?:汇总|统计|分组|合计)/u.test(question);
+  const closeoutOnly = closeoutRequested
+    && !/\b[a-z][a-z\d]*[-_]\d+\b|实施任务|任务建议|任务清单|拆成|拆解|拆分|岗位|交付物|交付成果|验收方式|验收标准|验收条件|建议|原因|风险|整改|补件|按时率|占比|比例|图表/iu.test(question);
   let closeoutReply;
   const readSources = defineTool({
     name: 'read_requirement_sources',
@@ -207,7 +215,7 @@ export async function analyzeRequirement({
         sourceId: { type: 'string', description: '本轮资料段落编号' },
         materialId: { type: 'string', description: '本轮资料清单中的附件编号' },
         locatorPrefix: { type: 'string', description: '与附件编号一起使用，仅返回位置以此开头的段落' },
-        closeoutSummary: { type: 'boolean', description: '本轮只求整张工单明细的关单日期分组时，请随附件编号和工作表传 true' },
+        ...(closeoutRequested && { closeoutSummary: { type: 'boolean', description: '核算工作表的关单日期分组，请随附件编号和工作表传 true' } }),
       },
       additionalProperties: false,
     },
@@ -222,13 +230,14 @@ export async function analyzeRequirement({
       if (requestedMaterialId) {
         const passages = allSources.filter(source => source.materialId === requestedMaterialId
           && (!locatorPrefix || source.locator?.startsWith(locatorPrefix)));
-        if (hasDraft && closeoutSummary) {
+        let summary;
+        if (closeoutRequested && closeoutSummary) {
           const named = new Set(allSources.map(source => sheetLocation.exec(source.locator)?.[2])
             .filter(sheet => sheet && question.includes(sheet)));
-          closeoutReply = named.size <= 1 && (!locatorPrefix || /^工作表「[^」]+」$/u.test(locatorPrefix))
+          summary = named.size <= 1 && (!locatorPrefix || /^工作表「[^」]+」$/u.test(locatorPrefix))
             ? summarizeCloseout(passages, [...named][0]) : '';
+          if (closeoutOnly) closeoutReply = summary;
         }
-        const summary = closeoutSummary && closeoutReply;
         currentAssistantUsage()?.recordStep('已回查需求分析材料', {
           source: passages[0]?.sourceName || '本轮附件',
           action: summary ? '一次读取工作表，核对计划和实际关单日' : '按附件和原文位置一次读取相关段落',
@@ -244,7 +253,7 @@ export async function analyzeRequirement({
   });
   const { value, runtime } = await run({
     assistantId: 'requirement-analysis', sessionId, skills, tools: [{ ...readSources, reportsProgress: true }],
-    systemPrompt: `${instructions(hasDraft)}\n本体业务定义：${JSON.stringify(ontology)}`,
+    systemPrompt: `${instructions(hasDraft, closeoutRequested, closeoutOnly)}\n本体业务定义：${JSON.stringify(ontology)}`,
     ...(hasDraft && { previewText: partial => {
       if (!closeoutReply) return partial.reply;
       if (partial.analysis === null) return closeoutReply;
