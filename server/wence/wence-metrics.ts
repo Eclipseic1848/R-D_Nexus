@@ -55,7 +55,17 @@ function capacityFor(records: WenceRecord[], byId: Map<string, WenceRecord>, id:
   return { hours: next === until ? hours : null, sources: calendars.map(row => row.id) };
 }
 
-export function personnelView(records: WenceRecord[], today: string, start: string, end: string, person?: string, organization?: string) {
+// 假设候选空档都可用，先保留不可挪动的占用，两案只改变原工作与新增支援的优先顺序。
+function compareSupport(original: number, support: number, gap: number, fixedHours: number) {
+  const round = (hours: number) => Number(hours.toFixed(10));
+  const plan = (moved: number) => ({
+    originalHours: round(original - moved), supportHours: round(Math.min(support, gap + moved)),
+    deferOriginal: round(moved), deferSupport: round(Math.max(0, support - gap - moved)),
+  });
+  return { fixedHours: round(fixedHours), prioritizeSupport: plan(Math.min(original, Math.max(0, support - gap))), keepOriginal: plan(0) };
+}
+
+export function personnelView(records: WenceRecord[], today: string, start: string, end: string, person?: string, organization?: string, supportHours?: number) {
   const byId = new Map(records.map(row => [row.id, row]));
   const scopedOrg = (value: unknown) => !organization || strings(value).some(id => containsOrganization(organization, id, records));
   const employees = new Set(records.filter(row => row.type === 'Employment' && scopedOrg(row.data.employmentUnit))
@@ -128,6 +138,7 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
   const incomplete = scoped.filter(row => !active.has(row.id) && !inactive.has(row.id)).map(reference);
   const outsideEffectiveDates = [...inactive].filter(([id]) => !active.has(id))
     .map(([id, jobs]) => ({ ...reference(roster.get(id)!), employment: jobs.map(reference) }));
+  let supportOptions: ReturnType<typeof compareSupport> | undefined;
   const staffing = staff.map(row => {
     const allocations = workload.filter(item => item.personnel.includes(row.id) && item.type !== 'WorkLog');
     const logs = workload.filter(item => item.personnel.includes(row.id) && item.type === 'WorkLog');
@@ -140,6 +151,9 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
     const calendar = capacityFor(records, byId, row.id, start, until);
     // 日期排期只登记总工时。跨查询边界或与其他安排相交时，无法从现有记录分摊或去重。
     const dateOnly = reserved.filter(item => !item.interval);
+    const fixed = (item: typeof reserved[number]) => item.type !== 'WorkAllocation' || item.status !== '已生效';
+    const compare = supportHours !== undefined && row.id === person;
+    let fixedHours = compare ? coveredTime(intervals(reserved.filter(fixed))) : 0;
     let bookedHours: number | null = timedHours;
     for (const item of dateOnly) {
       const effort = effortHours(item.hours, item.unit);
@@ -149,13 +163,20 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
         break;
       }
       bookedHours += effort;
+      if (compare && fixed(item)) fixedHours += effort;
+    }
+    const candidateGapHours = calendar.hours !== null && bookedHours !== null && reserved.length > 0 && reserved.length === allocations.length
+      ? Math.max(0, calendar.hours - bookedHours) : null;
+    if (compare && candidateGapHours !== null && bookedHours !== null
+      && calendar.hours !== null && bookedHours <= calendar.hours) {
+      // 已批准请假、培训和已有支持互相重叠时只保留一次，不能挪作新增支援。
+      supportOptions = compareSupport(bookedHours - fixedHours, supportHours, candidateGapHours, fixedHours);
     }
     return { id: row.id, scheduledTimedHours: coveredTime(intervals(scheduled)),
       approvedLeaveTimedHours: coveredTime(intervals(leaves)), totalReservedTimedHours: timedHours, bookedHours,
       dateOnlyOrUnconfirmed: allocations.filter(item => !item.interval || !reserved.includes(item)).flatMap(item => item.id ? [item.id] : []),
       availableHours: calendar.hours, calendarSources: calendar.sources,
-      candidateGapHours: calendar.hours !== null && bookedHours !== null && reserved.length > 0 && reserved.length === allocations.length
-        ? Math.max(0, calendar.hours - bookedHours) : null,
+      candidateGapHours,
       actualReportedHours: hours.length && hours.every(h => h !== null) ? hours.reduce((sum, h) => sum + h, 0) : null,
       actualLogCount: logs.length, affectedProjects: [...new Set(scheduled.flatMap(item => item.projects))].map(id => reference(byId.get(id)!)) };
   });
@@ -171,7 +192,7 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
   return { snapshot: today, from: start, through: end, rosterPeople: scoped.length,
     confirmedPeople: !staff.length && incomplete.length ? null : staff.length,
     unverifiedPeople: incomplete.length, staff, unverified: incomplete, outsideEffectiveDates, workload,
-    staffing, availableHours, availability,
+    staffing, availableHours, availability, ...(supportOptions && { supportOptions }),
     references: [...new Set(refs.filter((id): id is string => id !== null))] };
 }
 

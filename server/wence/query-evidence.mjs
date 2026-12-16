@@ -92,6 +92,14 @@ export function wenceQueryEvidence(tool, args, data, visible, depend, organizati
       measured += '。新增支援 ' + supportHours + ' 人时' + (shortfallHours === null
         ? '，候选空档待核实，暂不能测算缺口'
         : '，若可用满 ' + candidateGapHours + ' 人时的候选空档，最低缺口 ' + shortfallHours + ' 人时');
+      if (data.supportOptions) {
+        const { fixedHours, prioritizeSupport, keepOriginal } = data.supportOptions;
+        const plan = row => '原任务 ' + row.originalHours + ' 人时，支援 ' + row.supportHours + ' 人时'
+          + (row.deferOriginal ? '，原任务顺延 ' + row.deferOriginal + ' 人时' : '')
+          + (row.deferSupport ? '，支援顺延 ' + row.deferSupport + ' 人时' : '');
+        if (fixedHours) measured += '。另有 ' + fixedHours + ' 人时的占用保持不变';
+        measured += '。优先支援时，' + plan(prioritizeSupport) + '。保留原排期时，' + plan(keepOriginal);
+      }
     }
     const paths = data.staff.flatMap(row => row.teams.map(team => link(row.id, '经有效任职查到部门', team.id)));
     for (const row of data.staffing) for (const calendar of row.calendarSources) paths.push(link(row.id, '查到应出勤记录', calendar));

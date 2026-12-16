@@ -20,7 +20,12 @@ import { scopeWenceRole } from './wence-role-policy.ts';
 
 type Reference = { id: string; title: string; downloadUrl?: string; route?: string; excerpt?: string };
 type StaffingPeriod = { from: string; through: string; asOf?: string };
-type Turn = { id: string; role: 'user' | 'assistant'; message: string; references?: Reference[]; dependencies?: string[]; access?: string; personalCommand?: boolean; compensation?: boolean; staffingPeriod?: StaffingPeriod; links?: { route: string; label: string }[] };
+type SupportEstimate = {
+  personId: string; organizationId?: string; asOf: string; from: string; through: string;
+  supportImpact: { supportHours: number; candidateGapHours: number | null; shortfallHours: number | null };
+  supportOptions?: ReturnType<typeof personnelView>['supportOptions'];
+};
+type Turn = { id: string; role: 'user' | 'assistant'; message: string; references?: Reference[]; dependencies?: string[]; access?: string; personalCommand?: boolean; compensation?: boolean; staffingPeriod?: StaffingPeriod | null; supportEstimate?: SupportEstimate; links?: { route: string; label: string }[] };
 type Thread = { id: string; kind: 'wence'; updatedAt: string; title: string; messages: Turn[]; requestId?: string };
 type Context = { user: WenceUser; records: WenceRecord[]; profile: WenceProfile; canRead: (row: WenceRecord) => boolean };
 type Store = {
@@ -239,7 +244,8 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
       const org = typeof organizationId === 'string' ? personnel.find(row => ['OrganizationalUnit', 'Team'].includes(row.type)
         && (row.id === organizationId || label(row) === organizationId)) : undefined;
       if (organizationId && !org) return { error: '请先找到研发中心内的有效组织' };
-      const report = personnelView(personnel, date(asOf, today), start, end, typeof personId === 'string' ? personId : undefined, org?.id ?? profile.organizationId ?? center?.id);
+      const report = personnelView(personnel, date(asOf, today), start, end, typeof personId === 'string' ? personId : undefined,
+        org?.id ?? profile.organizationId ?? center?.id, typeof supportHours === 'number' ? supportHours : undefined);
       if (org) cite([org.id]);
       cite(report.references);
       if (typeof supportHours !== 'number') return report;
@@ -407,7 +413,9 @@ export function createWence(context: Custody) {
         && !(turn.dependencies ?? []).some(id => scope.oldKnowledge.has(id))).slice(-12);
       const samePeriod = /^(?:同一(?:周|期间|时间段|统计区间)|沿用上轮(?:的)?(?:统计区间|日期范围))/u.test(message);
       const newPeriod = /\d\s*[年月日号]|\d{1,4}[-/]\d{1,2}|周[一二三四五六日天末]|星期[一二三四五六日天]|[上下整](?:个)?(?:周|星期)|今天|明天|昨天|(?:改|延长|缩短)到/u.test(message);
-      const previousPeriod = dialogue.at(-1)?.staffingPeriod;
+      // 写周会材料等轮次可能未查询人员。只沿用最近一次仍有权查看的查询，多区间时不猜测。
+      const lastStaffing = dialogue.filter(turn => turn.staffingPeriod !== undefined).at(-1);
+      const previousPeriod = lastStaffing?.staffingPeriod;
       const earlierReferences = new Map(dialogue.flatMap(turn =>
         (turn.references ?? []).filter(reference => scope.visible.has(reference.id)).map(reference => [reference.id, reference] as const)));
       const reads: {name: string; args: Parameters<CoreMindToolDefinition['execute']>; result: string}[] = [];
@@ -474,7 +482,8 @@ export function createWence(context: Custody) {
         ...(scope.tools.some(tool => tool.name === 'read_center_staffing') ? [
           '每次核算人员负荷都调用 read_center_staffing。用户同时指定任职核对日和工时区间时，同次传 asOf 和 from、through，usePreviousPeriod 传 false。沿用上轮区间时传 usePreviousPeriod=true，不另填起止日期，若改了任职核对日则传新 asOf。',
           '按同一次查询的日期和结果写明应出勤、已排、实报和待确认空档的具体人时，缺数说明原因。名册人数包括任职未核实人员，在岗人数只取 confirmedPeople。用业务名称表达，不写字段名。',
-          '指定人员追加支援时传 personId 和 supportHours。按 supportImpact 的 shortfallHours 回答用足候选空档后仍需协调的最低人时，首句和算式区分新增支援总量与缺口。缺口为空表示暂不能核算。'
+          '指定人员追加支援时传 personId 和 supportHours。按 supportImpact 的 shortfallHours 回答用足候选空档后仍需协调的最低人时，首句和算式区分新增支援总量与缺口。缺口为空表示暂不能核算。',
+          '比较、复核或整理涉及支援的周会材料时，沿用上次测算的人员、日期和支援需求重新查人员负荷，用户改动的条件优先。以本轮结果更正旧答复。按 supportOptions 分别列出优先支援和保留原排期下原任务、支援各排多少、各顺延多少人时。无人替补时顺延对应工作。只有给出方案时才分配人时。'
         ] : []),
         '宽泛问题先核对与问题最相关的少量业务记录，按紧急程度给出结论和覆盖范围。拿到足够支撑结论的依据后就作答，按用户追问再查其他方向。',
         ...(centerAccess ? ['用户限定已签约时以当前签约范围为准，空名单只说明未核实已签约客户。按已读的合同办理状态解释未计入原因。立项、拟签合同、报价或同一项目的多条关联记录都不能当作另一家已签客户。',
@@ -486,7 +495,8 @@ export function createWence(context: Custody) {
       const modelInput = { 今日: scope.today, 业务范围: centerAccess ? label(scope.center) : actor.profile.label, 问题: message,
         ...(signedScope && { 当前签约范围: signedCustomers, 未计入的合同记录: unsignedContracts }),
         ...(previousPeriod && { 上轮人员统计区间: previousPeriod }),
-        对话: dialogue.map(turn => ({ role: turn.role, message: turn.message, references: turn.references })) };
+        对话: dialogue.map(turn => ({ role: turn.role, message: turn.message, references: turn.references })),
+        ...(lastStaffing?.supportEstimate && { 上次支援测算: lastStaffing.supportEstimate }) };
       const request = { assistantId: 'wence', sessionId: undefined, systemPrompt, input: modelInput, tools };
       const options = { dataRoot: context.dataRoot };
       async function verifySources(latest: Context, live: ReturnType<typeof toolsFor>) {
@@ -567,11 +577,18 @@ export function createWence(context: Custody) {
       const compensation = reads.some(read => read.name === 'read_individual_compensation');
       const staffingPeriods = new Map<string, StaffingPeriod>();
       const snapshots = new Set<string>();
+      const estimates = new Map<string, SupportEstimate>();
       for (const read of reads) {
         if (read.name !== 'read_center_staffing') continue;
-        const { from, through, snapshot } = JSON.parse(read.result);
+        const { from, through, snapshot, supportImpact, supportOptions, staffing } = JSON.parse(read.result);
         if (from && through) staffingPeriods.set(`${from}/${through}`, { from, through });
         if (snapshot) snapshots.add(snapshot);
+        const { personId, organizationId } = read.args[0];
+        if (supportImpact && typeof personId === 'string' && staffing[0]?.id === personId) {
+          const estimate = { personId, asOf: snapshot, from, through, supportImpact, supportOptions,
+            ...(typeof organizationId === 'string' && { organizationId }) };
+          estimates.set(JSON.stringify(estimate), estimate);
+        }
       }
       const staffingPeriod = staffingPeriods.size === 1 ? staffingPeriods.values().next().value : undefined;
       if (staffingPeriod && snapshots.size === 1) staffingPeriod.asOf = snapshots.values().next().value;
@@ -586,7 +603,8 @@ export function createWence(context: Custody) {
       const item: Thread = { id, kind: 'wence', updatedAt: new Date().toISOString(), title: previous?.title || message.slice(0, 45), requestId: input.requestId,
         messages: [...(previous?.messages || []), { id: randomUUID(), role: 'user', message, dependencies, access, compensation, ...(command && {personalCommand: true}) },
           { id: randomUUID(), role: 'assistant', message: answer, references: unique, dependencies, access, compensation,
-            ...(staffingPeriod && { staffingPeriod }),
+            ...(staffingPeriods.size > 0 && { staffingPeriod: staffingPeriod ?? null }),
+            ...(estimates.size === 1 && staffingPeriod?.asOf && { supportEstimate: estimates.values().next().value }),
             ...(command && {links: command.links, personalCommand: true}) }] };
       context.store.saveThread(actor.user.id, item);
       return show(thread(id));
