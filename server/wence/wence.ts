@@ -221,16 +221,20 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
         ...fileDetails, related: rows,
         nextOffset: start + rows.length < related.length ? start + rows.length : null };
     }),
-    tool('read_center_staffing', '按日期和组织核对有效任职、应出勤工时、已知排期、请假、培训、支持及已提交工时。传 organizationId 或组织名称可限定部门，传 personId 可查候选空档、原排期及受影响项目。空档须与本人或负责人确认。', {
+    tool('read_center_staffing', '按日期和组织核对有效任职、应出勤工时、已知排期、请假、培训、支持及已提交工时。传 organizationId 或组织名称可限定部门，传 personId 可查候选空档、原排期及受影响项目。追加支援时同时传 supportHours 测算最低工时缺口。空档须与本人或负责人确认。', {
       asOf: { ...field, description: '在岗任职核对日（上海日期 YYYY-MM-DD），与同次查询的工时区间分开指定，默认今天。' },
       from: { ...field, description: '应出勤、排期和日报统计首日（上海日期 YYYY-MM-DD），默认今天。' },
       through: { ...field, description: '工时统计末日（上海日期 YYYY-MM-DD，含当日），默认与首日相同。' },
       personId: field, organizationId: field,
+      supportHours: { type: 'number', description: '测算指定人员追加支援时，填统计期内新增支援的总人时。按用户给的天数和每日小时数换算。' },
       usePreviousPeriod: { type: 'boolean', description: '沿用上轮统计区间和任职核对日时传 true 并省略起止日期，另传 asOf 可改任职核对日。新查询传 false。' },
-    }, ({ asOf, from, through, personId, organizationId }) => {
+    }, ({ asOf, from, through, personId, organizationId, supportHours }) => {
       const start = date(from, today);
       const end = date(through, start);
       if (end < start) return { error: '结束日期早于开始日期' };
+      if (supportHours !== undefined && (typeof personId !== 'string' || !personId.trim()
+        || typeof supportHours !== 'number' || !Number.isFinite(supportHours) || supportHours <= 0))
+        return { error: '测算追加支援请指定人员和大于零的新增人时。' };
       const personnel = centerAccess ? records.filter(row => row.wenceEvidence !== 'limited') : records;
       const org = typeof organizationId === 'string' ? personnel.find(row => ['OrganizationalUnit', 'Team'].includes(row.type)
         && (row.id === organizationId || label(row) === organizationId)) : undefined;
@@ -238,7 +242,11 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
       const report = personnelView(personnel, date(asOf, today), start, end, typeof personId === 'string' ? personId : undefined, org?.id ?? profile.organizationId ?? center?.id);
       if (org) cite([org.id]);
       cite(report.references);
-      return report;
+      if (typeof supportHours !== 'number') return report;
+      // 只测算候选空档全部可用时的最低缺口，实报工时不冲抵原排期。
+      const candidateGapHours = report.staffing.find(person => person.id === personId)?.candidateGapHours ?? null;
+      const shortfallHours = candidateGapHours === null ? null : Number(Math.max(0, supportHours - candidateGapHours).toFixed(10));
+      return { ...report, supportImpact: { supportHours, candidateGapHours, shortfallHours } };
     }, ['usePreviousPeriod']),
     tool('read_center_finance', '按统计日期和业务归属核算已确认收入、实际成本、预算、项目与中心结余，合同额、回款、结算及币种分列。总账完整度须由负责人核实。', {
       from: dateField, through: dateField, projectId: field,
@@ -463,7 +471,11 @@ export function createWence(context: Custody) {
           '追问同一项任务的计划完成日时，沿用上轮出处定位任务，用 read_center_record 核对当前记录的计划结束日期，只保留该任务和支持其结论的出处，写出完整年月日。当前记录缺少计划日期时说明未登记。'] : []),
         '整理周会材料或执行部门、中心约定时，用 search_center_knowledge 核对适用的发布要求。',
         '涉及中心事实时，用业务工具核对。整理上文已有结论时，可沿用对话中已经核对的依据。需要补充事实时，先找最相关的业务记录，再查关键关联。通用方案要说明假设。',
-        ...(scope.tools.some(tool => tool.name === 'read_center_staffing') ? ['核对人员负荷时，用户同时指定了任职核对日和工时区间的，每次人员查询都要同时传 asOf 和 from、through，usePreviousPeriod 传 false。沿用上轮区间时传 usePreviousPeriod=true，不另填起止日期，若改了任职核对日则传新 asOf。正文以同一次查询返回的任职日期和统计区间为准。'] : []),
+        ...(scope.tools.some(tool => tool.name === 'read_center_staffing') ? [
+          '每次核算人员负荷都调用 read_center_staffing。用户同时指定任职核对日和工时区间时，同次传 asOf 和 from、through，usePreviousPeriod 传 false。沿用上轮区间时传 usePreviousPeriod=true，不另填起止日期，若改了任职核对日则传新 asOf。',
+          '按同一次查询的日期和结果写明应出勤、已排、实报和待确认空档的具体人时，缺数说明原因。名册人数包括任职未核实人员，在岗人数只取 confirmedPeople。用业务名称表达，不写字段名。',
+          '指定人员追加支援时传 personId 和 supportHours。按 supportImpact 的 shortfallHours 回答用足候选空档后仍需协调的最低人时，首句和算式区分新增支援总量与缺口。缺口为空表示暂不能核算。'
+        ] : []),
         '宽泛问题先核对与问题最相关的少量业务记录，按紧急程度给出结论和覆盖范围。拿到足够支撑结论的依据后就作答，按用户追问再查其他方向。',
         ...(centerAccess ? ['用户限定已签约时以当前签约范围为准，空名单只说明未核实已签约客户。按已读的合同办理状态解释未计入原因。立项、拟签合同、报价或同一项目的多条关联记录都不能当作另一家已签客户。',
           '针对人数、工时、财务、个人薪酬、设备优先选对应工具。查特定团队必须把组织名称或编号传给人员工具，以工具返回的名册、有效任职和待核对的计数回答，避免从文字列表另行推算。若在岗数据不足，说明无法确认在岗人数。排期空档只能推荐核实。财务给出范围、币种与缺口，已登记小计不能作为完整年度盈亏。'] : []),
