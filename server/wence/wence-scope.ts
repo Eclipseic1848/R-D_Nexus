@@ -149,7 +149,8 @@ export function scopedRecordFields(row: WenceRecord, visible: Map<string, WenceR
         ? [{ id, title: label(visible.get(id)!) }] : []);
       if (related.length) fields[catalog.relations[key].name] = related.slice(0, 15);
     } else if (catalog.attributes[key] && (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'string')) {
-      fields[catalog.attributes[key].name] = typeof value === 'string' ? value.slice(0, 3000) : value;
+      const name = catalog.attributes[key].name + (key === 'effectiveTo' ? '（不含当日）' : '');
+      fields[name] = typeof value === 'string' ? value.slice(0, 3000) : value;
     }
   }
   return fields;

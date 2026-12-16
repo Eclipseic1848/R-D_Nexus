@@ -4,7 +4,7 @@ import test from 'node:test';
 import { createApp } from '../../server/index.mjs';
 import { passwordCredentials } from '../../server/storage/store.mjs';
 import { financeView, personnelView } from '../../server/wence/wence-metrics.ts';
-import { wenceScope } from '../../server/wence/wence-scope.ts';
+import { scopedRecordFields, wenceScope } from '../../server/wence/wence-scope.ts';
 import { staffingWeek } from '../fixtures/wence-staffing.mjs';
 
 const row = (id, type, data) => ({ id, type, version: 1, frozen: data.currentStatus === 'confirmed', data: { nameZh: id, ...data } });
@@ -70,7 +70,8 @@ test('问策同一周换人时沿用上轮统计区间，明确延长时计入�
   const password = randomBytes(18).toString('base64url');
   let periodRequest;
   const app = createApp({ filename: ':memory:', initialPassword: password, initialAdmin: { username: 'admin' },
-    seed: () => [...seed(), ...staffingWeek('center'), row('weekend-training', 'TrainingActivity', {
+    seed: () => [...seed(), ...staffingWeek('center').map(item => item.id === 'WENCE-STAFF-B-JOB'
+      ? { ...item, data: { ...item.data, effectiveTo: '2026-11-30' } } : item), row('weekend-training', 'TrainingActivity', {
       ownedBy: 'WENCE-STAFF-B', participatedBy: ['WENCE-STAFF-B'], currentStatus: '已安排',
       plannedStart: '2026-11-29T09:00:00+08:00', plannedEnd: '2026-11-29T11:00:00+08:00',
     })],
@@ -83,7 +84,8 @@ test('问策同一周换人时沿用上轮统计区间，明确延长时计入�
         asOf: '2026-11-25', ...(periodRequest ?? { from: '2026-11-23', through: first ? '2026-11-27' : '2026-11-29' }),
         personId: first ? 'WENCE-STAFF-A' : 'WENCE-STAFF-B',
       }, { callId: 'staffing' });
-      return { value: { message: report.error || `${report.from} 至 ${report.through}，占用 ${report.staffing[0].bookedHours} 人时。` } };
+      return { value: { message: report.error || (report.staffing.length
+        ? `${report.from} 至 ${report.through}，占用 ${report.staffing[0].bookedHours} 人时。` : `${report.snapshot} 没有有效任职。`) } };
     } },
   });
   t.after(() => app.close());
@@ -131,9 +133,14 @@ test('问策同一周换人时沿用上轮统计区间，明确延长时计入�
   assert.match(extended.messages.at(-1).message, /2026-11-29.*7 人时/u);
 
   await t.test('换种问法也能沿用刚核对的起止日期', async () => {
-    periodRequest = { usePreviousPeriod: true };
+    periodRequest = { usePreviousPeriod: true, asOf: undefined };
     const same = await ask('赵晴这边呢？时间照刚才的算。', first.id);
     assert.equal(same.messages.at(-1).message, '2026-11-23 至 2026-11-29，占用 7 人时。');
+    const step = same.messages.at(-1).replyMeta.trace.find(item => item.details?.source.includes('出勤日历'));
+    assert.match(step.details.action, /2026-11-25.*任职.*2026-11-23 至 2026-11-29/u);
+    periodRequest = { usePreviousPeriod: true, asOf: '2026-11-30' };
+    const changed = await ask('统计周照旧，改看 11 月 30 日赵晴是否在岗。', first.id);
+    assert.equal(changed.messages.at(-1).message, '2026-11-30 没有有效任职。');
   });
   await t.test('先提旧周期再明确改期时按新月份计算', async () => {
     periodRequest = { from: '2026-11-23', through: '2026-11-27' };
@@ -204,6 +211,25 @@ test('问策按复核的应出勤、排期、实报分别核算本人负荷并�
   assert.equal(review(base.filter(item => item !== endOfContract)).unverifiedPeople, 1);
 });
 
+test('问策排期的最后占用日与原件失效边界相差一天，日报仍是当天', () => {
+  const rows = staffingWeek('center');
+  const plan = rows.find(item => item.type === 'WorkAllocation');
+  const review = personnelView(rows, '2026-11-25', '2026-11-23', '2026-11-27', 'WENCE-STAFF-A');
+  assert.deepEqual(review.workload.map(item => [item.from, item.to]), [
+    ['2026-11-23', '2026-11-25'], ['2026-11-23', '2026-11-23'],
+  ]);
+  assert.equal(scopedRecordFields(plan, new Map())['失效日期（不含当日）'], '2026-11-26');
+});
+
+test('问策区分团队应出勤合计缺失和个人完整应出勤', () => {
+  const rows = staffingWeek('center');
+  const report = personnelView(rows, '2026-11-25', '2026-11-23', '2026-11-27', undefined, 'WENCE-STAFF-TEAM');
+  assert.equal(report.availableHours, null);
+  assert.match(report.availability, /团队.*应出勤合计/u);
+  const first = report.staffing.find(item => item.id === 'WENCE-STAFF-A');
+  assert.deepEqual([first.availableHours, first.bookedHours, first.actualReportedHours, first.candidateGapHours], [40, 24, 6.5, 16]);
+});
+
 test('问策按本人的出勤对象取数，按工作安排实际结束时间核对历史和未来', t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-25T12:00:00+08:00') });
   const person = 'WENCE-STAFF-A', calendarId = 'WENCE-STAFF-CALENDAR', allocationId = 'WENCE-STAFF-ALLOCATION';
@@ -242,7 +268,10 @@ test('问策按本人的出勤对象取数，按工作安排实际结束时间�
     const view = review({}, undefined, { attendance: { ...summary, data: { ...summary.data, ...fields } } });
     assert.ok(!view.references.includes(calendarId));
   }
-  assert.equal(review({}, undefined, { hidden: [calendarId] }).staffing[0].availableHours, null);
+  const restricted = review({}, undefined, { hidden: [calendarId] });
+  assert.equal(restricted.staffing[0].availableHours, null);
+  assert.equal(restricted.staffing[0].candidateGapHours, null);
+  assert.ok(!JSON.stringify(restricted).includes(calendarId));
 });
 
 test('问策面向两个指定账号，统计按研发中心范围计算，历史只供本人查看', async t => {

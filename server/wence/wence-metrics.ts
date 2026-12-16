@@ -93,8 +93,8 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
     const begin = log ? row.data.reportedDate : row.data.effectiveFrom ?? row.data.actualStart ?? row.data.plannedStart;
     const finish = log ? begin : row.data.effectiveTo ?? row.data.actualEnd ?? row.data.plannedEnd;
     const from = dateOnly(begin);
-    const to = dateOnly(finish) || from;
-    let exclusiveTo = !log && row.data.effectiveTo && validCalendarDate(finish) ? to : to && nextCalendarDate(to);
+    const finishDay = dateOnly(finish) || from;
+    let exclusiveTo = !log && row.data.effectiveTo && validCalendarDate(finish) ? finishDay : finishDay && nextCalendarDate(finishDay);
     if (!assigned.length || !from || from > end || exclusiveTo <= start || exclusiveTo <= from) return [];
     const timedStart = row.data.actualStart ?? row.data.plannedStart ?? begin;
     const timedEnd = row.data.actualEnd ?? row.data.plannedEnd ?? finish;
@@ -117,7 +117,9 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
       const linked = byId.get(id)!;
       return isA(linked.type, 'Project') ? [id] : strings(linked.data.taskInProject).filter(key => isA(byId.get(key)?.type ?? '', 'Project'));
     }))];
-    return [{ id: row.id || null, title: label(row), type: row.type, from, to: partial ? shanghaiDate(released) : to, personnel: assigned, interval,
+    // 排期核算采用不含结束日的边界，明细展示实际覆盖的最后一天。
+    const to = shanghaiDate(midnight(exclusiveTo) - 1);
+    return [{ id: row.id || null, title: label(row), type: row.type, from, to, personnel: assigned, interval,
       hours: unknownEnd || partial ? null : row.data.effortValue ?? null, unit: row.data.effortUnit ?? null, status: status(row, byId),
       work, projects, exclusiveTo }];
   });
@@ -162,11 +164,14 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
     .concat(workload.flatMap(item => [...item.work, ...item.projects]), staffing.flatMap(item => item.calendarSources));
   const availableHours = !incomplete.length && staffing.length && staffing.every(item => item.availableHours !== null)
     ? staffing.reduce((sum, item) => sum + item.availableHours!, 0) : null;
+  const availability = availableHours !== null ? '按已确认应出勤工时和已知占用核算，可能的空档须由本人或负责人确认。'
+    : !staffing.length ? `${today} 未查到有效任职，暂不能核算人员负荷。`
+    : person ? `${start} 至 ${end} 缺少完整的个人应出勤工时，未登记工作不能算空闲。`
+    : `团队应出勤合计待核对，${staffing.length} 名在岗人员中有 ${staffing.filter(item => item.availableHours !== null).length} 人的应出勤完整。`;
   return { snapshot: today, from: start, through: end, rosterPeople: scoped.length,
     confirmedPeople: !staff.length && incomplete.length ? null : staff.length,
     unverifiedPeople: incomplete.length, staff, unverified: incomplete, outsideEffectiveDates, workload,
-    staffing, availableHours, availability: availableHours === null ? '人员工作日历和应出勤工时待核对，未登记工作不能算空闲。'
-      : '按已确认应出勤工时和已知占用核算，可能的空档须由本人或负责人确认。',
+    staffing, availableHours, availability,
     references: [...new Set(refs.filter((id): id is string => id !== null))] };
 }
 
