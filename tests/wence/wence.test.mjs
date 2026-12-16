@@ -491,7 +491,9 @@ test('问策续问扩大和收窄签约名单，按本轮可见原件核对客�
     overExplain = true;
     try {
       for (const question of ['客户统计以已签约为准。只列符合条件的客户和对应合同原件。', '只看已签约客户，排除草稿。',
-        '仅列已签约客户，不需要说明哪些合同未计入。', '只列出已签约客户（排除草稿）']) {
+        '仅列已签约客户，不需要说明哪些合同未计入。', '只列出已签约客户（排除草稿）',
+        '只看已签约客户有哪些（排除草稿）？', '请只列已签约客户明细（排除草稿）',
+        '请只列已签约客户明细并排除草稿。', '只看已签约客户，排除草稿后有哪些客户？']) {
         const answer = await ask(question);
         assert.deepEqual(refs(answer), signed);
         const { customers, sources: [prefetched, excluded, withoutFlag] } = calls.at(-1);
@@ -509,10 +511,14 @@ test('问策续问扩大和收窄签约名单，按本轮可见原件核对客�
     omitReferences = false;
     assert.deepEqual(refs(answer), signed);
     explainExclusions = true;
-    const explanation = await ask('只看已签约客户，另请说明哪些合同未计入。', answer.id);
-    explainExclusions = false;
-    assert.match(explanation.messages.at(-1).message, /未计入续期合同（草稿）、试用合同（草稿）/u);
-    assert.deepEqual(refs(explanation), [...signed, 'draft-order', 'renewal'].sort());
+    try {
+      for (const question of ['只看已签约客户，另请说明哪些合同未计入。', '只看已签约客户，列出被排除的合同。',
+        '只看已签约客户，排除了哪些合同？', '只看已签约客户，请解释排除草稿的原因。']) {
+        const explanation = await ask(question, answer.id);
+        assert.match(explanation.messages.at(-1).message, /未计入续期合同（草稿）、试用合同（草稿）/u);
+        assert.deepEqual(refs(explanation), [...signed, 'draft-order', 'renewal'].sort());
+      }
+    } finally { explainExclusions = false; }
   });
   await t.test('办理中合同变化拒绝保存，重查按新状态引用，撤权后历史和续问不再带出原件', async () => {
     const first = await ask('列出已签约和拟签客户。');

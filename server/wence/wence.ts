@@ -72,10 +72,15 @@ function requestsSignedCustomers(message: string) {
 
 // 排除草稿是筛选条件，只有用户要核对落选项或原因时才提供相应明细。
 function requestsExcludedContracts(message: string) {
-  return normalized(message).split(/[,。！？!?;\n]/u).some(clause =>
-    !/(?:不(?:需要|用|要|必|再)?|无需|别)(?:另行|另外)?(?:说明|解释|列|展示|附|告诉)/u.test(clause)
-    && /未计入|未纳入|不计入|不纳入|排除|剔除/u.test(clause)
-    && /哪些|哪几|哪份|为何|为什么|原因|明细|理由|说明|解释|列出(?:被|已)?(?:未|不|排除|剔除)/u.test(clause));
+  return normalized(message).split(/[,。！？!?;()\n]/u).some(clause => {
+    const excluded = /未计入|未纳入|不计入|不纳入|排除|剔除/u.exec(clause);
+    if (!excluded || /(?:不(?:需要|用|要|必|再)?|无需|别)(?:另行|另外)?(?:说明|解释|列|展示|附|告诉)/u.test(clause)) return false;
+    // “哪些”须指向排除项，不能将“客户有哪些”或“排除草稿后有哪些客户”当成追问。
+    const before = clause.slice(0, excluded.index);
+    const after = clause.slice(excluded.index + excluded[0].length);
+    return /(?:哪些|哪几|哪份|为何|为什么|列出|说明|解释)(?:份|个)?(?:合同|记录|草稿)?(?:被|已|会被)?$/u.test(before)
+      || /^(?:了|的)?(?:哪些|哪几|哪份|(?:合同|草稿|记录)?的?(?:原因|明细|理由)|(?:合同|记录)有哪些)/u.test(after);
+  });
 }
 
 const taskType = (value: unknown) => ['Task', catalog.classes.Task.name].some(type => normalized(type) === normalized(value));
