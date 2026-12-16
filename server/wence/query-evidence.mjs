@@ -66,7 +66,7 @@ export function wenceQueryEvidence(tool, args, data, visible, depend, organizati
     const person = args.personId && [...data.staff, ...data.unverified, ...data.outsideEffectiveDates].find(row => row.id === args.personId);
     const department = name(org), personName = person && name(person.id);
     const team = person?.teams?.filter(row => row.id !== org).map(row => name(row.id)).filter(Boolean).slice(0, 2).join('、');
-    const action = '按 ' + businessPeriod(data.from, data.through) + (department ? ' 在' + department : '') + '核对'
+    const action = '核对 ' + data.snapshot + ' 的有效任职，按 ' + businessPeriod(data.from, data.through) + (department ? ' 在' + department : '') + '核对'
       + (personName ? personName + '的排期' : '人员排期') + (team ? '（任职部门为' + team + '）' : '')
       + '，合并排期和已批准请假中重叠的时段，另行统计日报填报的人时。';
     const one = args.personId && data.staffing.find(row => row.id === args.personId);

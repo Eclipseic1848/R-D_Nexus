@@ -118,8 +118,10 @@ export function wenceScope(user: WenceUser, all: WenceRecord[], canRead: (row: W
       if (ids.length && ids.every(id => scope.has(id))) { scope.add(row.id); changed = true; }
     }
   }
-  const supports = new Set(readable.filter(row => scope.has(row.id)).flatMap(row => [
-    ...strings(row.data.hasCustomer), ...strings(row.data.hasParty), ...strings(row.data.requestedBy), ...strings(row.data.metricDefinition),
+  const business = readable.filter(row => scope.has(row.id));
+  const customers = new Set(business.flatMap(row => strings(row.data.hasCustomer)));
+  const supports = new Set(business.flatMap(row => [
+    ...strings(row.data.metricDefinition),
     ...strings(row.data.supportedBy), ...strings(row.data.sourcedFrom),
     ...strings(row.data.currentStatus), ...strings(row.data.inPeriod),
     ...(row.type === 'AttendanceSummary' ? strings(row.data.classifiedAs) : []),
@@ -136,7 +138,13 @@ export function wenceScope(user: WenceUser, all: WenceRecord[], canRead: (row: W
     if (Number.isFinite(time)) endedAt.set(allocation.id, time);
   }
   const records = readable.filter(row => scope.has(row.id) || (supports.has(row.id)
-    && ['Customer', 'MetricDefinition', 'DataSource', 'SourceRecord', 'ControlledConcept', 'TimePeriod'].includes(row.type)));
+    && ['MetricDefinition', 'DataSource', 'SourceRecord', 'ControlledConcept', 'TimePeriod'].includes(row.type)));
+  // 业务关系只用于识别客户。中心外客户只带出名称，不沿其组织或其他业务继续扩展。
+  for (const row of readable) {
+    if (!scope.has(row.id) && customers.has(row.id) && isA(row.type, 'Agent')) {
+      records.push({ id: row.id, type: row.type, data: { nameZh: label(row) }, wenceEvidence: 'limited' });
+    }
+  }
   return { records: records.map(row => endedAt.has(row.id) ? { ...row, allocationEndedAt: endedAt.get(row.id) } : row), center };
 }
 
@@ -149,7 +157,8 @@ export function scopedRecordFields(row: WenceRecord, visible: Map<string, WenceR
         ? [{ id, title: label(visible.get(id)!) }] : []);
       if (related.length) fields[catalog.relations[key].name] = related.slice(0, 15);
     } else if (catalog.attributes[key] && (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'string')) {
-      fields[catalog.attributes[key].name] = typeof value === 'string' ? value.slice(0, 3000) : value;
+      const name = catalog.attributes[key].name + (key === 'effectiveTo' ? '（不含当日）' : '');
+      fields[name] = typeof value === 'string' ? value.slice(0, 3000) : value;
     }
   }
   return fields;

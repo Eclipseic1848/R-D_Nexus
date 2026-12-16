@@ -19,7 +19,7 @@ import type { WenceProfile, WenceRecord, WenceUser } from './wence-scope.ts';
 import { scopeWenceRole } from './wence-role-policy.ts';
 
 type Reference = { id: string; title: string; downloadUrl?: string; route?: string; excerpt?: string };
-type StaffingPeriod = { from: string; through: string };
+type StaffingPeriod = { from: string; through: string; asOf?: string };
 type Turn = { id: string; role: 'user' | 'assistant'; message: string; references?: Reference[]; dependencies?: string[]; access?: string; personalCommand?: boolean; compensation?: boolean; staffingPeriod?: StaffingPeriod; links?: { route: string; label: string }[] };
 type Thread = { id: string; kind: 'wence'; updatedAt: string; title: string; messages: Turn[]; requestId?: string };
 type Context = { user: WenceUser; records: WenceRecord[]; profile: WenceProfile; canRead: (row: WenceRecord) => boolean };
@@ -61,7 +61,7 @@ export function wenceRecords(context: Context) {
 
 // 失去记录、字段或关联的使用权后，旧答复和灰字预测不再进入当前会话。
 function accessStamp(profile: WenceProfile, ids: string[], visible: Map<string, WenceRecord>) {
-  if (profile.role === 'center') return undefined;
+  if (profile.role === 'center' && !ids.some(id => visible.get(id)?.wenceEvidence === 'limited')) return undefined;
   const shape = ids.map(id => {
     const row = visible.get(id);
     if (!row) return null;
@@ -109,12 +109,24 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
       keepCitation({ ...ref(record), ...(record.wenceEvidence === 'limited' && { route: 'wence?' + new URLSearchParams({ evidence: id }) }) });
     }
   }
-  const customers = records.filter(row => row.type === 'Customer');
-  const relatedCustomers = (row: WenceRecord) => [
-    ...strings(row.data.hasCustomer), ...strings(row.data.hasParty), ...strings(row.data.requestedBy),
-    ...strings(row.data.contractFrom).flatMap(id => strings(visible.get(id)?.data.hasCustomer)),
-    ...strings(row.data.feedbackAbout).flatMap(id => strings(visible.get(id)?.data.hasCustomer)),
-  ];
+  const customerIds = new Set(records.flatMap(row => strings(row.data.hasCustomer)));
+  const customers = records.filter(row => customerIds.has(row.id) && isA(row.type, 'Agent'));
+  // 当事方还包括供货方。合同未指定客户时，来源商机中的客户也须是合同当事方。
+  const relatedCustomers = (row: WenceRecord) => {
+    const direct = strings(row.data.hasCustomer);
+    if (row.type === 'Contract') {
+      if (direct.length) return direct;
+      const parties = strings(row.data.hasParty);
+      return strings(row.data.contractFrom).flatMap(id => {
+        const source = visible.get(id);
+        if (source?.type !== 'Opportunity') return [];
+        dependencies.add(id);
+        return strings(source.data.hasCustomer).filter(customer => parties.includes(customer));
+      });
+    }
+    return [...direct, ...strings(row.data.requestedBy),
+      ...strings(row.data.feedbackAbout).flatMap(id => strings(visible.get(id)?.data.hasCustomer))];
+  };
   const contracts = records.filter(row => row.type === 'Contract');
   const signed = new Set(['已生效', '已完成', '履行中', '已签约']);
   function customerEvidence(signedOnly: boolean) {
@@ -210,16 +222,20 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
         nextOffset: start + rows.length < related.length ? start + rows.length : null };
     }),
     tool('read_center_staffing', '按日期和组织核对有效任职、应出勤工时、已知排期、请假、培训、支持及已提交工时。传 organizationId 或组织名称可限定部门，传 personId 可查候选空档、原排期及受影响项目。空档须与本人或负责人确认。', {
-      asOf: dateField, from: dateField, through: dateField, personId: field, organizationId: field,
-      usePreviousPeriod: { type: 'boolean', description: '沿用上轮人员统计区间时传 true 并省略起止日期；重新指定时传 false 和新的起止日期。' },
+      asOf: { ...field, description: '在岗任职核对日（上海日期 YYYY-MM-DD），与同次查询的工时区间分开指定，默认今天。' },
+      from: { ...field, description: '应出勤、排期和日报统计首日（上海日期 YYYY-MM-DD），默认今天。' },
+      through: { ...field, description: '工时统计末日（上海日期 YYYY-MM-DD，含当日），默认与首日相同。' },
+      personId: field, organizationId: field,
+      usePreviousPeriod: { type: 'boolean', description: '沿用上轮统计区间和任职核对日时传 true 并省略起止日期，另传 asOf 可改任职核对日。新查询传 false。' },
     }, ({ asOf, from, through, personId, organizationId }) => {
       const start = date(from, today);
       const end = date(through, start);
       if (end < start) return { error: '结束日期早于开始日期' };
-      const org = typeof organizationId === 'string' ? records.find(row => ['OrganizationalUnit', 'Team'].includes(row.type)
+      const personnel = centerAccess ? records.filter(row => row.wenceEvidence !== 'limited') : records;
+      const org = typeof organizationId === 'string' ? personnel.find(row => ['OrganizationalUnit', 'Team'].includes(row.type)
         && (row.id === organizationId || label(row) === organizationId)) : undefined;
       if (organizationId && !org) return { error: '请先找到研发中心内的有效组织' };
-      const report = personnelView(records, date(asOf, today), start, end, typeof personId === 'string' ? personId : undefined, org?.id ?? profile.organizationId ?? center?.id);
+      const report = personnelView(personnel, date(asOf, today), start, end, typeof personId === 'string' ? personId : undefined, org?.id ?? profile.organizationId ?? center?.id);
       if (org) cite([org.id]);
       cite(report.references);
       return report;
@@ -414,7 +430,7 @@ export function createWence(context: Custody) {
           };
           const invalid = (error: string) => { complete({ error }); return { error }; };
           if (item.name === 'read_center_staffing') {
-            const { usePreviousPeriod, from, through } = args[0];
+            const { usePreviousPeriod, from, through, asOf } = args[0];
             if (usePreviousPeriod !== undefined && typeof usePreviousPeriod !== 'boolean')
               return invalid('请明确是否沿用上轮人员统计区间');
             if (usePreviousPeriod && !previousPeriod) return invalid('没有可沿用的人员统计区间，请指定起止日期');
@@ -422,7 +438,7 @@ export function createWence(context: Custody) {
               return invalid('沿用上轮人员统计区间时无需另填起止日期');
             // 兼容未传区间选项的旧调用，明确指定的新日期由本轮工具决定。
             if (previousPeriod && (usePreviousPeriod || (usePreviousPeriod === undefined && samePeriod && !newPeriod)))
-              args[0] = { ...args[0], ...previousPeriod };
+              args[0] = { ...args[0], ...previousPeriod, ...(asOf !== undefined && { asOf }) };
           }
           let result;
           try { result = await authorized.execute(...args); }
@@ -447,7 +463,7 @@ export function createWence(context: Custody) {
           '追问同一项任务的计划完成日时，沿用上轮出处定位任务，用 read_center_record 核对当前记录的计划结束日期，只保留该任务和支持其结论的出处，写出完整年月日。当前记录缺少计划日期时说明未登记。'] : []),
         '整理周会材料或执行部门、中心约定时，用 search_center_knowledge 核对适用的发布要求。',
         '涉及中心事实时，用业务工具核对。整理上文已有结论时，可沿用对话中已经核对的依据。需要补充事实时，先找最相关的业务记录，再查关键关联。通用方案要说明假设。',
-        ...(scope.tools.some(tool => tool.name === 'read_center_staffing') ? ['核对人员负荷时，理解用户本轮要沿用还是更改人员统计区间。沿用时传 usePreviousPeriod=true，不另填起止日期；用户指定新范围时传 false 并填写 from、through。正文的统计区间以本轮工具返回的日期为准。'] : []),
+        ...(scope.tools.some(tool => tool.name === 'read_center_staffing') ? ['核对人员负荷时，用户同时指定了任职核对日和工时区间的，每次人员查询都要同时传 asOf 和 from、through，usePreviousPeriod 传 false。沿用上轮区间时传 usePreviousPeriod=true，不另填起止日期，若改了任职核对日则传新 asOf。正文以同一次查询返回的任职日期和统计区间为准。'] : []),
         '宽泛问题先核对与问题最相关的少量业务记录，按紧急程度给出结论和覆盖范围。拿到足够支撑结论的依据后就作答，按用户追问再查其他方向。',
         ...(centerAccess ? ['用户限定已签约时以当前签约范围为准，空名单只说明未核实已签约客户。按已读的合同办理状态解释未计入原因。立项、拟签合同、报价或同一项目的多条关联记录都不能当作另一家已签客户。',
           '针对人数、工时、财务、个人薪酬、设备优先选对应工具。查特定团队必须把组织名称或编号传给人员工具，以工具返回的名册、有效任职和待核对的计数回答，避免从文字列表另行推算。若在岗数据不足，说明无法确认在岗人数。排期空档只能推荐核实。财务给出范围、币种与缺口，已登记小计不能作为完整年度盈亏。'] : []),
@@ -538,12 +554,15 @@ export function createWence(context: Custody) {
       }).slice(0, 12);
       const compensation = reads.some(read => read.name === 'read_individual_compensation');
       const staffingPeriods = new Map<string, StaffingPeriod>();
+      const snapshots = new Set<string>();
       for (const read of reads) {
         if (read.name !== 'read_center_staffing') continue;
-        const { from, through } = JSON.parse(read.result);
+        const { from, through, snapshot } = JSON.parse(read.result);
         if (from && through) staffingPeriods.set(`${from}/${through}`, { from, through });
+        if (snapshot) snapshots.add(snapshot);
       }
       const staffingPeriod = staffingPeriods.size === 1 ? staffingPeriods.values().next().value : undefined;
+      if (staffingPeriod && snapshots.size === 1) staffingPeriod.asOf = snapshots.values().next().value;
       const dependencies = [...new Set([...scope.dependencies, ...dialogue.flatMap(turn => turn.dependencies ?? [])])];
       const access = accessStamp(actor.profile, dependencies, scope.visible);
       if (access !== accessStamp(latest.profile, dependencies, live.visible) || dependencies.some(id => !live.visible.has(id)))
