@@ -32,6 +32,31 @@ async function login(client, username) { assert.equal((await client('/login', { 
 const proposalOf = result => result.body.thread.messages.findLast(message => message.proposal)?.proposal;
 const draftInput = { capabilityId: 'requirement.draft', contextId: 'PRJ-A', message: '统一记录客户提出的验收条件\n保留评审原文及修订记录', fields: { acceptanceCriteria: '需求有负责人、可定位来源及确定验收条件' } };
 
+test('助手控制参数错型时在查业务原件、读写历史和请求模型前拒绝，合法参数仍核对历史', async t => {
+  const run = t.mock.fn(async () => assert.fail('无效请求触发了模型'));
+  const { app, client } = await start(':memory:', { knowledgeRuntimeOptions: { run } });
+  t.after(() => app.close());
+  const ask = client();
+  await login(ask, 'manager');
+  const reads = t.mock.method(app.store, 'records');
+  const history = t.mock.method(app.store, 'thread');
+  const writes = t.mock.method(app.store, 'saveThread');
+  for (const invalid of [
+    { capabilityId: '　' }, { capabilityId: null }, { capabilityId: ['project.tasks'] },
+    { replacesProposalId: false }, { replacesProposalId: '　' }, { reviewOf: {} },
+    { sourceOnly: 1 }, { capabilityId: 'knowledge.search', sourceOnly: 'true' },
+  ]) {
+    const result = await ask('/assistant/chat', { ...draftInput, threadId: '旧会话', ...invalid });
+    assert.equal(result.status, 400);
+  }
+  for (const operation of [reads, history, writes, run]) assert.equal(operation.mock.callCount(), 0);
+  assert.equal((await ask('/assistant/chat', { ...draftInput, threadId: '旧会话' })).status, 404);
+  assert.ok(history.mock.callCount() > 0);
+  assert.equal((await ask('/assistant/chat', draftInput)).status, 200);
+  assert.ok(reads.mock.callCount() > 0);
+  assert.ok(writes.mock.callCount() > 0);
+});
+
 test('业务讨论首次查阅的来源移出可见范围时，处理记录也不发送该来源的明细', async () => {
   const events = [];
   const response = Object.assign(new EventEmitter(), { writeHead() {}, write: chunk => events.push(chunk) });

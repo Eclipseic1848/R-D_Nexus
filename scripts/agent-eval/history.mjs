@@ -19,7 +19,6 @@ const capabilities = new Set([...assistantCapabilities({ role: 'manager' }).map(
   'work-report.organize', 'procurement.prepare', 'value.measure']);
 const kinds = new Set(['workflow', 'assistant-run', 'requirement-analysis', 'project-planning',
   'product-version-planning', 'indicator-inquiry', 'workbench', 'wence']);
-const pureQueries = new Set(['requirement.impact', 'version.check', 'application.deadlines', 'ops.brief', 'cost.period']);
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
 const hasText = value => typeof value === 'string' && !!value.trim();
 const bump = (counts, key, by = 1) => { counts[key] = (counts[key] || 0) + by; };
@@ -125,7 +124,7 @@ function checkAnalysisEvidence(thread, counts, linkedSource) {
   }
 }
 
-function replayQuery(thread, owner, records, read, counts, times, hash, rowid, executeRule) {
+function replayQuery(thread, owner, records, read, counts, times, hash, rowid, executeRule, difference) {
   for (let i = 0; i < thread.messages.length; i++) {
     const question = thread.messages[i];
     if (question.role !== 'user') continue;
@@ -153,7 +152,10 @@ function replayQuery(thread, owner, records, read, counts, times, hash, rowid, e
       else if (matches(result)) bump(counts, 'matched');
       else if (['ops.brief', 'application.deadlines'].includes(thread.capabilityId) && Number.isFinite(Date.parse(original.createdAt))
         && matches(executeRule({ ...args, asOf: shanghaiDate(original.createdAt) }))) bump(counts, 'matchedWithHistoricalDate');
-      else bump(counts, 'differentOnCurrentSnapshot');
+      else {
+        bump(counts, 'differentOnCurrentSnapshot');
+        difference(i, thread.capabilityId, 'legacyMissingReceipt');
+      }
     } catch (error) {
       bump(counts, [403, 404].includes(error.status) ? 'unavailableCurrentScope' : 'executionError');
     } finally { times.push(ms(start)); }
@@ -197,7 +199,7 @@ export function evaluateHistory(filename = defaultDb, { seeded = resolve(filenam
     const report = { format: 'rd-agent-history-v1', rows: 0, deleted: 0, unknown: 0, malformed: 0,
       userTurnsOrRuns: 0, storedContract: { valid: 0, invalid: 0, pending: 0 }, byType: {}, ruleReplay: {}, unavailableTurns: {},
       analysisEvidence: {}, runFingerprint: {}, runBasisReplay: {}, modelCallAudit: tables.has('audit') ? historicalCalls(db) : null,
-      recordedReplay: {}, businessFailureAfterModel: {}, relatedRows: {} };
+      recordedReplay: {}, queryDifferences: [], businessFailureAfterModel: {}, relatedRows: {} };
     if (tables.has('audit')) {
       const failures = db.prepare("SELECT subject, detail FROM audit WHERE action='assistant.business.result' AND result='失败'");
       for (const { subject, detail } of failures.iterate()) {
@@ -251,6 +253,10 @@ export function evaluateHistory(filename = defaultDb, { seeded = resolve(filenam
       const thread = parseStoredThread(json);
       if (!thread) { report.malformed++; continue; }
       const kind = thread.kind ?? 'workflow';
+      // 同一快照可按会话和提问位置回查，不把编号、姓名、原文或查询条件写入报告。
+      const difference = (i, capabilityId, status) => report.queryDifferences.push({
+        turnKey: digest([thread.id ?? rowid, i]).slice(0, 24), capabilityId, status,
+      });
       if (kind === 'deleted-thread') { report.deleted++; continue; }
       if (!kinds.has(kind)) { report.unknown++; continue; }
       const type = ['assistant-run', 'workflow'].includes(kind) ? kind + '/' + (capabilities.has(thread.capabilityId) ? thread.capabilityId : 'other') : kind;
@@ -292,6 +298,7 @@ export function evaluateHistory(filename = defaultDb, { seeded = resolve(filenam
           if (Object.hasOwn(original, 'replay') && !replayCapabilities.has(receipt?.capabilityId)) {
             const group = replayCapabilities.has(thread.capabilityId) ? thread.capabilityId : 'other';
             bump(report.recordedReplay[group] ??= {}, 'evidenceMissing');
+            difference(i - 1, group, 'evidenceMissing');
             continue;
           }
           const capability = receipt?.capabilityId ?? thread.capabilityId;
@@ -300,13 +307,15 @@ export function evaluateHistory(filename = defaultDb, { seeded = resolve(filenam
           if (!receipt) { bump(counts, 'legacyNoReceipt'); continue; }
           const prior = thread.messages[i - 1];
           records ??= db.prepare('SELECT json FROM records ORDER BY rowid').all().map(row => JSON.parse(row.json));
-          bump(counts, replayRecordedTurn({ receipt, original, question: prior?.role === 'user' ? prior : null,
-            owner: owner(username), records, canRead: read, canWrite, digest, executeRule }));
+          const status = replayRecordedTurn({ receipt, original, question: prior?.role === 'user' ? prior : null,
+            owner: owner(username), records, canRead: read, canWrite, digest, executeRule });
+          bump(counts, status);
+          if (!['reconstructed', 'basisReconstructed'].includes(status)) difference(i - 1, capability, status);
         }
       }
-      if (valid && kind === 'workflow' && pureQueries.has(thread.capabilityId)) {
+      if (valid && kind === 'workflow' && replayCapabilities.has(thread.capabilityId)) {
         records ??= db.prepare('SELECT json FROM records ORDER BY rowid').all().map(row => JSON.parse(row.json));
-        replayQuery(thread, owner(username), records, read, group.ruleReplay ??= {}, times, outputHash, rowid, executeRule);
+        replayQuery(thread, owner(username), records, read, group.ruleReplay ??= {}, times, outputHash, rowid, executeRule, difference);
       } else {
         const reason = pending ? 'notGenerated' : !valid ? 'invalidStoredShape' : kind === 'workflow' &&
           ['requirement.draft', 'project.tasks', 'daily.compose', 'contract.quote-diff'].includes(thread.capabilityId)

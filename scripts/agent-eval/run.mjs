@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { evaluateHistory, historyErrors } from './history.mjs';
+import { summarizeHistoryCoverage } from './history-accounting.mjs';
+import { replaySummary } from './replay-summary.mjs';
 import { evaluateTraces } from './traces.mjs';
 import { evaluateRegistered } from './registered.mjs';
 import { evaluateSpecialized } from './specialized.mjs';
@@ -29,10 +31,12 @@ mkdirSync(out, { recursive: true });
 const db = values.database || 'data/workspace.sqlite';
 if (!values['variants-only'] && (values.database || values['sdk-root'] || existsSync(db))) {
   report.history = evaluateHistory(db);
+  report.historyCoverage = summarizeHistoryCoverage(report.history);
   report.errors.push(...historyErrors(report.history));
   if (values['sdk-root']) {
     report.traces = await evaluateTraces(db, values['sdk-root']);
     const c = report.traces.counts;
+    if (report.traces.outcomes?.counts.finalContractFailed) report.errors.push('可核对的保存结果未通过业务契约检查');
     if (c.invalidThread || c.draftReadError || c.missing || c.invalidLog || c.invalidFinal || c.analysisContractFailed || c.noRequests ||
       c.callsWithoutResult || c.resultsWithoutCall || c.duplicatePendingCallIds || c.knowledgeContractFailed ||
       c.reviewShapeFailed || c.testDesignContractFailed) report.errors.push('运行记录回放有缺失或失败');
@@ -91,6 +95,10 @@ if (values.all) {
 }
 report.elapsedMs = Math.round(performance.now() - started);
 const failures = report.cases.filter(row => !row.passed);
+const generated = report.cases.filter(row => row.dataset === 'generalization');
+const rules = report.historyCoverage?.directRule;
+const turns = report.historyCoverage?.turns;
+const audit = report.history?.modelCallAudit;
 const comparison = report.baseline?.cases;
 const unavailableLabels = { originalFormOrModeNotRetained: '未留存原始表单或模式', businessTableLacksFullInputOrIndependentOracle: '业务表缺完整输入或独立预期',
   notGenerated: '尚未生成', invalidStoredShape: '留存结构无效' };
@@ -99,15 +107,23 @@ const markdown = ['# 研枢助手评测', '', '工作区基于提交 `' + report
   '', report.history ? `业务库 ${report.history.rows} 条，删除标记 ${report.history.deleted} 条，终态结构通过 ${report.history.storedContract.valid} 条。` : '本次没有读取历史库。',
   ...(report.history ? [
     `业务历史共 ${report.history.userTurnsOrRuns} 轮或单次办理。留存结构通过数按会话统计；完整历史的语义正确率需有逐轮独立预期。`,
-    ...Object.entries(report.history.unavailableTurns).map(([reason, n]) => `- ${unavailableLabels[reason] ?? reason}，${n} 轮。`),
-    ...(report.history.modelCallAudit ? [`原始模型调用审计：成功 ${report.history.modelCallAudit.succeeded} 次，失败 ${report.history.modelCallAudit.failed} 次，未知 ${report.history.modelCallAudit.unknown} 次。`] : []),
+    `历史检查用时 ${report.history.elapsedMs} ms。规则直接重算 ${rules.compared} 轮，其中 ${rules.matched} 轮一致，${rules.different} 轮与当前快照不同。另有 ${turns.byReceipt} 轮按回执核对。`,
+    ...(report.historyCoverage.discrepancy ? [`回执和轮次无法一一对应，分项相对总数的差值为 ${report.historyCoverage.discrepancy}，请查 historyCoverage。`] : []),
+    ...Object.entries(turns).filter(([key]) => !['matched', 'matchedWithHistoricalDate', 'differentOnCurrentSnapshot', 'byReceipt'].includes(key))
+      .map(([reason, n]) => `- ${unavailableLabels[reason] ?? reason}，${n} 轮。`),
+    ...(audit ? [`原始模型调用审计中成功 ${audit.succeeded} 次，失败 ${audit.failed} 次，未知 ${audit.unknown} 次。` +
+      (audit.measured ? `耗时中位数 ${audit.p50Ms} ms，P95 为 ${audit.p95Ms} ms。` : ''),
+      ...Object.entries(audit.failureClasses).map(([reason, n]) => `- ${reason}，${n} 次。`)] : []),
   ] : []),
   report.traces ? `关联运行记录 ${report.traces.counts.sessions || 0} 份，终稿解析 ${report.traces.counts.parsed || 0}/${report.traces.counts.requests || 0} 轮。` : '本次没有读取 SDK 轨迹。',
+  ...replaySummary(report.historyCoverage, report.traces?.outcomes),
+  '', '## 受控评测',
   '', `受控变体 ${report.cases.length - failures.length}/${report.cases.length}。模型执行器使用可控输出，业务服务、权限与校验运行真实代码。`,
+  `泛化集通过 ${generated.filter(row => row.passed).length}/${generated.length}。每类单独检查至少 30 个不同输入，原题和留出题分别计数。`,
   ...(comparison ? ['', `基线原已通过的用例，本次同口径通过 ${comparison.retainedPassed}/${comparison.originalPassed}。缺席 ${comparison.missing.length}，口径变化 ${comparison.changed.length}，由通过转为失败 ${comparison.regressed.length}，新增 ${comparison.added.length}。`,
     `历史库聚合结果：${report.baseline.history.status}。SDK 轨迹聚合结果：${report.baseline.traces.status}。逐题编号见 [JSON 报告](report.json) 的 baseline.cases。`] : []),
-  '', '| 任务 | 执行层 | 全部通过/总数 | 其中留出通过/总数 |', '| --- | --- | ---: | ---: |',
-  ...report.tasks.map(t => `| ${t.taskType} | ${Object.entries(t.methods).map(([name, n]) => name + ' ' + n).join('、')} | ${t.passed}/${t.total} | ${t.holdout.passed}/${t.holdout.total} |`),
+  '', '| 任务 | 执行层 | 全部通过/总数 | 其中留出通过/总数 | 其中泛化通过/总数 |', '| --- | --- | ---: | ---: | ---: |',
+  ...report.tasks.map(t => `| ${t.taskType} | ${Object.entries(t.methods).map(([name, n]) => name + ' ' + n).join('、')} | ${t.passed}/${t.total} | ${t.holdout.passed}/${t.holdout.total} | ${t.generalization.passed}/${t.generalization.total} |`),
   ...(report.live ? [`\n真实模型业务题通过 ${report.live.passed}/${report.live.total} 次，${report.live.stableCases}/${report.live.cases} 题在全部 ${report.live.repeats} 轮通过。[逐题成绩](live.json)`] : []),
   ...report.regression.map(s => `\n${s.name}：${s.passed ? '通过' : '失败'}${s.tests ? `，${s.pass}/${s.tests}，跳过 ${s.skipped}` : ''}。`),
   ...failures.map(row => `\n- ${row.id} · ${row.category} · ${row.detail}`), ...report.errors.map(message => '\n- ' + message), ''];

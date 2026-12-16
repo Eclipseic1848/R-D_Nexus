@@ -50,6 +50,26 @@ const field = { type: 'string' };
 const dateField = { ...field, description: '上海日期 YYYY-MM-DD' };
 const hiddenSearch = new Set(['ControlledConcept', 'TimePeriod', 'Employment', 'LeaveRequest', 'WorkLog']);
 const normalized = (v: unknown) => typeof v === 'string' ? v.trim().normalize('NFKC').toLowerCase() : '';
+
+// 只有明确限定签约状态时才预取名单。并列查询和否定句由客户依据工具按问题分别核对。
+function requestsSignedCustomers(message: string) {
+  const clauses = normalized(message).split(/[,。！？!?;\n]/u).map(part => part.trim()).filter(Boolean);
+  let signedOnly = false;
+  for (const [index, clause] of clauses.entries()) {
+    // 续问可以先复述上轮范围，再给出本轮条件。排除项不算另一组待统计客户。
+    if (index < clauses.length - 1 && /^(?:刚才|上次|上轮|上一轮|之前|先前)/u.test(clause)) continue;
+    const [scope] = clause.split(/排除|剔除|不含|未计入|不(?:要|用|再)?(?:看|列|统计|包括|纳入|计入)/u, 1);
+    if (/未签|待签|拟签|(?:意向|潜在)客户|草稿(?:合同|客户)|(?:签约|合同|客户).*草稿/u.test(scope)) return false;
+    const signed = /已(?:经)?签(?:约|(?:订|署)?(?:了|的|过)?合同|(?=的?客户))/u.exec(scope);
+    if (!signed) continue;
+    const before = scope.slice(0, signed.index);
+    if (/(?:不|非|别|无需).*(?:只|仅|限|以)|(?:不是|并非|非|除)$/u.test(before)) return false;
+    if (/只|仅|限定|限于|范围(?:为|是|:|缩小到)/u.test(before)
+      || (before.endsWith('以') && /为准|为限|为范围/u.test(scope.slice(signed.index)))) signedOnly = true;
+  }
+  return signedOnly;
+}
+
 const taskType = (value: unknown) => ['Task', catalog.classes.Task.name].some(type => normalized(type) === normalized(value));
 const offset = (v: unknown) => Number.isSafeInteger(v) && Number(v) >= 0 ? Number(v) : 0;
 const date = (v: unknown, fallback: string) => v === undefined ? fallback : validCalendarDate(v) ? v as string : fail(400, '请选择有效的业务日期');
@@ -152,6 +172,17 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
       for (const { states } of relevant) for (const state of states) dependencies.add(state.id);
       return [{ ...ref(customer), signed: accepted, contracts: relevant.map(({ facts }) => facts), feedback: evidence.map(ref) }];
     });
+  }
+  function signingEvidence() {
+    const all = customerEvidence(false);
+    return {
+      sourceIds: new Set(all.flatMap(customer => [customer.id, ...customer.feedback.map(item => item.id)])),
+      input: {
+        当前签约范围: all.filter(customer => customer.signed),
+        未计入的合同记录: all.flatMap(customer =>
+          customer.contracts.filter(contract => !contract.signed).map(contract => ({ ...contract, customer: customer.title }))),
+      },
+    };
   }
   const search = ({ query, type, offset: start, projectDuty, project, dueOn }: Record<string, unknown>) => {
     const key = normalized(query);
@@ -353,7 +384,7 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
   const restrictedTools = new Set(['read_customer_evidence', 'read_center_finance', 'read_individual_compensation',
     ...(['knowledge', 'ip'].includes(profile.role) ? ['read_center_staffing', 'read_equipment_window'] : []),
     ...(profile.role === 'product' || !['manager', 'director'].includes(context.user.role) ? ['read_equipment_window'] : [])]);
-  return { center, visible, citations, knowledgeCitations, oldKnowledge, taskSources, keepCitation, dependencies, today, projectFinance, searchRows, customerEvidence,
+  return { center, visible, citations, knowledgeCitations, oldKnowledge, taskSources, keepCitation, dependencies, today, projectFinance, searchRows, signingEvidence,
     tools: centerAccess ? tools : tools.filter(item => !restrictedTools.has(item.name)) };
 }
 
@@ -421,10 +452,7 @@ export function createWence(context: Custody) {
       const reads: {name: string; args: Parameters<CoreMindToolDefinition['execute']>; result: string}[] = [];
       const command = await context.command?.(message, input.requestId);
       const centerAccess = actor.profile.role === 'center';
-      const signedScope = centerAccess && /(?:只|仅|限定|范围).{0,12}(?:已签约|已签合同)/u.test(message);
-      const signedCustomers = signedScope ? scope.customerEvidence(true) : undefined;
-      const unsignedContracts = signedScope ? scope.customerEvidence(false).flatMap(customer =>
-        customer.contracts.filter(contract => !contract.signed).map(contract => ({ ...contract, customer: customer.title }))) : undefined;
+      const signing = centerAccess && requestsSignedCustomers(message) ? scope.signingEvidence() : undefined;
       const canRevealPay = /薪酬|工资|月薪|年薪|薪资/u.test(message);
       const tools = scope.tools
         .filter(item => item.name !== 'read_individual_compensation' || canRevealPay)
@@ -493,7 +521,7 @@ export function createWence(context: Custody) {
         '仅返回 JSON 对象，格式示例：{"message":' + modelReplyExample('先核对目标与完成标准。', '\n\n接着按项目查看在办任务和交付记录。') + ',"referenceIds":[]}。',
       ].join('\n');
       const modelInput = { 今日: scope.today, 业务范围: centerAccess ? label(scope.center) : actor.profile.label, 问题: message,
-        ...(signedScope && { 当前签约范围: signedCustomers, 未计入的合同记录: unsignedContracts }),
+        ...signing?.input,
         ...(previousPeriod && { 上轮人员统计区间: previousPeriod }),
         对话: dialogue.map(turn => ({ role: turn.role, message: turn.message, references: turn.references })),
         ...(lastStaffing?.supportEstimate && { 上次支援测算: lastStaffing.supportEstimate }) };
@@ -503,12 +531,8 @@ export function createWence(context: Custody) {
         if (JSON.stringify(latest.profile) !== JSON.stringify(actor.profile)
             || live.center?.id !== scope.center?.id || live.center?.version !== scope.center?.version)
           fail(409, '当前职责或研发中心档案已有更新，请重新提问');
-        if (signedScope) {
-          const different = JSON.stringify(signedCustomers) !== JSON.stringify(live.customerEvidence(true))
-            || JSON.stringify(unsignedContracts) !== JSON.stringify(live.customerEvidence(false).flatMap(customer =>
-              customer.contracts.filter(contract => !contract.signed).map(contract => ({ ...contract, customer: customer.title }))));
-          if (different) fail(409, '签约记录已有更新，请重新提问');
-        }
+        if (signing && JSON.stringify(signing.input) !== JSON.stringify(live.signingEvidence().input))
+          fail(409, '签约记录已有更新，请重新提问');
         if (history.length !== (previous ? currentHistory(previous, latest.profile, live.visible).length : 0)
           || dialogue.some(turn => (turn.dependencies ?? []).some(id => live.oldKnowledge.has(id))))
           fail(409, '对话依据的访问范围已有变化，请重新发送');
@@ -523,7 +547,7 @@ export function createWence(context: Custody) {
         return true;
       });
       const { value } = command ? { value: command } : await context.run(request, options).catch(async error => {
-        const repairFormat = error?.code === 'invalid_model_result' && (reads.length > 0 || signedScope);
+        const repairFormat = error?.code === 'invalid_model_result' && (reads.length > 0 || !!signing);
         const finishWithinBudget = error?.code === 'budget_exceeded' && reads.length > 0;
         if (!repairFormat && !finishWithinBudget) throw error;
         const latest = context.user();
@@ -549,26 +573,40 @@ export function createWence(context: Custody) {
         name === 'find_center_records' && taskType(input.type) && typeof input.dueOn === 'string' && validCalendarDate(input.dueOn)
           ? [input.dueOn] : []));
       const dueDate = dueDates.size === 1 ? [...dueDates][0] : undefined;
-      const inDateScope = (id: string) => {
+      const answer = value.message.trim();
+      // 追问可省略签约条件。本轮工具若同时查了两类客户，保留双方的依据。
+      const customerReads = reads.filter(read => read.name === 'read_customer_evidence');
+      const roster = signing ?? (customerReads.length && customerReads.every(read => read.args[0].signedOnly === true)
+        ? live.signingEvidence() : undefined);
+      // 已读的未签合同只支持排除说明。上轮引用和本轮自动附带的出处也按当前名单核对。
+      const signedSources = roster && new Set(roster.input.当前签约范围.flatMap(customer => [
+        customer.id, ...customer.contracts.filter(item => item.signed).map(item => item.id), ...customer.feedback.map(item => item.id),
+      ]));
+      if (roster && signedSources && /未计入|未纳入|不计入|不纳入|排除|剔除/u.test(answer)) {
+        const signedNames = new Set(roster.input.当前签约范围.map(customer => customer.title));
+        for (const item of roster.input.未计入的合同记录)
+          if (answer.includes(item.title) || (!signedNames.has(item.customer) && answer.includes(item.customer))) signedSources.add(item.id);
+      }
+      const inScope = (id: string) => {
         const record = live.visible.get(id);
+        if (signedSources && (roster?.sourceIds.has(id) || record?.type === 'Contract') && !signedSources.has(id)) return false;
         return !dueDate || !record || !isA(record.type, 'Task') || record.data.plannedEnd === dueDate;
       };
       const selected = strings(value.referenceIds).flatMap(id => {
         const current = scope.citations.get(id);
         const earlier = earlierReferences.get(id);
         const reference = earlier ? preferReference(current, earlier) : current;
-        return reference && live.visible.has(id) && inDateScope(id) ? [reference] : [];
+        return reference && live.visible.has(id) && inScope(id) ? [reference] : [];
       });
-      const answer = value.message.trim();
       const namedTasks = ['algorithm', 'project'].includes(actor.profile.role) ? [...scope.citations.keys()].filter(id => {
         const row = live.visible.get(id);
         const title = normalized(row?.data.nameZh);
         return row && isA(row.type, 'Task') && title && normalized(answer).includes(title);
       }) : [];
-      const taskReferences = [...new Set([...namedTasks, ...scope.taskSources])].filter(inDateScope).slice(0, 5)
+      const taskReferences = [...new Set([...namedTasks, ...scope.taskSources])].filter(inScope).slice(0, 5)
         .flatMap(id => live.visible.has(id) && scope.citations.has(id) ? [scope.citations.get(id)!] : []);
       const references = selected.length || taskReferences.length ? [...taskReferences, ...selected]
-        : [...scope.citations.values()].filter(reference => inDateScope(reference.id)).slice(0, 8);
+        : [...scope.citations.values()].filter(reference => inScope(reference.id)).slice(0, 8);
       const unique = [...new Map(references.map(item => [item.id, item])).values()].flatMap(item => {
         const passages = live.knowledgeCitations.get(item.id) ?? scope.knowledgeCitations.get(item.id) ?? [];
         return [item, ...passages.filter(ref => ref.title !== item.title || ref.downloadUrl !== item.downloadUrl

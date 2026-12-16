@@ -67,14 +67,25 @@ export async function specializedHttp() {
       return body;
     }
     const suites = new Map();
+    function supplyBasis(id, title, description) {
+      const record = app.store.records().find(entry => entry.id === id);
+      app.store.save([{ ...record, version: record.version + 1, data: { ...record.data, nameZh: title, description } }]);
+    }
     for (const [taskType, contextId] of forms) {
       suites.set(taskType, [
         ['从表单询问依据', '纠正未登记出处'],
-        async ({ title, note }, second) => {
+        async ({ title, note, conflict }, second) => {
           let calls = 0;
+          if (conflict) supplyBasis(contextId, title, conflict);
           respond = async ({ input }) => {
             const basis = input.本次办理依据 || input.已查办理依据[0];
             assert.ok(basis.references.some(r => r.id === contextId));
+            if (conflict) {
+              assert.equal(input.当前问题, title);
+              const source = basis.evidence.item || basis.evidence.record;
+              assert.equal(source.title, title);
+              assert.equal(source.description, conflict);
+            }
             return { answer: note, sourceIds: ++calls === 1 && second ? ['unknown'] : [contextId] };
           };
           const result = await call('/assistant/chat', { capabilityId: taskType, contextId, discuss: true, message: title });
@@ -91,16 +102,25 @@ export async function specializedHttp() {
     for (const [taskType, field] of editable) {
       suites.set(taskType, [
         ['拟订草稿正文', '按原文修改草稿'],
-        async ({ title, note }, second) => {
+        async ({ title, note, type = 'Project', conflict }, second) => {
           const quote = taskType === 'quote.prepare';
           const base = quote ? '/quote-preparation' : '/governance-review';
-          const scope = quote ? '?opportunityId=eval-opportunity' : '?catalogKind=classes&catalogId=Project';
+          if (quote && conflict) supplyBasis('eval-opportunity', title, conflict);
+          const scope = quote ? '?opportunityId=eval-opportunity' : '?catalogKind=classes&catalogId=' + type;
           const view = await call(base + scope);
           const request = quote
             ? { opportunityId: 'eval-opportunity', basisToken: view.basisToken }
-            : { catalogKind: 'classes', catalogId: 'Project', reviewToken: view.reviewToken, modification: title };
+            : { catalogKind: 'classes', catalogId: type, reviewToken: view.reviewToken, modification: title };
           if (second) request.revision = edit(title, note);
           respond = async ({ input }) => {
+            if (quote && conflict) {
+              assert.equal(input.商机.title, title);
+              assert.equal(input.商机.description, conflict);
+            }
+            if (!quote) {
+              assert.equal(input.对象, view.catalogSelection.title);
+              assert.equal(input.拟修改内容, title);
+            }
             if (second) assert.equal(input.原文, request.revision.current);
             return second ? { replacements: [{ original: title, replacement: note }] } : { [field]: note };
           };

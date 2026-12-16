@@ -189,6 +189,9 @@ test('实际轨迹入口按现任经办人、显式业务回执、原件可见�
   const file = join(dir, 'workspace.sqlite'), db = new DatabaseSync(file);
   db.exec(`CREATE TABLE assistant_threads(username TEXT,json TEXT);
     CREATE TABLE records(id TEXT PRIMARY KEY,json TEXT);
+    CREATE TABLE audit(action TEXT,subject TEXT,result TEXT);
+    INSERT INTO audit VALUES('assistant.review.contract','test.design','成功'),
+      ('assistant.review.contract','requirement.change-impact','失败'),('assistant.chat','test.design','成功');
     CREATE TABLE users(username TEXT,name TEXT,role TEXT,personId TEXT,managementOrgId TEXT,active INTEGER,expiresAt INTEGER);
     INSERT INTO users VALUES('operator','经办人','admin','p',NULL,1,NULL),('retired','原经办人','admin','old',NULL,0,NULL);`);
   const revision = { id: 'r', acceptanceCriteria: '接收两次仅登记一条。' }, scenarios = [{ id: 1, quote: revision.acceptanceCriteria }];
@@ -211,6 +214,11 @@ test('实际轨迹入口按现任经办人、显式业务回执、原件可见�
   assert.equal(report.counts.testDraftAllScenariosAnchored, 1);
   assert.equal(report.draftScope.ownerUnavailable, 1);
   assert.equal(report.draftScope.testDraftNotVisible, 1);
+  assert.deepEqual(report.outcomes.reviewAudit, { 'test.design': { succeeded: 1 }, 'requirement.change-impact': { failed: 1 } });
+  assert.equal(report.outcomes.byType['test-design'].comparableFinal, 1);
+  assert.equal(report.outcomes.counts.withoutComparableFinal, 2);
+  assert.equal(report.outcomes.counts.testScenarios, 1);
+  assert.ok(!report.outcomes.counts.formatRetryRecovered && !report.outcomes.counts.humanRevisionVerified);
   assert.doesNotMatch(JSON.stringify(report), /重复接收|连续接收|经办人|retired|operator/u);
 });
 

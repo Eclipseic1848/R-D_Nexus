@@ -2304,15 +2304,17 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       }
       if (route === '/api/assistant/chat' && req.method === 'POST') {
         const input = await bodyOf(req);
+        if (typeof input?.capabilityId !== 'string' || !input.capabilityId.trim())
+          fail(400, '请选择要办理的助手事项');
         if ([input.threadId, input.contextId, input.previousMessageId].some(id => id != null && typeof id !== 'string'))
           fail(400, '请重新选择业务记录或历史对话');
-        if (input.reviewOf !== undefined && (typeof input.reviewOf !== 'string' || !input.reviewOf.trim()))
+        if ([input.replacesProposalId, input.reviewOf].some(id => id !== undefined && (typeof id !== 'string' || !id.trim())))
           fail(400, '请重新选择要调整的草稿');
         if (input.message !== undefined && (typeof input.message !== 'string' || input.message.length > 6000))
           fail(400, '办理问题须为不超过 6000 个字符的文本');
         if (input.fields !== undefined && (!input.fields || typeof input.fields !== 'object' || Array.isArray(input.fields)))
           fail(400, '办理字段格式无效');
-        if ([input.compose, input.discuss].some(flag => flag !== undefined && typeof flag !== 'boolean'))
+        if ([input.compose, input.discuss, input.sourceOnly].some(flag => flag !== undefined && typeof flag !== 'boolean'))
           fail(400, '办理方式无效，请重新选择');
         if (input.reviewOf) {
           const options = { 'requirement.change-impact': changeImpactRuntimeOptions, 'test.design': testDesignRuntimeOptions,
@@ -2339,7 +2341,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           const replay = asOf && {
             fields: (fields, refs, result) => replayFields(input.capabilityId, fields, refs, result),
             complete: ({ actor, reads, sourceIds, latest, answer, references, runtime }) => makeReplayReceipt({
-              args: { user: actor, records: latest, capabilityId: input.capabilityId, contextId: input.contextId, asOf },
+              args: { user: actor, records: latest, capabilityId: input.capabilityId, contextId: input.contextId, asOf, canRead },
               reply: { content: answer, references, ...(input.capabilityId === 'cost.period' && { costPeriod: input.fields || {} }) },
               sourceIds, reads, runtime, digest,
             }),

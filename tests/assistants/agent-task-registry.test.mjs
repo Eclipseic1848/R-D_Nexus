@@ -1,7 +1,35 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assistantCapabilities, assistantDraftType, assistantReply } from '../../server/assistants/assistant.mjs';
+import { assistantCapabilities, assistantDraftType, assistantReply, createAssistantRegistry } from '../../server/assistants/assistant.mjs';
 import { restoreAssistantDraft } from '../../shared/assistants/draft-forms.mjs';
+
+test('新增只读查询只需登记执行函数，目录不透出内部配置且执行器只收到可见原件', () => {
+  const rows = [
+    { id: 'project', type: 'Project', data: { nameZh: '验收项目' } },
+    { id: 'visible', type: 'Task', data: { taskInProject: 'project' } },
+    { id: 'restricted', type: 'Task', data: { taskInProject: 'project' } },
+  ];
+  const fields = [{ key: 'prefix', type: 'text', label: '任务前缀' }];
+  const descriptor = { id: 'project.count', label: '项目任务数', description: '按前缀查看任务数',
+    readOnly: true, contextTypes: ['Project'], fields };
+  const registry = createAssistantRegistry([{ ...descriptor, execute(input) {
+    const { visible, fields: filter, context } = input;
+    assert.equal(input.records, undefined);
+    assert.equal(input.draft, undefined);
+    const tasks = visible.filter(item => item.data.taskInProject === context.id && item.id.startsWith(filter.prefix));
+    return { content: String(tasks.length) };
+  } }]);
+  assert.deepEqual(structuredClone(registry.definitions), [descriptor]);
+  const args = { capabilityId: descriptor.id, message: '核对任务数', fields: { prefix: '' }, user: { role: 'viewer' },
+    records: rows, contextId: 'project', canRead: (_, row) => row.id !== 'restricted' };
+  const reply = registry.reply(args);
+  assert.equal(reply.content, '1');
+  assert.deepEqual(reply.references.map(ref => ref.id), ['project']);
+  assert.equal(reply.proposal, undefined);
+  assert.equal(registry.reply({ ...args, fields: { prefix: 'other' } }).content, '0');
+  assert.throws(() => registry.reply({ ...args, canRead: () => false }), { status: 404 });
+  assert.throws(() => assistantReply(args), { status: 403 });
+});
 
 test('岗位目录公开草稿表单，已登记的类型保留原输入、归属和确认条件', () => {
   const user = { role: 'manager', personId: 'person' };

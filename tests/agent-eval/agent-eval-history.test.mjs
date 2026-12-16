@@ -8,8 +8,9 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { evaluateHistory, historyErrors } from '../../scripts/agent-eval/history.mjs';
 import { assistantReply } from '../../server/assistants/assistant.mjs';
-import { makeReplayReceipt } from '../../server/assistants/assistant-replay.mjs';
-import { digest } from '../../server/index.mjs';
+import { makeReplayReceipt, readDiscussionBasis, replayRecordedTurn } from '../../server/assistants/assistant-replay.mjs';
+import { canRead, canWrite, digest } from '../../server/index.mjs';
+import { summarizeHistoryCoverage } from '../../scripts/agent-eval/history-accounting.mjs';
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'rd-agent-history-'));
@@ -202,4 +203,119 @@ test('跨 UTC 日期的简报用当时的上海日期复算，语料摘要只取
   db.prepare('INSERT INTO records VALUES(?)').run(JSON.stringify({ id:'P', type:'Project', version:1, data:{nameZh:'项目'} }));
   assert.notEqual(evaluateHistory(path).ruleOutputDigest, first.ruleOutputDigest);
   db.close();
+});
+
+test('同一简报跨轮按原业务日复算，区分修订、删除、权限、范围和同依据差异，保留旧回执口径', t => {
+  const { path, db } = fixture(t);
+  const secret = '仅限隔离库内可见';
+  const user = { id: secret, role: 'admin', personId: 'owner' };
+  const project = { id: 'P-' + secret, type: 'Project', version: 1, data: { nameZh: secret, currentStatus: 'S' } };
+  const status = { id: 'S', type: 'ControlledConcept', version: 1, data: { nameZh: '进行中' } };
+  const records = [project, status];
+  const capabilityId = 'ops.brief';
+  const question = { role: 'user', content: secret };
+  const args = { user, capabilityId, records, message: question.content, asOf: '2024-02-29', canRead, canWrite };
+  const original = assistantReply(args);
+  const replay = makeReplayReceipt({ args, reply: original, sourceIds: original.references.map(ref => ref.id), digest });
+  const check = (rows, overrides) => replayRecordedTurn({ receipt: replay, original, question, owner: user,
+    records: rows, canRead, canWrite, digest, ...overrides });
+  assert.equal(replay.version, 2);
+  assert.equal(replay.businessDate, '2024-02-29');
+  assert.equal(check(records), 'reconstructed');
+  assert.equal(check([{ ...project, version: 2 }, status]), 'sourcesChanged');
+  assert.equal(check([project, { ...status, version: 2 }]), 'sourcesChanged');
+  assert.equal(check([{ ...project, deleted: true }, status]), 'sourcesDeleted');
+  assert.equal(check([status]), 'sourcesDeleted');
+  assert.equal(check([{ ...project, archived: true }, status]), 'sourcesArchived');
+  const forbidden = () => assert.fail('无权读取时禁止重算');
+  assert.equal(check(records, { canRead: () => false, executeRule: forbidden }), 'permissionChanged');
+  assert.equal(check(records, { owner: null, executeRule: forbidden }), 'permissionChanged');
+  const inaccessible = { ...status, id: '受限状态' };
+  const hiddenArgs = { ...args, records: [{ ...project, data: { currentStatus: inaccessible.id } }, inaccessible],
+    canRead: (_, row) => row.id !== inaccessible.id };
+  const hidden = makeReplayReceipt({ args: hiddenArgs, reply: assistantReply(hiddenArgs), sourceIds: [project.id], digest });
+  assert.ok(!JSON.stringify(hidden).includes(inaccessible.id));
+  assert.equal(check(records, { receipt: { ...replay, businessDate: '2024-03-01' } }), 'evidenceMissing');
+  const extra = { ...project, id: 'P2' };
+  const revised = a => ({ ...assistantReply(a), content: '相同原件下的不同算法输出' });
+  assert.equal(check([...records, extra]), 'sourceSetChanged');
+  assert.equal(check([...records, { ...extra, type: 'Feedback' }], { executeRule: revised }), 'calculationChanged');
+  const v1 = { version: 1, capabilityId, contextId: null, businessDate: args.asOf, catalogVersion: replay.catalogVersion,
+    scope: replay.scope, finalState: 'completed', fields: {}, output: replay.output, sources: [[project.id, 1]] };
+  assert.equal(check(records, { receipt: v1 }), 'reconstructed');
+  assert.equal(check([...records, extra], { receipt: v1 }), 'basisChanged');
+  assert.equal(check([], { receipt: v1 }), 'sourcesChanged');
+
+  db.prepare("INSERT INTO users VALUES(?,?,'admin','owner',NULL,1,NULL)").run(secret, secret);
+  for (const item of [{ ...project, version: 2 }, status]) db.prepare('INSERT INTO records VALUES(?)').run(JSON.stringify(item));
+  const next = makeReplayReceipt({ args: { ...args, records: [{ ...project, version: 2 }, status] },
+    reply: original, sourceIds: [project.id], digest });
+  const messages = [question, { ...original, replay }, question, { ...original, replay: next }, question, original];
+  db.prepare('INSERT INTO assistant_threads VALUES(?,?)').run(secret, JSON.stringify({ id: secret, capabilityId, messages }));
+  const report = evaluateHistory(path, { executeRule: revised });
+  assert.deepEqual(report.recordedReplay[capabilityId], { sourcesChanged: 1, calculationChanged: 1, legacyNoReceipt: 1 });
+  const summary = summarizeHistoryCoverage(report);
+  assert.equal(summary.attribution.legacyMissingReceipt, 1);
+  assert.equal(summary.attribution.calculationChanged, 1);
+  assert.equal(summary.attribution.sourcesChanged, 1);
+  assert.equal(summary.discrepancy, 0);
+  assert.equal(new Set(report.queryDifferences.map(row => row.turnKey)).size, 3);
+  assert.deepEqual(report.queryDifferences, evaluateHistory(path, { executeRule: revised }).queryDifferences);
+  assert.ok(!JSON.stringify(report).includes(secret));
+});
+
+test('申报状态恢复可见改变逾期判断时归为依据变化，原件完整时仍识别计算差异', () => {
+  const user = { id: 'owner', role: 'admin' }, question = { role: 'user', content: '核对本案期限' };
+  const status = { id: 'S', type: 'ControlledConcept', version: 1, data: { nameZh: '已办结' } };
+  const application = { id: 'A', type: 'ApplicationCase', version: 1,
+    data: { nameZh: '专利申报', currentStatus: status.id, internalDueOn: '2024-02-28' } };
+  const args = { user, capabilityId: 'application.deadlines', contextId: application.id, message: question.content,
+    records: [application, status], asOf: '2024-02-29', canRead, canWrite };
+  const closed = assistantReply(args);
+  for (const initial of [args, { ...args, records: [application, { ...status, archived: true }] },
+    { ...args, canRead: (_, row) => row.id !== status.id }]) {
+    const original = assistantReply(initial);
+    const receipt = makeReplayReceipt({ args: initial, reply: original, sourceIds: original.references.map(ref => ref.id), digest });
+    const replay = { receipt, original, question, owner: user, records: args.records, canRead, canWrite, digest };
+    if (initial === args) {
+      assert.equal(replayRecordedTurn({ ...replay, executeRule: () => ({ ...closed, content: '计算结果不同' }) }), 'calculationChanged');
+      continue;
+    }
+    assert.match(original.content, /逾期 1 项/u);
+    assert.notEqual(original.content, closed.content);
+    assert.deepEqual(original.references, closed.references);
+    assert.deepEqual(receipt.sources, [[application.id, 1]]);
+    assert.equal(replayRecordedTurn(replay), 'basisChanged');
+  }
+});
+
+test('一次追问中的多次期间查询单独比对来源，仅标记新进入所查期间的记录', () => {
+  const user = { id: 'owner', role: 'admin' }, capabilityId = 'cost.period';
+  const project = { id: 'P', type: 'Project', version: 1, data: { nameZh: '示例项目' } };
+  const records = [project, { id: 'S', type: 'ControlledConcept', version: 1, data: { nameZh: '已确认' } }];
+  const args = { capabilityId, contextId: project.id, user, records, asOf: '2026-02-28', message: '比较两期', canRead, canWrite };
+  const cost = { id: 'C', type: 'CostRecord', version: 1, frozen: true,
+    data: { currentStatus: 'S', amountFor: project.id, confirmedDate: '2026-02-02', amount: 10 } };
+  const reads = ['01', '02'].map(month => {
+    const fields = { periodStart: '2026-' + month + '-01', periodEnd: '2026-' + month + '-28' };
+    const result = readDiscussionBasis({ ...args, fields });
+    return { fields, fingerprint: digest(result), sourceSet: digest(result.references.map(ref => ref.id).sort()) };
+  });
+  const original = { content: '已比较两期', references: [], costPeriod: reads[0].fields };
+  const receipt = makeReplayReceipt({ args, reply: original, reads, sourceIds: [project.id], digest });
+  const replay = (rows, saved = receipt) => replayRecordedTurn({ receipt: saved, question: { content: args.message }, original, owner: user,
+    records: rows, canRead, canWrite, digest });
+  assert.equal(replay(records), 'basisReconstructed');
+  assert.equal(replay([...records, cost]), 'sourceSetChanged');
+  assert.equal(replay([...records, { ...cost, data: { ...cost.data, confirmedDate: '2026-03-02' } }]), 'basisReconstructed');
+  const modified = [{ ...reads[0], fingerprint: digest('旧核算结果') }, reads[1]];
+  const previous = makeReplayReceipt({ args, reply: original, reads: modified, sourceIds: [project.id], digest });
+  assert.equal(replay(records, previous), 'basisChanged');
+  assert.equal(replay([...records, cost], previous), 'sourceSetChanged');
+  const v1 = { ...receipt, version: 1, reads: reads.map(({ fields, fingerprint }) => ({ fields, fingerprint })) };
+  delete v1.query;
+  assert.equal(replay(records, v1), 'basisReconstructed');
+  assert.equal(replay([...records, cost], v1), 'basisChanged');
+  receipt.reads[1].fields.periodStart = '2026-01-01';
+  assert.equal(replay(records), 'evidenceMissing');
 });

@@ -379,9 +379,152 @@ test('合同只带出可读客户的名称，不扩大到供应商、客户其�
     .records.some(row => row.id === 'signed-customer'));
 });
 
+test('问策续问扩大和收窄签约名单，按本轮可见原件核对客户、合同与历史引用', async t => {
+  const initialPassword = randomBytes(18).toString('base64url');
+  const calls = [];
+  let afterRead, omitReferences = false, explainExclusions = false, verifyContracts = false, selectSigned = false;
+  const app = createApp({ filename: ':memory:', initialPassword, initialAdmin: { username: 'admin' },
+    memoryBackend: null, weknoraClient: null, seed: () => [...seed().map(item => item.id === 'draft-order'
+      ? { ...item, data: { ...item.data, nameZh: '试用合同' } } : item),
+      row('renewal', 'Contract', { nameZh: '续期合同', ownedBy: 'employee', hasCustomer: 'signed-customer', currentStatus: 'contract-draft' })],
+    wenceRuntimeOptions: { run: async ({ input, tools }) => {
+      const signedOnly = selectSigned || Object.hasOwn(input, '当前签约范围');
+      const tool = tools.find(item => item.name === 'read_customer_evidence');
+      const { customers } = await tool.execute({ signedOnly }, { callId: randomUUID() });
+      calls.push({ signedOnly, customers, history: input.对话.length });
+      // 用工具实际返回的客户和合同状态组装答复，故意夹带旧轮出处和未读原件。
+      const facts = customers.map(customer => ({ ...customer,
+        contracts: customer.contracts.filter(item => !signedOnly || item.signed) }));
+      const entries = facts.map(item => item.title + '（' + item.contracts.map(x => x.status).sort().join('、') + '）').sort();
+      const ids = facts.flatMap(item => [item.id, ...item.contracts.map(contract => contract.id)]);
+      let message = '共' + entries.length + '家：' + entries.join('，');
+      if (verifyContracts) {
+        const result = await tools.find(item => item.name === 'find_center_records').execute({ type: 'Contract' }, { callId: randomUUID() });
+        ids.push(...result.records.map(record => record.id));
+        message += '。本次已排除草稿。';
+      } else if (explainExclusions) {
+        const excluded = input.未计入的合同记录;
+        message += '。未计入' + excluded.map(c => c.title + '（' + c.status + '）').sort().join('、');
+        ids.push(...excluded.map(c => c.id));
+      }
+      afterRead?.();
+      const previous = input.对话.at(-1)?.references ?? [];
+      return { value: { message, referenceIds: omitReferences ? [] : [...ids, ...previous.map(ref => ref.id), 'outside-order', 'vendor-order'] } };
+    } },
+  });
+  t.after(() => app.close());
+  const { salt, hash } = await passwordCredentials(initialPassword);
+  app.store.db.prepare('INSERT INTO users (username,name,role,personId,salt,hash) VALUES (?,?,?,?,?,?)').run('lipengbo','李鹏博','director','li',salt,hash);
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const base = 'http://127.0.0.1:' + app.server.address().port + '/api';
+  const headers = { 'Content-Type': 'application/json' };
+  const login = await fetch(base + '/login', { method: 'POST', headers, body: JSON.stringify({ username: 'lipengbo', password: initialPassword }) });
+  assert.equal(login.status, 200);
+  headers.Cookie = login.headers.get('set-cookie').split(';')[0];
+  await login.arrayBuffer();
+  async function request(path, body, status = 200) {
+    const response = await fetch(base + path, { method: body ? 'POST' : 'GET', headers, body: JSON.stringify(body) });
+    const result = await response.json();
+    assert.equal(response.status, status, result.error);
+    return result;
+  }
+  const ask = async (message, threadId, status) => (await request('/wence/chat', { message, threadId, requestId: randomUUID() }, status)).thread;
+  const history = async id => (await request('/wence?threadId=' + id)).thread;
+  const refs = thread => thread.messages.at(-1).references.map(item => item.id).sort();
+  const signed = ['from-opportunity', 'order', 'signed-customer'];
+  const all = ['draft-customer', 'draft-order', ...signed, 'renewal'].sort();
+  function change(id, fields) {
+    const item = app.store.records().find(record => record.id === id);
+    app.store.save([{ ...item, version: item.version + 1, data: { ...item.data, ...fields } }]);
+  }
+  await t.test('上轮限定已签约，扩大后同时列出仅有草稿的客户', async () => {
+    const first = await ask('只统计已签约的客户。');
+    assert.deepEqual(refs(first), signed);
+    const second = await ask('刚才只看已签约客户，这次把只有草稿合同的客户也列进来。', first.id);
+    assert.equal(calls.at(-1).signedOnly, false);
+    assert.equal(calls.at(-1).history, 2);
+    assert.equal(second.messages.at(-1).message, '共2家：已签客户（已生效、已生效、草稿），拟签客户（草稿）');
+    assert.deepEqual(refs(second), all);
+    assert.deepEqual(refs(await history(first.id)), all);
+  });
+  await t.test('收窄后不把草稿、未签客户或上轮旧引用列为签约依据', async () => {
+    const broad = await ask('请把已签约和只有草稿的客户都列出。');
+    assert.deepEqual(refs(broad), all);
+    const narrowed = await ask('现在只保留已签约客户，排除草稿。', broad.id);
+    assert.equal(calls.at(-1).signedOnly, true);
+    assert.equal(narrowed.messages.at(-1).message, '共1家：已签客户（已生效、已生效）');
+    assert.deepEqual(refs(narrowed), signed);
+    const restored = await history(broad.id);
+    assert.deepEqual(refs(restored), signed);
+    assert.deepEqual(restored.messages[1].references.map(item => item.id).sort(), all);
+    const customer = restored.messages.at(-1).references.find(item => item.id === 'signed-customer');
+    assert.equal(customer.route, 'wence?evidence=signed-customer');
+    const { evidence } = await request('/wence?evidenceId=' + customer.id);
+    assert.equal(evidence.title, '已签客户');
+    assert.doesNotMatch(JSON.stringify(evidence), /客户内部资料/u);
+    for (const id of ['order', 'from-opportunity']) assert.equal((await request('/records/' + id)).record.data.currentStatus, 'contract-active');
+  });
+  await t.test('省略签约词的追问按本轮实际查询范围过滤旧出处', async () => {
+    const grouped = await ask('把已签约和拟签客户分成两组列出。');
+    selectSigned = true;
+    const selected = await ask('只保留第一组，附合同原件。', grouped.id);
+    selectSigned = false;
+    assert.equal(calls.at(-1).history, 2);
+    assert.equal(selected.messages.at(-1).message, '共1家：已签客户（已生效、已生效）');
+    assert.deepEqual(refs(selected), signed);
+  });
+  await t.test('另查全部合同时，供货方合同和老客户的续约草稿不能充当签约依据', async () => {
+    verifyContracts = true;
+    const summary = await ask('查合同，客户只统计已签约的。');
+    verifyContracts = false;
+    assert.deepEqual(refs(summary), signed);
+  });
+  await t.test('未指定出处时也只列签约依据，明确追问排除原因可回查草稿合同', async () => {
+    omitReferences = true;
+    const answer = await ask('客户统计以已签约为准。');
+    omitReferences = false;
+    assert.deepEqual(refs(answer), signed);
+    explainExclusions = true;
+    const explanation = await ask('只看已签约客户，另请说明哪些合同未计入。', answer.id);
+    explainExclusions = false;
+    assert.match(explanation.messages.at(-1).message, /未计入续期合同（草稿）、试用合同（草稿）/u);
+    assert.deepEqual(refs(explanation), [...signed, 'draft-order', 'renewal'].sort());
+  });
+  await t.test('办理中合同变化拒绝保存，重查按新状态引用，撤权后历史和续问不再带出原件', async () => {
+    const first = await ask('列出已签约和拟签客户。');
+    afterRead = () => change('order', { currentStatus: 'contract-draft' });
+    await ask('只查已签约客户。', first.id, 409);
+    afterRead = undefined;
+    assert.equal(app.store.thread('lipengbo', first.id).messages.length, 2);
+    assert.deepEqual((await history(first.id)).messages, []);
+    const next = await ask('仅列已签约客户。', first.id);
+    assert.deepEqual(refs(next), ['from-opportunity', 'signed-customer']);
+    change('from-opportunity', { securityLevel: 'restricted', ownedBy: 'other' });
+    await request('/records/from-opportunity', undefined, 404);
+    assert.deepEqual((await history(first.id)).messages, []);
+    const empty = await ask('现在仅限已签约客户。', first.id);
+    assert.deepEqual(calls.at(-1), { signedOnly: true, customers: [], history: 0 });
+    assert.deepEqual(refs(empty), []);
+    assert.doesNotMatch(JSON.stringify(empty), /from-opportunity|客户内部资料/u);
+  });
+});
+
 test('问策面向两个指定账号，统计按研发中心范围计算，历史只供本人查看', async t => {
   const initialPassword = randomBytes(18).toString('base64url');
   const calls = [];
+  const scopes = new Map([
+    ['只看已签约的客户', true], ['仅汇总已经签订合同的客户', true], ['客户统计以已签约为准', true],
+    ['不只看已签约客户，还要列出待签客户', false], ['统计范围不限于已签约客户', false],
+    ['只统计本月项目，另列已签约客户和草稿', false], ['范围包括已签约客户和意向客户', false],
+    ['客户统计范围：已签约客户', true], ['把范围缩小到已签约客户', true], ['只看已签约客户（排除草稿）', true],
+    ['不要局限于已签约客户', false], ['不再局限于已签约客户', false], ['只看已签约客户和意向客户', false],
+    ['不必局限于已签约客户', false], ['不要求只看已经签订合同的客户', false],
+    ['不应只看已签约客户', false], ['只统计已签约客户和潜在客户', false],
+    ['只统计不是已签约的客户', false], ['只看除已签约客户以外的客户', false],
+    ['只统计已签约客户，也要列出待签客户', false], ['先列草稿客户，再只列已签约客户', false],
+    ['仅列已签客户，不列拟签客户', true], ['上轮包含拟签客户，这次只看已签约客户', true],
+    ['客户只列已签约和草稿两类', false],
+  ]);
   const app = createApp({ filename: ':memory:', seed, initialPassword, initialAdmin: { username: 'admin' },
     wenceRuntimeOptions: { run: async ({input, tools, systemPrompt}) => {
       calls.push(input);
@@ -422,7 +565,8 @@ test('问策面向两个指定账号，统计按研发中心范围计算，历�
         assert.match(tool('read_customer_evidence').description, /没有状态时说明当前无法核实/u);
         return { value: { message: restricted ? '当前无法核实具体状态。' : '当前为草稿。', referenceIds: ['draft-order'] } };
       }
-      if (input.问题.includes('已签约')) {
+      if (scopes.has(input.问题) && !input.当前签约范围) return { value: { message: '已按提问范围核对。', referenceIds: [] } };
+      if (scopes.has(input.问题) || input.问题.includes('已签约')) {
         assert.deepEqual(input.当前签约范围.map(item => item.id), ['signed-customer']);
         assert.deepEqual(input.当前签约范围[0].contracts.map(item => item.id).sort(), ['from-opportunity', 'order']);
         assert.deepEqual(input.未计入的合同记录.map(item => item.id), ['draft-order']);
@@ -489,8 +633,13 @@ test('问策面向两个指定账号，统计按研发中心范围计算，历�
   assert.equal(calls.length, 2);
   await request('/assistant/history/' + thread.id, reopened, {}, 200, 'DELETE');
   await request('/wence?threadId=' + thread.id, reopened, undefined, 404);
-  const signed = await request('/wence/chat', admin, { message: '只看已签约的客户', requestId: randomUUID() });
-  assert.equal(signed.result.thread.messages.at(-1).references[0].id, 'order');
+  const actualScopes = new Map();
+  for (const message of scopes.keys()) {
+    const signed = await request('/wence/chat', admin, { message, requestId: randomUUID() });
+    actualScopes.set(message, Object.hasOwn(calls.at(-1), '当前签约范围'));
+    if (actualScopes.get(message)) assert.equal(signed.result.thread.messages.at(-1).references[0].id, 'order');
+  }
+  assert.deepEqual(actualScopes, scopes);
   const grouped = await request('/wence/chat', admin, { message: '查中心薪酬汇总', requestId: randomUUID() });
   assert.equal(grouped.result.thread.messages.at(-1).references.length, 0);
   assert.match(JSON.stringify(grouped.result.thread.messages.at(-1).replyMeta.trace), /未能在本轮明确指定并获准的范围内核对/u);

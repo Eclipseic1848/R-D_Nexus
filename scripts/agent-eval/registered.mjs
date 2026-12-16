@@ -3,13 +3,14 @@ import { randomBytes } from 'node:crypto';
 import archivedEvaluation from '../../docs/agent-eval/助手评测数据-20261201.json' with { type: 'json' };
 import { contractComparisonCases } from './contract-comparison-cases.mjs';
 import { registeredHoldouts } from './registered-holdout.mjs';
+import { generalizationCases, registeredInput } from './registered-generalization.mjs';
 import { createApp } from '../../server/index.mjs';
 import { discussionCapabilities } from '../../shared/assistants/discussion-capabilities.mjs';
 import { checkReply, example, families, key, modelResponse, registeredContexts, seedRegistered } from './registered-fixtures.mjs';
 
 const allowedMissingContext = new Set(['requirement.draft', 'ops.brief', 'application.deadlines', 'knowledge.search']);
 
-function variants(taskType, history) {
+export function variants(taskType, history) {
   const cases = [];
   function add(id, category, overrides, statuses = [200], options = {}) {
     cases.push({ id, category, i: 0, overrides, statuses, ...options });
@@ -142,18 +143,18 @@ async function evaluateSet(history, holdout) {
     for (const { id: taskType } of capabilities.capabilities) {
       const tests = holdout ? [holdout.caseFor(taskType)] : variants(taskType, history);
       if (contracts && taskType === 'contract.quote-diff') tests.push(...contracts.cases);
+      if (!holdout) tests.push(...generalizationCases(taskType, history ?? archivedEvaluation.historical));
       for (const test of tests) {
         const started = performance.now();
         let detail = '';
+        const { request, first, inputDigest } = registeredInput(taskType, test);
         try {
-          const request = { ...example(taskType, test.i), ...test.overrides };
           invalidResult = !!test.invalidResult;
           let prior;
-          if (test.followUp || test.independent) {
-            const first = await ask({ ...example(taskType, test.followUp ? test.i : 1),
-              ...(request.discuss && !test.firstRule && { discuss: true }), ...(test.scoped && { sourceOnly: true }) });
-            assert.equal(first.status, 200, '首轮未完成');
-            prior = first.data.thread;
+          if (first) {
+            const result = await ask(first);
+            assert.equal(result.status, 200, '首轮未完成');
+            prior = result.data.thread;
             if (test.followUp) Object.assign(request, { threadId: prior.id, previousMessageId: prior.messages.at(test.stale ? -2 : -1).id,
               ...(test.review && { reviewOf: prior.messages.at(-1).id }) });
           }
@@ -161,7 +162,7 @@ async function evaluateSet(history, holdout) {
           const threadsBefore = test.checkThreadCount ? threadCount.get().n : undefined;
           const { status, data } = await ask(request, test.anonymous);
           assert.ok(test.statuses.includes(status), `预期 HTTP ${test.statuses.join('/')}，实际 ${status}`);
-          if (test.checkThreadCount) assert.equal(threadCount.get().n, threadsBefore, '错误的改稿请求新建了会话');
+          if (test.checkThreadCount) assert.equal(threadCount.get().n, threadsBefore, '未通过校验的请求新建了会话');
           if (status === 200) {
             const thread = data.thread, reply = thread.messages.at(-1);
             assert.equal(thread.capabilityId, taskType);
@@ -199,6 +200,7 @@ async function evaluateSet(history, holdout) {
           }
         } catch (error) { detail = String(error.message).slice(0, 180); }
         rows.push({ id: taskType + '/' + test.id, taskType, category: test.category, passed: !detail,
+          ...(test.dataset === 'generalization' && { inputDigest, sample: { family: families[test.i] } }),
           ...(test.dataset && { dataset: test.dataset }), ...(test.fromHistory && { fromHistory: true }),
           durationMs: Math.round((performance.now() - started) * 100) / 100, ...(detail && { detail }) });
       }
