@@ -137,6 +137,58 @@ test('按本人及工作日期私存，逐条提交可恢复、并发幂等，�
   } finally { await running.app.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
+test('普通日报与工作填报按同一上限核对，已提交的投入和日期修改不能超额', async t => {
+  const running = await start();
+  t.after(() => running.app.close());
+  const { owner, task, manager, action } = await setup(running);
+  const { http } = owner;
+  const row = { id: randomUUID(), workId: task.id, description: '联调', hours: 8 };
+  const { draft } = await http(workspace + '/draft', 'PUT', { date: day, version: 0, sourceText: '', rows: [row] });
+  const { results } = await http(workspace + '/submit', 'POST', { date: day, version: draft.version, rowIds: [row.id] });
+  const { record: first } = await http('/api/records/' + results[0].recordId);
+  const submit = async (reportedDate, effortValue) => {
+    const { record } = await http('/api/records', 'POST', { type: 'WorkLog', data: {
+      nameZh: '联调复验', workAssignee: owner.person.id, workFor: task.id, reportedDate, effortValue, effortUnit: 'person-hour',
+    } }, 201);
+    return (await action(http, record, 'worklog.submit')).record;
+  };
+  const second = await submit(day, 8), tomorrow = await submit(nextCalendarDate(day), 9);
+  for (const [log, changes] of [[second, { effortValue: 17 }], [tomorrow, { reportedDate: day }], [first, { effortUnit: 'hour' }]]) {
+    await http('/api/records/' + log.id, 'PUT', { version: log.version, changes }, 422);
+    assert.equal((await http('/api/records/' + log.id)).record.version, log.version);
+  }
+  const { record: revised } = await http('/api/records/' + second.id, 'PUT', { version: second.version, changes: { effortValue: 16 } });
+  for (const log of [first, revised]) {
+    const { record } = await action(manager.http, log, 'worklog.confirm', { reason: '复核当日投入' });
+    assert.equal(record.frozen, true);
+  }
+  assert.deepEqual((await http(workspace + selectedDay)).submitted.map(item => item.status), ['已确认', '已确认']);
+});
+
+test('恢复已提交日报按当前日期下的工时重新核对，超过上限保留在回收站', async t => {
+  const running = await start();
+  t.after(() => running.app.close());
+  const { owner, task, action } = await setup(running);
+  const { http } = owner;
+  const submit = async effortValue => {
+    const { record } = await http('/api/records', 'POST', { type: 'WorkLog', data: {
+      nameZh: '联调复验', workAssignee: owner.person.id, workFor: task.id, reportedDate: day, effortValue, effortUnit: 'person-hour',
+    } }, 201);
+    return (await action(http, record, 'worklog.submit')).record;
+  };
+  const first = await submit(12);
+  const path = '/api/records/' + first.id;
+  const { record: removed } = await http(path, 'DELETE', { version: first.version });
+  const second = await submit(18);
+  const restore = expected => http(path + '/restore', 'POST', { version: removed.version }, expected);
+  assert.match((await restore(422)).error, /累计工时/);
+  assert.equal((await http(path)).record.deleted, true);
+  assert.deepEqual((await http(workspace + selectedDay)).submitted.map(item => item.hours), [18]);
+  await http('/api/records/' + second.id, 'PUT', { version: second.version, changes: { effortValue: 12 } });
+  await restore(200);
+  assert.deepEqual((await http(workspace + selectedDay)).submitted.map(item => item.hours), [12, 12]);
+});
+
 test('整理多条只采原文实际工时，返回可编辑建议，模型等待期间拒绝旧版本', async () => {
   let taskId, trainingId, release, entered;
   const running = await start({ workReportRuntimeOptions: { run: async ({ input }) => {

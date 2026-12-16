@@ -14,7 +14,7 @@ import { setResponseSecurityHeaders, serveStatic, sendWorkspaceJson } from './ht
 import { catalog, isA } from './ontology/catalog.mjs';
 import { validateAll, validDateTime } from './ontology/validate.mjs';
 import { seedRecords } from './fixtures/seed.mjs';
-import { workflowCatalog, getActions, runAction, openFollowUp, inboxItems, linkInspectionRectification } from './workflows/workflows.mjs';
+import { workflowCatalog, getActions, runAction, checkWorkLog, prepareValueCalculation, openFollowUp, inboxItems, linkInspectionRectification } from './workflows/workflows.mjs';
 import { openStore, passwordCredentials } from './storage/store.mjs';
 import { assistantCapabilities, assistantDraftType, assistantReply, composeDailyReply, dailyTaskIds, usesRecordHistory, visibleThread as projectVisibleThread } from './assistants/assistant.mjs';
 import { createAnalysisWorkspace } from './requirements/analysis-workspace.mjs';
@@ -46,6 +46,7 @@ import { inspectionRectificationCapability, inspectionRectificationFindingIds, p
 import { deliveryCheckCapability, deliveryCheckCandidates, reviewDelivery } from './quality/delivery-check.ts';
 import { costCheckCapability, costCheckCandidates, reviewCost } from './finance/cost-check.ts';
 import { valueMeasurement, previewValueMeasurement } from './finance/value-measurement.ts';
+import { valueCalculationReferences } from '../shared/finance/value-calculation.ts';
 import { staffingMatch, staffingTasks } from './organization/staffing-match.ts';
 import { reservableResource, resourceSchedule, resourceSchedulingOptions, resourceWindow, schedulableReservation } from './organization/resource-scheduling.ts';
 import { canPrepareProcurement, procurementEvidence, procurementOptions } from './procurement/procurement-preparation.ts';
@@ -176,7 +177,7 @@ const inheritedReadFields = {
   MetricObservation: [...observationScope, 'aboutEntity', 'supportedBy'],
   EntityReference: ['mapsToEntity'],
   SourceRecord: ['sourceOfRecord', 'aboutEntity', 'supportedBy'],
-  ValueCalculation: ['calculationFor', 'calculationRule', 'inPeriod', 'baselinePrice', 'actualPrice', 'calculationInput', 'calculationUsage'],
+  ValueCalculation: valueCalculationReferences,
 };
 
 function confirmedFeedbackLinks(records) {
@@ -395,12 +396,18 @@ function withinRecordScope(record, canReadId) {
   return !systemRecords.has(record.type)
     || [...values(record.data.auditFor), ...values(record.data.aboutEntity), ...values(record.data.stateOf)].every(canReadId);
 }
+function isFrozenRecord(item, records) {
+  if (item.frozen) return true;
+  // 早期已批准的请假和已生效的安排未写冻结标记，仍按原审批状态保留。
+  if (item.type === 'LeaveRequest') return recordById(records, item.data.currentStatus)?.data.nameZh === '已批准';
+  return item.type === 'WorkAllocation' && ['已生效', '已结束'].includes(recordById(records, item.data.currentStatus)?.data.nameZh);
+}
 function projectVisibleRecord(user, record, records, isVisible) {
   const data = { ...record.data };
   for (const key of Object.keys(data)) if (catalog.relations[key]) {
     data[key] = Array.isArray(data[key]) ? data[key].filter(isVisible) : isVisible(data[key]) ? data[key] : null;
   }
-  const maintain = !record.frozen && !systemRecords.has(record.type) && canWrite(user, record, records) && lineDraftOpen(record, records);
+  const maintain = !isFrozenRecord(record, records) && !systemRecords.has(record.type) && canWrite(user, record, records) && lineDraftOpen(record, records);
   return { ...record, data, canEdit: maintain && !record.archived && !record.deleted, canDelete: maintain && !record.deleted, canRestore: maintain && !!record.deleted };
 }
 function readableRecords(user, records) {
@@ -484,6 +491,10 @@ function lineDraftOpen(record, records) {
 function checkLineDraft(record, records) {
   if (!lineDraftOpen(record, records)) fail(409, record.type === 'QuoteLine' ? '报价已进入审批，明细随报价版本一并保留' : '采购申请已提交，明细随审批和到货流程办理');
 }
+function checkPendingWorkLog(item, records, user) {
+  if (item.type === 'WorkLog' && !item.archived && ['已提交', '待评审'].includes(recordById(records, item.data.currentStatus)?.data.nameZh))
+    checkWorkLog(item, records, user);
+}
 const procurementLines = (records, orderId) => records.filter(item => item.type === 'ProcurementLine'
   && item.data.procurementLineOf === orderId && !item.deleted && !item.archived);
 const quoteLines = (records, quoteId) => records.filter(item => item.type === 'QuoteLine'
@@ -503,7 +514,7 @@ function editable(record, user, records) {
   if (systemRecords.has(record.type)) fail(403, '正式办理与审计记录只能由业务动作生成');
   if (record.deleted) fail(409, '记录已删除，请先在回收站恢复');
   if (record.archived) fail(409, '记录已归档');
-  if (record.frozen) fail(409, '记录已冻结，请通过业务变更形成新修订');
+  if (isFrozenRecord(record, records)) fail(409, '记录已冻结，请通过业务变更形成新修订');
   checkLineDraft(record, records);
 }
 function checkReferences(data, records, user) {
@@ -554,6 +565,7 @@ function prepareCreate(input, records, user) {
   if (input.type === 'EntityReference' && input.data.mappingStatus != null && input.data.mappingStatus !== 'Proposed') fail(422, '请先登记待核对映射，再办理来源核对');
   const created = record(input.type, id, { ...input.data, entityId: id, isSynthetic: true, ownedBy: input.data.ownedBy || owner,
     ...(input.type === 'EntityReference' && { mappingStatus: 'Proposed' }), ...(draft ? { currentStatus: draft.id } : {}) });
+  if (created.type === 'ValueCalculation') prepareValueCalculation(created);
   const scope = [...records, created];
   if (!canWrite(user, created, scope)) fail(403, '无权在此范围新建对象');
   checkProjectOrganization(user, created, scope);
@@ -661,10 +673,12 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       return recordById(records, account?.personId)?.data.nameZh || account?.name || id;
     };
     const canTransfer = item.active && publishes;
-    const owners = canTransfer && includeOwners ? accounts.filter(account => account.active && account.personId && account.role !== 'viewer'
+    const canReceive = account => account.active && account.personId && account.role !== 'viewer'
       && (!account.expiresAt || Date.parse(account.expiresAt) > Date.now())
       && values(recordById(records, account.personId)?.data.belongsToOrg)
-        .some(id => containsOrganization(row.knowledgeLibrary.organizationId, id, records)))
+        .some(id => containsOrganization(row.knowledgeLibrary.organizationId, id, records))
+      && canRead({ ...account, knowledgeAdministrator: administrator }, row, records);
+    const owners = canTransfer && includeOwners ? accounts.filter(canReceive)
       .map(account => ({ id: account.username, name: nameFor(account.username) })) : undefined;
     const result = knowledgeReview.describe(subject, actor.id, {
       canManage: actor.role !== 'viewer' && (manages || publishes),
@@ -1661,8 +1675,11 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           mode: 'workflow', capabilities: assistantCapabilities(user), dailyTaskIds: dailyTaskIds(user, records, canWrite),
           threads: includeConversation(page, requestUrl.searchParams.get('includeId'), id => {
             const thread = store.thread(user.id, id);
-            return thread && (!thread.kind || thread.kind === 'workflow') && thread.capabilityId === capabilityId
-              && (thread.contextId || null) === contextId ? thread : null;
+            if (!thread || (thread.kind ?? 'workflow') !== 'workflow') return null;
+            if (capabilityId !== null && thread.capabilityId !== capabilityId) return null;
+            if (contextId !== null && (thread.contextId ?? '') !== contextId) return null;
+            if (contextIds && !contextIds.includes(thread.contextId)) return null;
+            return thread;
           }).map(thread => visibleThread(thread, records, user, canRead)),
           nextCursor: last ? { updatedAt: last.updatedAt, id: last.id } : null,
         });
@@ -2609,7 +2626,9 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       }
       if (route === '/api/audit' && req.method === 'GET') {
         const params = requestUrl.searchParams;
-        const visibleIds = visibleRecords(user, store.records()).map(record => record.id);
+        const all = store.records();
+        indexWorkspaceRecords(all);
+        const visibleIds = readableRecords(user, all).map(record => record.id);
         const recordId = params.get('record') || '';
         if (recordId && !visibleIds.includes(recordId)) fail(404, '找不到该记录');
         const positiveInt = key => {
@@ -2678,6 +2697,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       }
       if (route === '/api/export' && req.method === 'GET') {
         const all = store.records();
+        indexWorkspaceRecords(all);
         const visible = visibleRecords(user, all);
         if (requestUrl.searchParams.get('recycle') === '1') {
           const records = [...visible.filter(record => record.deleted), ...recycledKnowledge(user, all, new Set(visible.map(record => record.id)))]
@@ -2864,6 +2884,70 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       if (objectRoute) {
         const id = decodeURIComponent(objectRoute[1]), section = objectRoute[2], actionId = objectRoute[3] && decodeURIComponent(objectRoute[3]);
         const input = ['POST', 'PUT', 'DELETE'].includes(req.method) ? await bodyOf(req) : null;
+        if (section === 'actions' && actionId && req.method === 'POST') {
+          const result = store.transaction(() => {
+            const before = store.records(), target = recordOf(before, id, user);
+            if (target.deleted) fail(409, '记录已删除，请先在回收站恢复');
+            if (typeof input.requestId !== 'string' || !/^[a-zA-Z0-9_.:-]{8,160}$/.test(input.requestId)) fail(400, '请刷新记录后重新办理');
+            if (!canRunRecordAction(user, target, before, actionId, input.input || {})) fail(403, '无此对象的办理权限');
+            const fingerprint = digest({ id, actionId, input: input.input || {} });
+            const existing = store.db.prepare('SELECT * FROM requests WHERE id=?').get(input.requestId);
+            if (existing) {
+              if (existing.username !== user.id || existing.fingerprint !== fingerprint) fail(409, '办理内容已变更，请刷新记录后重试');
+              return { ...JSON.parse(existing.response), replayed: true };
+            }
+            checkVersion(target, input.version);
+            if (target.archived) fail(409, '已归档对象不可办理');
+            const live = before.filter(r => !r.deleted);
+            const available = getActions(target, live, user).find(a => a.id === actionId);
+            if (!available?.enabled) fail(403, available?.reason || '此对象不支持此操作');
+            if (['procurement.submit', 'procurement.approve'].includes(actionId) && procurementLines(before, id).some(line => !canRead(user, line, before)))
+              fail(403, '采购明细有当前岗位无法核对的依据，请由申请人核对资料权限');
+            if (actionId === 'quote.approve' && quoteLines(before, id).some(line => !canRead(user, line, before)))
+              fail(403, '报价明细有当前岗位无法核对的依据，请由经办人核对资料权限');
+            if (['value.calculate', 'value.confirm'].includes(actionId) && input.previewToken !== undefined) {
+              const preview = valuePreview({ contextId: id, records: before, user, canRead, canWrite }, actionId, input.input);
+              if (preview.previewToken !== input.previewToken) fail(409, '测算依据已更新，请重新复算');
+            }
+            for (const field of available.fields || []) if (field.type === 'reference' && input.input?.[field.key]) recordOf(live, input.input[field.key], user);
+            let signedPriceFile;
+            if (actionId === 'contract.register-price') {
+              const { lines, files, reason } = priceOptions(target, before, user);
+              if (reason) fail(422, reason);
+              const line = lines.find(option => option.value === input.input?.quoteLineId);
+              const file = files.find(option => option.id === input.input?.fileId);
+              if (!line || !file) fail(422, '请重新选择同一客户的已批准报价明细和本合同的签约原件。');
+              signedPriceFile = { ...file, quoteLineId: line.value };
+            }
+            // 回收站记录保留编号占位，业务引擎按归档态忽略，返回后还原原始历史元数据。
+            const outcome = runAction(before.map(r => r.deleted ? { ...r, archived: true } : r), id, actionId, input.input || {}, user, signedPriceFile);
+            const beforeById = new Map(before.map(item => [item.id, item]));
+            outcome.records = outcome.records.map(current => beforeById.get(current.id)?.deleted ? beforeById.get(current.id) : current);
+            for (const changed of outcome.records) {
+              const old = beforeById.get(changed.id);
+              if (old && canonical([old.data, old.frozen, old.archived]) === canonical([changed.data, changed.frozen, changed.archived])) continue;
+              const confirmedRelease = actionId === 'version.release.confirm' && old?.type === 'Release' && old.id === outcome.details?.releaseId;
+              if (old && !confirmedRelease && !(old.id === id && (testRequestActions.has(actionId) || isSensitivePersonnelRecord(old.type)))
+                  && !systemRecords.has(old.type) && !canWrite(user, old, before)) fail(403, `动作涉及无权维护的对象：${old.id}`);
+              const actionEvidence = systemRecords.has(changed.type) || changed.type === 'Review'
+                || (['Document', 'DocumentVersion'].includes(changed.type) && values(changed.data.aboutEntity).includes(id));
+              if (!old && isManagementRole(user.role) && !testRequestActions.has(actionId) && (user.managementOrgId === undefined || !actionEvidence)) {
+                const projects = projectScope(changed, outcome.records);
+                const canManageProjects = user.managementOrgId !== undefined
+                  ? managerCanMaintain(user, changed, outcome.records, projects)
+                  : projects.every(projectId => outcome.records.find(r => r.id === projectId)?.data.ownedBy === user.personId);
+                if (projects.length && !canManageProjects) fail(403, '动作不能在只读项目中生成业务记录');
+              }
+              checkReferences(changed.data, outcome.records, user);
+            }
+            const auditIds = actionId === 'test.request.submit' ? [id, outcome.details.requestId] : [id];
+            const response = commit(before, outcome.records, user, actionId, auditIds, input.requestId, outcome.message || available.label);
+            if (outcome.details) response.details = outcome.details;
+            store.db.prepare('INSERT INTO requests VALUES(?,?,?,?)').run(input.requestId, user.id, fingerprint, JSON.stringify(response));
+            return response;
+          });
+          return send(200, result);
+        }
         const before = store.records();
         const deletedDraft = section === 'restore' && req.method === 'POST'
           ? before.find(record => record.id === id && canRestoreKnowledgeDraft(user, record)) : undefined;
@@ -2893,7 +2977,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         if ((!section && req.method === 'DELETE') || (section === 'restore' && req.method === 'POST')) {
           if (!deletedDraft && !canWrite(user, target, before)) fail(403, '无权删除或恢复此对象');
           checkVersion(target, input.version);
-          if (systemRecords.has(target.type) || target.frozen) fail(403, '正式办理、审计及冻结记录不能删除或恢复');
+          if (systemRecords.has(target.type) || isFrozenRecord(target, before)) fail(403, '正式办理、审计及冻结记录不能删除或恢复');
           checkLineDraft(target, before);
           const restoring = section === 'restore';
           if (restoring ? !target.deleted : target.deleted) fail(409, restoring ? '记录不在回收站，无需恢复' : '记录已在回收站');
@@ -2911,6 +2995,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           }
           const next = { ...target, deleted: !restoring, deletedAt: restoring ? null : date(), deletedBy: restoring ? null : user.id };
           const candidate = before.map(r => r.id === id ? next : r);
+          if (restoring) checkPendingWorkLog(next, candidate, user);
           const result = store.transaction(() => commit(before, candidate, user, restoring ? 'record.restore' : 'record.delete', [id], randomUUID(), `${restoring ? '恢复' : '删除'}${target.data.nameZh || id}`));
           const record = visibleRecords(user, candidate.map(r => r.id === id ? result.record : r)).find(r => r.id === id);
           return send(200, { ...result, record });
@@ -2953,6 +3038,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           if (!canWrite(user, next, candidate)) fail(403, '不能把记录转移到未获授权的对象范围');
           if (canonical(data.belongsToOrg) !== canonical(target.data.belongsToOrg)) checkProjectOrganization(user, next, candidate);
           checkLineDraft(next, before);
+          checkPendingWorkLog(next, candidate, user);
+          if (target.type === 'ValueCalculation') prepareValueCalculation(next, target, candidate, user);
           const result = store.transaction(() => commit(before, candidate, user, 'record.update', [id], randomUUID(), `更新${target.data.nameZh || id}`));
           return send(200, { ...result, record: visibleRecords(user, candidate.map(item => item.id === id ? result.record : item)).find(item => item.id === id) });
         }
@@ -2967,69 +3054,6 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           const result = store.transaction(() => commit(before, candidate, user, 'record.archive', [id], randomUUID(), `归档${target.data.nameZh || id}`));
           const record = visibleRecords(user, candidate.map(r => r.id === id ? result.record : r)).find(r => r.id === id);
           return send(200, { ...result, record });
-        }
-        if (section === 'actions' && actionId && req.method === 'POST') {
-          if (target.deleted) fail(409, '记录已删除，请先在回收站恢复');
-          if (typeof input.requestId !== 'string' || !/^[a-zA-Z0-9_.:-]{8,160}$/.test(input.requestId)) fail(400, '请刷新记录后重新办理');
-          if (!canRunRecordAction(user, target, before, actionId, input.input || {})) fail(403, '无此对象的办理权限');
-          const fingerprint = digest({ id, actionId, input: input.input || {} });
-          const existing = store.db.prepare('SELECT * FROM requests WHERE id=?').get(input.requestId);
-          if (existing) {
-            if (existing.username !== user.id || existing.fingerprint !== fingerprint) fail(409, '办理内容已变更，请刷新记录后重试');
-            return send(200, { ...JSON.parse(existing.response), replayed: true });
-          }
-          checkVersion(target, input.version);
-          if (target.archived) fail(409, '已归档对象不可办理');
-          const live = before.filter(r => !r.deleted);
-          const available = getActions(target, live, user).find(a => a.id === actionId);
-          if (!available?.enabled) fail(403, available?.reason || '此对象不支持此操作');
-          if (['procurement.submit', 'procurement.approve'].includes(actionId) && procurementLines(before, id).some(line => !canRead(user, line, before)))
-            fail(403, '采购明细有当前岗位无法核对的依据，请由申请人核对资料权限');
-          if (actionId === 'quote.approve' && quoteLines(before, id).some(line => !canRead(user, line, before)))
-            fail(403, '报价明细有当前岗位无法核对的依据，请由经办人核对资料权限');
-          if (['value.calculate', 'value.confirm'].includes(actionId) && input.previewToken !== undefined) {
-            const preview = valuePreview({ contextId: id, records: before, user, canRead, canWrite }, actionId, input.input);
-            if (preview.previewToken !== input.previewToken) fail(409, '测算依据已更新，请重新复算');
-          }
-          for (const field of available.fields || []) if (field.type === 'reference' && input.input?.[field.key]) recordOf(live, input.input[field.key], user);
-          let signedPriceFile;
-          if (actionId === 'contract.register-price') {
-            const { lines, files, reason } = priceOptions(target, before, user);
-            if (reason) fail(422, reason);
-            const line = lines.find(option => option.value === input.input?.quoteLineId);
-            const file = files.find(option => option.id === input.input?.fileId);
-            if (!line || !file) fail(422, '请重新选择同一客户的已批准报价明细和本合同的签约原件。');
-            signedPriceFile = { ...file, quoteLineId: line.value };
-          }
-          const result = store.transaction(() => {
-            // 回收站记录保留编号占位，业务引擎按归档态忽略，返回后还原原始历史元数据。
-            const outcome = runAction(before.map(r => r.deleted ? { ...r, archived: true } : r), id, actionId, input.input || {}, user, signedPriceFile);
-            const beforeById = new Map(before.map(item => [item.id, item]));
-            outcome.records = outcome.records.map(current => beforeById.get(current.id)?.deleted ? beforeById.get(current.id) : current);
-            for (const changed of outcome.records) {
-              const old = beforeById.get(changed.id);
-              if (old && canonical([old.data, old.frozen, old.archived]) === canonical([changed.data, changed.frozen, changed.archived])) continue;
-              const confirmedRelease = actionId === 'version.release.confirm' && old?.type === 'Release' && old.id === outcome.details?.releaseId;
-              if (old && !confirmedRelease && !(old.id === id && (testRequestActions.has(actionId) || isSensitivePersonnelRecord(old.type)))
-                  && !systemRecords.has(old.type) && !canWrite(user, old, before)) fail(403, `动作涉及无权维护的对象：${old.id}`);
-              const actionEvidence = systemRecords.has(changed.type) || changed.type === 'Review'
-                || (['Document', 'DocumentVersion'].includes(changed.type) && values(changed.data.aboutEntity).includes(id));
-              if (!old && isManagementRole(user.role) && !testRequestActions.has(actionId) && (user.managementOrgId === undefined || !actionEvidence)) {
-                const projects = projectScope(changed, outcome.records);
-                const canManageProjects = user.managementOrgId !== undefined
-                  ? managerCanMaintain(user, changed, outcome.records, projects)
-                  : projects.every(projectId => outcome.records.find(r => r.id === projectId)?.data.ownedBy === user.personId);
-                if (projects.length && !canManageProjects) fail(403, '动作不能在只读项目中生成业务记录');
-              }
-              checkReferences(changed.data, outcome.records, user);
-            }
-            const auditIds = actionId === 'test.request.submit' ? [id, outcome.details.requestId] : [id];
-            const response = commit(before, outcome.records, user, actionId, auditIds, input.requestId, outcome.message || available.label);
-            if (outcome.details) response.details = outcome.details;
-            store.db.prepare('INSERT INTO requests VALUES(?,?,?,?)').run(input.requestId, user.id, fingerprint, JSON.stringify(response));
-            return response;
-          });
-          return send(200, result);
         }
       }
       if (route === '/api/files' && req.method === 'POST') {

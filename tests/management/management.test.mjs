@@ -72,7 +72,7 @@ test('核心新建表单锁定业务类型，字段与分组按业务区分，�
   assert.ok(!requirement.includes('name="supportsProduct"'));
 });
 
-test('上下文关联直接展示，已填高级数据有提示，所有必填字段始终展示', () => {
+test('上下文关联与经办人必填字段直接展示，已填高级数据有提示，测算结果由业务动作维护', () => {
   const task = renderForm('Task', { initialData: { taskInProject: 'PRJ-A', supportedBy: ['DOC-012-2'] } });
   assert.match(task, /<option value="PRJ-A" selected="">/);
   assert.ok(task.includes('name="supportedBy"'));
@@ -80,8 +80,15 @@ test('上下文关联直接展示，已填高级数据有提示，所有必填�
   assert.ok(renderForm('Requirement', { record }).includes('已填写1项'));
   for (const type of Object.keys(catalog.classes)) {
     const html = renderForm(type);
-    for (const field of catalog.schema.$defs[type].required.filter(key => !['entityId', 'isSynthetic', 'currentStatus'].includes(key))) assert.ok(html.includes(`name="${field}"`), `${type}隐藏必填${field}`);
+    for (const field of catalog.schema.$defs[type].required.filter(key => !['entityId', 'isSynthetic', 'currentStatus'].includes(key))) {
+      const generated = type === 'ValueCalculation' && ['inputBindings', 'calculationStatus'].includes(field);
+      assert.equal(html.includes(`name="${field}"`), !generated, `${type}必填字段${field}的录入方式错误`);
+    }
   }
+  const calculation = records.find(item => item.type === 'ValueCalculation');
+  const editing = renderForm('ValueCalculation', { record: calculation });
+  assert.match(editing, /name="currency"/);
+  assert.doesNotMatch(editing, /name="(?:inputBindings|calculationStatus|calculatedSaving)"/);
 });
 
 test('关系选择排除删除和归档对象，动作默认关联与数字0保持原值', () => {

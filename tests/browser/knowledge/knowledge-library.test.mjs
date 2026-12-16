@@ -93,8 +93,29 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   assert.equal(await employee.getByLabel('标题', { exact: true }).inputValue(), title);
   assert.equal(await employee.getByLabel('正文', { exact: true }).inputValue(), excerpt);
   assert.equal(await employee.getByLabel('发布范围').inputValue(), 'center');
+  const firstBody = '先核对上周工作。';
+  const body = employee.getByLabel('正文', { exact: true });
+  await body.fill(firstBody);
+  await employee.route('**/api/knowledge-library', async route => {
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    await route.abort('failed');
+  }, { times: 1 });
+  await employee.getByRole('button', { name: '保存草稿' }).click();
+  await employee.getByRole('alert').filter({ hasText: '暂未收到办理结果' }).waitFor();
+  const savedDrafts = () => app.store.records().filter(record => record.knowledgeLibrary && record.data.nameZh === title);
+  const firstId = savedDrafts()[0].id;
+  await body.fill(excerpt);
+  await employee.getByRole('button', { name: '保存草稿' }).click();
+  await employee.getByRole('status').filter({ hasText: '草稿已有更新' }).waitFor();
+  assert.equal(await body.inputValue(), excerpt);
+  assert.equal(await employee.getByText('草稿已保存', { exact: true }).count(), 0);
+  await employee.getByText('查看最新版', { exact: true }).click();
+  await employee.getByText(firstBody, { exact: true }).waitFor();
+  await employee.getByRole('button', { name: '保留我的填写并继续修改' }).click();
   await employee.getByRole('button', { name: '保存草稿' }).click();
   await employee.getByText('草稿已保存', { exact: true }).waitFor();
+  assert.deepEqual(savedDrafts().map(row => [row.id, row.data.answerText]), [[firstId, excerpt]]);
   const uploadFile = async name => {
     const chooser = employee.waitForEvent('filechooser');
     await employee.getByRole('button', { name: '上传文件' }).click();
@@ -403,6 +424,67 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   await archivedRow.getByText('已归档', { exact: true }).filter({ visible: true }).first().waitFor();
   const [archivedCsv] = await Promise.all([admin.waitForEvent('download'), openTitle('导出').click()]);
   assert.match(await readFile(await archivedCsv.path(), 'utf8'), /"研发周报检查规则修订","[^"]+","已归档"/u);
+});
+
+test('发布人只能交接给仍可查看来源的员工，接手人从我的待办办理复审', { timeout: 35_000 }, async t => {
+  const password = randomBytes(18).toString('base64url');
+  const initialAdmin = { username: 'library.admin', name: '管理员' };
+  const app = createApp({ filename: ':memory:', initialAdmin, initialPassword: password, memoryBackend: null, weknoraClient: null });
+  await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
+  t.after(() => closeBrowserApp(app));
+  const origin = 'http://127.0.0.1:' + app.server.address().port;
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  async function login(username) {
+    const page = await returningUserPage(browser, app);
+    page.setDefaultTimeout(8_000);
+    await page.goto(origin);
+    await page.getByLabel('账号', { exact: true }).fill(username);
+    await page.getByLabel('密码', { exact: true }).fill(password);
+    await page.getByRole('button', { name: '登录', exact: true }).click();
+    await page.getByRole('navigation', { name: '主导航' }).waitFor();
+    return page;
+  }
+  const publisher = await login(initialAdmin.username);
+  const request = async (path, data, method = 'POST') => {
+    const response = await publisher.request.fetch(origin + '/api/' + path, { method, data, headers: { Origin: origin } });
+    assert.ok(response.ok(), await response.text());
+    return response.json();
+  };
+  const { record: center } = await request('records', { type: 'OrganizationalUnit', data: { nameZh: '研发中心' } });
+  const { record: member } = await request('records', { type: 'Person', data: { nameZh: '复审人员', belongsToOrg: [center.id] } });
+  await request('accounts', { username: 'review.member', name: '复审人员', role: 'member', personId: member.id, password });
+  const { record: source } = await request('records', { type: 'Document', data: { nameZh: '原始验收记录' } });
+  const title = '验收资料检查清单';
+  const { item } = await request('knowledge-library', { action: 'save', scope: 'center', title, body: '核对项目验收人。', sourceId: source.id });
+  const act = (action, fields) => request('knowledge-library', { id: item.id, action, ...fields });
+  const { item: submitted } = await act('submit', { version: item.version });
+  await act('publish', { version: submitted.version });
+  await act('giveFeedback', { content: '核实负责人' });
+  await openSidebarItem(publisher, '平台能力', '知识库');
+  const button = name => publisher.getByRole('button', { name, exact: true });
+  await button(title).click();
+  await button('交接负责人').click();
+  const select = publisher.getByRole('combobox', { name: '接手人', exact: true });
+  await select.selectOption('review.member');
+  const { record: hidden } = await request('records/' + source.id,
+    { version: source.version, data: { ...source.data, securityLevel: 'restricted' } }, 'PUT');
+  await button('确认办理').click();
+  await publisher.getByRole('alert').filter({ hasText: '无法接手复审' }).waitFor();
+  await publisher.locator('option[value="review.member"]').waitFor({ state: 'detached' });
+  await request('records/' + source.id, { version: hidden.version, data: source.data }, 'PUT');
+  await publisher.reload();
+  await button('交接负责人').click();
+  await select.selectOption('review.member');
+  await button('确认办理').click();
+  await publisher.getByText('负责人已交接', { exact: true }).waitFor();
+  const employee = await login('review.member');
+  await employee.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: /^我的待办/u }).click();
+  await employee.getByRole('row').filter({ hasText: title }).getByRole('button', { name: '复审知识' }).click();
+  await employee.getByRole('button', { name: '办理复审', exact: true }).click();
+  await employee.getByLabel('复审依据').fill('已核对验收人。');
+  await employee.getByRole('button', { name: '确认办理', exact: true }).click();
+  await employee.getByText('复审结论已记录', { exact: true }).waitFor();
 });
 
 test('精简工作区下，知识档案从业务列表编辑时读取原文，保存标题保留正文', { timeout: 35_000 }, async t => {

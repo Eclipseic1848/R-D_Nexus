@@ -90,6 +90,27 @@ test('测算预览复用正式口径，保留历史单价并按实际版本使�
   assert.equal(valueMeasurement({ ...args(), canRead: (_, record) => record.id !== 'FEE-USED' }).calculation, null);
 });
 
+test('测算依据与保存快照不一致时保留原价可查，复算前不能确认', () => {
+  const { records, contextId, user } = workspace();
+  const input = { method: '价格差法', quantity: 10000, actualQuantity: 10000, quantityUnit: 'box',
+    incrementalCost: 40, evidence: '按相同工作量复算' };
+  const calculated = runAction(records, contextId, 'value.calculate', input, user).records;
+  const source = calculated.find(record => record.id === contextId);
+  const confirm = { share: 0.8, usageId: 'USED-IN-PROJECT', reason: '核对归因' };
+  const legacy = JSON.parse(source.data.inputBindings);
+  delete legacy.calculatedSaving;
+  for (const changes of [{ currency: 'USD' }, { inPeriod: 'OTHER' }, { costCategory: '费用' },
+    { calculationRule: 'OTHER' }, { actualPrice: 'FEE-BASE' }, { scopeKey: '另一范围' }, { inputBindings: JSON.stringify(legacy) }]) {
+    const modified = calculated.map(row => row === source ? { ...row, data: { ...row.data, ...changes } } : row);
+    const args = { records: modified, contextId, user, canRead: () => true, canWrite: () => true };
+    const view = valueMeasurement(args);
+    assert.equal(view.calculation.actualUnitPrice, 0.15);
+    assert.equal(view.actions.find(action => action.id === 'value.confirm').enabled, false);
+    assert.throws(() => previewValueMeasurement({ ...args, actionId: 'value.confirm', input: confirm }), /复算/);
+    assert.throws(() => runAction(modified, contextId, 'value.confirm', confirm, user), /复算/);
+  }
+});
+
 test('价值测算只在结果取分，正式归因的正负半分都远离零，历史确认记录保留原值', () => {
   for (const [baselinePrice, actualPrice, saving, attributed] of [
     [2.318, 0.308, 2.01, 1.01],

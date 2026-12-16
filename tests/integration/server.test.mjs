@@ -770,6 +770,61 @@ test('价值测算复算不入库，保存校验依据版本并沿原流程确�
   } finally { await running.app.close(); }
 });
 
+test('已测算档案变更币种须重新测算，归因按保存时的单价和币种确认', async t => {
+  const rate = { priceFor: 'PRJ-A', scopeKey: '复核', unitCode: 'box', currency: 'CNY', taxBasis: '不含税' };
+  const running = await start(':memory:', () => [...fixture(),
+    row('TimePeriod', 'PERIOD', { periodStart: '2026-10-01', periodEnd: '2026-11-01' }),
+    row('EvaluationRule', 'RULE', { versionLabel: 'R1' }),
+    row('PriceRecord', 'BASE', { ...rate, unitPrice: 0.20 }),
+    row('PriceRecord', 'ACTUAL', { ...rate, unitPrice: 0.15 }),
+    row('Product', 'PRODUCT'), row('ProductVersion', 'VERSION', { versionOf: 'PRODUCT' }),
+    row('VersionUsageRecord', 'USED', { usageFor: 'PRJ-A', usedVersion: 'VERSION' }),
+  ]);
+  t.after(() => running.app.close());
+  const manager = running.client();
+  await login(manager, 'manager');
+  const created = await manager('/api/records', 'POST', { type: 'ValueCalculation', data: {
+    entityId: 'CALC', nameZh: '实际投入测算', calculationFor: 'PRJ-A', calculationRule: 'RULE',
+    calculationInput: ['BASE', 'ACTUAL'], baselinePrice: 'BASE', actualPrice: 'ACTUAL',
+    currency: 'CNY', scopeKey: rate.scopeKey, inPeriod: 'PERIOD',
+  } });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.record.data.calculationStatus, '待计算');
+  assert.deepEqual(JSON.parse(created.body.record.data.inputBindings), {});
+  const path = '/api/records/CALC';
+  const calculate = { method: '价格差法', quantity: 10000, actualQuantity: 10000, quantityUnit: 'box', incrementalCost: 40, evidence: '对比相同工作量' };
+  const confirm = { usageId: 'USED', share: 0.8, reason: '核实实际版本使用' };
+  const preview = (actionId, input) => manager(path + '/value-measurement/preview', 'POST', { actionId, input });
+  const save = (version, actionId, input, previewToken) => manager(path + '/actions/' + actionId, 'POST', { version, requestId: randomUUID(), input, previewToken });
+  const calc = await save(created.body.record.version, 'value.calculate', calculate, (await preview('value.calculate', calculate)).body.previewToken);
+  assert.equal(calc.body.record.data.calculatedSaving, 460);
+  assert.equal(calc.body.record.data.calculationStatus, '已测算');
+  const bindings = JSON.parse(calc.body.record.data.inputBindings);
+  assert.deepEqual([bindings.currency, bindings.calculatedSaving, bindings.actualUnitPrice], ['CNY', 460, 0.15]);
+  assert.deepEqual((await preview('value.confirm', confirm)).body.claim, { amount: 368, currency: 'CNY', share: 0.8 });
+  const edit = changes => manager(path, 'PUT', { version: calc.body.record.version, changes });
+  for (const changes of [{ calculatedSaving: 1000 }, { inputBindings: '{}' }]) assert.equal((await edit(changes)).status, 409);
+  const changed = await edit({ currency: 'USD' });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.body.record.data.calculationStatus, '待计算');
+  assert.equal((await preview('value.confirm', confirm)).status, 422);
+  assert.equal((await save(changed.body.record.version, 'value.confirm', confirm)).status, 403);
+  const reset = (await manager(path + '/value-measurement')).body;
+  assert.equal(reset.calculation, null);
+  assert.deepEqual(reset.claims, []);
+  for (const id of ['BASE', 'ACTUAL']) {
+    assert.equal((await manager('/api/records/' + id, 'PUT', { version: 1, changes: { currency: 'USD' } })).status, 200);
+  }
+  const revised = await save(reset.record.version, 'value.calculate', calculate, (await preview('value.calculate', calculate)).body.previewToken);
+  assert.equal((await manager('/api/records/ACTUAL', 'PUT', { version: 2, changes: { unitPrice: 0.18 } })).status, 200);
+  const approved = await save(revised.body.record.version, 'value.confirm', confirm, (await preview('value.confirm', confirm)).body.previewToken);
+  assert.equal(approved.status, 200);
+  const result = (await manager(path + '/value-measurement')).body;
+  assert.equal(result.calculation.actualUnitPrice, 0.15);
+  assert.equal(result.claims[0].currency, 'USD');
+  assert.equal(result.claims[0].amount, 368);
+});
+
 test('人员匹配核对能力与同期安排，沿原流程确认并可重复读取回执', async () => {
   const seed = () => [
     ...fixture().map(item => item.id === 'TASK-A' ? { ...item, data: { ...item.data, targetsSkill: ['STAFF-TEST-SKILL'] } } : item),

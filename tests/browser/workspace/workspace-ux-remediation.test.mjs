@@ -34,6 +34,41 @@ async function downloadListCsv(page) {
   return (await readFile(await file.path(), 'utf8')).split('\r\n');
 }
 
+test('退出、同账号重登和切换账号后不下载旧会话的业务导出', { timeout: 45_000 }, () => workspace(async ({ page, url, login }) => {
+  await page.goto(url);
+  await login('manager');
+  await page.evaluate(() => {
+    // 延迟成功响应的读取，让退出操作先完成。拦截下载点击避免在测试中创建文件。
+    const read = Response.prototype.json;
+    Response.prototype.json = async function () {
+      const body = await read.call(this);
+      if (this.url.endsWith('/api/export')) await new Promise(done => { window.finishExport = done; });
+      return body;
+    };
+    window.exportClicks = [];
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.download && this.href.startsWith('blob:')) window.exportClicks.push(this.download);
+      else click.call(this);
+    };
+  });
+  for (const [label, next] of [['导出', null], ['下载JSON档案', 'manager'], ['导出', 'viewer']]) {
+    if (label === '导出') await openSidebarItem(page, '研发交付', '需求管理');
+    else await openSidebarItem(page, '数据与治理', '数据管理');
+    await page.getByRole('button', { name: label, exact: true }).click();
+    await page.waitForFunction(() => !!window.finishExport);
+    await openSidebarItem(page, '我的账户', '退出登录');
+    await page.getByLabel('账号', { exact: true }).waitFor();
+    if (next) {
+      await login(next);
+      await page.getByRole('navigation', { name: '主导航' }).waitFor();
+    }
+    await page.evaluate(() => { window.finishExport(); delete window.finishExport; });
+    assert.deepEqual(await page.evaluate(() => window.exportClicks), []);
+    if (!next) await login('manager');
+  }
+}));
+
 test('工作填报固定在顶部，分组可用键盘折叠，详情、刷新和后退跟随业务位置', { timeout: 40_000 }, () => workspace(async ({ page, url, login }) => {
   await page.setViewportSize({ width: 1280, height: 480 });
   await page.goto(url);

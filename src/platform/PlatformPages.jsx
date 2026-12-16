@@ -379,7 +379,7 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
   </section>;
 }
 
-function DataPage({ catalog, state, refresh, notify, navigate, open }) {
+function DataPage({ catalog, state, refresh, notify, navigate, open, sameSession }) {
   const [text, setText] = useState('');
   const [filename, setFilename] = useState('');
   const [templateType, setTemplateType] = useState('Requirement');
@@ -480,6 +480,7 @@ function DataPage({ catalog, state, refresh, notify, navigate, open }) {
     setExportRefreshFailed(false);
     try {
       const data = await api('/export');
+      if (!sameSession()) return;
       download(`研发管理档案_${shanghaiDate()}.json`, JSON.stringify(data, null, 2));
       notify('已导出业务记录');
       await refreshAfterExport();

@@ -116,6 +116,33 @@ test('正式库按中心总监和部门经理的管理组织办理业务', async
       requestId: randomUUID(), version: record.version, input,
     });
     const { client: observer } = await open('rd.observer', '工作区访客', 'viewer', first);
+    const ownProject = await create('Project', { nameZh: '一部立项草稿' }, lead);
+    const trash = async (client, project) => {
+      await client(path(project), 200, 'DELETE', { version: project.version });
+      return (await client('/api/state')).records.find(item => item.id === project.id);
+    };
+    const inBin = await trash(lead, ownProject);
+    assert.equal(inBin.canRestore, true);
+    const restore = (client, project, expected) => client(path(project) + '/restore', expected, 'POST', { version: project.version });
+    for (const other of [leadB, observer]) {
+      assert.equal((await other(path(inBin))).record.canRestore, false);
+      await restore(other, inBin, 403);
+    }
+    await restore(lead, ownProject, 409);
+    assert.equal((await restore(lead, inBin, 200)).record.id, ownProject.id);
+    assert.equal((await lead(path(ownProject))).record.canEdit, true);
+    const teamProject = await create('Project', { nameZh: '交付组项目草稿', ownedBy: developerB.id });
+    const deletedTeamProject = await trash(leadB, teamProject);
+    assert.equal(deletedTeamProject.canRestore, true);
+    const checkScope = async (client, allowed) => {
+      const { records } = await client('/api/export');
+      assert.equal(records.some(item => item.id === confidential.id), allowed);
+      const history = await client('/api/audit?record=' + confidential.id, allowed ? 200 : 404);
+      if (allowed) assert.ok(history.items.some(item => item.subject === confidential.id));
+    };
+    for (const client of [admin, leadB, memberB]) await checkScope(client, true);
+    for (const client of [lead, observer]) await checkScope(client, false);
+    assert.ok((await leadB('/api/export?recycle=1')).records.some(item => item.id === teamProject.id));
     const personnelEvidence = await create('Document', { nameZh: '评价及奖励依据' });
     for (const [type, subjectFields] of [
       ['CompensationRecord', subject => ({ amountFor: subject, amount: 100, currency: 'CNY', amountKind: '专项奖励' })],
@@ -177,6 +204,31 @@ test('正式库按中心总监和部门经理的管理组织办理业务', async
       assert.ok(!(await other('/api/state')).records.some(record => record.id === leaveEvidenceId));
     }
 
+    const arrange = async (from, to) => create('WorkAllocation', { nameZh: '联调安排', workFor: taskA.id,
+      workAssignee: developerA.id, effortValue: 8, effortUnit: 'person-hour', effectiveFrom: from, effectiveTo: to }, lead);
+    const reason = { reason: '核对时段' };
+    const shift = await arrange('2026-11-19', '2026-11-20');
+    const { record: allocation } = await action(lead, shift, 'work.assign', 200, reason);
+    const { record: approvedLeave } = await action(lead, submittedLeave, 'leave.approve', 200, reason);
+    assert.ok(allocation.frozen && approvedLeave.frozen);
+    // 复原旧库中已审批但没有冻结标记的记录。
+    app.store.save([allocation, approvedLeave].map(row => ({ ...row, frozen: false })));
+    for (const user of [memberA, lead]) {
+      const { records } = await user('/api/state');
+      for (const [item, changes] of [[allocation, { effectiveTo: '2026-11-21' }], [approvedLeave, { effectiveFrom: '2026-11-19' }]]) {
+        assert.equal(records.find(row => row.id === item.id).canEdit, false);
+        assert.equal((await user(path(item))).record.canEdit, false);
+        await user(path(item), 409, 'PUT', { version: item.version, changes });
+      }
+    }
+    assert.equal((await lead(path(leaveEvidence))).record.data.description, evidence);
+    await action(lead, await arrange('2026-11-20', '2026-11-21'), 'work.assign', 422, reason);
+    const another = await create('LeaveRequest', { nameZh: '另一天请假', effectiveFrom: '2026-11-19', effectiveTo: '2026-11-20' }, memberA);
+    const { record: pending } = await action(memberA, another, 'leave.submit', 200, { evidence });
+    await action(lead, pending, 'leave.approve', 422, reason);
+    await action(lead, allocation, 'work.release', 200, { evidence: '工作安排已结束' });
+    await action(lead, pending, 'leave.approve', 200, reason);
+
     const submit = async (member, person, task) => {
       const log = await create('WorkLog', { nameZh: '研发日报', workFor: task.id, workAssignee: person.id,
         reportedDate: '2026-11-20', effortValue: 2, effortUnit: 'person-hour' }, member);
@@ -223,6 +275,10 @@ test('正式库按中心总监和部门经理的管理组织办理业务', async
     });
     await canHandleDepartment(false);
     assert.equal((await leadB(path(requirementB))).record.canEdit, false);
+    assert.equal((await leadB(path(teamProject))).record.canRestore, false);
+    await checkScope(leadB, false);
+    await restore(leadB, deletedTeamProject, 403);
+    await restore(admin, deletedTeamProject, 200);
     assert.equal((await leadB(path(ownRequirement))).record.canEdit, true);
     const { account: correctedName } = await update('rd.lead-b', 200, { name: '调整显示姓名' });
     assert.equal(correctedName.managementOrgId, secondTeam.id);

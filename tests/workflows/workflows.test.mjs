@@ -398,6 +398,29 @@ test('合同签约、交付提交、验收和范围对账保持独立结论', ()
   assert.equal(state(records, contract.id), '已生效'); assert.equal(state(records, obligation.id), '已对齐');
 });
 
+test('合同对账按范围去重并精确累计小数批次，保留真实差异', () => {
+  const records = seedRecords();
+  const obligation = records.find(item => item.type === 'ContractObligation');
+  const batch = records.find(item => item.type === 'DeliveryBatch');
+  const input = { deliverableId: batch.data.batchOf, reason: '按吨复核交付量' };
+  const reconcile = () => act(records, obligation.id, 'contract.reconcile', input);
+  Object.assign(obligation.data, { quantity: 0.3, unitCode: '吨' });
+  Object.assign(batch.data, { quantity: 0.1, unitCode: '吨' });
+  const more = (id, quantity, scopeKey = id) => add(records, 'DeliveryBatch', id, { batchOf: input.deliverableId, quantity, unitCode: '吨', scopeKey });
+  const second = more('BATCH-2', 0.2);
+  assert.equal(state(reconcile().records, obligation.id), '已对齐');
+  more('BATCH-2-RETRY', 0.2, second.data.scopeKey);
+  more('BATCH-3', 0.005);
+  for (const total of [0.304, 0.306]) {
+    obligation.data.quantity = total;
+    assert.throws(reconcile, /阶段合计0\.305与合同总量/);
+  }
+  obligation.data.quantity = 0.305;
+  assert.equal(state(reconcile().records, obligation.id), '已对齐');
+  second.data.unitCode = '千克';
+  assert.throws(reconcile, /计量单位不一致/);
+});
+
 test('分批收货和交付验收按十进制累计小数，只有真正超量才拒绝', () => {
   let records = seedRecords();
   const order = records.find(item => item.type === 'ProcurementOrder');
@@ -600,4 +623,22 @@ test('同日小数工时恰好24可提交，超过上限仍拒绝', () => {
   assert.throws(() => runAction(records, boundary.id, 'worklog.submit', {}, member), /当日累计工时不得超过24小时/u);
   boundary.data.effortValue = 1.3;
   assert.equal(state(act(records, boundary.id, 'worklog.submit', {}, member).records, boundary.id), '已提交');
+});
+
+test('待评审日报计入同人同日上限，存量超额需先退回再确认', () => {
+  let records = seedRecords();
+  const previous = record(records, 'LOG-CHEN-1110');
+  const log = add(records, 'WorkLog', 'REVIEW-18H', {
+    workAssignee: member.personId, workFor: previous.data.workFor, reportedDate: previous.data.reportedDate,
+    effortValue: 18, effortUnit: 'person-hour',
+  });
+  assert.throws(() => act(records, log.id, 'worklog.submit', {}, member), /累计工时/);
+  setStatus(records, log, '已提交');
+  const reason = { reason: '核实同一天的工时' };
+  for (const item of [log, previous]) {
+    assert.throws(() => act(records, item.id, 'worklog.confirm', reason), /累计工时/);
+    assert.equal(item.frozen, false);
+  }
+  records = act(records, log.id, 'worklog.return', reason).records;
+  assert.equal(state(act(records, previous.id, 'worklog.confirm', reason).records, previous.id), '已确认');
 });

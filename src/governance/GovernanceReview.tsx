@@ -53,6 +53,7 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<'suggest' | 'save' | ''>('');
   const heading = useRef<HTMLHeadingElement>(null);
+  const saveAttempt = useRef<{ body: string; requestId: string } | null>(null);
   const ready = Boolean(view || error);
 
   useEffect(() => {
@@ -99,10 +100,14 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
     setBusy('save');
     setError('');
     try {
-      const result: { record: { id: string }; message: string } = await api(`${endpoint}/save`, {
+      const draft = {
         contextId, targetId: targetId || undefined, modification: modification.trim(), note: note.trim(),
-        reviewToken: view.reviewToken, requestId: newRequestId(),
-      });
+        reviewToken: view.reviewToken,
+      };
+      const body = JSON.stringify(draft);
+      if (saveAttempt.current?.body !== body) saveAttempt.current = { body, requestId: newRequestId() };
+      const result: { record: { id: string }; message: string } = await api(`${endpoint}/save`,
+        { ...draft, requestId: saveAttempt.current.requestId });
       await onSaved(result.record.id, result.message);
     } catch (failure) { setError((failure as Error).message); }
     finally { setBusy(''); }

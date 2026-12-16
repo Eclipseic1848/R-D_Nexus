@@ -1,6 +1,8 @@
 import { readKnowledgeLibrary, writeKnowledgeLibrary } from './knowledge-library.ts';
 import { sendWorkspaceJson } from '../http/static-response.ts';
 
+const indexed = item => item?.managed && !item.archive && item.status !== 'withdrawn';
+
 export async function handleKnowledgeLibrary(
   { req, res, requestUrl, user, token, send, elapsed },
   { store, libraryContext, weknora, weknoraClient, filesForRecord, sharedMemory,
@@ -9,7 +11,7 @@ export async function handleKnowledgeLibrary(
 ) {
   if (req.method === 'GET') {
     let result = readKnowledgeLibrary(libraryContext(user), requestUrl.searchParams);
-    if (weknora && result.item?.managed) {
+    if (weknora && indexed(result.item)) {
       const before = result.item;
       if (before.canEdit || before.canPublish || before.active) void syncKnowledgeFiles(before.id);
       const documents = await weknora.list(before.id);
@@ -23,7 +25,7 @@ export async function handleKnowledgeLibrary(
       }
       const actor = store.session(token) || fail(401, '请重新登录');
       result = readKnowledgeLibrary(libraryContext(actor), requestUrl.searchParams);
-      if (result.item) {
+      if (indexed(result.item)) {
         const attached = new Set(filesForRecord(result.item.id).map(file => file.id));
         result.item.documents = documents.filter(file => attached.has(file.fileId)).map(({ fileId, status, message }) => ({ fileId, status,
           ...(result.item.canEdit && { message }) }));
@@ -73,7 +75,7 @@ export async function handleKnowledgeLibrary(
         audit(knowledgeReview.complete(subject, actor.id, input.decision, input.reason, input.feedbackIds, input.dueOn).id);
       } else {
         if (!rights.canTransfer) fail(403, '请由发布负责人办理交接');
-        if (!rights.owners?.some(owner => owner.id === input.ownerId)) fail(422, '请选择适用组织的在岗人员');
+        if (!rights.owners?.some(owner => owner.id === input.ownerId)) fail(409, '该人员当前无法接手复审，请重新选择有权查看资料的在岗人员');
         knowledgeReview.checkVersion(subject, input.reviewVersion);
         knowledgeReview.transfer(subject, actor.id, input.ownerId);
         audit(input.ownerId);

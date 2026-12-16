@@ -33,7 +33,7 @@ const listNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 12 })
 const effortUnits = { hour: '小时', 'person-hour': '人时', 'person-day': '人日' };
 const workModule = { label: '工作填报', tabs: [{ id: 'logs', label: '工作日报', types: ['WorkLog'], createType: 'WorkLog', columns: ['workFor', 'reportedDate', 'effortValue', 'effortUnit'] }, { id: 'allocations', label: '工作安排', types: ['WorkAllocation'], createType: 'WorkAllocation', columns: ['workAssignee', 'workFor', 'effortValue', 'effortUnit', 'effectiveFrom', 'effectiveTo'] }] };
 
-export function ManagementWorkspace({ route, params, updateParams, catalog, records, state, status, navigate, open, create, edit, remove, restore, notify }) {
+export function ManagementWorkspace({ route, params, updateParams, catalog, records, state, status, navigate, open, create, edit, remove, restore, notify, sameSession }) {
   const { query, owner, stage, type, page, sort } = listState(params);
   const [showMore, setShowMore] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
@@ -146,6 +146,7 @@ export function ManagementWorkspace({ route, params, updateParams, catalog, reco
       const scope = recycled ? 'recycle' : showArchived ? 'includingArchived' : 'current';
       const { records: rows, labels } = await exportRecordList(matched.map(item => item.id),
         showStatus ? [...fields, 'currentStatus'] : fields, scope);
+      if (!sameSession()) return;
       const allowed = new Map(labels.map(record => [record.id, record]));
       download(`${module?.label || '回收站'}-${activeTab?.label || '记录'}.csv`, csv([['编号', '名称', '类型', ...(showStatus ? ['状态'] : []), '负责人', ...fields.map(fieldLabel)], ...rows.map(r => [r.id, titleOf(r), label(r.type), ...(showStatus ? [workflowStatus(r, allowed.get(r.data.currentStatus))] : []), titleOf(allowed.get(r.data.ownedBy)), ...fields.map(k => catalog.relations[k] ? [].concat(r.data[k] || []).map(id => allowed.has(id) ? titleOf(allowed.get(id)) : '').join('、') : fieldValue(r, k))])]), 'text/csv;charset=utf-8');
       notify(`已导出 ${rows.length} 条记录`);

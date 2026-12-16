@@ -14,7 +14,7 @@ test('知识原件解析重试后，资料助手和问策保留同页的不同�
   const provisions = ['提测前提交测试用例清单。', '变更范围较大时须附回归范围说明。'];
   const combined = provisions.join('\n');
   const answer = '提测时需要核对两项要求。';
-  let status = 'processing', retries = 0;
+  let status = 'processing', retries = 0, uploads = 0;
   const document = () => ({ id: upstreamId, status, ...(status === 'failed' && { message: '无法识别文件文字' }) });
   const app = createApp({ filename: ':memory:', initialAdmin: administrator, initialPassword: password,
     knowledgeRuntimeOptions: { run: async ({ tools, input }) => {
@@ -28,7 +28,7 @@ test('知识原件解析重试后，资料助手和问策保留同页的不同�
       return { value: { message: answer, referenceIds: [hits[0].id] } };
     } },
     weknoraClient: {
-      upload: async () => document(),
+      upload: async () => { uploads++; return document(); },
       document: async id => { assert.equal(id, upstreamId); return document(); },
       reparse: async id => { assert.equal(id, upstreamId); retries++; status = 'processing'; },
       search: async (_, ids) => {
@@ -111,5 +111,21 @@ test('知识原件解析重试后，资料助手和问策保留同页的不同�
   await references.waitFor();
   assert.deepEqual(await references.locator('blockquote').allTextContents(), provisions);
   assert.deepEqual(await references.getByRole('link').evaluateAll(links => links.map(link => link.getAttribute('href'))), [pdf, pdf]);
+
+  await navigation.click();
+  await openSidebarItem(page, '平台能力', '知识库');
+  await page.getByRole('button', { name: '版本提测材料清单', exact: true }).click();
+  const uploadCount = uploads;
+  for (const [action, reason] of [['撤回发布', '撤回原因'], ['归档知识', '归档原因']]) {
+    await page.getByRole('button', { name: action, exact: true }).click();
+    await page.getByLabel(reason, { exact: true }).fill('已更换手册');
+    await page.getByRole('button', { name: '确认' + action, exact: true }).click();
+    await page.getByText(reason + ' 已更换手册', { exact: true }).waitFor();
+    const href = await row.getByRole('link', { name: '下载 提测材料.pdf' }).getAttribute('href');
+    assert.equal((await page.request.get(origin + href)).status(), 200);
+    assert.equal(await row.getByRole('status').count(), 0);
+    await assert.rejects(page.waitForRequest('**/api/knowledge-library?entry=*', { timeout: 4200 }), { name: 'TimeoutError' });
+    assert.equal(uploads, uploadCount);
+  }
   assert.deepEqual(pageErrors, []);
 });

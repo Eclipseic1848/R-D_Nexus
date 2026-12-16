@@ -18,7 +18,11 @@ test('全部160类档案与全部流程表单可渲染，关系和必填输入�
   for (const type of Object.keys(catalog.classes)) {
     const html = renderToString(createElement(RecordForm, { catalog, records, initialType: type, save() {} }));
     assert.ok(html.includes(`保存${formProfiles[type]?.label || catalog.classes[type].name}`), `${type}缺少对应业务保存入口`);
-    for (const field of catalog.schema.$defs[type].required.filter(key => !['entityId', 'isSynthetic', 'currentStatus'].includes(key))) assert.ok(html.includes(`name="${field}"`), `${type}缺少必填${field}`);
+    for (const field of catalog.schema.$defs[type].required.filter(key => !['entityId', 'isSynthetic', 'currentStatus'].includes(key))) {
+      const generated = type === 'ValueCalculation' && ['inputBindings', 'calculationStatus'].includes(field);
+      if (generated) assert.ok(!html.includes(`name="${field}"`), `${type}不应手填测算生成的${field}`);
+      else assert.ok(html.includes(`name="${field}"`), `${type}缺少必填${field}`);
+    }
   }
   const sourceProps = { catalog, records, initialType: 'Requirement', initialData: { sourcedFrom: ['SRC-RD-001'] }, save() {} };
   assert.match(renderToString(createElement(RecordForm, sourceProps)), /name="sourcedFrom"/u);
