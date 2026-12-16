@@ -25,6 +25,27 @@ function setup(run, canRead = () => true, source = file) {
     readAttachments: async ids => { reads.push(ids); return ids.includes(record.id) ? [source] : []; }, run }) };
 }
 
+test('两份资料只有单方依据时保留原文，单份资料仍可直接核对两个位置', async () => {
+  let preview, answer = '两个目录完全一致。';
+  const { ask } = setup(async ({ tools, previewText }) => {
+    const { passages } = await tools[1].execute({ recordId: record.id, fileId: file.id, offset: 12 });
+    const value = { status: 'answered', answer, sourceIds: passages.map(part => part.id) };
+    preview = previewText(value);
+    return { value };
+  });
+  for (const message of ['请比较部署手册与交接说明中的备份目录是否一致？', '这两份手册都要求把备份放在哪里？']) {
+    const reply = (await ask(message)).thread.messages.at(-1);
+    assert.match(reply.content, /无法判断条款是否一致/u);
+    assert.ok(reply.content.includes(file.excerpts[12].text));
+    assert.equal(preview, reply.content);
+  }
+  answer = '手册第 13 行写明了目录，第 14 行仅列出核对事项。';
+  const single = (await ask('部署手册中的第 13 和 14 行有冲突吗？')).thread.messages.at(-1);
+  assert.equal(single.content, answer);
+  assert.equal(preview, answer);
+  assert.deepEqual(single.knowledgeCitations.map(part => part.location), ['第 13 行', '第 14 行']);
+});
+
 test('资料助手重新读取 PDF 原件时保留可点击页码', async () => {
   const source = { ...file, name: '提测清单.pdf', excerpts: [{ location: '第 2 页', text: '提交测试用例清单。' }] };
   const { ask } = setup(async ({ tools }) => {

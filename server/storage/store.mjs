@@ -7,6 +7,7 @@ import { migrateStoreSchema } from './store-schema.ts';
 import { replyMetadata } from '../assistants/assistant-feedback.mjs';
 import { shanghaiDateTime } from '../../shared/time/time.mjs';
 import { workDatabaseBootstrap } from './work-database.ts';
+import { readReleaseDecision } from '../workflows/release-signature.mjs';
 
 export const accounts = [
   ['admin', '系统管理员', 'admin', 'PERSON-ADMIN'],
@@ -110,7 +111,7 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
   }
   return {
     db, transaction,
-    records: () => db.prepare('SELECT json FROM records ORDER BY rowid').all().map(r => JSON.parse(r.json)),
+    records: () => db.prepare('SELECT json FROM records ORDER BY rowid').all().map(r => readReleaseDecision(JSON.parse(r.json))),
     save: records => records.forEach(record => write.run(record.id, JSON.stringify(record))),
     async authenticate(username, password) {
       return verifiedUser(username, await verifyPassword(username, password));

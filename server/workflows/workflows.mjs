@@ -1,4 +1,5 @@
 import { catalog, isA } from '../ontology/catalog.mjs';
+import { releaseSignature } from './release-signature.mjs';
 import { nextCalendarDate, shanghaiDate as today, validCalendarDate } from '../../shared/time/time.mjs';
 import { testCaseDescriptionForRevision } from '../quality/test-design.mjs';
 import { isRegisteredRecordSource } from '../records/provenance.ts';
@@ -144,52 +145,68 @@ function resultsFor(records, testCase, plan, version) {
       && list(plan.data.plannedEnvironment).includes(execution.data.testedIn);
   });
 }
-function releaseContext(records, version) {
-  const baselines = typed(records, 'Baseline').filter(item => has(item, 'baselineFor', version.id));
-  const baseline = latest(baselines.filter(item => item.frozen));
-  const plans = typed(records, 'TestPlan').filter(item => has(item, 'targetsVersion', version.id));
-  const plan = baseline ? latest(plans.filter(item => has(baseline, 'baselineContains', item.id))) : latest(plans);
-  const required = baseline ? list(baseline.data.baselineContains).map(id => get(records, id)).filter(item => item && isA(item.type, 'RequirementRevision')) : typed(records, 'RequirementRevision').filter(item => has(item, 'targetsVersion', version.id) && !['草稿', '待评审'].includes(status(item, records)));
-  const cases = plan ? list(plan.data.planCase).map(id => get(records, id)).filter(Boolean) : [];
-  const issues = [];
-  const missing = (code, label, sources, subject) => issues.push({ code, label, sources, subject });
-  if (!baseline) missing('baseline', '缺少冻结基线', baselines);
-  if (!plan) missing('plan', '缺少适用测试计划', [baseline, ...plans]);
-  if (!required.length) missing('revisions', '缺少需求修订范围', [baseline, plan]);
-  if (!cases.length) missing('cases', '缺少计划用例', [plan]);
-  if (plan && !list(plan.data.plannedEnvironment).length) missing('environment', '缺少计划环境', [plan]);
+function releasePlan(records, version, plan, required, issues) {
+  const missing = (code, label, sources, subject) => issues.push({ code, label, sources: [...sources, plan], subject, plan });
+  const cases = list(plan.data.planCase).map(id => get(records, id)).filter(Boolean);
+  if (!cases.length) missing('cases', '缺少计划用例', []);
+  if (!list(plan.data.plannedEnvironment).length) missing('environment', '缺少计划环境', []);
+  const tests = [];
   const evidence = [];
-  const tests = required.flatMap(revision => {
-    const covered = cases.filter(item => has(item, 'coversRequirement', revision.id));
-    if (!covered.length) missing('coverage', '缺少覆盖用例', [revision, plan], revision);
-    return covered.map(testCase => {
-      const result = latest(resultsFor(records, testCase, plan, version));
-      const execution = result ? get(records, result.data.resultOfExecution) : undefined;
-      const passed = !!result && String(result.data.resultCode).toLowerCase() === 'pass';
-      if (!passed) missing('testResult', result ? '未通过' : '缺少有效测试证据', [testCase, result, execution, plan], testCase);
-      else evidence.push(result.id);
-      return { revision, testCase, result, execution, passed };
-    });
-  });
-  const defects = typed(records, 'Defect').filter(item => (has(item, 'blocks', version.id) || has(item, 'affects', version.id)) && !done(item, records));
-  if (defects.length) missing('defects', `${defects.length}个阻塞缺陷未关闭`, defects);
-  const pending = typed(records, 'ChangeRequest').filter(item => status(item, records) === '待审批' && list(item.data.affects).some(id => [version.id, ...required.map(rev => rev.id), ...required.map(rev => rev.data.revisionOfRequirement)].includes(id)));
-  if (pending.length) missing('changes', '存在待审批变更', pending);
-  const evidenceIds = [...new Set(evidence)];
-  const reports = plan ? typed(records, 'DocumentVersion').filter(item => item.data.reportPlan === plan.id) : [];
-  const report = plan && latest(reports.filter(item => {
+  for (const testCase of cases) {
+    const result = latest(resultsFor(records, testCase, plan, version));
+    const execution = result && get(records, result.data.resultOfExecution);
+    const passed = !!result && String(result.data.resultCode).toLowerCase() === 'pass';
+    if (!passed) missing('testResult', result ? '未通过' : '缺少有效测试证据', [testCase, result, execution], testCase);
+    else evidence.push(result.id);
+    for (const revision of required.filter(item => has(testCase, 'coversRequirement', item.id))) {
+      tests.push({ plan, revision, testCase, result, execution, passed });
+    }
+  }
+  const reports = typed(records, 'DocumentVersion').filter(item => item.data.reportPlan === plan.id);
+  const report = latest(reports.filter(item => {
     const cutoff = Date.parse(item.data.reportCutoff);
-    return item.frozen && Number.isFinite(cutoff) && evidenceIds.length
-      && list(item.data.reportEvidence).length === evidenceIds.length
-      && evidenceIds.every(id => {
+    return item.frozen && Number.isFinite(cutoff) && evidence.length
+      && list(item.data.reportEvidence).length === evidence.length
+      && evidence.every(id => {
         const recordedAt = get(records, id).data.recordedAt;
         return has(item, 'reportEvidence', id) && (!recordedAt || Date.parse(recordedAt) <= cutoff);
       });
   }));
-  if (!report) missing('report', '缺少与当前计划及有效证据一致的冻结测试报告', [...reports, plan]);
-  return { baseline, plan, report, required, tests, defects, pending, issues, evidence: evidenceIds,
-    missing: issues.map(({ subject, label }) => `${subject ? name(subject) : ''}${label}`),
-    signature: JSON.stringify({ baseline: baseline?.data, plan: plan?.data, report: report?.data, revisions: required.map(item => item.data), cases: cases.map(item => item.data), evidence: [...evidenceIds].sort().map(id => get(records, id).data) }) };
+  return { plan, cases, report, reports, tests, evidence };
+}
+function releaseContext(records, version) {
+  const baselines = typed(records, 'Baseline').filter(item => has(item, 'baselineFor', version.id));
+  const baseline = latest(baselines.filter(item => item.frozen));
+  const plans = typed(records, 'TestPlan').filter(item => has(item, 'targetsVersion', version.id));
+  const selected = baseline ? plans.filter(item => has(baseline, 'baselineContains', item.id)) : plans.slice(-1);
+  const required = baseline ? list(baseline.data.baselineContains).map(id => get(records, id)).filter(item => item && isA(item.type, 'RequirementRevision')) : typed(records, 'RequirementRevision').filter(item => has(item, 'targetsVersion', version.id) && !['草稿', '待评审'].includes(status(item, records)));
+  const issues = [];
+  const missing = (code, label, sources, subject) => issues.push({ code, label, sources, subject });
+  if (!baseline) missing('baseline', '缺少冻结基线', baselines);
+  if (!selected.length) missing('plan', '缺少适用测试计划', [baseline, ...plans]);
+  if (!required.length) missing('revisions', '缺少需求修订范围', [baseline, ...selected]);
+  // 每份入基线的计划独立核对执行与报告，需求修订按全部计划合并检查覆盖。
+  const groups = selected.map(plan => releasePlan(records, version, plan, required, issues));
+  const tests = groups.flatMap(group => group.tests);
+  for (const revision of required) {
+    if (!tests.some(test => test.revision.id === revision.id)) missing('coverage', '缺少覆盖用例', [revision, ...selected], revision);
+  }
+  const defects = typed(records, 'Defect').filter(item => (has(item, 'blocks', version.id) || has(item, 'affects', version.id)) && !done(item, records));
+  if (defects.length) missing('defects', `${defects.length}个阻塞缺陷未关闭`, defects);
+  const pending = typed(records, 'ChangeRequest').filter(item => status(item, records) === '待审批' && list(item.data.affects).some(id => [version.id, ...required.map(rev => rev.id), ...required.map(rev => rev.data.revisionOfRequirement)].includes(id)));
+  if (pending.length) missing('changes', '存在待审批变更', pending);
+  for (const { plan, report, reports } of groups) {
+    if (!report) issues.push({ code: 'report', label: '缺少与当前计划及有效证据一致的冻结测试报告', sources: [...reports, plan], plan });
+  }
+  const evidence = [...new Set(groups.flatMap(group => group.evidence))];
+  // 单计划沿用原序列化顺序，历史评审不因部署失效。
+  const signedData = key => groups.length > 1 ? groups.map(group => group[key]?.data) : groups[0]?.[key]?.data;
+  return { baseline, groups, required, tests, defects, pending, issues, evidence,
+    missing: groups.length > 1 ? [...new Set(issues.map(({ label }) => label))]
+      : issues.map(({ subject, label }) => `${subject ? name(subject) : ''}${label}`),
+    signature: releaseSignature(JSON.stringify({ baseline: baseline?.data, plan: signedData('plan'), report: signedData('report'),
+      revisions: required.map(item => item.data), cases: groups.flatMap(group => group.cases.map(item => item.data)),
+      evidence: [...evidence].sort().map(id => get(records, id).data) })) };
 }
 function readiness(records, version) {
   const context = releaseContext(records, version);
@@ -231,9 +248,12 @@ export function versionReleaseCheck(version, records, user, canRead, canWrite) {
   };
   const reviewDecision = approved(live, version, '发布评审'), approvalDecision = approved(live, version, '发布批准');
   const review = decisionStatus(reviewDecision), approval = decisionStatus(approvalDecision);
-  const issues = context.issues.map(({ code, label, sources, subject }) => ({
-    code, label: `${readable(subject) ? name(subject) : ''}${label}`, sourceIds: sourcesOf(sources),
+  const multiple = context.groups.length > 1;
+  const visiblePlans = context.groups.filter(group => readable(group.plan));
+  const issues = context.issues.filter(item => !item.plan || readable(item.plan)).map(({ code, label, sources, subject, plan }) => ({
+    code, label: `${multiple && plan ? name(plan) + ' · ' : ''}${readable(subject) ? name(subject) : ''}${label}`, sourceIds: sourcesOf(sources),
   }));
+  if (issues.length < context.issues.length) issues.push({ code: 'plan', label: '另有测试计划的验证材料未齐备', sourceIds: [version.id] });
   const mayOperate = canWrite(user, version, records);
   const actions = getActions(version, live, user).map(({ id, label, applicable, enabled, reason }) => ({
     id, label, applicable: mayOperate && applicable, enabled: mayOperate && enabled,
@@ -246,14 +266,18 @@ export function versionReleaseCheck(version, records, user, canRead, canWrite) {
   }
   const versionRelease = {
     version: show(version, { versionLabel: version.data.versionLabel || '' }), ready,
-    checks: { baseline: !!context.baseline, plan: !!context.plan, report: !!context.report,
+    checks: { baseline: !!context.baseline, plan: context.groups.length > 0,
+      report: context.groups.length > 0 && context.groups.every(group => group.report),
       revisions: context.required.length > 0, tests: context.tests.length > 0, defects: context.defects.length > 0,
       changes: context.pending.length > 0, review: !!reviewDecision, approval: !!approvalDecision },
     baseline: show(context.baseline), revisions: context.required.filter(readable).map(record => show(record, { versionLabel: record.data.versionLabel || '' })),
-    plan: show(context.plan), report: show(context.report),
-    tests: context.tests.filter(({ revision, testCase }) => readable(revision) && readable(testCase)).map(({ revision, testCase, result, execution, passed }) => ({
-      revisionId: revision.id, case: show(testCase), result: show(result, { resultCode: result?.data.resultCode || '' }), execution: show(execution), passed,
-    })),
+    ...(multiple ? { plans: visiblePlans.map(({ plan, report }) => ({ plan: show(plan), report: show(report), hasReport: !!report })) }
+      : { plan: show(visiblePlans[0]?.plan), report: show(visiblePlans[0]?.report) }),
+    tests: visiblePlans.flatMap(group => group.tests).filter(({ revision, testCase }) => readable(revision) && readable(testCase))
+      .map(({ plan, revision, testCase, result, execution, passed }) => ({
+        ...(multiple && { planId: plan.id }), revisionId: revision.id, case: show(testCase),
+        result: show(result, { resultCode: result?.data.resultCode || '' }), execution: show(execution), passed,
+      })),
     defects: context.defects.map(item => show(item)).filter(Boolean), changes: context.pending.map(item => show(item)).filter(Boolean),
     review, approval, issues, actions,
   };
@@ -261,7 +285,8 @@ export function versionReleaseCheck(version, records, user, canRead, canWrite) {
 }
 function signedDecision(context, kind) {
   const ready = readiness(context.records, context.record);
-  const result = decision(context.records, context.record, kind, context.user, context.input.reason, [ready.baseline.id, ready.report.id, ...ready.evidence]);
+  const result = decision(context.records, context.record, kind, context.user, context.input.reason,
+    [ready.baseline.id, ...ready.groups.map(group => group.report.id), ...ready.evidence]);
   result.data.description = ready.signature;
   return ready;
 }
@@ -568,7 +593,7 @@ define('baseline.freeze', '评审并冻结基线', 'Baseline', '草稿|待评审
   for (const item of contents.filter(item => item.type === 'RequirementRevision')) assert(['已批准', '已纳入版本', '已验收'].includes(status(item, context.records)), '基线中的需求修订必须已批准');
   for (const item of contents.filter(item => item.type === 'TestPlan')) assert(has(item, 'targetsVersion', version.id) && list(item.data.planRequirement).every(id => contents.some(content => content.id === id)), '基线测试计划必须属于同一版本并覆盖本基线需求修订');
   const plans = typed(context.records, 'TestPlan').filter(item => has(item, 'targetsVersion', version.id) && list(item.data.planRequirement).every(id => contents.some(content => content.id === id)));
-  assert(plans.length === 1 || contents.some(item => item.type === 'TestPlan'), '请在基线中明确指定唯一适用的测试计划');
+  assert(plans.length === 1 || contents.some(item => item.type === 'TestPlan'), '请在基线中明确指定本次适用的测试计划');
   if (!contents.some(item => item.type === 'TestPlan')) context.record.data.baselineContains.push(plans[0].id);
   for (const id of context.record.data.baselineContains) {
     const item = requireRecord(context.records, id); item.frozen = true;

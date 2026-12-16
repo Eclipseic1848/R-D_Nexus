@@ -13,7 +13,7 @@ import { verifiedCaseEvidence } from '../../shared/quality/test-design-coverage.
 import { CostCheck, CostCheckInput } from '../finance/CostCheck.tsx';
 import { DeliveryAcceptance, DeliveryCheckInputs } from '../quality/DeliveryAcceptance.tsx';
 import { InspectionEvidence, InspectionRectificationForm } from '../quality/InspectionRectification';
-import { VersionReleaseChecklist } from '../products/VersionReleaseChecklist';
+import { releaseTestPlans, releaseTestStatus, VersionReleaseChecklist } from '../products/VersionReleaseChecklist';
 import OperationsBrief from '../operations/OperationsBrief';
 import ConversationDelete from '../conversations/ConversationDelete.tsx';
 import { ConversationTitle } from '../conversations/ConversationHistory.tsx';
@@ -454,8 +454,10 @@ function copyableReply(message) {
       (row.decision || row.activity) && !row.applicable && '待按当前范围复核');
     sections.push(line(release.ready ? '发布材料已齐备' : '发布材料有缺项', ...release.issues.map(issue => issue.label)),
       section('基线与需求', record(release.baseline), ...(release.revisions || []).map(record)),
-      section('测试与验证', record(release.plan), record(release.report), ...(release.tests || []).map(test =>
-        line(record(test.case), test.passed && '验证通过', record(test.execution), record(test.result)))),
+      section('测试与验证', ...releaseTestPlans(release).map(({ plan, report, hasReport, tests }) => line(
+        release.plans ? '测试计划 · ' + record(plan) : record(plan),
+        release.plans ? '冻结测试报告 · ' + (record(report) || (hasReport ? '已关联' : '未齐备')) : record(report),
+        ...tests.map(test => line(record(test.case), releaseTestStatus(test), record(test.execution), record(test.result)))))),
       section('缺陷与变更', ...(release.defects || []).map(record), ...(release.changes || []).map(record)));
     const review = decision(release.review), approval = decision(release.approval);
     if (review) sections.push(line('发布评审', review));

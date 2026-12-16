@@ -169,7 +169,9 @@ export function assistantReply({ records, user, capabilityId, contextId, message
     const revisions = visible.filter(item => item.type === 'RequirementRevision' && has(item, 'targetsVersion', context.id));
     const requirements = visible.filter(item => isA(item.type, 'Requirement') && (has(item, 'targetsVersion', context.id) || revisions.some(revision => revision.data.revisionOfRequirement === item.id)));
     const plans = visible.filter(item => item.type === 'TestPlan' && has(item, 'targetsVersion', context.id));
-    const executions = visible.filter(item => item.type === 'TestExecution' && has(item, 'targetsVersion', context.id));
+    const planIds = new Set(plans.map(plan => plan.id));
+    const executions = visible.filter(item => item.type === 'TestExecution' && has(item, 'targetsVersion', context.id)
+      && (!item.data.executionPlan || planIds.has(item.data.executionPlan)));
     const results = visible.filter(item => item.type === 'TestResult' && executions.some(execution => execution.id === item.data.resultOfExecution));
     const status = item => name(visible.find(candidate => candidate.id === item.data.currentStatus)) || '未记录';
     const blockers = visible.filter(item => item.type === 'Defect' && (has(item, 'blocks', context.id) || has(item, 'affects', context.id)) && !['已关闭', '已完成'].includes(status(item)));

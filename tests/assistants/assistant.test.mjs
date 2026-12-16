@@ -268,7 +268,7 @@ test('对照知识时只有标题或说明的一方不能支撑一致结论，�
       ? { recordId: 'DOC-DIFFERENCE-OVERVIEW', location: '说明' }
       : { recordId: 'K-CHECK-DIFFERENCE', location: '知识答案' });
     const value = { status: 'answered', sourceIds: [first.id, second.id, extra.id],
-      answer: realPair ? '两份规定的时限不同。' : '这是同一份资料，两份规定完全一致。' };
+      answer: realPair ? '两份规定的时限不同。巡检执行细则另有历史说明。' : '这是同一份资料，两份规定完全一致。' };
     assert.equal(previewText(value).includes('现有依据不足'), !realPair);
     return { value };
   };
@@ -291,7 +291,9 @@ test('对照知识时只有标题或说明的一方不能支撑一致结论，�
     for (const question of ['保留巡检复核规程，改用《巡检执行细则 · 1.1》，请对照时限', '比较巡检复核规程与巡检执行细则 · 1.1 的时限']) {
       const result = await ask(question);
       assert.equal(result.status, 200, JSON.stringify(result.body));
-      assert.equal(result.body.thread.messages.at(-1).content, '两份规定的时限不同。');
+      const reply = result.body.thread.messages.at(-1);
+      assert.equal(reply.content, '两份规定的时限不同。巡检执行细则另有历史说明。');
+      assert.deepEqual(reply.knowledgeCitations.map(part => part.recordId), ['K-CHECK-RULE', 'K-CHECK-DIFFERENCE', 'DOC-DIFFERENCE-OVERVIEW']);
     }
     for (const question of ['比较巡检复核规程与巡检说明的时限', '《巡检复核规程》和《巡检说明》说的是一回事吗？各自原来是怎么写的？']) {
       const result = await ask(question);
@@ -302,6 +304,8 @@ test('对照知识时只有标题或说明的一方不能支撑一致结论，�
       assert.match(reply.content, /提交后两天内完成复核/u);
       assert.doesNotMatch(reply.content, /提交后三天内完成复核/u);
       assert.doesNotMatch(reply.content, /这是同一份资料|完全一致/u);
+      assert.deepEqual(reply.knowledgeCitations.map(part => part.recordId), ['K-CHECK-RULE', 'DOC-CHECK-OVERVIEW']);
+      assert.deepEqual(reply.references.map(ref => ref.id), ['K-CHECK-RULE', 'DOC-CHECK-OVERVIEW']);
     }
   } finally { await app.close(); }
 });
