@@ -189,8 +189,8 @@ test('讨论回执记录首读、工具取证和修复轮，未通过业务校�
     return { value: { sourceIds: ['OBS-2'], answer: '观测值为 2' }, runtime };
   } });
   assert.deepEqual(captured.reads, [
-    { fields: {}, fingerprint: JSON.stringify(overview) },
-    { fields: { observationId: 'OBS-2' }, fingerprint: JSON.stringify(comparison) },
+    { fields: {}, fingerprint: JSON.stringify(overview), sourceSet: JSON.stringify(['OBS-1']) },
+    { fields: { observationId: 'OBS-2' }, fingerprint: JSON.stringify(comparison), sourceSet: JSON.stringify(['OBS-2']) },
   ]);
   assert.deepEqual(captured.sourceIds, ['OBS-1', 'OBS-2']);
   assert.deepEqual(captured.references, comparison.references);

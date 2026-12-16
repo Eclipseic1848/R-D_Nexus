@@ -1,18 +1,29 @@
 import { isDeepStrictEqual } from 'node:util';
 import accepted from '../../docs/agent-eval/助手评测数据-20261202.json' with { type: 'json' };
 
+const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
+
 export function summarizeVariantCoverage(cases) {
-  const seen = new Set(), groups = new Map(), original = new Map(), errors = [];
+  const seen = new Map(), inputs = new Set(), groups = new Map(), original = new Map(), errors = [];
   const count = (counts, key) => { counts[key] = (counts[key] || 0) + 1; };
-  for (const { id, taskType, category, method, passed, dataset } of cases) {
+  for (const { id, taskType, category, method, passed, dataset, inputDigest } of cases) {
     if (seen.has(id)) throw new Error('用例编号重复 ' + id);
-    seen.add(id);
-    const task = groups.get(taskType) || { taskType, total: 0, passed: 0, methods: {}, categories: {}, holdout: { total: 0, passed: 0 } };
+    seen.set(id, dataset);
+    const task = groups.get(taskType) || { taskType, total: 0, passed: 0, methods: {}, categories: {},
+      holdout: { total: 0, passed: 0 }, generalization: { total: 0, passed: 0, distinct: 0 } };
     task.total++;
     task.passed += Number(passed);
     count(task.methods, method);
     count(task.categories, category);
-    if (dataset === 'holdout') {
+    if (dataset === 'generalization') {
+      const batch = task.generalization;
+      batch.total++;
+      batch.passed += Number(passed);
+      const key = taskType + '/' + inputDigest;
+      if (!isDigest(inputDigest)) errors.push('泛化用例缺少输入摘要 ' + id);
+      else if (inputs.has(key)) errors.push('泛化输入重复 ' + id);
+      else { inputs.add(key); batch.distinct++; }
+    } else if (dataset === 'holdout') {
       task.holdout.total++;
       task.holdout.passed += Number(passed);
     } else {
@@ -24,7 +35,7 @@ export function summarizeVariantCoverage(cases) {
     groups.set(taskType, task);
   }
   for (const id of accepted.controlled.addedCases) {
-    if (!seen.has(id)) errors.push('缺少已验收的用例 ' + id);
+    if (!seen.has(id) || seen.get(id) !== undefined) errors.push('缺少已验收的用例 ' + id);
   }
   if (!original.has('personal-memory.manage')) errors.push('缺少已验收的任务类型 personal-memory.manage');
   for (const { taskType, categories, methods } of accepted.controlled.tasks) {
@@ -40,6 +51,7 @@ export function summarizeVariantCoverage(cases) {
   for (const task of groups.values()) {
     if (task.total < 30) errors.push('类型样本不足 ' + task.taskType + '：' + task.total);
     if (task.holdout.total < 30) errors.push('留出样本不足 ' + task.taskType + '：' + task.holdout.total);
+    if (task.generalization.distinct < 30) errors.push('泛化输入不足 ' + task.taskType + '：' + task.generalization.distinct);
     if (task.total !== task.passed) errors.push(task.taskType + ' 通过 ' + task.passed + '/' + task.total);
     task.method = Object.keys(task.methods).join('、');
   }
@@ -48,11 +60,17 @@ export function summarizeVariantCoverage(cases) {
 
 export function compareEvaluationReports(previous, current) {
   if (!Array.isArray(previous?.cases) || !previous.cases.length) throw new Error('基线报告须含逐例成绩 cases');
-  const originals = new Set(), now = new Map(current.cases.map(row => [row.id, row]));
+  const originals = new Set(), now = new Map();
+  for (const row of current.cases) {
+    if (typeof row?.id !== 'string' || !row.id || typeof row.passed !== 'boolean') throw new Error('本次用例缺少编号或成绩');
+    if (now.has(row.id)) throw new Error('本次用例编号重复 ' + row.id);
+    now.set(row.id, row);
+  }
   const cases = { original: previous.cases.length, originalPassed: 0, retainedPassed: 0,
     missing: [], changed: [], regressed: [], added: [] };
   for (const row of previous.cases) {
     if (typeof row?.id !== 'string' || !row.id || typeof row.passed !== 'boolean') throw new Error('基线用例缺少编号或成绩');
+    if (row.dataset === 'generalization' && !isDigest(row.inputDigest)) throw new Error('基线泛化用例缺少输入摘要 ' + row.id);
     if (originals.has(row.id)) throw new Error('基线用例编号重复 ' + row.id);
     originals.add(row.id);
     if (row.passed) cases.originalPassed++;
@@ -60,6 +78,7 @@ export function compareEvaluationReports(previous, current) {
     if (!next) { cases.missing.push(row.id); continue; }
     const fields = ['taskType', 'method', 'category'].filter(key => typeof row[key] !== 'string' || row[key] !== next[key]);
     if (row.dataset !== next.dataset) fields.push('dataset');
+    if (row.inputDigest !== undefined && row.inputDigest !== next.inputDigest) fields.push('inputDigest');
     if (fields.length) cases.changed.push({ id: row.id, fields });
     if (row.passed && !next.passed) cases.regressed.push(row.id);
     if (row.passed && next.passed && !fields.length) cases.retainedPassed++;
@@ -72,12 +91,15 @@ export function compareEvaluationReports(previous, current) {
     const before = previous[key], after = current[key];
     if (!before) return { status: after ? '仅本次执行' : '两次均未执行' };
     if (!after) { errors.push('未复验基线中的' + label); return { status: '本次缺失' }; }
-    // 只忽略本次回放的测量耗时，历史审计记录里的耗时仍属于快照。
+    // 仅首次补录的诊断字段单列。下一轮必须对照这些字段，历史调用的审计耗时也须保持一致。
     const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+    const diagnostic = key === 'history' ? 'queryDifferences' : 'outcomes';
+    const addedFields = !Object.hasOwn(before, diagnostic) && Object.hasOwn(after, diagnostic) ? [diagnostic] : [];
+    for (const field of addedFields) keys.delete(field);
     const changedFields = [...keys].filter(field => !['elapsedMs', 'ruleElapsedMs'].includes(field)
       && !isDeepStrictEqual(before[field], after[field])).sort();
     if (changedFields.length) errors.push(label + '的聚合结果有变化：' + changedFields.join('、'));
-    return { status: changedFields.length ? '有差异' : '一致', changedFields };
+    return { status: changedFields.length ? '有差异' : addedFields.length ? '原有字段一致' : '一致', changedFields, addedFields };
   }
   return { revision: previous.revision, timestamp: previous.timestamp, cases,
     history: compareSnapshot('history', '历史库'), traces: compareSnapshot('traces', 'SDK 轨迹'), errors };

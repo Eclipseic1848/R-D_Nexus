@@ -1,4 +1,5 @@
 import { verifiedCaseEvidence } from '../../shared/quality/test-design-coverage.ts';
+import { comparableBusinessResult, compareBusinessResult, compareVersionResult } from './business-trace.mjs';
 
 const list = value => Array.isArray(value) ? value : [];
 const clean = value => typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : '';
@@ -86,4 +87,108 @@ export function compareTestDraft(input, candidate, stored, counts) {
     }
   }
   add(counts, 'testFinalClaimsAdded', remaining.reduce((n, row) => n + row.valid.length, 0));
+}
+
+function planOutcome(turn, stored, counts) {
+  if (!Array.isArray(stored.plan.tasks) || !Array.isArray(stored.plan.milestones)) return 'finalEvidenceUnverifiable';
+  const sources = planSources(turn);
+  let missing = false;
+  for (const kind of ['tasks', 'milestones']) {
+    for (const item of list(stored.plan[kind])) {
+      if (!Array.isArray(item.evidence)) { missing = true; add(counts, 'planEvidenceNotRecorded'); continue; }
+      if (!item.evidence.length) {
+        // 拆分建议和里程碑不强制引文。日期、人时、指派可能在确认时填写，缺引文需复核，不能断言由模型编造。
+        const assigned = item.plannedStart || item.plannedEnd || item.ownerId || (item.hours != null && item.hours !== '');
+        add(counts, assigned ? 'planItemsWithoutQuoteToReview' : 'planItemsWithoutQuoteAllowed');
+        if (stored.confirmed) add(counts, 'planConfirmedItemsWithoutQuote');
+        if (assigned) missing = true;
+      }
+      for (const proof of item.evidence) {
+        const verdict = originalStatus(proof, sources);
+        if (verdict !== 'Verified') {
+          // 局部改稿会沿用旧条目，当前轮次没有原件或原件已换版时不据此判错。
+          missing = true;
+          add(counts, 'planFinalQuote' + verdict);
+        }
+      }
+    }
+  }
+  return missing ? 'finalEvidenceUnverifiable' : 'finalContractPassed';
+}
+
+function designOutcome(input, value, stored, review, counts) {
+  const { scenarios, revision } = input;
+  const covered = new Set();
+  let invalid = 0;
+  for (const item of stored.design.cases) {
+    if (!['title', 'quote', 'steps', 'expected'].every(key => clean(item?.[key]))
+      || !revision.acceptanceCriteria.includes(item.quote)) { invalid++; continue; }
+    const verified = verifiedCaseEvidence(item.coverage, item.steps, item.expected, scenarios);
+    for (const claim of verified) covered.add(claim.scenarioId);
+    if (!list(item.coverage).length) add(counts, 'testCasesWithoutOptionalCoverage');
+    if (verified.length < list(item.coverage).length) add(counts, 'testClaimsWithoutAnchor', item.coverage.length - verified.length);
+  }
+  const gaps = scenarios.filter(scenario => !covered.has(scenario.id)).length;
+  add(counts, 'testScenarios', scenarios.length);
+  add(counts, 'testScenariosWithoutAnchor', gaps);
+  add(counts, review ? 'testReviewScenariosWithoutAnchor' : 'testInitialScenariosWithoutAnchor', gaps);
+  if (stored.confirmed) {
+    add(counts, 'testConfirmedScenarios', scenarios.length);
+    add(counts, 'testConfirmedScenariosWithoutAnchor', gaps);
+  }
+  if (review) add(counts, 'testReviewDrafts');
+  else {
+    // 原算法只比较同题名与引文下的声明差异。不能由差异推断发生过模型纠正调用。
+    const comparison = {};
+    compareTestDraft(input, value, stored, comparison);
+    if (comparison.testRawClaimsCorrected) add(counts, 'testClaimsReanchored', comparison.testRawClaimsCorrected);
+    if (comparison.testRawClaimsChangedAfterHandling)
+      add(counts, 'testClaimsChangedAfterHandling', comparison.testRawClaimsChangedAfterHandling);
+  }
+  if (invalid || !stored.design.cases.length) return 'finalContractFailed';
+  return gaps ? 'finalEvidenceUnverifiable' : 'finalContractPassed';
+}
+
+function sameTurn(type, { turn, review }, stored) {
+  if (!stored) return false;
+  if (type === 'project-planning' || type === 'product-version-planning') {
+    if (!stored.userTurnId || list(turn.input.turns).findLast(row => row?.role === 'user')?.id !== stored.userTurnId) return false;
+    return type === 'project-planning' ? !!stored.plan : Array.isArray(stored.items) && stored.items.length > 0;
+  }
+  if (type !== 'test-design') return comparableBusinessResult(type, turn, stored, review);
+  const input = review ? turn.input.facts : turn.input;
+  return !!stored.review === review && input?.revision?.id && input.revision.id === stored.design?.revision?.id
+    && clean(input.revision.acceptanceCriteria) && input.revision.acceptanceCriteria === stored.design.revision.acceptanceCriteria
+    && Array.isArray(input.scenarios) && Array.isArray(stored.design.cases);
+}
+
+// 逐个请求对齐。保留旧统计中的“候选未通过”含义，另列能否回查当轮草稿、其办理状态及终态契约。
+export function compareTurnOutcomes(type, candidates, stored, counts) {
+  const matched = candidates.filter(candidate => sameTurn(type, candidate, stored));
+  for (const item of candidates) {
+    const { turn, value, review, business } = item;
+    const comparable = matched.length === 1 && matched[0] === item;
+    if (business === 'failed') {
+      add(counts, 'candidateRejected');
+      add(counts, comparable ? 'candidateRejectedWithComparableFinal' : 'candidateRejectedWithoutComparableFinal');
+    } else if (business === 'evidenceMissing') add(counts, 'candidateInputIncomplete');
+    if (!comparable) { add(counts, 'withoutComparableFinal'); continue; }
+    add(counts, 'comparableFinal');
+    if (stored.transportRetries > 0) add(counts, 'transportRetries', stored.transportRetries);
+    for (const state of ['confirmed', 'superseded', 'cancelled', 'pending', 'humanRevisionVerified'])
+      if (stored[state]) add(counts, state);
+    const verdict = type === 'project-planning' ? planOutcome(turn, stored, counts)
+      : type === 'product-version-planning' ? compareVersionResult(turn, value, stored, counts)
+      : type === 'test-design' ? designOutcome(review ? turn.input.facts : turn.input, value, stored, review, counts)
+      : compareBusinessResult(type, turn, value, stored, review, business, counts);
+    add(counts, verdict);
+    if (stored.confirmed) add(counts, {
+      finalContractPassed: 'confirmedContractPassed', finalContractFailed: 'confirmedContractFailed',
+      finalEvidenceUnverifiable: 'confirmedEvidenceUnverifiable',
+    }[verdict]);
+    if (business === 'failed') add(counts, {
+      finalContractPassed: 'candidateRejectedFinalContractPassed', finalContractFailed: 'candidateRejectedFinalContractFailed',
+      finalEvidenceUnverifiable: 'candidateRejectedFinalUnverifiable',
+    }[verdict]);
+  }
 }

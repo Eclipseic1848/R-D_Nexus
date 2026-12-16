@@ -6,7 +6,7 @@ import { fromModelRefText, mapJsonRefs } from '../../server/assistants/coremind-
 import { changeMarkdownField, restoreModelText, streamedFields } from '../../server/assistants/model-stream.mjs';
 import { analyzeRequirement } from '../../server/requirements/requirement-analysis.mjs';
 import { verifiedCaseEvidence } from '../../shared/quality/test-design-coverage.ts';
-import { comparePlanDraft, compareTestDraft, planSources } from './draft-outcomes.mjs';
+import { comparePlanDraft, compareTestDraft, compareTurnOutcomes, planSources } from './draft-outcomes.mjs';
 import { draftReader } from './draft-scope.mjs';
 import { parseStoredThread } from './history.mjs';
 import { checkBusinessTrace } from './business-trace.mjs';
@@ -106,10 +106,11 @@ function checkPlanEvidence(turn, value, counts) {
   increment(counts, assessed ? 'planningTurnsWithComparableQuotes' : 'planningTurnsWithoutComparableQuotes');
 }
 
-export async function replayTrace(entries, type, storedDraft) {
+export async function replayTrace(entries, type, storedDraft, outcomes = {}) {
   const counts = {};
   let turn;
   const candidates = [];
+  const snapshots = [];
   function closeToolCalls() {
     for (const calls of turn.pending.values()) increment(counts, 'callsWithoutResult', calls.length);
     turn.pending.clear();
@@ -122,6 +123,7 @@ export async function replayTrace(entries, type, storedDraft) {
     const parsed = turn.answer && parseModelContent(turn.answer, changeMarkdownField(agent));
     const fields = review || type === 'knowledge-search' ? ['answer'] : streamedFields(type, undefined, turn.input);
     const value = parsed && restoreModelText(parsed, fields, type);
+    if (turn.formatRetry) increment(outcomes, value ? 'formatRetryRecovered' : 'formatRetryUnresolved');
     closeToolCalls();
     if (turn.toolError) increment(counts, value ? 'turnsWithToolErrorAndParsedFinal' : 'turnsWithToolErrorAndNoFinal');
     if (!value) { increment(counts, 'invalidFinal'); return; }
@@ -129,6 +131,9 @@ export async function replayTrace(entries, type, storedDraft) {
     const business = businessTypes.has(type) && checkBusinessTrace(decoded({ input: turn.input, outputs: turn.outputs }), decoded(value), type, review);
     if (business) increment(counts, { passed: 'businessContractPassed', failed: 'businessCandidateRejected',
       evidenceMissing: 'businessEvidenceMissing' }[business]);
+    if (business || type === 'test-design' || type === 'project-planning') {
+      snapshots.push({ turn: decoded({ input: turn.input, outputs: turn.outputs }), value: decoded(value), review, business });
+    }
     if (type === 'knowledge-search') return checkKnowledge(turn, value, counts);
     if (review && ['requirement-change-impact', 'test-design', 'inspection-rectification'].includes(type)) {
       // 追问可引用 facts 以及来源依赖，旧消息只保存部分已授权编号。
@@ -175,6 +180,10 @@ export async function replayTrace(entries, type, storedDraft) {
         // 格式纠正沿用已核实的出处，但新运行的回执只能配对本次调用。
         closeToolCalls();
         increment(counts, 'formatRetries');
+        // 旧口径把所有纯文本都计为格式重试。新增口径只认适配器实际发出的格式纠正指令。
+        if (/^请(?:按原请求的分段格式重新输出本轮答复|重新返回刚才那项业务结果)。/u.test(contentText(msg.content)))
+          turn.formatRetry = true;
+        else increment(outcomes, 'plainInputUnclassified');
         turn.answer = null;
       }
       else increment(counts, 'unboundInputs');
@@ -208,6 +217,7 @@ export async function replayTrace(entries, type, storedDraft) {
     }
   }
   await finish();
+  compareTurnOutcomes(type, snapshots, storedDraft, outcomes);
   if (type === 'test-design' && candidates.length) {
     if (candidates.length !== 1) increment(counts, 'testDraftWithoutSameTurn', candidates.length);
     else compareTestDraft(decoded(candidates[0].turn.input), decoded(candidates[0].value), storedDraft, counts);
@@ -224,8 +234,17 @@ export async function evaluateTraces(database, sdkRoot) {
   const db = new DatabaseSync(database, { readOnly: true });
   const sessions = new Map(), drafts = new Map(), draftScope = {};
   const counts = {}, byType = {};
+  const outcomes = { counts: {}, byType: {}, reviewAudit: null };
   try {
     db.exec('PRAGMA query_only=ON; BEGIN');
+    // 业务重试另开 SDK 会话，纠正审计不含轮次编号。只汇总审计原数，不按姓名或时间猜测配对。
+    if (db.prepare("SELECT count(*) AS n FROM pragma_table_info('audit') WHERE name IN ('action','subject','result')").get().n === 3) {
+      outcomes.reviewAudit = {};
+      const audit = db.prepare(`SELECT subject, result, count(*) AS n FROM audit WHERE action='assistant.review.contract'
+        AND subject IN ('test.design','requirement.change-impact') AND result IN ('成功','失败') GROUP BY subject, result`);
+      for (const { subject, result, n } of audit.iterate())
+        increment(outcomes.reviewAudit[subject] ??= {}, result === '成功' ? 'succeeded' : 'failed', n);
+    }
     const readDrafts = draftReader(db);
     const hasOwner = db.prepare("SELECT name FROM pragma_table_info('assistant_threads') WHERE name='username'").get();
     for (const row of db.prepare(hasOwner ? 'SELECT username,json FROM assistant_threads' : 'SELECT json FROM assistant_threads').iterate()) {
@@ -255,7 +274,12 @@ export async function evaluateTraces(database, sdkRoot) {
       const lines = readFileSync(join(sdkRoot, id, 'sessions', id + '.jsonl'), 'utf8').trimEnd().split(/\r?\n/u);
       const entries = lines.map(line => JSON.parse(line));
       if (entries[0]?.kind !== 'header' || entries[0].id !== id) { increment(group, 'invalidLog'); continue; }
-      const result = await replayTrace(entries, type, drafts.get(id));
+      const session = {};
+      const result = await replayTrace(entries, type, drafts.get(id), session);
+      for (const [key, n] of Object.entries(session)) {
+        increment(outcomes.byType[type] ??= {}, key, n);
+        increment(outcomes.counts, key, n);
+      }
       increment(group, 'read');
       if (!result.requests) increment(group, 'noRequests');
       for (const [key, n] of Object.entries(result)) group[key] = (group[key] || 0) + n;
@@ -264,5 +288,5 @@ export async function evaluateTraces(database, sdkRoot) {
   for (const group of Object.values(byType)) {
     for (const [key, n] of Object.entries(group)) counts[key] = (counts[key] || 0) + n;
   }
-  return { counts, byType, draftScope, elapsedMs: Math.round(performance.now() - started) };
+  return { counts, byType, draftScope, outcomes, elapsedMs: Math.round(performance.now() - started) };
 }

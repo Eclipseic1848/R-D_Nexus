@@ -181,7 +181,10 @@ export async function discussBusiness(input, { store, currentUser, canRead, read
     source: '本轮实际查阅的业务资料', action: '在返回前重新检查来源可见性，并逐一核对答复所引用的记录',
     result: `本轮查询涉及 ${references.size} 条可引用记录，最终答复引用其中 ${answerReferences.length} 条`,
   });
-  const receipt = replay?.complete({ actor, reads: [...reads.values()].map(({ fields, fingerprint }) => ({ fields, fingerprint })),
+  // 按本轮每次查询记录来源集合，避免历史引用和最终选用的引文掩盖范围变化。
+  const receipt = replay?.complete({ actor, reads: [...reads.values()].map(({ fields, fingerprint, result }) => ({
+    fields, fingerprint, sourceSet: digest(result.references.map(ref => ref.id).sort()),
+  })),
     sourceIds, latest, answer, references: answerReferences, runtime });
   const at = new Date().toISOString();
   const thread = prior || { id: randomUUID(), kind: 'workflow', capabilityId, contextId, title: question.slice(0, 48), createdAt: at, messages: [] };

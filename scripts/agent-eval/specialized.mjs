@@ -1,6 +1,7 @@
 import { ruleSuites } from './specialized-rules.mjs';
 import { modelSuites } from './specialized-models.mjs';
 import { specializedHttp } from './specialized-http.mjs';
+import { specializedGeneralizationCases } from './specialized-generalization.mjs';
 
 // 各组同时改变工作语料、实际投入和业务日期，覆盖小数、闰日、跨月和跨年。
 const samples = [
@@ -46,9 +47,11 @@ export async function evaluateSpecialized() {
     models = modelSuites();
     for (const [taskType, scenarios, check] of [...ruleSuites, ...models.suites]) {
       const [httpScenarios, httpCheck] = http.suites.get(taskType) || [[], null];
-      for (const { id, mode, category, sample, dataset } of specializedCases(taskType, [...scenarios, ...httpScenarios])) {
+      const categories = [...scenarios, ...httpScenarios];
+      const cases = [...specializedCases(taskType, categories), ...specializedGeneralizationCases(taskType, categories)];
+      for (const { id, mode, category, sample, dataset, inputDigest } of cases) {
         const started = performance.now();
-        const result = { id, taskType, category, ...(dataset && { dataset, sample }),
+        const result = { id, taskType, category, ...(dataset && { dataset, sample }), ...(inputDigest && { inputDigest }),
           method: mode < scenarios.length ? '业务执行器' : '隔离 HTTP', passed: true };
         try {
           if (mode < scenarios.length) await check(sample, mode);
