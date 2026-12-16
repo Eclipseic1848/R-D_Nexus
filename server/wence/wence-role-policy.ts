@@ -200,7 +200,7 @@ export function scopeWenceRole(
     for (const row of responsibilities) add(row, [...identity, 'assignmentAgent', 'assignmentRole', 'assignmentScope', 'effectiveFrom', 'effectiveTo']);
     addLinks(responsibilities, ['assignmentRole'], row => row.type === 'RoleDefinition', ['nameZh']);
     productResponsibilities.push(...responsibilities, ...rows.filter(row => productIds.has(row.id)));
-    addLinks(rows, ['requestedBy', 'hasCustomer'], row => row.type === 'Customer', identity);
+    addLinks(rows, ['requestedBy', 'hasCustomer'], row => isA(row.type, 'Agent'), ['nameZh']);
   } else if (profile === 'project') {
     const projects = duty(['Project'], activeDuties(/^(项目经理|项目负责人|共同项目负责人)$/u));
     for (const project of projects) managedProjects.add(project.id);

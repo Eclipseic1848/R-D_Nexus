@@ -48,9 +48,12 @@ const seed = () => [
   row('contract-draft', 'ControlledConcept', { nameZh: '草稿' }),
   row('project', 'Project', { nameZh: '客户项目', ownedBy: 'employee' }),
   row('outside-prj', 'Project', { nameZh: '外部项目', ownedBy: 'other' }),
-  row('signed-customer', 'Customer', { nameZh: '已签客户' }),
-  row('draft-customer', 'Customer', { nameZh: '拟签客户' }),
-  row('order', 'Contract', { ownedBy: 'employee', hasCustomer: 'signed-customer', currentStatus: 'contract-active' }),
+  row('signed-customer', 'Organization', { nameZh: '已签客户', description: '客户内部资料' }),
+  row('draft-customer', 'Organization', { nameZh: '拟签客户' }),
+  row('vendor', 'Organization', { nameZh: '供货方' }),
+  row('order', 'Contract', { ownedBy: 'employee', hasCustomer: ['signed-customer'], hasParty: ['signed-customer', 'vendor'], currentStatus: 'contract-active' }),
+  row('vendor-order', 'Contract', { ownedBy: 'employee', hasParty: ['draft-customer', 'vendor'], currentStatus: 'contract-active' }),
+  row('outside-order', 'Contract', { ownedBy: 'other', hasCustomer: 'draft-customer', currentStatus: 'contract-active' }),
   row('draft-order', 'Contract', { ownedBy: 'employee', hasCustomer: 'draft-customer', currentStatus: 'contract-draft' }),
   row('pay', 'CompensationRecord', { amountFor: 'employee', amount: 13500, currency: 'CNY', currentStatus: 'confirmed' }),
   row('pending-release', 'ProductVersion', { ownedBy: 'employee', description: '仍在等待回归' }),
@@ -274,6 +277,17 @@ test('问策按本人的出勤对象取数，按工作安排实际结束时间�
   assert.ok(!JSON.stringify(restricted).includes(calendarId));
 });
 
+test('合同只带出可读客户的名称，不扩大到供应商、客户其他业务或被撤权的客户', () => {
+  const scope = hidden => wenceScope({ id: 'admin', role: 'admin' }, seed(), row => row.id !== hidden).records;
+  const view = scope();
+  const customer = view.find(row => row.id === 'signed-customer');
+  assert.deepEqual(customer?.data, { nameZh: '已签客户' });
+  assert.equal(customer.wenceEvidence, 'limited');
+  assert.ok(!view.some(row => ['vendor', 'outside-order'].includes(row.id)));
+  assert.ok(!scope('signed-customer').some(row => row.id === 'signed-customer'));
+  assert.ok(!scope('order').some(row => row.id === 'signed-customer'));
+});
+
 test('问策面向两个指定账号，统计按研发中心范围计算，历史只供本人查看', async t => {
   const initialPassword = randomBytes(18).toString('base64url');
   const calls = [];
@@ -319,6 +333,7 @@ test('问策面向两个指定账号，统计按研发中心范围计算，历�
       }
       if (input.问题.includes('已签约')) {
         assert.deepEqual(input.当前签约范围.map(item => item.id), ['signed-customer']);
+        assert.deepEqual(input.当前签约范围[0].contracts.map(item => item.id), ['order']);
         assert.deepEqual(input.未计入的合同记录.map(item => item.id), ['draft-order']);
         if (input.问题 === '仅汇总已签约客户并附原件') {
           if (!Object.hasOwn(input, '已核对记录')) throw Object.assign(new Error('模型输出格式错误'), { status: 502, code: 'invalid_model_result' });

@@ -61,7 +61,7 @@ export function wenceRecords(context: Context) {
 
 // 失去记录、字段或关联的使用权后，旧答复和灰字预测不再进入当前会话。
 function accessStamp(profile: WenceProfile, ids: string[], visible: Map<string, WenceRecord>) {
-  if (profile.role === 'center') return undefined;
+  if (profile.role === 'center' && !ids.some(id => visible.get(id)?.wenceEvidence === 'limited')) return undefined;
   const shape = ids.map(id => {
     const row = visible.get(id);
     if (!row) return null;
@@ -109,12 +109,16 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
       keepCitation({ ...ref(record), ...(record.wenceEvidence === 'limited' && { route: 'wence?' + new URLSearchParams({ evidence: id }) }) });
     }
   }
-  const customers = records.filter(row => row.type === 'Customer');
-  const relatedCustomers = (row: WenceRecord) => [
-    ...strings(row.data.hasCustomer), ...strings(row.data.hasParty), ...strings(row.data.requestedBy),
-    ...strings(row.data.contractFrom).flatMap(id => strings(visible.get(id)?.data.hasCustomer)),
-    ...strings(row.data.feedbackAbout).flatMap(id => strings(visible.get(id)?.data.hasCustomer)),
-  ];
+  const customerIds = new Set(records.flatMap(row => strings(row.data.hasCustomer)));
+  const customers = records.filter(row => customerIds.has(row.id) && isA(row.type, 'Agent'));
+  // 当事方还包括供货方。优先按合同明确的客户核对，未指定时回查可读的来源商机。
+  const relatedCustomers = (row: WenceRecord) => {
+    const direct = strings(row.data.hasCustomer);
+    if (row.type === 'Contract') return direct.length ? direct
+      : strings(row.data.contractFrom).flatMap(id => strings(visible.get(id)?.data.hasCustomer));
+    return [...direct, ...strings(row.data.requestedBy),
+      ...strings(row.data.feedbackAbout).flatMap(id => strings(visible.get(id)?.data.hasCustomer))];
+  };
   const contracts = records.filter(row => row.type === 'Contract');
   const signed = new Set(['已生效', '已完成', '履行中', '已签约']);
   function customerEvidence(signedOnly: boolean) {
@@ -219,10 +223,11 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
       const start = date(from, today);
       const end = date(through, start);
       if (end < start) return { error: '结束日期早于开始日期' };
-      const org = typeof organizationId === 'string' ? records.find(row => ['OrganizationalUnit', 'Team'].includes(row.type)
+      const personnel = centerAccess ? records.filter(row => row.wenceEvidence !== 'limited') : records;
+      const org = typeof organizationId === 'string' ? personnel.find(row => ['OrganizationalUnit', 'Team'].includes(row.type)
         && (row.id === organizationId || label(row) === organizationId)) : undefined;
       if (organizationId && !org) return { error: '请先找到研发中心内的有效组织' };
-      const report = personnelView(records, date(asOf, today), start, end, typeof personId === 'string' ? personId : undefined, org?.id ?? profile.organizationId ?? center?.id);
+      const report = personnelView(personnel, date(asOf, today), start, end, typeof personId === 'string' ? personId : undefined, org?.id ?? profile.organizationId ?? center?.id);
       if (org) cite([org.id]);
       cite(report.references);
       return report;

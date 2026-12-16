@@ -141,7 +141,7 @@ test('两个产品总监各看自己的产品，明确共管的产品可共享�
     row('v1', 'ProductVersion', { versionOf: 'p1' }), row('v2', 'ProductVersion', { versionOf: 'p2' }),
     row('r1', 'CustomerRequirement', { targetsVersion: ['v1'], unitPrice: 5000 }),
     row('r2', 'CustomerRequirement', { targetsVersion: ['v2'] }),
-    row('customer', 'Customer', { contactReference: '13800000000' }),
+    row('customer', 'Organization', { contactReference: '13800000000' }),
     row('feedback1', 'Feedback', { feedbackAbout: 'r1', requestedBy: 'customer' }),
     row('feedback2', 'Feedback', { feedbackAbout: 'r2', requestedBy: 'customer' }),
     row('external-plan', 'WorkAllocation', { nameZh: '另一个产品线的保密项目', workFor: 'v2', workAssignee: 'worker1' }),
