@@ -2,9 +2,11 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowDownToLine, FileText, Layers, Upload } from 'lucide-react';
 import { api, dateText } from '../api/api';
 
+const attachmentTypes = '.pdf,.txt,.md,.csv,.json,.png,.jpg,.jpeg,.docx,.xlsx';
+
 /**
  * @param {{
- *   record: {id: string, version?: number, canEdit?: boolean, frozen?: boolean},
+ *   record: {id: string, type?: string, version?: number, canEdit?: boolean, frozen?: boolean},
  *   removeFile?: (id: string) => Promise<void>,
  *   onUploaded?: () => void,
  *   renderFileStatus?: (file: {id: string, name: string}) => import('react').ReactNode,
@@ -85,7 +87,7 @@ export function RecordAttachments({ record, removeFile, onUploaded, renderFileSt
         <button type="button" data-tour={onUploaded ? 'knowledge-upload' : undefined} disabled={uploading} onClick={() => picker.current.click()}>
           <Upload size={16} aria-hidden="true" />{uploading ? '正在上传…' : '上传文件'}
         </button>
-        <input type="file" ref={picker} accept=".pdf,.txt,.md,.csv,.json,.png,.jpg,.jpeg,.docx,.xlsx" hidden onChange={upload} />
+        <input type="file" ref={picker} accept={record.type === 'ProductVersion' ? attachmentTypes + ',.html' : attachmentTypes} hidden onChange={upload} />
       </>}
     </div>
     {uploadError && <p className="error" role="alert">{uploadError}</p>}

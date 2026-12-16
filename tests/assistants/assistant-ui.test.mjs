@@ -291,6 +291,44 @@ test('发布清单显示缺项并可打开证据和原评审入口，对不可�
   for (const text of ['验证未通过', '验证受阻', '暂无有效验证结果']) assert.ok(outcomeHtml.includes(text), text);
 });
 
+test('发布清单和复制内容按测试计划对应报告与同一用例的不同执行结果', () => {
+  const result = reply('version.check', 'VER-012', '检查发布准备', {});
+  const release = result.versionRelease;
+  const plans = [
+    { plan: { id: 'PLAN-F', title: '功能测试计划' }, report: { id: 'REPORT-F', title: '功能验收报告' }, hasReport: true },
+    { plan: { id: 'PLAN-A', title: '算法测试计划' }, report: { id: 'REPORT-A', title: '算法验证报告' }, hasReport: true },
+  ];
+  const shared = { revisionId: release.revisions[0].id, case: { id: 'SHARED', title: '识别工单编号' } };
+  const tests = [
+    { ...shared, planId: 'PLAN-A', passed: false, result: { id: 'FAIL', title: '算法漏检', resultCode: 'FAIL' } },
+    { ...shared, planId: 'PLAN-F', passed: true, result: { id: 'PASS', title: '正常登记', resultCode: 'Pass' } },
+  ];
+  const message = { ...result, versionRelease: { ...release, ...plans[1], plans, tests } };
+  const outputs = item => [render(AssistantMessage, { message: item, releaseOnly: true }), copied(item)];
+  for (const text of outputs(message)) {
+    assert.match(text, /功能测试计划.*功能验收报告.*识别工单编号.*验证通过.*正常登记.*算法测试计划.*算法验证报告.*识别工单编号.*验证未通过.*算法漏检/su);
+    assert.equal(text.match(/识别工单编号/gu).length, 2);
+  }
+  const opened = [];
+  const tree = AssistantMessage({ message, releaseOnly: true, open: id => opened.push(id) });
+  const view = find(tree, node => node.props?.release === message.versionRelease);
+  const checklist = view.type(view.props);
+  for (const { plan, report } of plans) {
+    for (const item of [plan, report]) find(checklist, node => node.type === 'button' && node.props.children[0] === item.title).props.onClick();
+  }
+  assert.deepEqual(opened, ['PLAN-F', 'REPORT-F', 'PLAN-A', 'REPORT-A']);
+  for (const hasReport of [false, true]) {
+    const visible = [{ plan: plans[0].plan, report: null, hasReport }];
+    const limited = { ...message, versionRelease: { ...message.versionRelease, plans: visible, tests: [tests[1]] } };
+    for (const text of outputs(limited)) {
+      assert.match(text, hasReport ? /冻结测试报告.*已关联/su : /冻结测试报告.*未齐备/su);
+      assert.doesNotMatch(text, /算法测试计划|算法漏检|算法验证报告|功能验收报告/u);
+    }
+  }
+  const noPlans = { ...message, versionRelease: { ...message.versionRelease, plans: [], tests: [] } };
+  for (const text of outputs(noPlans)) assert.doesNotMatch(text, /算法测试计划|算法验证报告|识别工单编号/u);
+});
+
 test('交付助手区分未选用的签收原件和正式验收，并链接原件与原办理', () => {
   const batch = records.find(item => item.type === 'DeliveryBatch');
   const obligation = records.find(item => item.type === 'ContractObligation');

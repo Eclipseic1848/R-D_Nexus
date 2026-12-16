@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { openStore } from '../../server/storage/store.mjs';
 import { seedRecords } from '../../server/fixtures/seed.mjs';
 import { validateAll } from '../../server/ontology/validate.mjs';
 import { isA } from '../../server/ontology/catalog.mjs';
@@ -145,6 +147,75 @@ test('待核实沿同一发布补登回执，失败后按新证据重新评审',
   assert.equal(state(retried.records, releaseId), '失败');
   assert.equal(state(retried.records, versionId), '已发布');
   assert.ok(record(retried.records, newRelease.data.aboutEntity[0]).data.supportedBy.includes(newReport.details.reportId));
+});
+
+test('旧版单计划审批只读出摘要，仍能沿用原评审批准且不回写冻结原件', t => {
+  const records = act(ready(), 'VER-012', 'version.review', { reason: '核对单计划发布依据' }).records;
+  const review = records.find(item => item.type === 'Decision' && item.data.recordBasis === '发布评审');
+  const data = id => record(records, id).data;
+  const baseline = data('BASELINE-012'), plan = data('PLAN-017');
+  const report = records.find(item => item.id === review.data.supportedBy[1]).data;
+  const snapshot = JSON.stringify({ baseline, plan, report,
+    revisions: baseline.baselineContains.filter(id => record(records, id).type === 'RequirementRevision').map(data),
+    cases: plan.planCase.map(data), evidence: [...report.reportEvidence].sort().map(data) });
+  const digest = review.data.description;
+  review.data.description = snapshot;
+  const store = openStore(':memory:', () => records, randomUUID());
+  t.after(() => store.close());
+  const loaded = store.records();
+  assert.match(digest, /^sha256:[0-9a-f]{64}$/u);
+  assert.equal(record(loaded, review.id).data.description, digest);
+  const approved = act(loaded, 'VER-012', 'version.approve', { reason: '按原材料批准' });
+  assert.equal(state(approved.records, 'VER-012'), '已批准发布');
+  assert.equal(JSON.parse(store.db.prepare('SELECT json FROM records WHERE id=?').get(review.id).json).data.description, snapshot);
+});
+
+test('同一冻结基线的两份计划分别核对执行、报告和批准依据', () => {
+  const base = seedRecords();
+  const other = add(base, 'TestPlan', 'PLAN-SECOND', {
+    ...structuredClone(record(base, 'PLAN-017').data), entityId: 'PLAN-SECOND',
+    nameZh: '另一部门的技术验证', planCase: ['CASE-017-1'],
+  });
+  // 两个计划共用一条用例，已完成的计划排在最后，不能代替另一计划的验证。
+  base.unshift(base.pop());
+  record(base, 'BASELINE-012').data.baselineContains.push(other.id, 'PLAN-017');
+  let records = ready(base);
+  const check = (canRead = () => true) => versionReleaseCheck(record(records, 'VER-012'), records, manager, canRead, () => true);
+  const review = () => act(records, 'VER-012', 'version.review', { reason: '核对两份计划' });
+  assert.equal(check().versionRelease.ready, false);
+  assert.throws(review, /缺少有效测试证据/);
+  const restricted = check((_, row) => row.id !== other.id);
+  assert.equal(restricted.versionRelease.tests.length, 2);
+  assert.ok(!JSON.stringify(restricted).includes(other.id));
+  assert.ok(!JSON.stringify(restricted).includes(other.data.nameZh));
+  const execute = () => act(records, 'CASE-017-1', 'test.execute', {
+    planId: other.id, versionId: 'VER-012', environmentId: 'ENV-UAT', resultCode: 'Pass', evidence: '按当前计划复测通过',
+  }).records;
+  records = execute();
+  assert.throws(review, /冻结测试报告/);
+  const newReport = () => act(records, other.id, 'test.report', { evidence: '汇总该计划的有效执行' }).records;
+  records = newReport();
+  const { versionRelease } = check();
+  assert.equal(versionRelease.ready, true);
+  assert.deepEqual(versionRelease.plans.map(item => item.plan.id).sort(), ['PLAN-017', other.id]);
+  assert.equal(new Set(versionRelease.tests.map(item => item.result.id)).size, 3);
+  const reports = versionRelease.plans.map(item => item.report.id);
+  assert.equal(new Set(reports).size, 2);
+  assert.ok(!JSON.stringify(check((_, row) => row.id !== other.id)).includes(
+    versionRelease.plans.find(item => item.plan.id === other.id).report.id));
+  records = review().records;
+  const decision = record(records, check().versionRelease.review.decision.id);
+  assert.ok(reports.every(id => decision.data.supportedBy.includes(id)));
+  assert.match(decision.data.description, /^sha256:[0-9a-f]{64}$/u);
+  const approve = () => act(records, 'VER-012', 'version.approve', { reason: '复核发布范围' });
+  const reviewed = records;
+  records = execute();
+  assert.throws(approve, /冻结测试报告/);
+  records = newReport();
+  assert.throws(approve, /已变化/);
+  records = reviewed;
+  records = approve().records;
+  assert.equal(state(act(records, 'VER-012', 'version.release', { outcome: '成功', evidence: '已完成部署' }).records, 'VER-012'), '已发布');
 });
 
 test('测试报告按绝对时点核对上海零点前后的测试证据', () => {

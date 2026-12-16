@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
 import { createApp } from '../../server/index.mjs';
 import { seedRecords } from '../../server/fixtures/seed.mjs';
+import { createAnalysisWorkspace } from '../../server/requirements/analysis-workspace.mjs';
+import { createSkillCenter } from '../../server/skills/skill-center.mjs';
 
 const fixturePassword = randomBytes(18).toString('base64url');
 const rawFile = Buffer.from('5 人时，400 元/人时', 'utf8');
@@ -54,6 +57,98 @@ async function login(base, username) {
     return { status: response.status, data: json ? await response.json() : Buffer.from(await response.arrayBuffer()) };
   };
 }
+
+test('有适用技能但零收藏时，员工确认需求和送审，经理审批，重试不重复写入', async t => {
+  const skill = { id: 75, namespace: 'delivery', slug: 'acceptance', displayName: '需求验收条件核对',
+    status: 'ACTIVE', hidden: false, publishedVersion: { id: 81, version: '1.0.0', status: 'PUBLISHED' } };
+  let reads = 0;
+  const market = createServer((req, res) => {
+    const { pathname } = new URL(req.url, 'http://localhost');
+    if (pathname.endsWith('/file')) {
+      reads++;
+      return res.writeHead(200, { 'Content-Type': 'application/octet-stream' }).end('核对验收条件。');
+    }
+    const data = pathname === '/api/web/skills' ? { items: [skill], total: 1 } : skill;
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ code: 0, data }));
+  });
+  await new Promise(resolve => market.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => market.close(resolve)));
+  const skillHub = { url: 'http://127.0.0.1:' + market.address().port, namespace: skill.namespace, readToken: 'fixture-read' };
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: fixturePassword,
+    skillHub, memoryBackend: null, weknoraClient: null });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const base = 'http://127.0.0.1:' + app.server.address().port;
+  const [member, manager] = await Promise.all(['member', 'manager'].map(username => login(base, username)));
+  for (const actor of [member, manager]) {
+    const catalog = (await actor('/api/skill-center?assistant=analysis')).data;
+    assert.equal(catalog.hasFavorites, false);
+    assert.deepEqual(catalog.skills.map(item => [item.id, item.version, item.starred]), [[75, '1.0.0', false]]);
+    assert.deepEqual((await actor('/api/skill-center/selection?assistant=analysis')).data.skills, []);
+  }
+
+  // 在同一隔离库运行需求分析服务，模型只提供有客户原话支持的评估，确认与审批走业务接口。
+  const center = createSkillCenter(app.store, skillHub, {});
+  const workspace = createAnalysisWorkspace(app.store, { retrieve: () => ({ knowledge: [] }) }, undefined, undefined, center.selectForTurn);
+  const message = '每天导出当日记录，CSV 行数应与查询结果一致。';
+  const acceptanceCriteria = 'CSV 行数应与查询结果一致';
+  const thread = await workspace.chat((await member('/api/state')).data.user, { message }, {
+    run: async ({ input, skills }) => {
+      assert.deepEqual(skills, []);
+      assert.equal(input.sources[0].text, message);
+      return { value: { reply: '请核对导出验收条件。', analysis: { requirements: [{
+        title: '每日导出记录', acceptanceCriteria,
+        evidence: [{ sourceId: input.sources[0].id, quote: acceptanceCriteria, fields: ['acceptanceCriteria'] }],
+      }] } } };
+    },
+  });
+  const requirements = () => app.store.records().filter(item => item.type === 'Requirement' && item.data.nameZh === '每日导出记录');
+  assert.equal(requirements().length, 0);
+  const confirm = () => member('/api/requirement-analysis/confirm', 'POST', {
+    threadId: thread.id, itemId: thread.analysis.requirements[0].id, updatedAt: thread.updatedAt, fields: {},
+  });
+  const created = await confirm();
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const { recordId } = created.data;
+  assert.equal((await confirm()).data.recordId, recordId);
+  assert.deepEqual(requirements().map(item => item.id), [recordId]);
+  const record = async id => (await member('/api/records/' + id)).data.record;
+  const status = async item => (await record(item.data.currentStatus)).data.nameZh;
+  const draft = await record(recordId);
+  assert.equal(await status(draft), '草稿');
+  assert.equal(draft.data.acceptanceCriteria, acceptanceCriteria);
+  const action = (actor, item, name, input, requestId = randomUUID()) => actor(
+    '/api/records/' + item.id + '/actions/requirement.' + name, 'POST', { requestId, version: item.version, input });
+  const revision = await action(member, draft, 'revise', { acceptanceCriteria, versionId: 'VER-012', evidence: message });
+  assert.equal(revision.status, 200, JSON.stringify(revision.data));
+  assert.equal((await action(member, revision.data.record, 'submit', { evidence: '已核对原需求' })).status, 200);
+  const pending = await record(revision.data.details.revisionId);
+  assert.equal(await status(pending), '待评审');
+  assert.equal((await record(pending.data.supportedBy[0])).data.description, message);
+  const opinion = { reason: '导出结果可按原始查询逐行验收' };
+  assert.equal((await action(member, pending, 'approve', opinion)).status, 403);
+  assert.equal((await record(pending.id)).version, pending.version);
+  const requestId = randomUUID();
+  const approve = () => action(manager, pending, 'approve', opinion, requestId);
+  const approved = await approve();
+  assert.equal(approved.status, 200, JSON.stringify(approved.data));
+  assert.equal((await approve()).data.replayed, true);
+  assert.equal(await status(await record(recordId)), '已批准');
+  const saved = await record(pending.id);
+  assert.equal(await status(saved), '已批准');
+  assert.equal(saved.frozen, true);
+  assert.equal(saved.data.acceptanceCriteria, acceptanceCriteria);
+  assert.ok(pending.data.supportedBy.every(id => saved.data.supportedBy.includes(id)));
+  const origin = (await manager('/api/records/' + recordId + '/analysis-origin')).data.origin;
+  assert.equal(origin.customerText, message);
+  assert.equal(origin.assessment.evidence[0].quote, acceptanceCriteria);
+  const decisions = app.store.records().filter(item => item.type === 'Decision' && item.data.decisionAbout.includes(saved.id));
+  assert.deepEqual(decisions.map(item => [item.data.ownedBy, item.data.decisionReason]), [['PERSON-MANAGER', opinion.reason]]);
+  const history = (await member('/api/requirement-analysis/' + thread.id)).data.thread;
+  assert.deepEqual(history.reuse.skills, []);
+  assert.equal(history.messages.at(-1).skillLoads, undefined);
+  assert.equal(reads, 0);
+});
 
 test('HTTP确认需求、重试、回看依据和原对话，并保护权限与版本', async t => {
   const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: fixturePassword });

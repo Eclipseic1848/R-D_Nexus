@@ -1,4 +1,5 @@
 scripts/deploy-8080.sh text eol=lf
 scripts/backup/verify-release-backups.sh text eol=lf
 deploy/actions-runner/** text eol=lf
+deliverables/device-booking/*.html text eol=lf
 server/data/schema.json text eol=crlf

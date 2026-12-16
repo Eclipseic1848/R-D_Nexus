@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>设备预约校验 0.1.1</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+      color: #1c314d;
+      background: #f4f7fb;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 52rem; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); }
+    header { border-bottom: 2px solid #244e80; margin: 0 0 1.5rem; padding-bottom: 1rem; }
+    h1 { font-size: 1.6rem; margin: 0 0 .4rem; }
+    h2 { font-size: 1.12rem; margin: 0 0 .8rem; }
+    p { margin: 0; }
+    .meta { color: #486079; font-size: .9rem; }
+    section { margin-bottom: 1.35rem; padding: 1.25rem; background: #fff; border: 1px solid #dae2ed; border-radius: .5rem; }
+    .fields { display: grid; grid-template-columns: 1fr; gap: 1rem; }
+    @media (min-width: 43rem) { .fields { grid-template-columns: 1fr 1fr 1fr; } }
+    label { display: block; font-weight: 600; margin-bottom: .35rem; }
+    select, input, button { font: inherit; min-height: 2.75rem; border-radius: .35rem; }
+    select, input { width: 100%; border: 1px solid #8193ab; color: inherit; background: #fff; padding: .45rem .55rem; }
+    button { background: #244e80; color: #fff; border: 0; padding: .45rem 1rem; margin-top: 1rem; cursor: pointer; }
+    :focus-visible { outline: 3px solid #0b66d4; outline-offset: 3px; }
+    button:hover { background: #1b416e; }
+    #booking-result:not(:empty) { margin-top: .9rem; }
+    #booking-result[data-outcome="rejected"] { color: #9b332d; }
+    #booking-result[data-outcome="accepted"] { color: #235d3c; }
+    .table-wrap { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; text-align: left; font-size: .94rem; }
+    th, td { padding: .7rem .55rem; border-bottom: 1px solid #dde5ef; white-space: nowrap; }
+    th { background: #edf2f8; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>设备预约校验</h1>
+      <p class="meta">版本 0.1.1 · 时间以北京时间为准</p>
+    </header>
+    <section aria-labelledby="booking-title">
+      <h2 id="booking-title">登记预约</h2>
+      <form id="booking-form">
+        <div class="fields">
+          <div>
+            <label for="device">设备</label>
+            <select id="device" name="device" required>
+              <option value="terminal-a">联调终端 A</option>
+              <option value="terminal-b">联调终端 B</option>
+            </select>
+          </div>
+          <div>
+            <label for="start">开始时间</label>
+            <input id="start" name="start" type="datetime-local" required>
+          </div>
+          <div>
+            <label for="end">结束时间</label>
+            <input id="end" name="end" type="datetime-local" required>
+          </div>
+        </div>
+        <button type="submit">登记预约</button>
+        <p id="booking-result" role="status"></p>
+      </form>
+    </section>
+    <section aria-labelledby="reservations-title">
+      <h2 id="reservations-title">本次预约</h2>
+      <div class="table-wrap">
+        <table aria-labelledby="reservations-title">
+          <thead>
+            <tr><th scope="col">设备</th><th scope="col">开始时间</th><th scope="col">结束时间</th></tr>
+          </thead>
+          <tbody id="reservations"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <script>
+    const deviceNames = { "terminal-a": "联调终端 A", "terminal-b": "联调终端 B" };
+    const reservations = [{ device: "terminal-a", start: "2026-12-02T09:00", end: "2026-12-02T11:00" }];
+    const tableBody = document.querySelector("#reservations");
+    const result = document.querySelector("#booking-result");
+
+    function addRow({ device, start, end }) {
+      const row = tableBody.insertRow();
+      for (const value of [deviceNames[device], start.replace("T", " "), end.replace("T", " ")]) {
+        row.insertCell().textContent = value;
+      }
+    }
+
+    function checkReservation({ device, start, end }) {
+      if (end <= start) return "结束时间必须晚于开始时间。";
+      // 同一设备的预约可以首尾相接，存在共同使用时间才冲突。
+      if (reservations.some(item => item.device === device && start < item.end && item.start < end)) {
+        return "该设备在此时段已有预约，请调整起止时间。";
+      }
+      return "";
+    }
+
+    for (const reservation of reservations) addRow(reservation);
+    document.querySelector("#booking-form").addEventListener("submit", event => {
+      event.preventDefault();
+      const reservation = Object.fromEntries(new FormData(event.currentTarget));
+      const reason = checkReservation(reservation);
+      result.dataset.outcome = reason ? "rejected" : "accepted";
+      result.textContent = reason || "预约已登记。";
+      if (reason) return;
+      reservations.push(reservation);
+      addRow(reservation);
+    });
+  </script>
+</body>
+</html>

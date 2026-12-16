@@ -8,6 +8,22 @@ const actionLabels = {
 };
 const resultLabels = { fail: '验证未通过', blocked: '验证受阻' };
 
+export function releaseTestPlans(release) {
+  const tests = release.tests || [];
+  if (!release.plans) return [{ plan: release.plan, report: release.report, hasReport: release.checks?.report, tests }];
+  const groups = new Map();
+  for (const row of release.plans) {
+    if (row.plan) groups.set(row.plan.id, { ...row, tests: [] });
+  }
+  for (const test of tests) groups.get(test.planId)?.tests.push(test);
+  return [...groups.values()];
+}
+
+export function releaseTestStatus(test) {
+  if (test.passed) return '验证通过';
+  return test.result ? resultLabels[test.result.resultCode?.toLowerCase()] || '待复核验证' : '暂无有效验证结果';
+}
+
 export function VersionReleaseChecklist({ release, references, open }) {
   const checks = release.checks || {};
   const names = new Map(references.map(item => [item.id, item.name]));
@@ -24,7 +40,7 @@ export function VersionReleaseChecklist({ release, references, open }) {
     <header><h3>发布检查清单</h3><strong className={release.ready ? 'aw-release-ready' : 'aw-release-missing'}>{release.ready ? '发布材料已齐备' : '发布材料有缺项'}</strong></header>
     {release.issues.length > 0 && <section className="aw-execution-risk" aria-label="发布缺项">
       <h4>发布缺项</h4>
-      <ul>{release.issues.map(({ code, label, sourceIds }) => <li key={`${code}:${sourceIds.join(',')}`}>
+      <ul>{release.issues.map(({ code, label, sourceIds }, index) => <li key={`${code}:${sourceIds.join(',')}:${index}`}>
         <b>{label}</b>
         <div className="aw-release-references">{sourceIds.map(id => names.has(id) && <span key={id}>{link(id, names.get(id))}</span>)}</div>
       </li>)}</ul>
@@ -38,19 +54,20 @@ export function VersionReleaseChecklist({ release, references, open }) {
     </section>
     <section className="aw-execution-risk" aria-label="测试与验证">
       <h4>测试与验证</h4>
-      <dl className="aw-release-grid">
-        <div><dt>测试计划</dt><dd>{record(release.plan, checks.plan)}</dd></div>
-        <div><dt>冻结测试报告</dt><dd>{record(release.report, checks.report, '未齐备')}</dd></div>
-      </dl>
-      {release.tests.length > 0 && <ul aria-label="计划用例与实际结果">{release.tests.map(test => <li key={`${test.revisionId}:${test.case.id}`}>
-        <div className="aw-execution-record">{link(test.case.id, test.case.title)}<span>{test.passed ? '验证通过'
-          : test.result ? resultLabels[test.result.resultCode?.toLowerCase()] || '待复核验证' : '暂无有效验证结果'}</span></div>
+      {releaseTestPlans(release).map(({ plan, report, hasReport, tests }) => <div key={plan?.id || 'plan'} role="group" aria-label={plan?.title || '测试计划'}>
         <dl className="aw-release-grid">
-          {names.has(test.revisionId) && <div><dt>适用修订</dt><dd>{link(test.revisionId, names.get(test.revisionId))}</dd></div>}
-          {test.result && <div><dt>验证结果</dt><dd>{record(test.result)}</dd></div>}
-          {test.execution && <div><dt>测试执行</dt><dd>{record(test.execution)}</dd></div>}
+          <div><dt>测试计划</dt><dd>{record(plan, checks.plan)}</dd></div>
+          <div><dt>冻结测试报告</dt><dd>{record(report, hasReport, '未齐备')}</dd></div>
         </dl>
-      </li>)}</ul>}
+        {tests.length > 0 && <ul aria-label="计划用例与实际结果">{tests.map(test => <li key={`${test.revisionId}:${test.case.id}`}>
+          <div className="aw-execution-record">{link(test.case.id, test.case.title)}<span>{releaseTestStatus(test)}</span></div>
+          <dl className="aw-release-grid">
+            {names.has(test.revisionId) && <div><dt>适用修订</dt><dd>{link(test.revisionId, names.get(test.revisionId))}</dd></div>}
+            {test.result && <div><dt>验证结果</dt><dd>{record(test.result)}</dd></div>}
+            {test.execution && <div><dt>测试执行</dt><dd>{record(test.execution)}</dd></div>}
+          </dl>
+        </li>)}</ul>}
+      </div>)}
       {!release.tests.length && checks.tests && <p>已关联计划用例</p>}
     </section>
     <section className="aw-execution-risk" aria-label="缺陷与变更">
