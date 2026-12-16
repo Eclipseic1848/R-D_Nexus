@@ -303,7 +303,15 @@ test('问策排期的最后占用日与原件失效边界相差一天，日报�
   assert.deepEqual(review.workload.map(item => [item.from, item.to]), [
     ['2026-11-23', '2026-11-25'], ['2026-11-23', '2026-11-23'],
   ]);
+  assert.ok(review.workload.every(item => !Object.hasOwn(item, 'exclusiveTo')));
   assert.equal(scopedRecordFields(plan, new Map())['失效日期（不含当日）'], '2026-11-26');
+  const next = row('next', 'WorkAllocation', { ...plan.data, effectiveFrom: '2026-11-26', effectiveTo: '2026-11-28', effortValue: 16 });
+  const adjacent = personnelView([...rows, next], '2026-11-25', '2026-11-23', '2026-11-27', 'WENCE-STAFF-A');
+  assert.equal(adjacent.staffing[0].bookedHours, 40);
+  assert.equal(adjacent.staffing[0].candidateGapHours, 0);
+  next.data.effectiveFrom = '2026-11-25';
+  const overlap = personnelView([...rows, next], '2026-11-25', '2026-11-23', '2026-11-27', 'WENCE-STAFF-A');
+  assert.equal(overlap.staffing[0].bookedHours, null);
 });
 
 test('问策区分团队应出勤合计缺失和个人完整应出勤', () => {

@@ -127,11 +127,11 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
       const linked = byId.get(id)!;
       return isA(linked.type, 'Project') ? [id] : strings(linked.data.taskInProject).filter(key => isA(byId.get(key)?.type ?? '', 'Project'));
     }))];
-    // 排期核算采用不含结束日的边界，明细展示实际覆盖的最后一天。
+    // 失效日仅用于截取区间。排期明细和日期重叠判断统一使用实际覆盖的首末日。
     const to = shanghaiDate(midnight(exclusiveTo) - 1);
     return [{ id: row.id || null, title: label(row), type: row.type, from, to, personnel: assigned, interval,
       hours: unknownEnd || partial ? null : row.data.effortValue ?? null, unit: row.data.effortUnit ?? null, status: status(row, byId),
-      work, projects, exclusiveTo }];
+      work, projects }];
   });
   const staff = [...active].map(([id, jobs]) => ({ ...reference(roster.get(id)!), employment: jobs.map(reference),
     teams: [...new Set(jobs.flatMap(job => strings(job.data.employmentUnit)))].flatMap(orgId => byId.has(orgId) ? [reference(byId.get(orgId)!)] : []) }));
@@ -157,8 +157,8 @@ export function personnelView(records: WenceRecord[], today: string, start: stri
     let bookedHours: number | null = timedHours;
     for (const item of dateOnly) {
       const effort = effortHours(item.hours, item.unit);
-      if (effort === null || item.from < start || item.exclusiveTo > until
-        || reserved.some(other => item !== other && item.from < other.exclusiveTo && other.from < item.exclusiveTo)) {
+      if (effort === null || item.from < start || item.to > end
+        || reserved.some(other => item !== other && item.from <= other.to && other.from <= item.to)) {
         bookedHours = null;
         break;
       }
