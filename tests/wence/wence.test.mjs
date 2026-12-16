@@ -74,7 +74,7 @@ const seed = () => [
 
 test('问策同一周换人时沿用上轮统计区间，明确延长时计入周末', async t => {
   const password = randomBytes(18).toString('base64url');
-  let periodRequest;
+  let periodRequest, staffingResult;
   const app = createApp({ filename: ':memory:', initialPassword: password, initialAdmin: { username: 'admin' },
     seed: () => [...seed(), ...staffingWeek('center').map(item => item.id === 'WENCE-STAFF-B-JOB'
       ? { ...item, data: { ...item.data, effectiveTo: '2026-11-30' } } : item), row('weekend-training', 'TrainingActivity', {
@@ -87,9 +87,10 @@ test('问策同一周换人时沿用上轮统计区间，明确延长时计入�
       assert.ok(staffing.reportsProgress);
       assert.ok(staffing.parameters.required.includes('usePreviousPeriod'));
       const report = await staffing.execute({
-        asOf: '2026-11-25', ...(periodRequest ?? { from: '2026-11-23', through: first ? '2026-11-27' : '2026-11-29' }),
-        personId: first ? 'WENCE-STAFF-A' : 'WENCE-STAFF-B',
+        asOf: '2026-11-25', personId: first ? 'WENCE-STAFF-A' : 'WENCE-STAFF-B',
+        ...(periodRequest ?? { from: '2026-11-23', through: first ? '2026-11-27' : '2026-11-29' }),
       }, { callId: 'staffing' });
+      staffingResult = report;
       return { value: { message: report.error || (report.staffing.length
         ? `${report.from} 至 ${report.through}，占用 ${report.staffing[0].bookedHours} 人时。` : `${report.snapshot} 没有有效任职。`) } };
     } },
@@ -170,6 +171,33 @@ test('问策同一周换人时沿用上轮统计区间，明确延长时计入�
     assert.match((await ask('核对区间。', single.id)).messages.at(-1).message, /无需另填起止日期/u);
     periodRequest = { usePreviousPeriod: 'false' };
     assert.match((await ask('核对区间。', single.id)).messages.at(-1).message, /请明确是否沿用/u);
+  });
+  await t.test('同周新增支援先扣候选空档，空档不明时不推算缺口', async () => {
+    periodRequest = { usePreviousPeriod: false, from: '2026-11-23', through: '2026-11-27' };
+    const week = await ask('核对周宁 11 月 23 日到 27 日的排期。');
+    assert.ok(!Object.hasOwn(staffingResult, 'supportImpact'));
+
+    periodRequest = { usePreviousPeriod: true, asOf: undefined, personId: 'WENCE-STAFF-A', supportHours: 24 };
+    const support = await ask('同一周让周宁再支援 24 人时，至少缺多少人时？', week.id);
+    assert.deepEqual(staffingResult.supportImpact, { supportHours: 24, candidateGapHours: 16, shortfallHours: 8 });
+    const step = support.messages.at(-1).replyMeta.trace.find(item => item.details?.source.includes('出勤日历'));
+    assert.match(step.details.action, /2026-11-25.*任职.*2026-11-23 至 2026-11-27/u);
+    assert.match(step.details.action + step.details.result, /支援 24 人时/u);
+    assert.match(step.details.result, /缺口 8 人时/u);
+
+    periodRequest = { ...periodRequest, supportHours: 8 };
+    await ask('同一周改成支援 8 人时呢？', week.id);
+    assert.deepEqual(staffingResult.supportImpact, { supportHours: 8, candidateGapHours: 16, shortfallHours: 0 });
+
+    periodRequest = { ...periodRequest, personId: 'WENCE-STAFF-B' };
+    await ask('同一周换赵晴支援 8 人时，能核算缺口吗？', week.id);
+    assert.deepEqual(staffingResult.supportImpact, { supportHours: 8, candidateGapHours: null, shortfallHours: null });
+    for (const change of [{ personId: undefined }, { supportHours: -1 }]) {
+      periodRequest = { usePreviousPeriod: false, from: '2026-11-23', through: '2026-11-27',
+        personId: 'WENCE-STAFF-A', supportHours: 8, ...change };
+      await ask('复核这次追加支援。', week.id);
+      assert.match(staffingResult.error, /指定人员和大于零的新增人时/u);
+    }
   });
 });
 

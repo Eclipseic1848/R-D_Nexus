@@ -16,6 +16,7 @@ const staffingErrors = new Map([
   ['沿用上轮人员统计区间时无需另填起止日期', '同时指定了新日期和沿用旧日期，还需确认采用哪组日期。'],
   ['结束日期早于开始日期', '结束日期早于开始日期。'],
   ['请先找到研发中心内的有效组织', '当前范围内没有找到指定部门。'],
+  ['测算追加支援请指定人员和大于零的新增人时。', '尚未明确支援人员或有效的新增人时。'],
 ]);
 const normalized = value => typeof value === 'string' ? value.trim().normalize('NFKC').toLowerCase() : '';
 
@@ -85,6 +86,12 @@ export function wenceQueryEvidence(tool, args, data, visible, depend, organizati
         + (data.availableHours == null ? '，应出勤工时还不完整' : '，应出勤合计 ' + data.availableHours + ' 人时')
         + (comparable.length ? '。其中 ' + comparable.length + ' 人可以对照出勤和排期，他们已登记的占用合计 '
           + Number(comparable.reduce((total, row) => total + row.bookedHours, 0).toFixed(2)) + ' 人时' : '');
+    }
+    if (data.supportImpact) {
+      const { supportHours, candidateGapHours, shortfallHours } = data.supportImpact;
+      measured += '。新增支援 ' + supportHours + ' 人时' + (shortfallHours === null
+        ? '，候选空档待核实，暂不能测算缺口'
+        : '，若可用满 ' + candidateGapHours + ' 人时的候选空档，最低缺口 ' + shortfallHours + ' 人时');
     }
     const paths = data.staff.flatMap(row => row.teams.map(team => link(row.id, '经有效任职查到部门', team.id)));
     for (const row of data.staffing) for (const calendar of row.calendarSources) paths.push(link(row.id, '查到应出勤记录', calendar));
