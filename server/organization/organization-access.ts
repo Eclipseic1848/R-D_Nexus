@@ -101,7 +101,9 @@ export function managerCanMaintain(
   if (projectIds.length) {
     if (record.type === 'ChangeRequest' && !belongsToScope(record)) return false;
     return projectIds.every(id => {
-      const project = find(id);
+      // 回收站按目标项目原有的归属核对当前权限，关联的其他项目仍须有效。
+      const project = record.deleted && !record.archived && record.id === id && isA(record.type, 'Project')
+        ? record : find(id);
       return project && (project.data.ownedBy === user.personId || belongsToScope(project));
     });
   }

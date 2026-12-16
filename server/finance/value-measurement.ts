@@ -1,4 +1,5 @@
 import { getActions, runAction } from '../workflows/workflows.mjs';
+import { valueCalculationReferences } from '../../shared/finance/value-calculation.ts';
 
 type ValueRecord = {
   id: string;
@@ -25,7 +26,6 @@ const string = (value: unknown) => typeof value === 'string' ? value : '';
 const numeric = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
 const ids = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string')
   : typeof value === 'string' && value ? [value] : [];
-const basisFields = ['calculationFor', 'calculationRule', 'inPeriod', 'baselinePrice', 'actualPrice', 'calculationInput', 'calculationUsage'];
 
 function fail(status: number, message: string): never { throw Object.assign(new Error(message), { status }); }
 
@@ -40,7 +40,7 @@ function sourceOf({ contextId, records, user, canRead, canWrite }: ValueSource) 
   const read = (id: unknown) => { const item = get(id); return readable(item) ? item : null; };
   const link = (id: unknown) => { const item = read(id); return item ? reference(item) : null; };
   const recordsFor = (value: unknown) => ids(value).map(get).filter(readable);
-  const basisIds = basisFields.flatMap(key => ids(data[key]));
+  const basisIds = valueCalculationReferences.flatMap(key => ids(data[key]));
   const restricted = basisIds.some(id => get(id) && !read(id));
   const editable = !record.frozen && canWrite(user, record, records) && !restricted;
   return { live, record, data, get, read, link, recordsFor, basisIds, restricted, editable };

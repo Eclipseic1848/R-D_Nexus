@@ -240,12 +240,28 @@ export function writeKnowledgeLibrary(context: Context & { input: Input }) {
         const organizationId = scope === 'center' ? centerOrganization(context, records)
           : scope === 'department' && organizationsOf(user, records).find(item => item.id === input.organizationId)?.id;
         if ((scope !== 'center' && scope !== 'department') || !organizationId) fail(422, '请选择已登记的发布组织');
-        const id = 'KnowledgeItem-' + (typeof input.requestId === 'string' && /^[a-zA-Z0-9_.:-]{8,160}$/u.test(input.requestId)
-          ? createHash('sha256').update(user.id + '\n' + input.requestId).digest('hex').slice(0, 24) : randomUUID());
-        const repeated = records.find(record => record.id === id && managed(record));
-        if (repeated) {
-          if (!context.canRead(actor, repeated, records)) fail(404, '知识不存在或无查看权限');
-          return { item: describe(context, repeated, records, latest) };
+        const requestId = typeof input.requestId === 'string' && /^[a-zA-Z0-9_.:-]{8,160}$/u.test(input.requestId) ? input.requestId : null;
+        const id = 'KnowledgeItem-' + (requestId
+          ? createHash('sha256').update(user.id + '\n' + requestId).digest('hex').slice(0, 24) : randomUUID());
+        if (requestId) {
+          const key = 'knowledge/' + id;
+          const fingerprint = createHash('sha256').update(JSON.stringify({
+            title, body: suppliedBody, category, topic, sourceId, scope, organizationId,
+          })).digest('hex');
+          const repeated = records.find(record => record.id === id);
+          if (repeated) {
+            if (!managed(repeated) || !context.canRead(actor, repeated, records)) fail(404, '知识不存在或无查看权限');
+            const receipt = store.db.prepare('SELECT fingerprint FROM requests WHERE id=? AND username=?').get(key, user.id);
+            const item = describe(context, repeated, records, latest);
+            if (item.version === 1 && receipt?.fingerprint === fingerprint) return { item };
+            const sameScope = item.scope === scope && repeated.knowledgeLibrary.organizationId === organizationId;
+            const message = !item.canEdit ? '原稿已不在起草阶段，请核对原稿。'
+              : !sameScope ? '原稿的发布范围不同，请核对后选择原发布范围。' : '已保存的草稿与本次填写不同，请核对后继续。';
+            throw Object.assign(new Error(message), { status: 409, details: {
+              recordId: id, version: item.version, canResume: item.canEdit && sameScope,
+            } });
+          }
+          store.db.prepare('INSERT INTO requests VALUES(?,?,?,?)').run(key, user.id, fingerprint, JSON.stringify({ recordId: id, version: 1 }));
         }
         next = { id, type: 'KnowledgeItem', version: 1, createdAt: time, updatedAt: time, archived: false, frozen: false,
           data: { entityId: id, nameZh: title, answerText: body, ownedBy: user.personId, belongsToOrg: [organizationId], securityLevel: 'restricted' },

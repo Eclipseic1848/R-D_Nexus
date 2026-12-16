@@ -49,7 +49,7 @@ type Library = {
   organizations: { id: string; name: string }[]; centerId?: string; canDraft: boolean;
   draftSetup?: 'configure' | 'contact';
 };
-type KnowledgeDraft = { title: string; body: string; scope: Scope; organizationId: string; requestId: string; version?: number;
+type KnowledgeDraft = { title: string; body: string; scope: Scope; organizationId: string; requestId: string; version?: number; previousId?: string;
   category?: Category | ''; topic?: string; sourceId?: string };
 type VersionComparison = { entry: Entry; previous: Entry; changes?: Change[] };
 function entryStatus(entry: EntrySummary) {
@@ -139,12 +139,13 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
   const filter = params.get('filter') || 'current', query = params.get('q') || '';
   const category = params.get('category') || '', startingSource = params.get('source') || '';
   const requestedPage = params.get('page') || '1';
-  const readPath = '/knowledge-library?' + new URLSearchParams(entryId ? { entry: entryId }
-    : { filter, q: query, page: requestedPage, ...(category && { category }) });
   const focusId = params.get('focusRecord');
   const draftKey = 'knowledge-editor:' + (entryId || (startingSource ? `source:${startingSource}` : ''));
   const [serialized, writeDraft] = useConversationDraft(drafts, draftKey);
   const draft: KnowledgeDraft | undefined = serialized ? JSON.parse(serialized) : undefined;
+  const readId = entryId || draft?.previousId;
+  const readPath = '/knowledge-library?' + new URLSearchParams(readId ? { entry: readId }
+    : { filter, q: query, page: requestedPage, ...(category && { category }) });
   const [readError, setReadError] = useState<{ path: string; attempt: number; message: string }>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -172,9 +173,9 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
           setReadError(undefined);
         }
       }).catch((cause: Error) => { if (active) setReadError({ path: readPath, attempt: loadAttempt, message: cause.message }); });
-    }, !entryId && query.trim() ? 180 : 0);
+    }, !readId && query.trim() ? 180 : 0);
     return () => { active = false; clearTimeout(timer); };
-  }, [readPath, loadAttempt, entryId, query]);
+  }, [readPath, loadAttempt, readId, query]);
 
   const item = library?.item;
   const source = item?.source;
@@ -208,6 +209,7 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
     return () => window.removeEventListener('beforeunload', protect);
   }, [dirty]);
   const latestDraft = draft && item?.canEdit && draft.version !== item.version ? item : undefined;
+  const cannotResume = draft?.previousId && !item?.canEdit;
   function updateDraft(patch: Partial<KnowledgeDraft>) {
     if (draft) writeDraft(JSON.stringify({ ...draft, ...patch }));
   }
@@ -262,7 +264,7 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
     finally { setBusy(false); }
   }
   async function act(action: 'save' | 'submit' | 'publish' | 'revise' | DispositionAction, reason?: string) {
-    if (busy || (action === 'save' && latestDraft)) return;
+    if (busy || (action === 'save' && (latestDraft || cannotResume))) return;
     const origin = window.location.hash;
     const stillHere = () => mounted.current && window.location.hash === origin;
     setBusy(true); setError(''); setNotice('');
@@ -284,8 +286,10 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
       setLoadAttempt(value => value + 1);
     } catch (cause) {
       if (!stillHere()) return;
-      const failure = cause as Error & { status?: number };
-      if (action === 'save' && item && failure.status === 409) {
+      const failure = cause as Error & { status?: number; details?: { recordId: string; canResume: boolean } };
+      if (action === 'save' && !item && failure.status === 409 && failure.details?.canResume) {
+        updateDraft({ previousId: failure.details.recordId });
+      } else if (action === 'save' && item && failure.status === 409) {
         setError('草稿已有更新，请核对最新版后继续。');
         setLoadAttempt(value => value + 1);
       } else setError(failure.message);
@@ -384,7 +388,8 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
     {error && !latestDraft && <p className="error" role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {editing && draft ? <form className="panel knowledge-editor" onSubmit={event => { event.preventDefault(); void act('save'); }}>
-      <div className="panel-title"><h2>{item ? '修改草稿' : '起草知识'}</h2></div>
+      <div className="panel-title"><h2>{readId ? '修改草稿' : '起草知识'}</h2></div>
+      {cannotResume && library && <p role="alert">原稿已不能修改，请保留填写内容并核对原稿状态。</p>}
       {latestDraft && <div className="field">
         <p role="status">草稿已有更新。请核对最新内容后，继续修改自己的草稿或采用最新版。</p>
         <details>
@@ -423,7 +428,7 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
       <label className="field"><span id="knowledge-body-label">正文</span><textarea aria-labelledby="knowledge-body-label" rows={10} maxLength={48000} disabled={busy}
         value={draft.body} onChange={event => updateDraft({ body: event.target.value })} />
         <small>可填写正文，或保存草稿后上传 PDF、Word 原件。</small></label>
-      {!item && <div className="button-row">
+      {!readId && <div className="button-row">
         <label className="field"><span>发布范围</span><select data-tour="knowledge-scope" value={draft.scope} disabled={busy} onChange={event => updateDraft({ scope: event.target.value as Scope })}>
           {Boolean(options?.organizations.length) && <option value="department">部门内使用</option>}
           {options?.centerId && <option value="center">研发中心统一使用</option>}
@@ -433,7 +438,7 @@ export default function KnowledgeLibrary({ open, search, params, navigate, updat
           {options?.organizations.map(organization => <option key={organization.id} value={organization.id}>{organization.name}</option>)}
         </select></label>}
       </div>}
-      <div className="button-row"><button className="primary" type="submit" disabled={busy || !!latestDraft}>保存草稿</button>
+      <div className="button-row"><button className="primary" type="submit" disabled={busy || !!latestDraft || !!cannotResume}>保存草稿</button>
         <button type="button" disabled={busy} onClick={() => {
           writeDraft('');
           if (startingSource) updateParams({ source: null });

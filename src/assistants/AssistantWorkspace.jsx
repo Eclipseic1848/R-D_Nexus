@@ -541,7 +541,10 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
 }
 
 export function AssistantWorkspace({ catalog, records, user, contextId, focusedCapability, knowledgeSourceOnly, comparisonType, testDesignRevisionIds, inspectionRectificationFindingIds, addDeliveryReceipt, costCheckContextIds, open, refresh, notify, startAnalysis, canUseSkills, initialConversation, initialTurn, initialSkill, clearSkillLink }) {
-  const [capabilities, setCapabilities] = useState([]), [threads, setThreads] = useState([]), [activeThreadId, setActiveThreadId] = useState(null);
+  const [capabilities, setCapabilities] = useState([]), [threads, setThreads] = useState([]), [activeThreadId, setActiveThreadId] = useState(initialConversation || null);
+  // 切换对话沿用已加载的分页，仅在重新读取历史时携带当前选择。
+  const selectedThread = useRef(activeThreadId);
+  useLayoutEffect(() => { selectedThread.current = activeThreadId; }, [activeThreadId]);
   const [capabilityId, setCapabilityId] = useState(''), [selectedContext, setSelectedContext] = useState(contextId || '');
   const skillAssistant = capabilityId === testDesignCapability ? 'test-design' : capabilityId === 'knowledge.search' ? 'knowledge-search' : '';
   const skills = useConversationSkills(skillAssistant, Boolean(canUseSkills && skillAssistant));
@@ -647,7 +650,11 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     setCapabilityId(next?.id || ''); setMessage(''); setFields({}); setInputError(''); setAdjustingProposalId('');
     setSelectedContext(assistantContexts(next, activeRecords, catalog).some(record => record.id === preferredContext) ? preferredContext : '');
   };
+  const historyRead = useRef(0);
   const mergeThread = next => {
+    // 办理期间可能触发窗口刷新，较早发出的历史查询不能覆盖本轮回执。
+    historyRead.current++;
+    setLoading(false);
     setThreads(current => [next, ...current.filter(item => item.id !== next.id)]);
     setActiveThreadId(next.id);
   };
@@ -662,13 +669,19 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     if (cursor) {
       params.set('beforeAt', cursor.updatedAt);
       params.set('beforeId', cursor.id);
-    } else if (initialConversation) params.set('includeId', initialConversation);
+    } else if (selectedThread.current) params.set('includeId', selectedThread.current);
     return '/assistant' + (params.size ? '?' + params : '');
-  }, [comparisonType, contextId, draftOnly, focusedCapability, knowledgeOnly, periodOnly, initialConversation]);
+  }, [comparisonType, contextId, draftOnly, focusedCapability, knowledgeOnly, periodOnly]);
+  const clearSelection = useCallback((nextContext = contextId || '') => {
+    setActiveThreadId(null); setSelectedContext(nextContext); setCompletedReply(null);
+    setMessage(''); setFields({}); setInputError(''); setProposalError({}); setAdjustingProposalId('');
+  }, [contextId]);
   const load = useCallback(async () => {
+    const request = ++historyRead.current;
     setLoading(true); setLoadError(''); setOlderError('');
     try {
       const data = await api(historyPath());
+      if (request !== historyRead.current) return;
       const available = data.capabilities.filter(item => !focusedCapability || item.id === focusedCapability).map(item => {
         if (item.id === 'daily.compose') return { ...item, contextIds: focusedCapability ? data.dailyTaskIds.filter(id => id === contextId) : data.dailyTaskIds };
         if (item.id === testDesignCapability) return { ...item, contextIds: testDesignRevisionIds };
@@ -679,33 +692,33 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
       setCapabilities(available);
       setThreads(data.threads);
       setHistoryCursor(data.nextCursor);
-      if (businessQuery && contextId) setSelectedContext(contextId);
-      const reopened = initialConversation && data.threads.find(item => item.id === initialConversation);
-      if (reopened) { setActiveThreadId(reopened.id); setSelectedContext(reopened.contextId || contextId || ''); }
+      const reopened = data.threads.find(item => item.id === selectedThread.current);
+      if (reopened) setSelectedContext(reopened.contextId || contextId || '');
+      else if (selectedThread.current) clearSelection();
       setCapabilityId(current => reopened?.capabilityId || (available.some(item => item.id === current) ? current : initialAssistantCapability(available, routeContextType && { type: routeContextType }, catalog)?.id || ''));
     } catch (error) {
+      if (request !== historyRead.current) return;
       setLoadError(error.message);
-      if (businessQuery && [401, 403, 404].includes(error.status)) {
-        setThreads([]); setActiveThreadId(null); setSelectedContext('');
+      if ([401, 403, 404].includes(error.status)) {
+        setThreads([]); setHistoryCursor(null); clearSelection();
       }
-    } finally { setLoading(false); }
-  }, [catalog, contextId, focusedCapability, historyPath, businessQuery, routeContextType, testDesignRevisionIds, inspectionRectificationFindingIds, costCheckContextIds, initialConversation]);
+    } finally { if (request === historyRead.current) setLoading(false); }
+  }, [catalog, contextId, focusedCapability, historyPath, clearSelection, routeContextType, testDesignRevisionIds, inspectionRectificationFindingIds, costCheckContextIds]);
   const loadOlder = async () => {
+    const request = historyRead.current;
     setOlderLoading(true); setOlderError('');
     try {
       const data = await api(historyPath(historyCursor));
+      if (request !== historyRead.current) return;
       setThreads(current => {
         const loaded = new Set(current.map(item => item.id));
         return [...current, ...data.threads.filter(item => !loaded.has(item.id))];
       });
       setHistoryCursor(data.nextCursor);
-    } catch (error) { setOlderError(error.message); }
+    } catch (error) { if (request === historyRead.current) setOlderError(error.message); }
     finally { setOlderLoading(false); }
   };
   useEffect(() => { load(); }, [load]);
-  useEffect(() => {
-    if (contextId) { setSelectedContext(contextId); setCapabilityId(''); setActiveThreadId(null); setMessage(''); setFields({}); setInputError(''); setAdjustingProposalId(''); }
-  }, [contextId]);
   useEffect(() => {
     if (activeThreadId && adjustingProposalId) writeDraft(adjustmentKey(user?.id, activeThreadId), {
       proposalId: adjustingProposalId, capabilityId, contextId: selectedContext, message, fields,
@@ -760,9 +773,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   }, [completedReply]);
   const startNew = () => {
     stream.cancel();
-    setCompletedReply(null);
-    if (businessQuery) setSelectedContext(contextId || '');
-    setActiveThreadId(null); setMessage(''); setFields({}); setInputError(''); setProposalError({}); setAdjustingProposalId('');
+    clearSelection(businessQuery ? contextId : selectedContext);
     inputRef.current?.focus();
   };
   const selectThread = item => {

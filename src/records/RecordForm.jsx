@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { formatMappingStatus, isA, newRequestId, shanghaiDateTime, shanghaiInstant, titleOf } from '../api/api';
 import { formProfiles } from '../management/management';
 import { testRequestMaterials } from '../../shared/quality/test-request.ts';
+import { valueCalculationOutputs } from '../../shared/finance/value-calculation.ts';
 import { formatTrackingInterval, parseTrackingInterval } from '../sales/quote-duration.ts';
 
 const hidden = new Set(['entityId', 'isSynthetic', 'currentStatus']);
 const kindOf = spec => (Array.isArray(spec?.type) ? spec.type.find(t => t !== 'null') : spec?.type) || 'string';
-const longFields = new Set(['description', 'acceptanceCriteria', 'testScope', 'entryCriteria', 'exitCriteria', 'formulaText', 'populationDefinition', 'questionText', 'answerText', 'inputBindings', 'certificateScope']);
+const longFields = new Set(['description', 'acceptanceCriteria', 'testScope', 'entryCriteria', 'exitCriteria', 'formulaText', 'populationDefinition', 'questionText', 'answerText', 'certificateScope']);
 const hasValue = value => value !== undefined && value !== null && value !== '' && (!Array.isArray(value) || value.length > 0);
 const effortUnitNames = { 'person-hour': '人时', hour: '小时', 'person-day': '人日' };
 
@@ -89,6 +90,7 @@ export function RecordForm({ catalog, records, record, latest, onResolve, initia
     }
   }
   const slots = Object.keys(schema.properties).filter(k => !hidden.has(k) && !(workDatabase && k === 'sourcedFrom')
+    && !(type === 'ValueCalculation' && valueCalculationOutputs.has(k))
     && !(type === 'ExternalWorkOrder' && k === 'actualEnd'));
   const profile = formProfiles[type] || { label: catalog.classes[type].name, fields: ['nameZh', ...slots.filter(key => !catalog.effectiveSlots.Entity?.includes(key)), 'ownedBy', 'description'], labels: {} };
   const visible = [...new Set([...profile.fields, ...required, ...Object.keys(initialData || {})])].filter(k => slots.includes(k));

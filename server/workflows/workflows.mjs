@@ -8,6 +8,7 @@ import { isApplicationFollowUp } from '../applications/application-preparation.t
 import { managementRoles } from '../../shared/organization/account-roles.mjs';
 import { isSignedPrice, signedPriceScope } from '../sales/signed-price.ts';
 import { amountInCents, decimalNumber, decimalProduct, decimalSum, quoteLineAmount, quoteNumber } from '../finance/money.ts';
+import { valueCalculationOutputs, valueCalculationSources } from '../../shared/finance/value-calculation.ts';
 import { testRequestMaterials, testRequestProgress } from '../../shared/quality/test-request.ts';
 import { directorCanReviewPersonnel, isSensitivePersonnelRecord } from '../organization/organization-access.ts';
 import { effortHours, isExpectedAttendance } from '../wence/wence-metrics.ts';
@@ -627,29 +628,42 @@ define('work.assign', '确认人员安排', 'WorkAllocation', '草稿|待确认'
   const leave = typed(context.records, 'LeaveRequest').filter(item => item.data.ownedBy === data.workAssignee && status(item, context.records) === '已批准' && overlaps(item.data, data));
   assert(!leave.length, '人员在安排期间有已批准请假，请调整时间或人员');
   simpleApproval(context);
+  context.record.frozen = true;
 });
 define('work.release', '结束人员安排', 'WorkAllocation', '已生效', '已结束', [note], '', context => { saveEvidence(context); });
-define('worklog.submit', '提交日报与工时', 'WorkLog', '草稿|已退回', '已提交', [], '', context => {
-  const data = context.record.data;
-  requireRecord(context.records, data.workAssignee, 'Person'); requireRecord(context.records, data.workFor);
+export function checkWorkLog(record, records, user) {
+  const { data } = record;
+  requireRecord(records, data.workAssignee, 'Person'); requireRecord(records, data.workFor);
+  if (user.role === 'member') assert(data.workAssignee === user.personId, '只能提交本人的日报');
   assert(data.effortUnit === 'person-hour', '日报工时请使用人时');
   const hours = number(data.effortValue, '工时'); assert(hours > 0 && hours <= 24, '单条日报工时应大于0且不超过24小时');
-  assert(data.reportedDate, '请先填写日报日期');
-  const sameDay = typed(context.records, 'WorkLog').filter(item => item.id !== context.record.id && item.data.workAssignee === data.workAssignee && item.data.reportedDate === data.reportedDate && ['已提交', '已确认'].includes(status(item, context.records)));
-  const validHours = sameDay.every(item => item.data.effortUnit === 'person-hour' && Number.isFinite(Number(item.data.effortValue)));
-  assert(validHours && decimalSum([24, -hours, ...sameDay.map(item => -Number(item.data.effortValue))]).coefficient >= 0n,
+  assert(validCalendarDate(data.reportedDate), '请先填写日报日期');
+  const sameDay = typed(records, 'WorkLog').filter(item => !item.deleted && item.id !== record.id
+    && item.data.workAssignee === data.workAssignee && item.data.reportedDate === data.reportedDate
+    && ['待评审', '已提交', '已确认'].includes(status(item, records)));
+  const validHours = sameDay.every(item => item.data.effortUnit === 'person-hour'
+    && Number.isFinite(item.data.effortValue) && item.data.effortValue > 0);
+  assert(validHours && decimalSum([24, -hours, ...sameDay.map(item => -item.data.effortValue)]).coefficient >= 0n,
     '同一人员当日累计工时不得超过24小时');
-  if (context.user.role === 'member') assert(data.workAssignee === context.user.personId, '只能提交本人的日报');
+}
+define('worklog.submit', '提交日报与工时', 'WorkLog', '草稿|已退回', '已提交', [], '', context => {
+  checkWorkLog(context.record, context.records, context.user);
   if (typeof context.input.evidence === 'string' && context.input.evidence.trim()) saveEvidence(context);
   context.details = { explanation: '日报与工时已提交，等待确认。' };
 }, work);
-define('worklog.confirm', '确认日报', 'WorkLog', '已提交|待评审', '已确认', [approval], '', context => { simpleApproval(context); context.record.frozen = true; });
+define('worklog.confirm', '确认日报', 'WorkLog', '已提交|待评审', '已确认', [approval], '', context => {
+  checkWorkLog(context.record, context.records, context.user);
+  simpleApproval(context);
+  context.record.frozen = true;
+});
 define('worklog.return', '退回日报', 'WorkLog', '已提交|待评审', '已退回', [approval], '', simpleApproval);
 define('leave.submit', '提交请假申请', 'LeaveRequest', '草稿|已退回', '待审批', [note], '', context => { dateRange(context.record.data.effectiveFrom, context.record.data.effectiveTo); saveEvidence(context); }, work);
 define('leave.approve', '批准请假', 'LeaveRequest', '待审批', '已批准', [approval], '', context => {
   const data = context.record.data;
+  dateRange(data.effectiveFrom, data.effectiveTo);
   assert(!typed(context.records, 'WorkAllocation').some(item => item.data.workAssignee === data.ownedBy && status(item, context.records) === '已生效' && overlaps(item.data, data)), '请假期间仍有生效工作安排，请先调整工作安排');
   simpleApproval(context);
+  context.record.frozen = true;
 });
 define('people.review', '复核人员评价与任命', 'CapabilityAssessment,PerformanceAssessment,CultureAssessment,CareerEvent,Employment,RoleAssignment,CompensationRecord,AttendanceSummary', '草稿|待复核|待确认', '已确认', [approval], 'R17', context => {
   const { record, records } = context;
@@ -783,8 +797,10 @@ define('contract.reconcile', '核对阶段交付总量', 'ContractObligation', '
   const batches = typed(context.records, 'DeliveryBatch').filter(item => item.data.batchOf === deliverable.id);
   assert(batches.length && batches.every(item => item.data.unitCode === context.record.data.unitCode), '阶段范围缺失或计量单位不一致');
   const unique = new Map(batches.map(item => [item.data.scopeKey, item]));
-  const quantity = [...unique.values()].reduce((sum, item) => sum + number(item.data.quantity, '阶段数量'), 0);
-  assert(quantity === number(context.record.data.quantity, '合同总量'), `阶段合计${quantity}与合同总量${context.record.data.quantity}不一致`); simpleApproval(context);
+  const quantity = decimalSum([...unique.values()].map(item => number(item.data.quantity, '阶段数量')));
+  const total = number(context.record.data.quantity, '合同总量');
+  assert(decimalSum([quantity, -total]).coefficient === 0n, `阶段合计${decimalNumber(quantity)}与合同总量${total}不一致`);
+  simpleApproval(context);
 });
 define('delivery.submit', '提交交付批次', 'DeliveryBatch', '草稿|已退回', '待验收', [note], 'R07', context => {
   assert(context.record.data.unitCode && number(context.record.data.quantity, '提交数量') > 0, '提交数量与单位必须完整');
@@ -842,7 +858,34 @@ define('cost.allocate', '确认公共成本分摊', 'CostRecord', '已确认', '
   decision(context.records, allocation, '成本分摊确认', context.user, context.input.reason, [context.record.id, evidence.id]);
   transition(context.records, allocation, '已确认', context.user); allocation.frozen = true; context.details = { allocationId: allocation.id };
 });
-define('value.calculate', '执行可复算价值测算', 'ValueCalculation', '草稿|待补数据|待计算|已测算', '已测算', [options('method', '主测算路径', ['价格差法', '效率换算法']), f('quantity', '可比工作量或基准工时', 'number'), f('actualQuantity', '实际工时（价格差法填相同工作量）', 'number'), f('quantityUnit', '计量单位（须与计价单位一致）'), f('incrementalCost', '未计入实际成本的增量投入', 'number'), note], 'R08,R10,R11', context => {
+
+const valueInputs = [...valueCalculationSources, 'currency', 'scopeKey', 'costCategory'];
+const sameValueInputs = (left, right) => valueInputs.every(key => JSON.stringify(left[key]) === JSON.stringify(right[key]));
+
+export function prepareValueCalculation(record, previous, records, user) {
+  const { data } = record;
+  if (previous) {
+    for (const key of valueCalculationOutputs) {
+      if (JSON.stringify(data[key]) !== JSON.stringify(previous.data[key]))
+        throw Object.assign(new Error('请在“测算研发价值”中复算并保存结果'), { status: 409 });
+    }
+    if (sameValueInputs(data, previous.data) && data.taxBasis === previous.data.taxBasis) return;
+    if (['已测算', '待复核'].includes(status(previous, records))) transition(records, record, '待计算', user);
+  }
+  for (const key of valueCalculationOutputs) delete data[key];
+  data.inputBindings = '{}';
+  data.calculationStatus = '待计算';
+}
+
+function savedCalculation(data) {
+  let terms;
+  try { terms = JSON.parse(data.inputBindings); } catch { return null; }
+  // 只核对测算档案自身的依据。价格档案后续修订不会改写本次保存的单价。
+  return terms && sameValueInputs(terms, data) && terms.calculatedSaving === data.calculatedSaving
+    && Number.isFinite(terms.calculatedSaving) && data.inPeriod ? terms : null;
+}
+
+define('value.calculate', '执行可复算价值测算', 'ValueCalculation', '草稿|待补数据|待计算|已测算|待复核', '已测算', [options('method', '主测算路径', ['价格差法', '效率换算法']), f('quantity', '可比工作量或基准工时', 'number'), f('actualQuantity', '实际工时（价格差法填相同工作量）', 'number'), f('quantityUnit', '计量单位（须与计价单位一致）'), f('incrementalCost', '未计入实际成本的增量投入', 'number'), note], 'R08,R10,R11', context => {
   const data = context.record.data;
   const baseline = requireRecord(context.records, data.baselinePrice, 'PriceRecord', '基准价格');
   const actual = requireRecord(context.records, data.actualPrice, 'PriceRecord', '实际价格');
@@ -860,26 +903,27 @@ define('value.calculate', '执行可复算价值测算', 'ValueCalculation', '�
   data.baselineCost = decimalNumber(base); data.actualComparableCost = decimalNumber(actualCost); data.incrementalCost = incremental;
   data.calculatedSaving = decimalNumber({ coefficient: amountInCents(saving), places: 2 }); data.calculationStatus = '已测算';
   const rule = get(context.records, data.calculationRule);
+  data.calculationInput = [...new Set([...list(data.calculationInput), baseline.id, actual.id])];
   data.inputBindings = JSON.stringify({ method: context.input.method, quantity, actualQuantity, quantityUnit: context.input.quantityUnit,
-    baselinePrice: baseline.id, actualPrice: actual.id, baselineField: 'unitPrice', actualField: 'unitPrice', incrementalCost: incremental,
-    baselineUnitPrice, actualUnitPrice, taxBasis: baseline.data.taxBasis, scopeKey: data.scopeKey, currency: data.currency,
+    ...Object.fromEntries(valueInputs.map(key => [key, data[key]])), calculatedSaving: data.calculatedSaving,
+    baselineField: 'unitPrice', actualField: 'unitPrice', incrementalCost: incremental, baselineUnitPrice, actualUnitPrice, taxBasis: baseline.data.taxBasis,
     baselineRevision: baseline.data.revisionId || String(baseline.version), actualRevision: actual.data.revisionId || String(actual.version),
     ruleVersion: rule?.data.versionLabel || rule?.data.revisionId || (rule && String(rule.version)) });
-  data.calculationInput = [...new Set([...list(data.calculationInput), baseline.id, actual.id])]; saveEvidence(context);
+  saveEvidence(context);
 });
 define('value.confirm', '复核归因并确认研发价值', 'ValueCalculation', '已测算|待复核', '已确认', [f('share', '确认归因比例（0至1）', 'number'), ref('usageId', '实际版本使用依据', 'VersionUsageRecord'), approval], 'R10,R11,R12,R13,R17', context => {
   const data = context.record.data;
   const share = number(context.input.share, '归因比例'); assert(share <= 1, '归因比例不得超过100%');
   const usage = requireRecord(context.records, context.input.usageId, 'VersionUsageRecord');
   assert(usage.data.usageFor === data.calculationFor, '版本使用证据与测算范围不匹配');
-  assert(Number.isFinite(data.calculatedSaving) && data.inputBindings && data.inPeriod, '测算值、变量映射或计入期间缺失');
+  const saved = savedCalculation(data);
   const key = `${data.calculationFor}:${data.scopeKey}:${data.costCategory || ''}:${data.inPeriod}`;
   const existing = typed(context.records, 'ValueClaim').filter(item => item.data.attributionKey === key);
   const attributed = existing.map(item => number(item.data.attributionShare ?? 0, '已确认归因比例'));
   assert(decimalSum([1, -share, ...attributed.map(value => -value)]).coefficient >= 0n, '同一收益范围累计归因比例超过100%');
   const evidence = saveEvidence(context, '业务与核算归因确认');
-  const amount = decimalNumber({ coefficient: amountInCents(data.calculatedSaving, share), places: 2 });
-  const claim = add(context.records, 'ValueClaim', `${name(context.record)} · 正式确认`, { valueAttributedTo: data.calculationFor, valueCalculatedFrom: context.record.id, amountFor: data.calculationFor, amount, currency: data.currency, amountKind: '已确认研发价值', attributionKey: key, attributionShare: share, inPeriod: data.inPeriod, confirmedBy: get(context.records, context.user.personId)?.id, confirmedDate: today(), supportedBy: [evidence.id, usage.id], decisionReason: context.input.reason });
+  const amount = decimalNumber({ coefficient: amountInCents(saved.calculatedSaving, share), places: 2 });
+  const claim = add(context.records, 'ValueClaim', `${name(context.record)} · 正式确认`, { valueAttributedTo: data.calculationFor, valueCalculatedFrom: context.record.id, amountFor: data.calculationFor, amount, currency: saved.currency, amountKind: '已确认研发价值', attributionKey: key, attributionShare: share, inPeriod: data.inPeriod, confirmedBy: get(context.records, context.user.personId)?.id, confirmedDate: today(), supportedBy: [evidence.id, usage.id], decisionReason: context.input.reason });
   decision(context.records, claim, '价值确认', context.user, context.input.reason, [context.record.id, usage.id, evidence.id]);
   transition(context.records, claim, '已确认', context.user); claim.frozen = true; data.calculationUsage = [usage.id]; data.calculationStatus = '复核通过'; context.record.frozen = true;
 });
@@ -1203,6 +1247,7 @@ function inapplicableReason(action, record, records, user) {
 }
 
 function blockingReason(action, record, records) {
+  if (action.id === 'value.confirm' && !savedCalculation(record.data)) return '请按当前依据复算并保存测算结果';
   if (action.id === 'version.release.confirm' && !pendingRelease(records, record)) return '未找到这次待核实的发布执行';
   if (action.id === 'issue.close' && !rectificationCompleted(record, records)) return rectificationPending;
   if (action.id === 'project.close') return projectCloseIssues(record, records).map(item => item.label).join('；');

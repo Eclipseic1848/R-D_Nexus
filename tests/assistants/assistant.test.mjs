@@ -1210,6 +1210,35 @@ test('巡检发现分派整改和复验，验收任务后沿原流程复核关�
   } finally { await running.app.close(); }
 });
 
+test('首屏外的指定对话沿用账号、助手、单据类型和上下文筛选，重新核对引用权限', async t => {
+  const { app, client } = await start();
+  t.after(() => app.close());
+  const manager = client(), viewer = client();
+  await login(manager, 'manager');
+  await login(viewer, 'viewer');
+  const quote = (await manager('/state')).body.records.find(item => item.type === 'Quote' && !item.deleted && !item.archived);
+  const thread = { id: randomUUID(), title: '旧报价依据', capabilityId: 'contract.quote-diff', contextId: quote.id,
+    updatedAt: '2026-10-01T00:00:00Z', messages: [{ id: randomUUID(), role: 'assistant', content: '原报价', references: [{ id: quote.id }] }] };
+  app.store.saveThread('manager', thread);
+  for (let i = 0; i < 30; i++) app.store.saveThread('manager', {
+    ...thread, id: randomUUID(), updatedAt: '2026-11-01T00:00:00Z', messages: [],
+  });
+  const read = async (user, filters) => {
+    const result = await user('/assistant?' + new URLSearchParams({ capabilityId: thread.capabilityId, includeId: thread.id, ...filters }));
+    assert.equal(result.status, 200);
+    return result.body.threads.find(row => row.id === thread.id);
+  };
+  assert.equal((await read(manager, {})).messages[0].content, '原报价');
+  assert.equal((await read(manager, { contextType: 'Quote' })).id, thread.id);
+  assert.equal(await read(manager, { contextType: 'Contract' }), undefined);
+  assert.equal(await read(manager, { contextId: '' }), undefined);
+  assert.equal(await read(manager, { capabilityId: 'knowledge.search' }), undefined);
+  assert.equal(await read(viewer, {}), undefined);
+  app.store.save([{ ...quote, data: { ...quote.data, securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN' } }]);
+  assert.equal(await read(manager, { contextType: 'Quote' }), undefined);
+  assert.doesNotMatch(JSON.stringify(await read(manager, {})), /原报价|旧报价依据/u);
+});
+
 test('助手拒绝只读角色写入、跨账号提案和跨范围项目，变更或删除上下文使提案失效', async () => {
   const running = await start();
   try {

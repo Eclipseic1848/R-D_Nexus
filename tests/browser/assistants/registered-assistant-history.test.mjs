@@ -167,6 +167,51 @@ test('治理档案、本体条目、数据总览与 Excel 预检能从原范围�
   }
 });
 
+test('第二页的发布检查在手动刷新及重新聚焦后保留选中项和草稿，能沿用末条回复追问', { timeout: 45_000 }, async t => {
+  const { app, browser, login } = await workspace(t, { businessDiscussionRuntimeOptions: { run: businessReply } });
+  const title = '原版本的首次检查', id = randomUUID(), messageId = randomUUID();
+  const content = '已核对这次业务的依据。';
+  const original = { id, title, capabilityId: 'version.check', contextId: 'VER-012', updatedAt: '2026-11-20T00:00:00Z',
+    messages: [{ id: messageId, role: 'assistant', content, references: [], steps: [] }] };
+  app.store.saveThread('manager', original);
+  for (let i = 1; i <= 30; i++) app.store.saveThread('manager', {
+    ...original, id: randomUUID(), title: '后续检查 ' + i, updatedAt: '2026-11-24T00:00:00Z', messages: [],
+  });
+  const page = await login('manager', browser);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await button('产品管理').click();
+  await page.getByRole('tab', { name: /产品版本/u }).click();
+  await page.locator('tr[data-record-id="VER-012"]').getByRole('button', { name: '检查发布准备' }).click();
+  await button('加载更早对话').click();
+  await button(title).click();
+  const question = page.getByLabel('业务问题');
+  const draft = '沿用上次的版本，审批还缺什么？';
+  await question.fill(draft);
+  for (const refresh of [
+    () => button('刷新历史对话').click(),
+    () => page.evaluate(() => { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')); }),
+  ]) {
+    const response = page.waitForResponse(result => result.url().includes('/api/assistant?'));
+    await refresh();
+    assert.equal((await response).status(), 200);
+    await page.locator('.aw-history-refresh:enabled').waitFor();
+    assert.equal(await button(title).getAttribute('aria-pressed'), 'true');
+    assert.ok(await page.getByText(content, { exact: true }).isVisible());
+    assert.equal(await question.inputValue(), draft);
+  }
+  const next = page.waitForRequest(request => request.url().endsWith('/api/assistant/chat'));
+  await page.locator('.aw-send').click();
+  const input = (await next).postDataJSON();
+  assert.equal(input.threadId, id);
+  assert.equal(input.previousMessageId, messageId);
+  await page.getByText('已沿用上一轮的依据。', { exact: true }).waitFor();
+  app.store.deleteThread('manager', id);
+  await button('刷新历史对话').click();
+  await button(title).waitFor({ state: 'detached' });
+  assert.equal(await page.getByText(content, { exact: true }).count(), 0);
+  assert.equal(await page.locator('.aw-thread-open[aria-pressed="true"]').count(), 0);
+});
+
 test('每个注册的业务助手能从业务档案或列表找回并删除本人的既有对话', { timeout: 95_000 }, async t => {
   const { app, origin, browser, secondBrowser, login } = await workspace(t);
   const accounts = Object.fromEntries(await Promise.all(['manager', 'admin'].map(async username =>

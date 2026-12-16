@@ -1,14 +1,13 @@
-import { memoryTestBackend } from '../fixtures/memory-backend.mjs';
+import { inMemoryTestBackend, memoryTestBackend } from '../fixtures/memory-backend.mjs';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { createApp } from '../../server/index.mjs';
 import { answerFromRetrievedPassage } from '../browser/knowledge/knowledge-model.mjs';
 
-test('知识库按部门审批，生效修订与旧版出处可分别查阅', async t => {
+async function libraryFixture(t, { memoryBackend = inMemoryTestBackend(), weknoraClient = null } = {}) {
   const password = randomBytes(18).toString('base64url');
-  const memoryBackend = memoryTestBackend();
-  const app = createApp({ memoryBackend, filename: ':memory:', initialPassword: password,
+  const app = createApp({ memoryBackend, weknoraClient, filename: ':memory:', initialPassword: password,
     initialAdmin: { username: 'library.admin', name: '管理员' }, knowledgeRuntimeOptions: { run: answerFromRetrievedPassage } });
   await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
   t.after(() => app.close());
@@ -44,6 +43,103 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   }
   const author = await createAccount('library.writer', 'member', testDept);
   const reviewer = await createAccount('library.manager', 'manager', testDept);
+  return { app, admin, author, reviewer, testDept, researchDept, createAccount, people, password };
+}
+
+test('知识草稿首次保存重试按内容核对，原稿变更后保留最新版并重新核对查看权限', async t => {
+  const { admin, author, reviewer, testDept, people } = await libraryFixture(t);
+  const path = 'knowledge-library';
+  const { record: source } = await admin('records', { type: 'Document', data: { nameZh: '起草依据' } }, 201);
+  const input = { action: 'save', scope: 'department', organizationId: testDept.id, requestId: 'knowledge-save',
+    title: '交付手册', body: '最初内容', sourceId: source.id };
+  const { item } = await author(path, input);
+  assert.equal((await author(path, { ...input, body: ' 最初内容 ', topic: '' })).item.id, item.id);
+  const changed = { ...input, body: '修订内容' };
+  const conflict = await author(path, changed, 409);
+  assert.deepEqual(conflict.details, { recordId: item.id, version: 1, canResume: true });
+  assert.equal((await author(path, { ...input, scope: 'center' }, 409)).details.canResume, false);
+  assert.equal((await author(path + '?filter=drafts')).total, 1);
+  const { item: updated } = await author(path, { ...changed, id: item.id, version: 1 });
+  assert.equal(updated.body, changed.body);
+  assert.equal((await author(path, input, 409)).details.version, updated.version);
+  await author(path, { action: 'submit', id: item.id, version: updated.version });
+  assert.equal((await author(path, input, 409)).details.canResume, false);
+  assert.equal((await reviewer(path + '?entry=' + item.id)).item.body, changed.body);
+  await admin('records/' + source.id, { version: source.version, data: { ...source.data, securityLevel: 'restricted',
+    ownedBy: people.get('library.manager') } }, 200, 'PUT');
+  const denied = await author(path, { ...input, sourceId: '' }, 404);
+  assert.equal(denied.details, undefined);
+  assert.doesNotMatch(JSON.stringify(denied), /最初内容|修订内容/u);
+});
+
+test('知识复审只交接给能查看原件的同部门人员，提交时复核当前权限', async t => {
+  const { admin, author, reviewer, testDept, people } = await libraryFixture(t);
+  const path = 'knowledge-library';
+  const { record: source } = await admin('records', { type: 'Document', data: { nameZh: '复审依据',
+    ownedBy: people.get('library.manager') } }, 201);
+  const { item } = await reviewer(path, { action: 'save', scope: 'department', organizationId: testDept.id,
+    title: '巡检记录手册', body: '核对巡检日期。', sourceId: source.id });
+  const entry = path + '?entry=' + item.id;
+  const submit = (action, version, fields) => reviewer(path, { action, id: item.id, version, ...fields });
+  const { item: submitted } = await submit('submit', item.version);
+  const { item: published } = await submit('publish', submitted.version);
+  const { item: original } = await reviewer(entry);
+  const candidate = owner => owner.id === 'library.writer';
+  assert.ok(original.review.owners.some(candidate));
+  const transfer = { action: 'transferReview', id: item.id, version: published.version,
+    reviewVersion: original.review.version, ownerId: 'library.writer' };
+  const { record: hidden } = await admin('records/' + source.id, { version: source.version,
+    data: { ...source.data, securityLevel: 'restricted' } }, 200, 'PUT');
+  await reviewer(path, transfer, 409);
+  const { item: blocked } = await reviewer(entry);
+  assert.ok(!blocked.review.owners.some(candidate));
+  assert.equal(blocked.review.ownerName, original.review.ownerName);
+  assert.equal((await author(entry)).item, null);
+  await admin('records/' + source.id, { version: hidden.version, data: source.data }, 200, 'PUT');
+  const { item: handed } = await reviewer(path, transfer);
+  assert.equal(handed.review.ownerName, 'library.writer');
+  await reviewer(path, { action: 'giveFeedback', id: item.id, content: '复核巡检时间' });
+  const notice = (await author('state')).notifications.find(row => row.id === item.id && row.actionLabel === '复审知识');
+  assert.equal(notice?.route, entry);
+  const { item: current } = await author(notice.route);
+  assert.ok(current.review.canCompleteReview);
+  await author(path, { action: 'completeReview', id: item.id, version: current.version,
+    reviewVersion: current.review.version, decision: 'continue', reason: '已核对原件', feedbackIds: current.review.feedback.map(row => row.id) });
+  assert.equal((await reviewer(entry)).item.review.lastReview.actorName, 'library.writer');
+});
+
+test('撤回和归档的知识不再查询附件解析状态，原件仍可回查', async t => {
+  let uploads = 0, reads = 0;
+  const removed = [];
+  const { author, reviewer, testDept } = await libraryFixture(t, { weknoraClient: {
+    async upload() { uploads++; return { id: 'document', status: 'completed' }; },
+    async document(id) { reads++; return { id, status: 'completed' }; },
+    async remove(id) { removed.push(id); },
+  } });
+  const path = 'knowledge-library';
+  const { item } = await author(path, { action: 'save', scope: 'department', organizationId: testDept.id, title: '操作手册' });
+  const { file } = await author('files', { recordId: item.id, name: '操作手册.pdf', mediaType: 'application/pdf',
+    content: Buffer.from('%PDF-1.4', 'utf8').toString('base64') }, 201);
+  const entry = path + '?entry=' + item.id;
+  assert.equal((await author(entry)).item.documents[0].status, 'ready');
+  const { item: submitted } = await author(path, { action: 'submit', id: item.id, version: item.version });
+  const { item: published } = await reviewer(path, { action: 'publish', id: item.id, version: submitted.version });
+  const before = reads;
+  let version = published.version;
+  for (const action of ['withdraw', 'archive']) {
+    const result = await reviewer(path, { action, id: item.id, version, reason: '流程已调整' });
+    version = result.item.version;
+    assert.equal((await reviewer(entry)).item.documents, undefined);
+    assert.equal(await author('files/' + file.id), '%PDF-1.4');
+    assert.equal(reads, before);
+    assert.equal(uploads, 1);
+    assert.deepEqual(removed, ['document']);
+  }
+});
+
+test('知识库按部门审批，生效修订与旧版出处可分别查阅', async t => {
+  const memoryBackend = memoryTestBackend();
+  const { app, admin, author, reviewer, testDept, researchDept, createAccount, people, password } = await libraryFixture(t, { memoryBackend });
   const other = await createAccount('library.other', 'manager', researchDept);
   const viewer = await createAccount('library.viewer', 'viewer', testDept);
   const path = 'knowledge-library';

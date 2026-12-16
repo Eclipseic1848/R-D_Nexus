@@ -175,9 +175,29 @@ test('从治理映射问冲突、回查原字段并只修订一段核对说明',
   await runHistory.getByText('保留首段。\n请对照项目台账核实外部编号。').waitFor();
   assert.equal(await runHistory.getByRole('button', { name: '点赞', exact: true }).getAttribute('aria-pressed'), 'true');
   assert.equal(app.store.records().find(row => row.id === 'GOV-ONE').version, 1);
+  // 首次办理已提交，但浏览器没有收到回执。重试取回原回执后再模拟列表刷新失败。
+  const attempts = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/api/governance-review/save')) attempts.push(request.postDataJSON().requestId);
+  });
+  await page.route('**/api/governance-review/save', async route => {
+    await route.fetch();
+    await route.abort();
+  }, { times: 1 });
   await button('保存核对结果').click();
+  await page.getByRole('alert').filter({ hasText: '暂未收到办理结果' }).waitFor();
+  const committed = app.store.records().find(row => row.id === 'GOV-ONE');
+  assert.equal(committed.version, 2);
+  await page.route('**/api/state?includeAudit=0&compactKnowledge=1', route => route.abort(), { times: 1 });
+  const retry = page.waitForResponse(response => response.url().endsWith('/api/governance-review/save'));
+  await button('保存核对结果').click();
+  assert.equal((await (await retry).json()).replayed, true);
   await page.getByRole('heading', { level: 1, name: '治理核对映射甲' }).waitFor();
+  await button('重新读取').click();
+  await button('重新读取').waitFor({ state: 'hidden' });
+  assert.deepEqual(attempts, [attempts[0], attempts[0]]);
   const saved = app.store.records().find(row => row.id === 'GOV-ONE');
+  assert.deepEqual(saved, committed);
   assert.equal(saved.data.mapsToEntity, 'PRJ-B');
   const evidence = app.store.records().find(row => row.id === saved.data.supportedBy.at(-1));
   assert.ok(evidence.frozen);
