@@ -200,7 +200,6 @@ export function scopeWenceRole(
     for (const row of responsibilities) add(row, [...identity, 'assignmentAgent', 'assignmentRole', 'assignmentScope', 'effectiveFrom', 'effectiveTo']);
     addLinks(responsibilities, ['assignmentRole'], row => row.type === 'RoleDefinition', ['nameZh']);
     productResponsibilities.push(...responsibilities, ...rows.filter(row => productIds.has(row.id)));
-    addLinks(rows, ['requestedBy', 'hasCustomer'], row => isA(row.type, 'Agent'), ['nameZh']);
   } else if (profile === 'project') {
     const projects = duty(['Project'], activeDuties(/^(项目经理|项目负责人|共同项目负责人)$/u));
     for (const project of projects) managedProjects.add(project.id);
@@ -286,7 +285,6 @@ export function scopeWenceRole(
       }
     }
   }
-  addLinks(productResponsibilities, ['ownedBy', 'assignmentAgent'], row => row.type === 'Person', ['nameZh']);
   const occupied = new Map<string, OccupiedWindow[]>();
   if (profile === 'quality' || profile === 'algorithm' || profile === 'project') {
     const use = new Set(selections.keys());
@@ -342,6 +340,12 @@ export function scopeWenceRole(
   }
   addLinks(readable.filter(row => selections.has(row.id)), ['currentStatus', 'classifiedAs', 'inPeriod'],
     row => matches(row, ['ControlledConcept', 'TimePeriod']), [...identity, 'periodStart', 'periodEnd']);
+  // 最后补充产品相关人员和客户名称，避免按身份扩展其名下的其他材料。
+  if (profile === 'product') {
+    addLinks(productResponsibilities, ['ownedBy', 'assignmentAgent'], row => row.type === 'Person', ['nameZh']);
+    addLinks(selected.filter(row => selections.get(row.id)?.fields.includes('hasCustomer')),
+      ['requestedBy', 'hasCustomer'], row => isA(row.type, 'Agent'), ['nameZh']);
+  }
   const ended = new Map<string, number>();
   for (const row of readable) {
     if (row.type !== 'StateRecord' || row.data.stateDimension !== '业务办理' || row.data.effectiveTo) continue;

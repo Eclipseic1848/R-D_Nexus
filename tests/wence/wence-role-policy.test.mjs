@@ -141,7 +141,9 @@ test('两个产品总监各看自己的产品，明确共管的产品可共享�
     row('v1', 'ProductVersion', { versionOf: 'p1' }), row('v2', 'ProductVersion', { versionOf: 'p2' }),
     row('r1', 'CustomerRequirement', { targetsVersion: ['v1'], unitPrice: 5000 }),
     row('r2', 'CustomerRequirement', { targetsVersion: ['v2'] }),
-    row('customer', 'Organization', { contactReference: '13800000000' }),
+    row('customer', 'Organization', { contactReference: '13800000000', supportedBy: ['other-brief'], sourcedFrom: ['client-data'] }),
+    row('other-brief', 'Document', { aboutEntity: ['p2'], description: '其他产品材料' }),
+    row('client-data', 'SourceRecord', { description: '客户原始资料' }),
     row('feedback1', 'Feedback', { feedbackAbout: 'r1', requestedBy: 'customer' }),
     row('feedback2', 'Feedback', { feedbackAbout: 'r2', requestedBy: 'customer' }),
     row('external-plan', 'WorkAllocation', { nameZh: '另一个产品线的保密项目', workFor: 'v2', workAssignee: 'worker1' }),
@@ -169,6 +171,7 @@ test('两个产品总监各看自己的产品，明确共管的产品可共享�
   assert.deepEqual(b.get('product1').data, { nameZh: 'product1' });
   assert.equal(a.get('r1').data.unitPrice, undefined);
   assert.equal(a.get('customer').data.contactReference, undefined);
+  assert.ok(!a.has('other-brief') && !a.has('client-data'));
   assert.equal(a.get('external-plan').data.nameZh, '已排工作');
   assert.equal(a.get('external-plan').data.workFor, undefined);
   assert.ok(!run('product', 'product2', records.filter(row => row.id !== 'joint')).has('shared'));
