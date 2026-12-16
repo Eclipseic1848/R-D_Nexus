@@ -74,7 +74,7 @@ const seed = () => [
 
 test('问策同一周换人时沿用上轮统计区间，明确延长时计入周末', async t => {
   const password = randomBytes(18).toString('base64url');
-  let periodRequest, staffingResult;
+  let periodRequest, staffingResult, lastInput;
   const app = createApp({ filename: ':memory:', initialPassword: password, initialAdmin: { username: 'admin' },
     seed: () => [...seed(), ...staffingWeek('center').map(item => item.id === 'WENCE-STAFF-B-JOB'
       ? { ...item, data: { ...item.data, effectiveTo: '2026-11-30' } } : item), row('weekend-training', 'TrainingActivity', {
@@ -82,6 +82,8 @@ test('问策同一周换人时沿用上轮统计区间，明确延长时计入�
       plannedStart: '2026-11-29T09:00:00+08:00', plannedEnd: '2026-11-29T11:00:00+08:00',
     })],
     wenceRuntimeOptions: { run: async ({ input, tools }) => {
+      lastInput = input;
+      if (input.问题 === '整理成周会材料。') return { value: { message: '周会草案已整理。' } };
       const first = input.对话.length === 0;
       const staffing = tools.find(item => item.name === 'read_center_staffing');
       assert.ok(staffing.reportsProgress);
@@ -184,6 +186,8 @@ test('问策同一周换人时沿用上轮统计区间，明确延长时计入�
     assert.match(step.details.action, /2026-11-25.*任职.*2026-11-23 至 2026-11-27/u);
     assert.match(step.details.action + step.details.result, /支援 24 人时/u);
     assert.match(step.details.result, /缺口 8 人时/u);
+    assert.match(step.details.result, /优先支援.*原任务 16 人时.*支援 24 人时.*原任务顺延 8 人时/u);
+    assert.match(step.details.result, /保留原排期.*原任务 24 人时.*支援 16 人时.*支援顺延 8 人时/u);
 
     periodRequest = { ...periodRequest, supportHours: 8 };
     await ask('同一周改成支援 8 人时呢？', week.id);
@@ -192,6 +196,7 @@ test('问策同一周换人时沿用上轮统计区间，明确延长时计入�
     periodRequest = { ...periodRequest, personId: 'WENCE-STAFF-B' };
     await ask('同一周换赵晴支援 8 人时，能核算缺口吗？', week.id);
     assert.deepEqual(staffingResult.supportImpact, { supportHours: 8, candidateGapHours: null, shortfallHours: null });
+    assert.equal(staffingResult.supportOptions, undefined);
     for (const change of [{ personId: undefined }, { supportHours: -1 }]) {
       periodRequest = { usePreviousPeriod: false, from: '2026-11-23', through: '2026-11-27',
         personId: 'WENCE-STAFF-A', supportHours: 8, ...change };
@@ -199,6 +204,52 @@ test('问策同一周换人时沿用上轮统计区间，明确延长时计入�
       assert.match(staffingResult.error, /指定人员和大于零的新增人时/u);
     }
   });
+  await t.test('经过一轮未查询人员的周会草稿后，仍能按原人原周复核两案，改人后不沿用原测算', async () => {
+    periodRequest = { from: '2026-11-23', through: '2026-11-27', supportHours: 24 };
+    const measured = await ask('周宁抽调三天，每天八小时。');
+    const expected = {
+      fixedHours: 0,
+      prioritizeSupport: { originalHours: 16, supportHours: 24, deferOriginal: 8, deferSupport: 0 },
+      keepOriginal: { originalHours: 24, supportHours: 16, deferOriginal: 0, deferSupport: 8 },
+    };
+    assert.deepEqual(staffingResult.supportOptions, expected);
+    await ask('整理成周会材料。', measured.id);
+    assert.deepEqual(lastInput.上次支援测算.supportOptions, expected);
+    periodRequest = { usePreviousPeriod: true, asOf: undefined, personId: 'WENCE-STAFF-A', supportHours: 24 };
+    await ask('还是同一个人，请再比较两种安排。', measured.id);
+    assert.deepEqual(lastInput.上轮人员统计区间, { from: '2026-11-23', through: '2026-11-27', asOf: '2026-11-25' });
+    assert.equal(lastInput.上次支援测算.personId, 'WENCE-STAFF-A');
+    assert.deepEqual(staffingResult.supportOptions, expected);
+    periodRequest = { usePreviousPeriod: true, personId: 'WENCE-STAFF-B' };
+    await ask('改查赵晴的已排工作。', measured.id);
+    await ask('整理成周会材料。', measured.id);
+    assert.equal(lastInput.上次支援测算, undefined);
+  });
+});
+
+test('调配两案只挪生效工作，保留请假和重叠培训支持，超出可调整总量时仍有顺延', () => {
+  const base = [...seed(), ...staffingWeek('center')];
+  const person = 'WENCE-STAFF-A';
+  const plan = (records, hours = 24) => personnelView(records, '2026-11-25', '2026-11-23', '2026-11-27',
+    person, 'WENCE-STAFF-TEAM', hours).supportOptions;
+  const leave = row('leave', 'LeaveRequest', { assignmentAgent: person, effectiveFrom: '2026-11-26', effectiveTo: '2026-11-27',
+    currentStatus: '已批准', effortValue: 8, effortUnit: 'person-hour' });
+  const busy = [...base, leave];
+  assert.deepEqual(plan(busy), {
+    fixedHours: 8,
+    prioritizeSupport: { originalHours: 8, supportHours: 24, deferOriginal: 16, deferSupport: 0 },
+    keepOriginal: { originalHours: 24, supportHours: 8, deferOriginal: 0, deferSupport: 16 },
+  });
+  assert.deepEqual(plan(busy, 37.5).prioritizeSupport, { originalHours: 0, supportHours: 32, deferOriginal: 24, deferSupport: 5.5 });
+  assert.deepEqual(plan(base, 8).prioritizeSupport, plan(base, 8).keepOriginal);
+  const mixed = base.map(item => ['WENCE-STAFF-TRAINING', 'WENCE-STAFF-SUPPORT'].includes(item.id)
+    ? { ...item, data: { ...item.data, participatedBy: [person] } } : item);
+  assert.equal(plan(mixed), undefined);
+  const timed = mixed.filter(item => item.id !== 'WENCE-STAFF-ALLOCATION');
+  assert.equal(plan(timed).fixedHours, 5);
+  assert.deepEqual(plan(timed, 40).prioritizeSupport, { originalHours: 0, supportHours: 35, deferOriginal: 0, deferSupport: 5 });
+  assert.equal(plan(base.map(item => item.type === 'AttendanceSummary'
+    ? { ...item, data: { ...item.data, effortValue: 16 } } : item)), undefined);
 });
 
 test('问策按复核的应出勤、排期、实报分别核算本人负荷并追溯项目', () => {
