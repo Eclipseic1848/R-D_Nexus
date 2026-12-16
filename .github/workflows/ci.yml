@@ -21,16 +21,74 @@ jobs:
     runs-on: [self-hosted, linux, rd-nexus-ci]
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
+      - &python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - &source
+        name: 核对检出通道
+        id: source
+        shell: python -I {0}
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import json, os, subprocess, tarfile, tempfile
+          from pathlib import Path
+
+          token = os.environ.pop("GH_TOKEN")
+          server, repo, sha = (os.environ[k] for k in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_SHA"))
+          probe = server + "/actions/checkout/info/refs?service=git-upload-pack"
+          if subprocess.run(["curl", "-fsS", "--http1.1", "--max-time", "12", "-o", os.devnull, probe]).returncode == 0:
+              print("Git 服务可用，直接检出")
+              raise SystemExit(0)
+
+          # 仅在 Git 连接失败时从 GitHub API 获取同一合并提交，令牌不写入文件或命令行。
+          root = Path(tempfile.mkdtemp(dir=os.environ["RUNNER_TEMP"]))
+          def download(path, target):
+              url = os.environ["GITHUB_API_URL"] + "/repos/" + repo + "/" + path + "/" + sha
+              subprocess.run(["curl", "-fsSL", "--max-time", "60", "--retry", "2", "-H", "@-", "-o", target, url],
+                             input=("Authorization: Bearer " + token + "\n").encode(), check=True)
+
+          download("git/commits", root / "commit.json")
+          signed = json.loads((root / "commit.json").read_bytes())["verification"]
+          if not signed["verified"]:
+              raise SystemExit("GitHub 未验证合并提交签名")
+          header, message = signed["payload"].split("\n\n", 1)
+          commit = header + "\ngpgsig " + signed["signature"].replace("\n", "\n ") + "\n\n" + message
+          download("tarball", root / "source.tgz")
+          with tarfile.open(root / "source.tgz") as archive:
+              archive.extractall(root / "files", filter="data")
+          source, = (root / "files").iterdir()
+          objects = root / (repo.split("/")[1] + ".git")
+          subprocess.run(["git", "init", "-q", "--bare", objects], check=True)
+          def git(*args, data=None):
+              return subprocess.check_output(["git", "--git-dir", objects, "--work-tree", source, *args],
+                                             cwd=source, input=data).decode().strip()
+
+          # 按 .gitattributes 还原入库内容。原始提交和整棵目录树都吻合才交给 checkout。
+          git("add", "--force", "--", ".")
+          oid = git("hash-object", "-w", "-t", "commit", "--stdin", data=commit.encode())
+          if oid != sha or header.splitlines()[0] != "tree " + git("write-tree"):
+              raise SystemExit("合并提交或目录树与 GitHub 不一致")
+          (objects / "shallow").write_text(sha + "\n", encoding="ascii")
+          git("update-ref", os.environ["GITHUB_REF"], sha)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print("mirror=" + root.as_uri() + "/", file=out)
+          print("已从 GitHub API 核验合并提交和目录树", sha)
+      - &checkout
+        uses: actions/checkout@v6
+        env:
+          GIT_CONFIG_COUNT: ${{ steps.source.outputs.mirror && '4' || '3' }}
+          GIT_CONFIG_KEY_3: url.${{ steps.source.outputs.mirror }}.insteadOf
+          GIT_CONFIG_VALUE_3: ${{ github.server_url }}/${{ github.repository_owner }}/
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - &node
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
           package-manager-cache: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
       - name: 正式运行依赖
         run: npm audit --omit=dev --audit-level=moderate
       - name: 全部依赖（含构建与测试）
@@ -47,16 +105,10 @@ jobs:
     runs-on: [self-hosted, linux, rd-nexus-ci]
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          package-manager-cache: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
+      - *python
+      - *source
+      - *checkout
+      - *node
       - run: npm ci
       - run: python -m pip install -r requirements.txt
       - run: npm run lint
