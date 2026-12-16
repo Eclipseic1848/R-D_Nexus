@@ -111,11 +111,19 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
   }
   const customerIds = new Set(records.flatMap(row => strings(row.data.hasCustomer)));
   const customers = records.filter(row => customerIds.has(row.id) && isA(row.type, 'Agent'));
-  // 当事方还包括供货方。优先按合同明确的客户核对，未指定时回查可读的来源商机。
+  // 当事方还包括供货方。合同未指定客户时，来源商机中的客户也须是合同当事方。
   const relatedCustomers = (row: WenceRecord) => {
     const direct = strings(row.data.hasCustomer);
-    if (row.type === 'Contract') return direct.length ? direct
-      : strings(row.data.contractFrom).flatMap(id => strings(visible.get(id)?.data.hasCustomer));
+    if (row.type === 'Contract') {
+      if (direct.length) return direct;
+      const parties = strings(row.data.hasParty);
+      return strings(row.data.contractFrom).flatMap(id => {
+        const source = visible.get(id);
+        if (source?.type !== 'Opportunity') return [];
+        dependencies.add(id);
+        return strings(source.data.hasCustomer).filter(customer => parties.includes(customer));
+      });
+    }
     return [...direct, ...strings(row.data.requestedBy),
       ...strings(row.data.feedbackAbout).flatMap(id => strings(visible.get(id)?.data.hasCustomer))];
   };

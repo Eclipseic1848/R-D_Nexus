@@ -53,6 +53,9 @@ const seed = () => [
   row('vendor', 'Organization', { nameZh: '供货方' }),
   row('order', 'Contract', { ownedBy: 'employee', hasCustomer: ['signed-customer'], hasParty: ['signed-customer', 'vendor'], currentStatus: 'contract-active' }),
   row('vendor-order', 'Contract', { ownedBy: 'employee', hasParty: ['draft-customer', 'vendor'], currentStatus: 'contract-active' }),
+  row('opportunity', 'Opportunity', { ownedBy: 'employee', hasCustomer: ['signed-customer', 'draft-customer'] }),
+  row('from-opportunity', 'Contract', { ownedBy: 'employee', contractFrom: ['opportunity'],
+    hasParty: ['signed-customer', 'vendor'], currentStatus: 'contract-active' }),
   row('outside-order', 'Contract', { ownedBy: 'other', hasCustomer: 'draft-customer', currentStatus: 'contract-active' }),
   row('draft-order', 'Contract', { ownedBy: 'employee', hasCustomer: 'draft-customer', currentStatus: 'contract-draft' }),
   row('pay', 'CompensationRecord', { amountFor: 'employee', amount: 13500, currency: 'CNY', currentStatus: 'confirmed' }),
@@ -285,7 +288,8 @@ test('合同只带出可读客户的名称，不扩大到供应商、客户其�
   assert.equal(customer.wenceEvidence, 'limited');
   assert.ok(!view.some(row => ['vendor', 'outside-order'].includes(row.id)));
   assert.ok(!scope('signed-customer').some(row => row.id === 'signed-customer'));
-  assert.ok(!scope('order').some(row => row.id === 'signed-customer'));
+  assert.ok(!wenceScope({ id: 'admin', role: 'admin' }, seed(), row => !['order', 'opportunity'].includes(row.id))
+    .records.some(row => row.id === 'signed-customer'));
 });
 
 test('问策面向两个指定账号，统计按研发中心范围计算，历史只供本人查看', async t => {
@@ -333,7 +337,7 @@ test('问策面向两个指定账号，统计按研发中心范围计算，历�
       }
       if (input.问题.includes('已签约')) {
         assert.deepEqual(input.当前签约范围.map(item => item.id), ['signed-customer']);
-        assert.deepEqual(input.当前签约范围[0].contracts.map(item => item.id), ['order']);
+        assert.deepEqual(input.当前签约范围[0].contracts.map(item => item.id).sort(), ['from-opportunity', 'order']);
         assert.deepEqual(input.未计入的合同记录.map(item => item.id), ['draft-order']);
         if (input.问题 === '仅汇总已签约客户并附原件') {
           if (!Object.hasOwn(input, '已核对记录')) throw Object.assign(new Error('模型输出格式错误'), { status: 502, code: 'invalid_model_result' });
