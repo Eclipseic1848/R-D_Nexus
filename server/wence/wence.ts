@@ -70,6 +70,14 @@ function requestsSignedCustomers(message: string) {
   return signedOnly;
 }
 
+// 排除草稿是筛选条件，只有用户要核对落选项或原因时才提供相应明细。
+function requestsExcludedContracts(message: string) {
+  return normalized(message).split(/[,。！？!?;\n]/u).some(clause =>
+    !/(?:不(?:需要|用|要|必|再)?|无需|别)(?:另行|另外)?(?:说明|解释|列|展示|附|告诉)/u.test(clause)
+    && /未计入|未纳入|不计入|不纳入|排除|剔除/u.test(clause)
+    && /哪些|哪几|哪份|为何|为什么|原因|明细|理由|说明|解释|列出(?:被|已)?(?:未|不|排除|剔除)/u.test(clause));
+}
+
 const taskType = (value: unknown) => ['Task', catalog.classes.Task.name].some(type => normalized(type) === normalized(value));
 const offset = (v: unknown) => Number.isSafeInteger(v) && Number(v) >= 0 ? Number(v) : 0;
 const date = (v: unknown, fallback: string) => v === undefined ? fallback : validCalendarDate(v) ? v as string : fail(400, '请选择有效的业务日期');
@@ -154,6 +162,7 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
   };
   const contracts = records.filter(row => row.type === 'Contract');
   const signed = new Set(['已生效', '已完成', '履行中', '已签约']);
+  const signedOnlyRequest = centerAccess && requestsSignedCustomers(question);
   function customerEvidence(signedOnly: boolean) {
     return customers.flatMap(customer => {
       const relevant = contracts.filter(contract => relatedCustomers(contract).includes(customer.id)).map(contract => {
@@ -170,7 +179,8 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
         && relatedCustomers(row).includes(customer.id));
       cite([customer.id, ...relevant.map(({ facts }) => facts.id), ...evidence.map(row => row.id)]);
       for (const { states } of relevant) for (const state of states) dependencies.add(state.id);
-      return [{ ...ref(customer), signed: accepted, contracts: relevant.map(({ facts }) => facts), feedback: evidence.map(ref) }];
+      const selected = relevant.map(({ facts }) => facts).filter(item => !signedOnly || item.signed);
+      return [{ ...ref(customer), signed: accepted, contracts: selected, feedback: evidence.map(ref) }];
     });
   }
   function signingEvidence() {
@@ -178,9 +188,10 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
     return {
       sourceIds: new Set(all.flatMap(customer => [customer.id, ...customer.feedback.map(item => item.id)])),
       input: {
-        当前签约范围: all.filter(customer => customer.signed),
-        未计入的合同记录: all.flatMap(customer =>
-          customer.contracts.filter(contract => !contract.signed).map(contract => ({ ...contract, customer: customer.title }))),
+        当前签约范围: all.filter(customer => customer.signed).map(customer =>
+          ({ ...customer, contracts: customer.contracts.filter(contract => contract.signed) })),
+        未计入的合同记录: requestsExcludedContracts(question) ? all.flatMap(customer =>
+          customer.contracts.filter(contract => !contract.signed).map(contract => ({ ...contract, customer: customer.title }))) : [],
       },
     };
   }
@@ -215,7 +226,7 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
   const tools = [
     tool('read_customer_evidence', '按客户核实合同是否已签约、原始反馈及相关需求。合同办理状态见 status；没有状态时说明当前无法核实。询价、报价、草稿或待签约合同不能作为签约依据。问已签范围必须使用本工具。', {
       signedOnly: { type: 'boolean' },
-    }, ({ signedOnly }) => ({ customers: customerEvidence(signedOnly === true) })),
+    }, ({ signedOnly }) => ({ customers: customerEvidence(signedOnlyRequest || signedOnly === true) })),
     tool('find_center_records', '按业务类型、名称、描述或编号查当前职责范围内的档案。query 支持短关键词。用 nextOffset 分页。', {
       query: field, type: field, offset: { type: 'integer', minimum: 0 },
       ...(profile.role === 'project' && { projectDuty: { type: 'string', enum: ['本人负责', '本部协作'], description: '仅查询对应项目职责' } }),
@@ -384,7 +395,7 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
   const restrictedTools = new Set(['read_customer_evidence', 'read_center_finance', 'read_individual_compensation',
     ...(['knowledge', 'ip'].includes(profile.role) ? ['read_center_staffing', 'read_equipment_window'] : []),
     ...(profile.role === 'product' || !['manager', 'director'].includes(context.user.role) ? ['read_equipment_window'] : [])]);
-  return { center, visible, citations, knowledgeCitations, oldKnowledge, taskSources, keepCitation, dependencies, today, projectFinance, searchRows, signingEvidence,
+  return { center, visible, citations, knowledgeCitations, oldKnowledge, taskSources, keepCitation, dependencies, today, projectFinance, searchRows, signingEvidence, signedOnlyRequest,
     tools: centerAccess ? tools : tools.filter(item => !restrictedTools.has(item.name)) };
 }
 
@@ -452,7 +463,7 @@ export function createWence(context: Custody) {
       const reads: {name: string; args: Parameters<CoreMindToolDefinition['execute']>; result: string}[] = [];
       const command = await context.command?.(message, input.requestId);
       const centerAccess = actor.profile.role === 'center';
-      const signing = centerAccess && requestsSignedCustomers(message) ? scope.signingEvidence() : undefined;
+      const signing = scope.signedOnlyRequest ? scope.signingEvidence() : undefined;
       const canRevealPay = /薪酬|工资|月薪|年薪|薪资/u.test(message);
       const tools = scope.tools
         .filter(item => item.name !== 'read_individual_compensation' || canRevealPay)
@@ -514,7 +525,7 @@ export function createWence(context: Custody) {
           '比较、复核或整理涉及支援的周会材料时，沿用上次测算的人员、日期和支援需求重新查人员负荷，用户改动的条件优先。以本轮结果更正旧答复。按 supportOptions 分别列出优先支援和保留原排期下原任务、支援各排多少、各顺延多少人时。无人替补时顺延对应工作。只有给出方案时才分配人时。'
         ] : []),
         '宽泛问题先核对与问题最相关的少量业务记录，按紧急程度给出结论和覆盖范围。拿到足够支撑结论的依据后就作答，按用户追问再查其他方向。',
-        ...(centerAccess ? ['用户限定已签约时以当前签约范围为准，空名单只说明未核实已签约客户。按已读的合同办理状态解释未计入原因。立项、拟签合同、报价或同一项目的多条关联记录都不能当作另一家已签客户。',
+        ...(centerAccess ? ['用户限定已签约时只列当前签约范围内的客户、合同和出处，空名单只说明未核实已签约客户。仅在用户要求核对未计入的合同时说明相应明细和原因。立项、拟签合同、报价或同一项目的多条关联记录都不能当作另一家已签客户。',
           '针对人数、工时、财务、个人薪酬、设备优先选对应工具。查特定团队必须把组织名称或编号传给人员工具，以工具返回的名册、有效任职和待核对的计数回答，避免从文字列表另行推算。若在岗数据不足，说明无法确认在岗人数。排期空档只能推荐核实。财务给出范围、币种与缺口，已登记小计不能作为完整年度盈亏。'] : []),
         '管理材料使用用户偏好，清晰区分事实、原因、假设和建议。正式决定到对应业务流程办理。正文用业务名称、业务编号和状态名称。内部记录 ID 和引用统一通过 referenceIds 交给页面展示，正文使用普通换行和列表序号。',
         '先写 message 的业务正文，再写 referenceIds。referenceIds 填入本轮工具返回或前文实际用到的记录 ID，整理周会材料等承接上文的答复也要填。',

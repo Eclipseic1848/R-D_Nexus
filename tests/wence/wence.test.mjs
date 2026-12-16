@@ -383,6 +383,7 @@ test('问策续问扩大和收窄签约名单，按本轮可见原件核对客�
   const initialPassword = randomBytes(18).toString('base64url');
   const calls = [];
   let afterRead, omitReferences = false, explainExclusions = false, verifyContracts = false, selectSigned = false;
+  let overExplain = false;
   const app = createApp({ filename: ':memory:', initialPassword, initialAdmin: { username: 'admin' },
     memoryBackend: null, weknoraClient: null, seed: () => [...seed().map(item => item.id === 'draft-order'
       ? { ...item, data: { ...item.data, nameZh: '试用合同' } } : item),
@@ -392,6 +393,13 @@ test('问策续问扩大和收窄签约名单，按本轮可见原件核对客�
       const tool = tools.find(item => item.name === 'read_customer_evidence');
       const { customers } = await tool.execute({ signedOnly }, { callId: randomUUID() });
       calls.push({ signedOnly, customers, history: input.对话.length });
+      if (overExplain) {
+        const { customers: withoutFlag } = await tool.execute({}, { callId: randomUUID() });
+        calls.at(-1).sources = [input.当前签约范围, input.未计入的合同记录, withoutFlag];
+        // 模拟模型自行解释排除原因并带回旧合同，即使如此也不能扩大用户限定的引用范围。
+        return { value: { message: '已签约共1家，未计入试用合同和续期合同。',
+          referenceIds: ['signed-customer', 'order', 'from-opportunity', 'draft-order', 'renewal'] } };
+      }
       // 用工具实际返回的客户和合同状态组装答复，故意夹带旧轮出处和未读原件。
       const facts = customers.map(customer => ({ ...customer,
         contracts: customer.contracts.filter(item => !signedOnly || item.signed) }));
@@ -478,6 +486,22 @@ test('问策续问扩大和收窄签约名单，按本轮可见原件核对客�
     const summary = await ask('查合同，客户只统计已签约的。');
     verifyContracts = false;
     assert.deepEqual(refs(summary), signed);
+  });
+  await t.test('只要签约清单时预取、客户工具和引文都不带出未签明细，模型的额外说明不能扩大范围', async () => {
+    overExplain = true;
+    try {
+      for (const question of ['客户统计以已签约为准。只列符合条件的客户和对应合同原件。', '只看已签约客户，排除草稿。',
+        '仅列已签约客户，不需要说明哪些合同未计入。', '只列出已签约客户（排除草稿）']) {
+        const answer = await ask(question);
+        assert.deepEqual(refs(answer), signed);
+        const { customers, sources: [prefetched, excluded, withoutFlag] } = calls.at(-1);
+        assert.deepEqual(excluded, []);
+        for (const items of [customers, prefetched, withoutFlag]) {
+          assert.deepEqual(items.map(c => c.id), ['signed-customer']);
+          assert.deepEqual(items[0].contracts.map(c => c.id).sort(), ['from-opportunity', 'order']);
+        }
+      }
+    } finally { overExplain = false; }
   });
   await t.test('未指定出处时也只列签约依据，明确追问排除原因可回查草稿合同', async () => {
     omitReferences = true;
@@ -569,7 +593,7 @@ test('问策面向两个指定账号，统计按研发中心范围计算，历�
       if (scopes.has(input.问题) || input.问题.includes('已签约')) {
         assert.deepEqual(input.当前签约范围.map(item => item.id), ['signed-customer']);
         assert.deepEqual(input.当前签约范围[0].contracts.map(item => item.id).sort(), ['from-opportunity', 'order']);
-        assert.deepEqual(input.未计入的合同记录.map(item => item.id), ['draft-order']);
+        assert.deepEqual(input.未计入的合同记录, []);
         if (input.问题 === '仅汇总已签约客户并附原件') {
           if (!Object.hasOwn(input, '已核对记录')) throw Object.assign(new Error('模型输出格式错误'), { status: 502, code: 'invalid_model_result' });
           assert.deepEqual(input.已核对记录, []);
