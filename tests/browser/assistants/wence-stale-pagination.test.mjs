@@ -8,7 +8,7 @@ import { closeBrowserApp } from '../fixtures/close-app.mjs';
 import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { openSidebarItem } from '../fixtures/sidebar.mjs';
 
-test('问策删除后，旧分页和旧分页的网络错误均不得覆盖新列表', { timeout: 90_000 }, async t => {
+async function openHistory(t, count) {
   const password = randomBytes(18).toString('base64url');
   const app = createApp({
     filename: ':memory:', initialPassword: password, initialAdmin: { username: 'admin' },
@@ -28,8 +28,8 @@ test('问策删除后，旧分页和旧分页的网络错误均不得覆盖新�
   await page.getByRole('button', { name: '登录', exact: true }).click();
   await page.getByRole('heading', { name: '需求池', exact: true }).waitFor();
 
-  // 仅向本用例的内存应用按业务接口提交，使用注入的本地固定回复。35 条足够连续两次换页。
-  for (let n = 1; n <= 35; n++) {
+  // 仅向本用例的内存应用按业务接口提交，使用注入的本地固定回复。
+  for (let n = 1; n <= count; n++) {
     const response = await page.request.post(origin + '/api/wence/chat', {
       headers: { Origin: origin }, data: { message: '请核对项目排期 ' + n, requestId: randomUUID() },
     });
@@ -40,6 +40,11 @@ test('问策删除后，旧分页和旧分页的网络错误均不得覆盖新�
   const older = history.getByRole('button', { name: '更早的对话', exact: true });
   const rows = history.locator('.conversation-history-open');
   const titles = () => rows.evaluateAll(items => items.map(item => item.title));
+  return { page, origin, history, older, rows, titles };
+}
+
+test('问策删除后，旧分页和旧分页的网络错误均不得覆盖新列表', { timeout: 90_000 }, async t => {
+  const { page, origin, history, older, rows, titles } = await openHistory(t, 35);
   const removed = [];
   for (const disconnect of [false, true]) {
     await older.waitFor();
@@ -71,6 +76,8 @@ test('问策删除后，旧分页和旧分页的网络错误均不得覆盖新�
       assert.equal(fresh.threads.at(-1).id, stale.threads[0].id);
       await history.getByTitle(stale.threads[0].title, { exact: true }).waitFor();
       assert.deepEqual(await titles(), fresh.threads.map(row => row.title));
+      // 新游标不应继续等待上一轮尚未返回的分页请求。
+      assert(await older.isVisible() && await older.isEnabled());
     } finally {
       release.resolve();
     }
@@ -87,4 +94,44 @@ test('问策删除后，旧分页和旧分页的网络错误均不得覆盖新�
   assert.equal(final.length, 33);
   assert.equal(new Set(final).size, 33);
   for (const title of removed) assert(!final.includes(title));
+});
+
+test('问策加载两页后删除，重读首页期间不能用旧游标跳过中间一页', { timeout: 90_000 }, async t => {
+  const { page, origin, history, older, rows, titles } = await openHistory(t, 62);
+  await older.click();
+  await rows.nth(59).waitFor();
+  const initial = await titles();
+  await page.route('**/api/wence?beforeTime=*', route => route.abort('connectionclosed'), { times: 1 });
+  await older.click();
+  await history.getByRole('alert').waitFor();
+
+  const pending = Promise.withResolvers(), release = Promise.withResolvers();
+  await page.route(origin + '/api/wence', async route => {
+    const response = await route.fetch();
+    pending.resolve(await response.json());
+    await release.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  try {
+    page.once('dialog', dialog => dialog.accept());
+    await history.getByRole('button', { name: '删除对话 · ' + initial[0], exact: true }).click();
+    const fresh = await pending.promise;
+    assert.equal(fresh.threads.length, 30);
+    await rows.nth(59).waitFor({ state: 'detached' });
+    assert(!(await older.isVisible() && await older.isEnabled()));
+  } finally {
+    release.resolve();
+  }
+  await rows.nth(30).waitFor({ state: 'detached' });
+  assert.equal(await history.getByRole('alert').count(), 0);
+  await older.click();
+  await rows.nth(59).waitFor();
+  await older.click();
+  await rows.nth(60).waitFor();
+  const final = await titles();
+  assert.deepEqual(final.slice(0, 59), initial.slice(1));
+  assert.equal(final.length, 61);
+  assert.equal(new Set(final).size, 61);
+  assert(!final.includes(initial[0]));
+  assert.equal(await older.count(), 0);
 });
