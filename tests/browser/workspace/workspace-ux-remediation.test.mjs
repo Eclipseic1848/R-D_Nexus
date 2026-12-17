@@ -703,3 +703,70 @@ test('版本规划返回已知需求时不等待工作区刷新', { timeout: 35_
   await back.click();
   await page.getByRole('heading', { name: requirement, exact: true, level: 1 }).waitFor();
 }));
+
+test('全局搜索翻页定位结果，详情返回原行，窄屏可清除条件', { timeout: 45_000 }, () => workspace(async ({ page, url, login }) => {
+  await page.goto(url);
+  await login('manager');
+  await page.locator('.search-trigger').click();
+  const results = page.locator('.list-results');
+  const rows = page.locator('.search-table tbody tr');
+  await page.getByRole('button', { name: '下一页', exact: true }).click();
+  await page.locator('.list-results:focus').waitFor();
+  assert.match(await results.getAttribute('aria-label'), /第 2 页/);
+  const top = await rows.first().boundingBox();
+  assert.ok(top.y >= 64 && top.y < 400);
+  const record = rows.nth(16).locator('.object-name');
+  await record.click();
+  await page.getByRole('tab', { name: '业务信息' }).waitFor();
+  await page.goBack();
+  await page.locator('.search-table .object-name:focus').waitFor();
+  assert.ok(await record.evaluate(el => el === document.activeElement && el.getBoundingClientRect().top > 0));
+  const field = page.getByLabel('搜索当前记录');
+  await field.fill('REQ-017');
+  await page.getByLabel('对象类型筛选').selectOption('Requirement');
+  await page.getByLabel('包含已归档').check();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 760 });
+    assert.ok(await page.locator('.search-filters select').evaluateAll(els => els.length === 3 && els.every(el => el.clientWidth >= 130)));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+  await page.getByRole('button', { name: '清除筛选', exact: true }).click();
+  assert.equal(await field.inputValue(), 'REQ-017');
+  assert.equal(await page.getByLabel('对象类型筛选').inputValue(), '');
+  assert.equal(await page.getByLabel('包含已归档').isChecked(), false);
+  await rows.locator('.object-name').first().click();
+  await page.locator('.record-primary-action').first().waitFor();
+  for (const width of [1000, 1001, 1024, 1251, 1280, 1366]) {
+    await page.setViewportSize({ width, height: 760 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    assert.ok((await page.locator('.page-heading h1').boundingBox()).height < 75);
+  }
+}));
+
+test('待办断网保留列表并可重读，快捷确认前展示日报依据', { timeout: 45_000 }, () => workspace(async ({ page, url, login }) => {
+  await page.goto(url);
+  await login('manager');
+  await page.locator('.search-trigger').waitFor();
+  const bell = page.getByRole('button', { name: '查看待办', exact: true });
+  const failed = page.getByRole('button', { name: '重新加载待办' });
+  let offline = true;
+  await page.route('**/api/state?**', route => offline ? route.abort('internetdisconnected') : route.continue());
+  await bell.click();
+  await failed.waitFor();
+  const row = page.locator('.inbox-table tr[data-record-id="LOG-CHEN-1110"]');
+  await row.waitFor();
+  await Promise.all([page.waitForRequest(/\/api\/state\?/), failed.click()]);
+  await page.locator('.inbox-refresh button:enabled').waitFor();
+  offline = false;
+  await bell.click();
+  await failed.waitFor({ state: 'hidden' });
+  await row.getByRole('button', { name: '确认日报' }).click();
+  const summary = page.getByRole('group', { name: '核对日报' });
+  for (const value of ['陈昱', '2026-11-10', '6.5 人时', '完成证据查询接口联调']) assert.ok((await summary.innerText()).includes(value));
+  assert.ok((await summary.locator('dd').nth(2).innerText()).length > 0);
+  const approval = page.getByLabel(/审批意见/);
+  await approval.fill('已核对当日填报内容');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '继续填写' }).click();
+  assert.equal(await approval.inputValue(), '已核对当日填报内容');
+}));

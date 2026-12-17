@@ -63,6 +63,7 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
   const stream = useAssistantStream(threadId ?? '', true);
   const key = draftScope(threadId);
   const [draft, setDraft] = useConversationDraft(drafts, key);
+  const [beforeExample, setBeforeExample] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [historyError, setHistoryError] = useState('');
@@ -75,6 +76,7 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
   useLayoutEffect(() => {
     setBusy(false);
     setError('');
+    setBeforeExample('');
     outgoing.current = null;
     return () => { view.current++; };
   }, [threadId]);
@@ -91,6 +93,7 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
         ...next, profile: next.profile ?? previous.profile, threads: mergeConversations(previous.threads, next.threads),
       } : next);
     } catch (cause) {
+      if (version !== historyVersion.current) return;
       if (cursor) throw cause;
       setHistoryError((cause as Error).message);
     }
@@ -115,6 +118,11 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
 
   function choose(id: string) {
     selectConversation(id || null);
+    input.current?.focus();
+  }
+  function restoreQuestion() {
+    setDraft(beforeExample);
+    setBeforeExample('');
     input.current?.focus();
   }
   const dialogueRoute = () => workspaceRoute('wence', new URLSearchParams(threadId ? { conversation: threadId } : ''));
@@ -187,19 +195,30 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
       </div> : profile ? <div className="wence-welcome">
         <p className="wence-description">{profile.role === 'center' ? '从研发中心的业务记录找依据，追问原因，比较下一步怎么做。' : profile.label}</p>
         <ul className="wence-examples" aria-label="提问示例">
-          {wenceExamples(profile).map(([topic, question]) => <li key={topic}><button type="button" disabled={busy} onClick={() => { setDraft(question); input.current?.focus(); }}>
+          {wenceExamples(profile).map(([topic, question]) => <li key={topic}><button type="button" disabled={busy} onClick={() => {
+            setBeforeExample(previous => previous || draft);
+            setDraft(question);
+            input.current?.focus();
+          }}>
             <span><strong>{topic}</strong><span>{question}</span></span><ArrowRight aria-hidden="true" size={15} />
           </button></li>)}
         </ul>
       </div> : !historyError && <p role="status">正在读取提问示例…</p>}
       {reading && !error && <p role="status">正在读取对话…</p>}
       {error && <p role="alert">{error} {reading && <button type="button" className="text-button" onClick={() => setReadAttempt(n => n + 1)}>重新读取</button>}</p>}
+      {beforeExample && <button type="button" className="text-button" disabled={busy} onClick={restoreQuestion}>恢复原问题</button>}
       <form className="wence-form" onSubmit={event => { event.preventDefault(); void send(); }}>
         <label className="wence-input-label" htmlFor="wence-question">向问策Agent 提问</label>
         <FollowUpInput id="wence-question" ref={input} rows={3} maxLength={6000} value={draft} readOnly={busy}
           followUp={!busy && !reading && !error && lastTurn?.role === 'assistant' ? lastTurn.replyMeta : undefined} onAccept={setDraft}
-          placeholder={profile?.role === 'center' ? '你想了解研发中心的哪件事？' : '你想了解哪件事？'} onChange={event => setDraft(event.target.value)}
-          onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
+          placeholder={profile?.role === 'center' ? '你想了解研发中心的哪件事？' : '你想了解哪件事？'} onChange={event => { setBeforeExample(''); setDraft(event.target.value); }}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(); }
+            if (beforeExample && !busy && (event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
+              event.preventDefault(); restoreQuestion();
+            }
+          }} />
         <button className="primary" type="submit" disabled={busy || reading || !draft.trim()}><Send size={16} aria-hidden="true" />发送</button>
       </form>
     </section>}
@@ -209,6 +228,7 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
         onChoose={choose}
         onDeleted={id => {
           setHistory(current => ({ ...current, threads: current.threads.filter(item => item.id !== id) }));
+          void loadHistory();
           drafts.write(draftScope(id), '');
           if (threadId === id) choose('');
         }}>

@@ -57,6 +57,17 @@ export function SidebarNavigation({ route, activeDomain, domainNames, domainIcon
     }
   }, [route, currentGroup, openGroup, activeDomain]);
 
+  useLayoutEffect(() => {
+    if (!accountOpen) return;
+    const account = accountButton.current?.parentElement;
+    const revealAccount = () => {
+      if (account?.contains(document.activeElement)) document.activeElement?.scrollIntoView({ block: 'nearest' });
+    };
+    revealAccount();
+    window.addEventListener('resize', revealAccount);
+    return () => window.removeEventListener('resize', revealAccount);
+  }, [accountOpen]);
+
   function pageButton(id: string) {
     const [name, Icon] = pages[id] ?? [domainNames[id], domainIcons[id]];
     const selected = activeDomain === id;
@@ -72,6 +83,7 @@ export function SidebarNavigation({ route, activeDomain, domainNames, domainIcon
     <div className="sidebar-shortcuts" data-tour="sidebar-shortcuts">
       {['workbench', 'inbox', 'work'].map(pageButton)}
     </div>
+    <div className="sidebar-scroll-area">
     <div className="sidebar-groups" ref={groupList}>
       {sections.map(({ id, name, icon: Icon, pages: children }) => {
         const expanded = openGroup === id;
@@ -108,5 +120,6 @@ export function SidebarNavigation({ route, activeDomain, domainNames, domainIcon
       </div>
     </div>
     {['active', 'unknown'].includes(logoutState) && <p role="alert" className="logout-error">{logoutState === 'active' ? '当前仍已登录。请重试退出。' : '暂时无法确认退出结果。连接恢复后请重试。'}</p>}
+    </div>
   </nav>;
 }

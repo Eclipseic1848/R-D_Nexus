@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, CheckCircle2, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
@@ -18,6 +18,7 @@ type Props = {
 type Reference = { id: string; title: string };
 type Preview = ResourceSchedule & { previewToken: string };
 const blank = { resourceId: '', allocatedTo: '', start: '', end: '', quantity: '', unitCode: '', capacity: '' };
+type Field = keyof typeof blank;
 const period = (start: string, end: string) => [start, end && end !== start ? end : ''].filter(Boolean).join(' 至 ');
 const resourceNumber = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 15 });
 const quantityText = (quantity: number | null, unit: string) => quantity == null ? '待核对' : `${resourceNumber.format(quantity)} ${unit}`;
@@ -80,8 +81,14 @@ export default function ResourceScheduling({ initialResourceId, allocationId, pl
   const [busy, setBusy] = useState<'review' | 'confirm' | ''>('');
   const [error, setError] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [endError, setEndError] = useState('');
-  const endDate = useRef<HTMLInputElement>(null);
+  const [invalid, setInvalid] = useState<{ field: Field; message: string } | null>(null);
+
+  useEffect(() => {
+    if (!invalid) return;
+    const control = document.getElementById('reservation-' + invalid.field);
+    control?.focus({ preventScroll: true });
+    control?.scrollIntoView({ block: 'center' });
+  }, [invalid]);
 
   useEffect(() => {
     let active = true;
@@ -102,29 +109,49 @@ export default function ResourceScheduling({ initialResourceId, allocationId, pl
     return () => { active = false; };
   }, [initialResourceId, allocationId, plan, loadAttempt]);
 
-  function update(key: keyof typeof blank, value: string) {
+  function update(key: Field, value: string) {
     setInput(current => ({ ...current, [key]: value }));
     setReview(null);
     setError('');
-    if (key === 'start' || key === 'end') setEndError('');
+    if (invalid?.field === key || (key === 'start' && invalid?.field === 'end')) setInvalid(null);
+  }
+
+  function fieldProps(key: Field) {
+    const id = 'reservation-' + key;
+    return {
+      id, required: true, value: input[key],
+      'aria-invalid': invalid?.field === key || undefined,
+      'aria-describedby': invalid?.field === key ? id + '-error' : undefined,
+    };
+  }
+
+  function fieldError(key: Field) {
+    return invalid?.field === key && <div className="error" role="alert" id={'reservation-' + key + '-error'}>{invalid.message}</div>;
+  }
+
+  function inputField(key: Field, label: string, type: 'date' | 'number' | 'text') {
+    return <div className="field">
+      <label htmlFor={'reservation-' + key}>{label}</label>
+      <input {...fieldProps(key)} type={type} step={type === 'number' ? 'any' : undefined} onChange={event => update(key, event.target.value)} />
+      {fieldError(key)}
+    </div>;
   }
 
   async function preview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const quantity = Number(input.quantity), capacity = Number(input.capacity), unitCode = input.unitCode.trim();
-    if (input.start && input.end && input.end < input.start) {
+    if (!input.resourceId) return setInvalid({ field: 'resourceId', message: '请选择预约资源。' });
+    if (!input.allocatedTo) return setInvalid({ field: 'allocatedTo', message: '请选择使用人员或工作。' });
+    if (!input.start) return setInvalid({ field: 'start', message: '请填写开始日期。' });
+    if (!input.end) return setInvalid({ field: 'end', message: '请填写结束日期。' });
+    if (input.end < input.start) {
       const [year, month, day] = input.start.split('-').map(Number);
-      setEndError(`结束日期不能早于 ${year} 年 ${month} 月 ${day} 日。`);
-      endDate.current?.focus();
-      return;
+      return setInvalid({ field: 'end', message: `结束日期不能早于 ${year} 年 ${month} 月 ${day} 日。` });
     }
-    if (!input.resourceId || !input.allocatedTo || !input.start || !input.end) {
-      setError('请选择资源和使用方，填写预约起止日期。');
-      return;
-    }
-    if (!Number.isFinite(quantity) || quantity <= 0 || !input.capacity || !Number.isFinite(capacity) || capacity < 0 || !unitCode) {
-      setError('请填写申请数量和数量单位。申请数量须大于零，确认容量可填零。');
-      return;
+    if (!Number.isFinite(quantity) || quantity <= 0) return setInvalid({ field: 'quantity', message: '请填写大于零的申请数量。' });
+    if (!unitCode) return setInvalid({ field: 'unitCode', message: '请填写数量单位。' });
+    if (!input.capacity.trim() || !Number.isFinite(capacity) || capacity < 0) {
+      return setInvalid({ field: 'capacity', message: '请填写确认容量，容量可以为零。' });
     }
     const query = { ...input, quantity, capacity, unitCode, ...(allocationId && { allocationId }) };
     setError('');
@@ -178,22 +205,25 @@ export default function ResourceScheduling({ initialResourceId, allocationId, pl
       <h2>预约安排</h2>
       {options.resources.length && options.uses.length ? <form noValidate onSubmit={preview}>
         <fieldset className="form-grid rs-fields" disabled={!!busy}>
-          <label className="field"><span>预约资源</span><select aria-label="预约资源" required value={input.resourceId} onChange={event => update('resourceId', event.target.value)}>
-            <option value="">选择预约资源</option>{options.resources.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
-          </select></label>
-          <label className="field"><span>使用人员或工作</span><select aria-label="使用人员或工作" required value={input.allocatedTo} onChange={event => update('allocatedTo', event.target.value)}>
-            <option value="">选择使用人员或工作</option>{options.uses.map(item => <option key={item.id} value={item.id}>{item.title}{item.project ? ` · ${item.project.title}` : ''}</option>)}
-          </select></label>
-          <label className="field"><span>开始日期</span><input type="date" required value={input.start} onChange={event => update('start', event.target.value)} /></label>
           <div className="field">
-            <label className="field"><span>结束日期</span><input ref={endDate} type="date" required value={input.end}
-              aria-invalid={endError ? true : undefined} aria-describedby={endError ? 'reservation-end-error' : undefined}
-              onChange={event => update('end', event.target.value)} /></label>
-            {endError && <small className="error" role="alert" id="reservation-end-error">{endError}</small>}
+            <label htmlFor="reservation-resourceId">预约资源</label>
+            <select {...fieldProps('resourceId')} onChange={event => update('resourceId', event.target.value)}>
+              <option value="">选择预约资源</option>{options.resources.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+            </select>
+            {fieldError('resourceId')}
           </div>
-          <label className="field"><span>申请数量</span><input type="number" step="any" required value={input.quantity} onChange={event => update('quantity', event.target.value)} /></label>
-          <label className="field"><span>数量单位</span><input required value={input.unitCode} onChange={event => update('unitCode', event.target.value)} /></label>
-          <label className="field"><span>确认容量</span><input type="number" step="any" required value={input.capacity} onChange={event => update('capacity', event.target.value)} /></label>
+          <div className="field">
+            <label htmlFor="reservation-allocatedTo">使用人员或工作</label>
+            <select {...fieldProps('allocatedTo')} onChange={event => update('allocatedTo', event.target.value)}>
+              <option value="">选择使用人员或工作</option>{options.uses.map(item => <option key={item.id} value={item.id}>{item.title}{item.project ? ` · ${item.project.title}` : ''}</option>)}
+            </select>
+            {fieldError('allocatedTo')}
+          </div>
+          {inputField('start', '开始日期', 'date')}
+          {inputField('end', '结束日期', 'date')}
+          {inputField('quantity', '申请数量', 'number')}
+          {inputField('unitCode', '数量单位', 'text')}
+          {inputField('capacity', '确认容量', 'number')}
         </fieldset>
         <button type="submit" className="primary" {...assistantPurposeProps('resource-scheduling')} disabled={!!busy}><Sparkles size={16} aria-hidden="true" />核对可用时段</button>
         {busy === 'review' && <span className="rs-busy" role="status">正在核对…</span>}

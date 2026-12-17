@@ -14,6 +14,7 @@ import { useConversationSkills } from '../skills/TurnSkillPicker.tsx';
 
 type SharedProps = { back: () => void; open: (id: string) => void };
 type LoadResponse<T> = { path: string; data: T | null; error: string };
+type WeeklyDraft = { description: string; basisToken?: string; savedDescription?: string };
 
 const categories = ['已验收产出', '里程碑偏差', '阻塞事项', '待协调事项'] as const;
 const types = { planned: '周内计划', crossWeek: '跨周安排', submitted: '待确认', confirmed: '已确认', returned: '已退回' };
@@ -62,7 +63,12 @@ function ProjectReport({ path, initial, open, refresh, draftKey, canUseSkills, i
   const [view, setView] = useState(initial);
   const stream = useAssistantStream(draftKey);
   const skills = useConversationSkills('project-weekly-review', canUseSkills);
-  const [description, setDescription] = useState(() => readDraft<string>(draftKey) ?? initial.saved?.description ?? '');
+  const [draft, setDraft] = useState<WeeklyDraft | undefined>(() => {
+    const stored = readDraft<WeeklyDraft | string>(draftKey);
+    // 旧版只暂存正文，无法确定它依据的周报版本，需与当前内容核对。
+    return typeof stored === 'string' ? { description: stored } : stored;
+  });
+  const description = draft?.description ?? view.saved?.description ?? '';
   const [proposal, setProposal] = useState<string | null>(null);
   const [question, setQuestion] = useState('');
   const [history, setHistory] = useState<{ question: string; answer: string; result?: RunResult }[]>([]);
@@ -70,7 +76,9 @@ function ProjectReport({ path, initial, open, refresh, draftKey, canUseSkills, i
   const [selection, setSelection] = useState('');
   const previewHeading = useRef<HTMLHeadingElement>(null);
   const [operation, setOperation] = useState<'organize' | 'revise' | 'save' | 'reload' | ''>('');
-  const [stale, setStale] = useState(false);
+  const [needsReload, setNeedsReload] = useState(false);
+  const needsReview = !!draft && draft.basisToken !== view.basisToken;
+  const stale = needsReload || needsReview;
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -78,9 +86,14 @@ function ProjectReport({ path, initial, open, refresh, draftKey, canUseSkills, i
     if (proposal !== null) previewHeading.current?.focus();
   }, [proposal]);
 
-  function editDescription(next: string) {
-    writeDraft(draftKey, next === (view.saved?.description ?? '') ? undefined : next);
-    setDescription(next);
+  function keepDraft(next: WeeklyDraft | undefined) {
+    writeDraft(draftKey, next);
+    setDraft(next);
+  }
+
+  function editDescription(next: string, basis = view) {
+    const savedDescription = basis.saved?.description ?? '';
+    keepDraft(next === savedDescription ? undefined : { description: next, basisToken: basis.basisToken, savedDescription });
     setSelection(''); setProposal(null);
     setNotice('');
   }
@@ -94,13 +107,12 @@ function ProjectReport({ path, initial, open, refresh, draftKey, canUseSkills, i
       const changed: string[] = categories.filter(category => JSON.stringify(view.facts.filter(item => item.category === category))
         !== JSON.stringify(latest.facts.filter(item => item.category === category)));
       if (view.project.title !== latest.project.title) changed.unshift('项目信息');
-      const savedBefore = view.saved?.description ?? '';
       const savedNow = latest.saved?.description ?? '';
-      if (description === savedBefore) setDescription(savedNow);
-      if (description !== savedBefore && savedBefore !== savedNow) changed.unshift('已保存周报');
+      if (draft && draft.savedDescription !== savedNow) changed.unshift('已保存周报');
+      if (draft && (draft.savedDescription === savedNow || description === savedNow)) editDescription(description, latest);
       setView(latest);
       setProposal(null);
-      setStale(false);
+      setNeedsReload(false);
       setNotice(changed.length ? `已重新核对，${changed.join('、')}有更新。` : '已重新核对本周依据。');
     } catch (failure) { setError((failure as Error).message); }
     finally { setOperation(''); }
@@ -127,9 +139,10 @@ function ProjectReport({ path, initial, open, refresh, draftKey, canUseSkills, i
         if (result.description !== description || proposal !== null) setProposal(result.description);
       }
       else {
-        if (readDraft<string>(draftKey) === description) writeDraft(draftKey);
+        const current = readDraft<WeeklyDraft>(draftKey);
+        if (current?.description === description && current.basisToken === view.basisToken) writeDraft(draftKey);
+        setDraft(undefined);
         setView(result);
-        setDescription(result.saved?.description ?? description);
         setProposal(null);
         setNotice('项目周报已保存');
         await refresh();
@@ -137,7 +150,7 @@ function ProjectReport({ path, initial, open, refresh, draftKey, canUseSkills, i
     } catch (failure) {
       if (isAssistantStreamAbort(failure)) return;
       const issue = failure as Error & { status?: number };
-      setStale(issue.status === 409);
+      setNeedsReload(issue.status === 409);
       setError(issue.status === 409 ? '周报依据已更新，请重新核对后保存。' : issue.message);
     }
     finally { setOperation(''); }
@@ -165,8 +178,19 @@ function ProjectReport({ path, initial, open, refresh, draftKey, canUseSkills, i
       </section>;
     })}
     <form onSubmit={submit}>
+      {needsReview && <section className="weekly-proposal" aria-label="核对周报草稿">
+        <p role="alert">请对照最新依据和已保存周报，核对下方的草稿。</p>
+        {view.saved && <label className="field"><span>最新已保存周报</span>
+          <textarea readOnly rows={6} value={view.saved.description} /></label>}
+        <div className="button-row">
+          <button type="button" onClick={() => editDescription(description)}>已核对，保留我的修改</button>
+          <button type="button" onClick={() => editDescription(view.saved?.description ?? '')}>
+            {view.saved ? '采用最新已保存周报' : '放弃草稿'}</button>
+        </div>
+      </section>}
       <label className="field"><span>周报正文</span><textarea value={description} rows={9} maxLength={6000}
-        disabled={!!operation} onChange={event => editDescription(event.target.value)}
+        disabled={!!operation} onChange={event => needsReview
+          ? keepDraft({ ...draft, description: event.target.value }) : editDescription(event.target.value)}
         onSelect={event => { const area = event.currentTarget; setSelection(area.value.slice(area.selectionStart, area.selectionEnd)); }} /></label>
       {skills.controls(!!operation)}
       <div className="button-row">
@@ -191,7 +215,7 @@ function ProjectReport({ path, initial, open, refresh, draftKey, canUseSkills, i
       <AssistantStreamFeedback stream={stream} />
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert" className="error">{error}</p>}
-      {stale && <button type="button" disabled={!!operation} onClick={reloadBasis}>
+      {needsReload && <button type="button" disabled={!!operation} onClick={reloadBasis}>
         {operation === 'reload' ? '正在核对依据…' : '重新核对依据'}
       </button>}
     </form>

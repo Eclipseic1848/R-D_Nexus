@@ -81,6 +81,25 @@ test('员工在窄屏用键盘搜索、收藏、回查和就地恢复读取', { 
   const history = page.getByRole('region', { name: '近期使用' });
   const favoritePosition = await title.boundingBox(), historyPosition = await history.boundingBox();
   assert.ok(favoritePosition.y < historyPosition.y);
+  // 先切到广场再返回取消结果，广场保留在架条目，仅移除星标。
+  const held = Promise.withResolvers(), release = Promise.withResolvers();
+  await page.route('**/api/skill-center/star', async route => {
+    held.resolve();
+    await release.promise;
+    await route.fallback();
+  }, { times: 1 });
+  await press(page.getByRole('button', { name: '取消收藏：' + skill.displayName, exact: true }));
+  await held.promise;
+  await press(page.getByRole('button', { name: '技能广场', exact: true }));
+  await page.getByRole('heading', { name: skill.displayName, exact: true }).waitFor();
+  release.resolve();
+  const star = page.getByRole('button', { name: '收藏并启用：' + skill.displayName, exact: true });
+  await star.waitFor();
+  assert.equal(await star.getAttribute('aria-pressed'), 'false');
+  await press(star);
+  await page.getByRole('button', { name: '取消收藏：' + skill.displayName, exact: true }).waitFor();
+  await press(page.getByRole('button', { name: '我的技能', exact: true }));
+  await history.waitFor();
   await press(page.getByRole('button', { name: '取消收藏：' + skill.displayName, exact: true }));
   await page.getByRole('status').filter({ hasText: '已取消收藏' }).waitFor();
   await page.getByRole('status').filter({ hasText: '还没有收藏办理方法' }).waitFor();

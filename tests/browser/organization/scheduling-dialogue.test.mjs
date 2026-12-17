@@ -175,6 +175,26 @@ test('任务及设备的对话可连续查证并带入原确认表，成员只�
   await endDate.fill(next);
   assert.equal(await manager.getByLabel('预约资源').inputValue(), resource);
   assert.equal(await manager.getByLabel('使用人员或工作').inputValue(), taskId);
+  await manager.setViewportSize({ width: 390, height: 667 });
+  for (const [name, value] of [['申请数量', ''], ['申请数量', '0'], ['数量单位', ' '], ['确认容量', ''], ['确认容量', '-1']]) {
+    const field = manager.getByLabel(name, { exact: true });
+    const original = await field.inputValue();
+    await field.fill(value);
+    await button('核对可用时段').click();
+    const message = manager.getByRole('alert').filter({ hasText: name });
+    await message.waitFor();
+    await field.and(manager.locator(':focus')).waitFor();
+    assert.equal(await field.getAttribute('aria-describedby'), await message.getAttribute('id'));
+    assert.ok(await message.evaluate(el => el.getBoundingClientRect().top >= document.querySelector('.topbar').getBoundingClientRect().bottom
+      && el.getBoundingClientRect().bottom <= innerHeight));
+    await field.fill(original);
+  }
+  const capacity = manager.getByLabel('确认容量', { exact: true });
+  await capacity.fill('0');
+  await button('核对可用时段').click();
+  await manager.getByRole('region', { name: '预约核对结果' }).getByText(/确认容量 0 台/u).waitFor();
+  await capacity.fill('1');
+  await manager.setViewportSize({ width: 1280, height: 720 });
   await button('核对可用时段').click(); await manager.getByLabel('确认意见').fill('已核对使用方和校准期');
   await button('确认资源预约').click(); await button('查看资源预约').click();
   await manager.waitForURL(url => decodeURIComponent(url.hash).includes('record/ResourceAllocation-'));

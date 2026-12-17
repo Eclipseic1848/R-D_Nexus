@@ -121,6 +121,14 @@ test('工作助手生成中及历史均保留答复层级，评价仍可回查�
   await guide.getByRole('button', { name: '下一步' }).click();
   await guide.getByRole('heading', { name: '标为已处理' }).waitFor();
   await guide.getByRole('button', { name: '完成' }).click();
+  await actions.getByRole('button', { name: '评价原因', exact: true }).click();
+  const amended = '请补充新的验收时间。';
+  await actions.getByLabel('评价原因（选填）').fill(amended);
+  await actions.getByRole('button', { name: '保存原因' }).click();
+  await actions.getByLabel('评价原因（选填）').waitFor({ state: 'detached' });
+  await panel.getByRole('button', { name: '标为已处理' }).click();
+  await panel.getByText('反馈内容或处理状态已变化，请核对最新反馈。').waitFor();
+  await panel.getByText(amended, { exact: true }).waitFor();
   await panel.getByRole('button', { name: '标为已处理' }).click();
   await panel.getByText('没有符合条件的反馈。').waitFor();
   await replay.click();

@@ -151,6 +151,20 @@ export function RecordForm({ catalog, records, record, latest, onResolve, initia
   </form>;
 }
 
+function WorkLogSummary({ data, records }) {
+  const name = id => titleOf(records.find(item => item.id === id)) || '未填写';
+  return <fieldset className="business-form-section">
+    <legend>核对日报</legend>
+    <dl className="bd-fields">
+      <div className="bd-field"><dt>填报人</dt><dd>{name(data.workAssignee)}</dd></div>
+      <div className="bd-field"><dt>工作日期</dt><dd>{data.reportedDate}</dd></div>
+      <div className="bd-field"><dt>关联工作</dt><dd>{name(data.workFor)}</dd></div>
+      <div className="bd-field"><dt>实际投入</dt><dd>{data.effortValue} {effortUnitNames[data.effortUnit]}</dd></div>
+      <div className="bd-field"><dt>工作内容</dt><dd>{data.description || '未填写'}</dd></div>
+    </dl>
+  </fieldset>;
+}
+
 export function ActionForm({ action, catalog, record, records, initialInput, save, busy, onDirtyChange }) {
   const [input, setInput] = useState(() => ({ ...Object.fromEntries((action.fields || []).filter(field => field.default !== undefined).map(field => [field.key || field.name, field.default])), ...initialInput }));
   const initialValues = useRef(JSON.stringify(input));
@@ -175,6 +189,8 @@ export function ActionForm({ action, catalog, record, records, initialInput, sav
     save(payload, attempt.current.requestId);
   }
   return <form onSubmit={submit} aria-busy={busy || undefined}>
+    {record?.type === 'WorkLog' && ['worklog.confirm', 'worklog.return'].includes(action.id) &&
+      <WorkLogSummary data={record.data} records={records} />}
     {action.description && action.description !== action.label && <div className="form-intro">{action.description}</div>}
     <fieldset className="form-grid record-form-controls" disabled={busy}>{(action.fields || []).map(field => {
       const key = field.key || field.name, val = input[key] ?? field.default ?? '';

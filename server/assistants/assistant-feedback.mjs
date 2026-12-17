@@ -113,7 +113,8 @@ export function createFeedback(store, canReadSource, capabilityLabel) {
       if (!source) fail(404, '这条回复已无法评价');
       if (rating === null) db.prepare('DELETE FROM assistant_feedback WHERE id=? AND username=?').run(id, actor.id);
       else db.prepare(`INSERT INTO assistant_feedback VALUES(?,?,?,?,?,'pending',?) ON CONFLICT(id) DO UPDATE
-        SET rating=excluded.rating,reason=excluded.reason,status='pending',updatedAt=excluded.updatedAt
+        SET rating=excluded.rating,reason=excluded.reason,status='pending',
+          updatedAt=max(excluded.updatedAt,strftime('%Y-%m-%dT%H:%M:%fZ',assistant_feedback.updatedAt,'+0.001 seconds'))
         WHERE assistant_feedback.username=excluded.username AND (assistant_feedback.rating<>excluded.rating OR assistant_feedback.reason<>excluded.reason)`)
         .run(id, actor.id, source.assistant, rating, reason.trim(), new Date().toISOString());
       return { rating, reason: rating ? reason.trim() : '' };
@@ -133,12 +134,15 @@ export function createFeedback(store, canReadSource, capabilityLabel) {
       if (!row) fail(404, '反馈已撤回');
       const entry = entryFor(row.username, id, actor);
       store.audit(actor.id, 'assistant.feedback.view', id, '成功', '查看单条助手反馈');
-      return { reason: entry || row.assistant !== labels.wence ? row.reason : '', question: entry?.question || '', answer: entry ? answerText(entry.target) : '' };
+      return { updatedAt: row.updatedAt, rating: row.rating, status: row.status,
+        reason: entry || row.assistant !== labels.wence ? row.reason : '', question: entry?.question || '', answer: entry ? answerText(entry.target) : '' };
     },
     resolve(actor, id, input) {
       if (input.status !== 'resolved') fail(400, '请选择有效的处理状态');
       return store.transaction(() => {
-        if (!one.get(id)) fail(404, '反馈已撤回');
+        const row = one.get(id);
+        if (!row) fail(404, '反馈已撤回');
+        if (row.status !== 'pending' || row.updatedAt !== input.updatedAt) fail(409, '反馈内容或处理状态已变化，请核对最新反馈。');
         db.prepare("UPDATE assistant_feedback SET status='resolved' WHERE id=?").run(id);
         store.audit(actor.id, 'assistant.feedback.resolve', id, '成功', '已处理助手反馈');
         return { status: 'resolved' };

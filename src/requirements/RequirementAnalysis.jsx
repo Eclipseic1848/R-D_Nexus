@@ -96,9 +96,16 @@ function Assessment({ analysis, thread, busy, savedItems, lastReplyAt, canSave, 
   </section>;
 }
 
-function ReviewDialog({ item, thread, changes, saved, saving, error, onChange, onClose, onSave, onReload }) {
+function ReviewDialog({ item, thread, draft, saved, saving, error, onChange, onClose, onSave, onReload, openRecord }) {
   const dialog = useRef(null);
-  const values = { ...item, ...changes };
+  const alert = useRef(null);
+  const [reviewed, setReviewed] = useState(false);
+  const values = { ...item, ...draft?.fields };
+  const changed = draft && draft.updatedAt !== thread.updatedAt && Object.keys(draft.fields).length > 0;
+  const details = error?.details;
+  const latest = details?.latest ?? (changed ? Object.fromEntries(Object.keys(draft.fields).map(field => [field, item[field]])) : null);
+  const reload = details?.conflict === 'analysis';
+  const locked = reload || details?.conflict === 'review';
   const needsBasis = estimates.some(field => values[field]?.trim() && values[field].trim() !== (item[field] || '').trim());
   useEffect(() => {
     const element = dialog.current;
@@ -106,6 +113,10 @@ function ReviewDialog({ item, thread, changes, saved, saving, error, onChange, o
     element.querySelector('input')?.focus();
     return () => element.close();
   }, []);
+  useEffect(() => {
+    setReviewed(false);
+    alert.current?.focus();
+  }, [error]);
 
   return <dialog className="dialog rna-review-dialog" ref={dialog} data-tour-page="analysis/confirm" aria-labelledby="rna-review-title" onCancel={event => {
     event.preventDefault();
@@ -116,25 +127,44 @@ function ReviewDialog({ item, thread, changes, saved, saving, error, onChange, o
       <span data-tour-replay-slot="" />
       <button type="button" className="icon-button" aria-label="关闭编辑" disabled={saving} onClick={onClose}><X size={20} /></button>
     </header>
-    <form onSubmit={onSave}>
+    <form onSubmit={event => {
+      event.preventDefault();
+      if (!locked && (!latest || reviewed)) onSave(details?.version);
+    }}>
       <div className="dialog-content rna-review-content">
+        {(error || changed) && <p className="rna-input-error" role="alert" tabIndex={-1} ref={alert}>
+          {error?.message || '评估已有更新，请对照最新评估核对之前的修改。'}
+        </p>}
+        {latest && !locked && <section className="rna-review-compare">
+          <h3>{details?.latest ? '最新需求详情' : '最新评估'}</h3>
+          {Object.entries(latest).map(([field, value]) => <div key={field}>
+            <strong>{assessmentLabels[field]}</strong>
+            <p>{value || '未填写'}</p>
+            <button type="button" className="text-button" disabled={saving}
+              onClick={() => onChange({ [field]: value || '', ...(details?.latest && field === 'description' && { scope: '' }) })}>
+              采用最新{assessmentLabels[field]}</button>
+          </div>)}
+          <label><input type="checkbox" checked={reviewed} disabled={saving} onChange={event => setReviewed(event.target.checked)} />
+            已核对最新内容，按下方表单保存</label>
+        </section>}
         <fieldset className="rna-review-fields" disabled={saving}>
           {reviewFields.map(field => <label key={field} className={`field ${estimates.includes(field) ? '' : 'rna-review-wide'}`}>
             <span>{assessmentLabels[field]}{field === 'estimateBasis' && needsBasis ? '（必填）' : ''}</span>
             {field === 'title'
-              ? <input required maxLength={160} value={values[field] || ''} onChange={event => onChange(field, event.target.value)} />
+              ? <input required maxLength={160} value={values[field] || ''} onChange={event => onChange({ [field]: event.target.value })} />
               : <textarea rows={estimates.includes(field) ? 2 : 3} required={field === 'estimateBasis' && needsBasis} maxLength={4000} value={values[field] || ''}
                   placeholder={field === 'estimateBasis' ? '填写对应的计算方式或材料出处' : undefined}
-                  onChange={event => onChange(field, event.target.value)} />}
+                  onChange={event => onChange({ [field]: event.target.value })} />}
           </label>)}
         </fieldset>
         <Evidence evidence={item.evidence} thread={thread} inline />
-        {error && <p className="rna-input-error" role="alert">{error.message}</p>}
       </div>
       <footer className="form-footer rna-review-footer">
         <button type="button" disabled={saving} onClick={onClose}>返回评估</button>
-        {error?.status === 409 && <button type="button" onClick={onReload}>查看最新评估</button>}
-        <button type="submit" className="primary" disabled={saving || !values.title?.trim() || (needsBasis && !values.estimateBasis?.trim())}>
+        {reload && <button type="button" onClick={onReload}>查看最新评估</button>}
+        {saved && (details?.conflict === 'record' || details?.conflict === 'review') && <button type="button" disabled={saving} onClick={() => openRecord(saved.recordId)}>
+          {details?.conflict === 'review' ? '打开需求办理变更' : '核对需求详情'}</button>}
+        <button type="submit" className="primary" disabled={saving || locked || Boolean(latest && !reviewed) || !values.title?.trim() || (needsBasis && !values.estimateBasis?.trim())}>
           {saving ? '正在保存…' : saved ? '确认并更新需求' : '确认并保存到需求池'}
         </button>
       </footer>
@@ -149,7 +179,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
   const [threads, setThreads] = useState([]);
   const [nextCursor, setNextCursor] = useState(null);
   const [activeId, setActiveId] = useState(() => threadId ?? analysisDrafts.threads.get(entryId) ?? '');
-  const { composers } = analysisDrafts;
+  const { composers, reviews } = analysisDrafts;
   const composerKey = activeId ? threadComposerKey(activeId) : newComposerKey(entryId);
   const [, refreshComposer] = useReducer(revision => revision + 1, 0);
   const loadGeneration = useRef(null);
@@ -168,7 +198,6 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
   const [pending, setPending] = useState(null);
   const stream = useAssistantStream(activeId);
   const [editingId, setEditingId] = useState('');
-  const [drafts, setDrafts] = useState({});
   const [reviewError, setReviewError] = useState(null);
   const [saving, setSaving] = useState(false);
   const messageList = useRef(null);
@@ -193,6 +222,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     clearSkillLink();
   }, [canUseSkills, initialSkill, initialTurn, loading, loadError, missingThread, composers, composerKey, clearSkillLink, skillReturned]);
   const editing = thread?.analysis?.requirements?.find(item => item.id === editingId);
+  const draft = reviews.get(activeId)?.get(editingId);
   const messages = thread?.messages || [];
   const materialNames = new Map(thread?.materials?.map(item => [item.id, item.name]));
   const canSend = !loading && !submitting && !saving && !loadError && (!canUseSkills || !skillChoices.unavailable)
@@ -264,31 +294,31 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     setReviewError(null);
   }
 
-  function updateDraft(field, value) {
-    setDrafts(current => {
-      const next = { ...current[editingId] };
-      if (value === (editing[field] || '')) delete next[field];
-      else next[field] = value;
-      return { ...current, [editingId]: next };
+  function updateDraft(changes, conflict) {
+    const fields = { ...draft?.fields };
+    for (const [field, value] of Object.entries(changes)) {
+      if (value === (editing[field] || '')) delete fields[field];
+      else fields[field] = value;
+    }
+    if (!reviews.has(activeId)) reviews.set(activeId, new Map());
+    reviews.get(activeId).set(editingId, {
+      updatedAt: conflict ? thread.updatedAt : draft?.updatedAt ?? thread.updatedAt,
+      fields, conflict: conflict ?? draft?.conflict,
     });
+    refreshComposer();
   }
 
-  async function saveReview(event) {
-    event.preventDefault();
+  async function saveReview(reviewedVersion) {
     if (saving || !editing) return;
     setSaving(true);
-    setReviewError(null);
     try {
       const { thread: updated } = await api('/requirement-analysis/confirm', {
-        threadId: thread.id, updatedAt: thread.updatedAt, itemId: editingId, fields: drafts[editingId] || {},
+        threadId: thread.id, updatedAt: thread.updatedAt, itemId: editingId, fields: draft?.fields || {}, reviewedVersion,
       });
       setThreads(current => [updated, ...current.filter(item => item.id !== updated.id)]);
-      setDrafts(current => {
-        const next = { ...current };
-        delete next[editingId];
-        return next;
-      });
+      reviews.get(activeId)?.delete(editingId);
     } catch (error) {
+      if (error.details?.conflict) updateDraft({}, error);
       setReviewError(error);
       setSaving(false);
       return;
@@ -429,6 +459,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
           disabled={loading || submitting || saving || !!loadError} onChoose={chooseThread} onDeleted={id => {
             setThreads(current => current.filter(item => item.id !== id));
             composers.delete(threadComposerKey(id));
+            reviews.delete(id);
             if (id === activeId) {
               closeReview();
               chooseThread('');
@@ -445,7 +476,8 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     </div>
     </div>
     {thread && <AnalysisLearning thread={thread} user={user} openRecord={openRecord} canMaintainSkills={canMaintainSkills} />}
-    {editing && !loading && <ReviewDialog item={editing} thread={thread} changes={drafts[editingId]} saved={thread.savedItems?.[editingId]} saving={saving} error={reviewError}
+    {editing && !loading && <ReviewDialog item={editing} thread={thread} draft={draft} saved={thread.savedItems?.[editingId]} saving={saving}
+      error={reviewError || (draft?.updatedAt === thread.updatedAt ? draft?.conflict : null)} openRecord={openRecord}
       onChange={updateDraft} onClose={closeReview} onSave={saveReview} onReload={reloadReview} />}
     </>}
   </>;

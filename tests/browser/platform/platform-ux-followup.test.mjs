@@ -27,6 +27,136 @@ async function workspace(t) {
   return { app, page, button, login };
 }
 
+async function fitsPanel(locator) {
+  await locator.first().waitFor();
+  assert.ok(await locator.evaluateAll(elements => elements.every(element => {
+    const bounds = element.getBoundingClientRect();
+    const panel = element.closest('.panel').getBoundingClientRect();
+    return bounds.left >= panel.left && bounds.right <= panel.right && bounds.width > 0;
+  })));
+}
+
+test('业务对象切换窄屏后可核对治理和新增，约束表独立滚动', { timeout: 35_000 }, async t => {
+  const { page, login, button } = await workspace(t);
+  await login('admin');
+  await openSidebarItem(page, '平台能力', '本体中心');
+  const actions = page.locator('.class-detail .heading-actions button');
+  for (const width of [768, 701, 700, 390, 320]) {
+    await page.setViewportSize({ width, height: 820 });
+    await fitsPanel(actions);
+    assert.equal(await actions.count(), 2);
+    const table = page.locator('.model-fields');
+    await fitsPanel(table);
+    if (width <= 390) assert.ok(await table.evaluate(el => {
+      el.scrollLeft = 50;
+      return el.scrollLeft === 50 && getComputedStyle(el).overflowX === 'auto';
+    }));
+  }
+  await button('核对治理影响').click();
+  await button('返回本体中心').click();
+  await button('新增需求').click();
+  await page.getByRole('dialog').waitFor();
+});
+
+test('基础档案新增菜单可退出，核对治理后回到同一筛选、页码和按钮', { timeout: 35_000 }, async t => {
+  const { page, login, button } = await workspace(t);
+  await login('admin');
+  await openSidebarItem(page, '数据与治理', '数据治理');
+  await page.getByRole('tab', { name: /^基础档案/u }).click();
+  const more = button('其他新增类型'), options = page.locator('.create-options');
+  const search = page.getByRole('textbox', { name: '搜索当前记录' });
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 820 });
+    await more.click();
+    await fitsPanel(options);
+    await options.locator('button').first().press('Escape');
+    await more.and(page.locator(':focus')).waitFor();
+    assert.equal(await more.getAttribute('aria-expanded'), 'false');
+    await more.click();
+    await options.locator('button').last().press('Tab');
+    await search.and(page.locator(':focus')).waitFor();
+    assert.equal(await options.count(), 0);
+    await more.click();
+    await more.press('Shift+Tab');
+    assert.equal(await options.count(), 0);
+    await more.click();
+    await page.locator('.management-toolbar h2').click();
+    assert.equal(await options.count(), 0);
+  }
+  await search.fill('状态');
+  await button('下一页').click();
+  const source = page.url();
+  const review = page.locator('.management-toolbar').getByRole('button', { name: '核对治理影响' });
+  await review.click();
+  await button('返回数据治理').click();
+  await review.and(page.locator(':focus')).waitFor();
+  assert.equal(await search.inputValue(), '状态');
+  assert.equal(page.url(), source);
+  await more.click();
+  await options.locator('button').first().click();
+  await page.getByRole('dialog').waitFor();
+  assert.equal(await options.count(), 0);
+});
+
+test('手机展开账户后切换短横屏，主导航和账户操作均可滚动到达', { timeout: 35_000 }, async t => {
+  const { page, login, button } = await workspace(t);
+  await login('manager');
+  await page.setViewportSize({ width: 390, height: 820 });
+  await button('打开导航').click();
+  const account = button('我的账户');
+  await account.click();
+  for (const [width, height] of [[667, 320], [812, 375], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    assert.equal(await account.getAttribute('aria-expanded'), 'true');
+    await page.waitForFunction(() => document.querySelector('.sidebar-account-toggle').getBoundingClientRect().bottom <= innerHeight);
+    for (const item of [button('研发交付'), button('退出登录'), account]) {
+      await item.scrollIntoViewIfNeeded();
+      const box = await item.boundingBox();
+      assert.ok(box.y >= 0 && box.y + box.height <= height);
+      await item.click({ trial: true });
+    }
+  }
+  await account.press('Tab');
+  await button('我的记忆').and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await account.getAttribute('aria-expanded'), 'false');
+  await account.and(page.locator(':focus')).waitFor();
+});
+
+test('长姓名不会挤出账户表单，导入长文件名可核对、重新选择或取消', { timeout: 35_000 }, async t => {
+  const { app, page, login, button } = await workspace(t);
+  const viewer = app.store.accounts().find(account => account.username === 'viewer');
+  const name = 'ResearchCenterPlatformIntegrationAndAcceptance';
+  app.store.saveAccount({ ...viewer, name, expiresAt: null, managementOrgId: null });
+  await login('admin');
+  await openSidebarItem(page, '数据与治理', '账户管理');
+  const row = page.locator('.account-list article').filter({ hasText: name });
+  await row.waitFor();
+  for (const width of [701, 768, 1024]) {
+    await page.setViewportSize({ width, height: 820 });
+    await fitsPanel(page.locator('.account-form input:not([type="hidden"]),.account-form select'));
+    await fitsPanel(row.locator('b,button'));
+  }
+  await row.getByRole('button', { name: '编辑' }).click();
+  assert.equal(await page.getByLabel('姓名', { exact: true }).inputValue(), name);
+  await button('取消编辑').click();
+  await openSidebarItem(page, '数据与治理', '数据管理');
+  const file = page.getByLabel('选择导入文件', { exact: true });
+  const read = (sourceName, value) => ({ name: sourceName, mimeType: 'application/json', buffer: Buffer.from(value) });
+  const filename = name + name + '.json';
+  await file.setInputFiles(read(filename, '[]'));
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 820 });
+    await fitsPanel(page.getByRole('status').filter({ hasText: filename }));
+  }
+  const replace = page.getByLabel('重新选择文件', { exact: true });
+  await replace.setInputFiles([]);
+  assert.equal(await page.getByLabel('导入内容').inputValue(), '[]');
+  await replace.setInputFiles(read('新档案.json', '{"records":[]}'));
+  await page.getByRole('status').filter({ hasText: '新档案.json' }).waitFor();
+  assert.equal(await page.getByLabel('导入内容').inputValue(), '{"records":[]}');
+});
+
 test('切换需要保留的账户授权前让经办人决定，搜索按卡片的授权状态匹配', { timeout: 35_000 }, async t => {
   const { app, page, login, button } = await workspace(t);
   const accounts = app.store.accounts();
