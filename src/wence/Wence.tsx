@@ -86,6 +86,8 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
   }, [evidenceId]);
   async function loadHistory(cursor: Cursor = null) {
     const version = cursor ? historyVersion.current : ++historyVersion.current;
+    // 重读首页时旧游标已失效，同时卸载旧分页按钮的等待和错误状态。
+    if (!cursor) setHistory(current => current.next ? { ...current, next: null } : current);
     setHistoryError('');
     try {
       const next: History = await api('/wence' + (cursor ? '?' + new URLSearchParams({ beforeTime: cursor.updatedAt, beforeId: cursor.id }) : ''));
@@ -232,7 +234,7 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
           drafts.write(draftScope(id), '');
           if (threadId === id) choose('');
         }}>
-        <OlderConversations cursor={history.next} disabled={busy} label="更早的对话" load={loadHistory} />
+        {history.next && <OlderConversations cursor={history.next} disabled={busy} label="更早的对话" load={loadHistory} />}
       </ConversationHistory>
     </aside>
   </div>;
