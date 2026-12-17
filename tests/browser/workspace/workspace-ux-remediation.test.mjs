@@ -745,9 +745,9 @@ test('全局搜索翻页定位结果，详情返回原行，窄屏可清除条�
 
 test('改名后不再命中搜索，返回时聚焦原位置的邻项', { timeout: 35_000 }, () => workspace(async ({ app, page, url, login }) => {
   const original = app.store.records().find(item => item.id === 'REQ-017');
-  app.store.save(['甲', '乙', '丙'].map((name, i) => {
+  app.store.save(Array.from({ length: 22 }, (_, i) => {
     const id = 'REQ-RETURN-' + i;
-    return { ...original, id, data: { ...original.data, entityId: id, nameZh: '联验清单' + name,
+    return { ...original, id, data: { ...original.data, entityId: id, nameZh: '联验清单' + i,
       ownedBy: 'PERSON-MANAGER', currentStatus: 'STATUS-DRAFT' } };
   }));
   await page.goto(url);
@@ -756,17 +756,25 @@ test('改名后不再命中搜索，返回时聚焦原位置的邻项', { timeou
   await page.getByLabel('搜索当前记录').fill('联验清单');
   await page.getByLabel('对象类型筛选').selectOption('Requirement');
   const links = page.locator('.search-table .object-name');
-  assert.equal(await links.count(), 3);
+  const renameAndReturn = async (link, name) => {
+    await link.click();
+    await page.getByRole('button', { name: '编辑需求', exact: true }).click();
+    await page.locator('#field-nameZh').fill(name);
+    await page.getByRole('button', { name: '保存需求', exact: true }).click();
+    await page.getByRole('heading', { name, exact: true }).waitFor();
+    await page.goBack();
+    await links.first().waitFor();
+  };
   const next = await links.nth(2).innerText();
-  await links.nth(1).click();
-  await page.getByRole('button', { name: '编辑需求', exact: true }).click();
-  await page.locator('#field-nameZh').fill('已核验回执');
-  await page.getByRole('button', { name: '保存需求', exact: true }).click();
-  await page.getByRole('heading', { name: '已核验回执', exact: true }).waitFor();
-  await page.goBack();
-  await links.first().waitFor();
-  assert.equal(await links.count(), 2);
+  await renameAndReturn(links.nth(1), '已核验回执甲');
   assert.equal(await page.locator(':focus').innerText(), next);
+  const previous = await links.last().innerText();
+  await page.getByRole('button', { name: '下一页', exact: true }).click();
+  await page.locator('.list-results:focus').waitFor();
+  assert.equal(await links.count(), 1);
+  await renameAndReturn(links.first(), '已核验回执乙');
+  assert.equal(await links.count(), 20);
+  assert.equal(await page.locator(':focus').innerText(), previous);
 }));
 
 test('待办断网保留列表并可重读，快捷确认前展示日报依据', { timeout: 45_000 }, () => workspace(async ({ page, url, login }) => {

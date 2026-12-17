@@ -1,6 +1,6 @@
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronRight, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, SendHorizontal, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api } from '../api/api';
@@ -175,7 +175,7 @@ function ReviewDialog({ item, thread, draft, saved, saving, error, onChange, onC
 const newComposerKey = entryId => 'new/' + entryId;
 const threadComposerKey = id => 'thread/' + id;
 
-export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, openRecord, onSaved, incoming, onThreadDeleted, initialSkill = '', initialTurn, canUseSkills, canMaintainSkills, browseSkills, skillReturned, clearSkillLink }) {
+export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, openRecord, refreshWorkspace, incoming, onThreadDeleted, initialSkill = '', initialTurn, canUseSkills, canMaintainSkills, browseSkills, skillReturned, clearSkillLink }) {
   const [threads, setThreads] = useState([]);
   const [nextCursor, setNextCursor] = useState(null);
   const [activeId, setActiveId] = useState(() => threadId ?? analysisDrafts.threads.get(entryId) ?? '');
@@ -198,6 +198,14 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
   const [pending, setPending] = useState(null);
   const stream = useAssistantStream(activeId);
   const [editingId, setEditingId] = useState('');
+  const pendingOpen = useRef(null);
+  useLayoutEffect(() => () => { pendingOpen.current = null; }, [activeId, editingId]);
+  async function openLatestRequirement(id) {
+    // 核对其他经办人的修改时先刷新详情与办理状态。切换对话或关闭弹窗后不再跳转。
+    const request = Symbol();
+    pendingOpen.current = request;
+    if (await refreshWorkspace() && pendingOpen.current === request) openRecord(id);
+  }
   const [reviewError, setReviewError] = useState(null);
   const [saving, setSaving] = useState(false);
   const messageList = useRef(null);
@@ -324,7 +332,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
       return;
     }
     try {
-      await onSaved?.();
+      await refreshWorkspace();
     } finally {
       closeReview();
       setSaving(false);
@@ -453,7 +461,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     </section>
     <div className="rna-sidebar">
       <Assessment analysis={thread?.analysis} thread={thread} savedItems={thread?.savedItems} lastReplyAt={messages.at(-1)?.createdAt} busy={submitting || loading || saving}
-        canSave={user?.role !== 'viewer'} edit={setEditingId} openRecord={openRecord} />
+        canSave={user?.role !== 'viewer'} edit={setEditingId} openRecord={openLatestRequirement} />
       {(threads.length > 0 || nextCursor) && <div className="rna-panel rna-history">
         <ConversationHistory threads={threads} activeId={activeId}
           disabled={loading || submitting || saving || !!loadError} onChoose={chooseThread} onDeleted={id => {
@@ -477,7 +485,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     </div>
     {thread && <AnalysisLearning thread={thread} user={user} openRecord={openRecord} canMaintainSkills={canMaintainSkills} />}
     {editing && !loading && <ReviewDialog item={editing} thread={thread} draft={draft} saved={thread.savedItems?.[editingId]} saving={saving}
-      error={reviewError || (draft?.updatedAt === thread.updatedAt ? draft?.conflict : null)} openRecord={openRecord}
+      error={reviewError || (draft?.updatedAt === thread.updatedAt ? draft?.conflict : null)} openRecord={openLatestRequirement}
       onChange={updateDraft} onClose={closeReview} onSave={saveReview} onReload={reloadReview} />}
     </>}
   </>;
