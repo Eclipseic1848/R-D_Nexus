@@ -266,7 +266,13 @@ export function App() {
     const opener = pendingReturnFocus.current;
     pendingReturnFocus.current = null;
     if (routeRoot !== 'record' || !routeAnchor) {
-      const target = opener && main.current.querySelector(`[data-record-id="${CSS.escape(opener)}"] .object-name`);
+      let target = opener && main.current.querySelector(`[data-record-id="${CSS.escape(opener.recordId)}"] .object-name`);
+      // 记录被改名或办结后可能不再命中列表，优先回到同一行，末行消失时退到上一行。
+      if (!target && opener?.rowIndex != null && pageResults.current) {
+        const rows = pageResults.current.querySelectorAll('tr[data-record-id] .object-name');
+        const pageRemoved = opener.page > Number(pageResults.current.dataset.page);
+        target = rows[pageRemoved ? rows.length - 1 : Math.min(opener.rowIndex, rows.length - 1)];
+      }
       if (target) target.focus({ preventScroll: true });
       else {
         const heading = main.current.querySelector('h1') || main.current;
@@ -275,6 +281,7 @@ export function App() {
       }
     }
     window.scrollTo(0, position);
+    if (pageResults.current?.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: 'nearest' });
   }, [route, navOpen, pageKey, routeRoot, routeAnchor, username]);
   useEffect(() => {
     if (!navOpen || !drawer.current) return;
@@ -347,6 +354,7 @@ export function App() {
       if (generation !== refreshGeneration.current) return;
       cachedCatalog.current = result.catalog;
       setCatalog(result.catalog); applyWorkspace(result.state); setFatal(''); setSyncError(''); setRefreshError(''); setConnected(true);
+      return true;
     } catch (failure) {
       if (generation !== refreshGeneration.current) return;
       setConnected(false);
@@ -392,7 +400,7 @@ export function App() {
       if (readWorkspaceHash(hash).route !== readWorkspaceHash(current.hash).route) {
         if (nextIndex != null) {
           pendingScroll.current = scrollPositions.current.get(resolvedIndex) ?? 0;
-          pendingReturnFocus.current = listOpeners.current.get(resolvedIndex)?.recordId ?? null;
+          pendingReturnFocus.current = listOpeners.current.get(resolvedIndex) ?? null;
         } else if (appNavigation && explicitReturn.current) {
           const destination = explicitReturn.current;
           explicitReturn.current = null;
@@ -476,7 +484,7 @@ export function App() {
         const destination = explicitReturn.current;
         if (destination || nextRoute.startsWith('record/') || matchMedia('(max-width: 700px)').matches) {
           pendingScroll.current = destination?.position ?? 0;
-          pendingReturnFocus.current = destination?.recordId ?? null;
+          pendingReturnFocus.current = destination ?? null;
         }
       }
       scheduledHash.current = '#' + encodeURIComponent(target);
@@ -671,7 +679,8 @@ export function App() {
     if (origin) {
       detailParams.from = origin;
       if (listLabel(route) && workspaceHistory.current) listOpeners.current.set(workspaceHistory.current.index, {
-        route: origin, position: window.scrollY, recordId: id,
+        route: origin, position: window.scrollY, recordId: id, page: currentPage,
+        rowIndex: pageResults.current?.querySelector(`tr[data-record-id="${CSS.escape(id)}"]`)?.sectionRowIndex,
       });
     }
     if (action) detailParams.action = action;
@@ -770,7 +779,7 @@ export function App() {
     }
   };
   const inboxToday = inInbox ? shanghaiDate() : '';
-  const table = (list, emptyText) => <div className="table-wrap list-results" role="region" aria-label={`第 ${currentPage} 页，共 ${pageCount} 页，${matched.length} 条记录`} ref={pageResults} tabIndex={-1}><table className={inInbox ? 'record-table inbox-table' : 'record-table search-table'}>
+  const table = (list, emptyText) => <div className="table-wrap list-results" role="region" data-page={currentPage} aria-label={`第 ${currentPage} 页，共 ${pageCount} 页，${matched.length} 条记录`} ref={pageResults} tabIndex={-1}><table className={inInbox ? 'record-table inbox-table' : 'record-table search-table'}>
     <thead><tr><th>业务对象</th><th>类型</th><th>当前状态</th><th>负责人</th><th>{inInbox ? '截止日期' : '计划完成'}</th><th>{inInbox ? '下一步' : '操作'}</th></tr></thead>
     <tbody>{list.map(r => {
       const next = inInbox ? pendingById.get(r.id) : null;
@@ -954,7 +963,7 @@ export function App() {
     canMaintainSkills={Boolean(state.canMaintainSkills)}
     entryId={params.get('draft') || route} analysisDrafts={analysisDrafts}
     onThreadDeleted={() => navigate('analysis')}
-    onSaved={() => refresh().catch(failure => setToast(failure.message))} openRecord={open} />}
+    refreshWorkspace={() => refresh().catch(failure => setToast(failure.message, true))} openRecord={open} />}
 
   {versionRequirementId && !invalidRouteReturn && <ProductVersionPlanning key={versionRequirementId} requirementId={versionRequirementId} openRecord={open}
     canUseSkills={state.canUseSkills} initialConversation={params.get('conversation')} initialTurn={params.get('turn')}
