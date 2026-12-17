@@ -17,7 +17,10 @@ type Props = {
   open: (id: string) => void;
   refresh: (recordId: string) => Promise<boolean>;
   back: () => void;
-  drafts: Map<string, { selected: string; view: Preparation; fields: DraftFields }>;
+  drafts: {
+    items: Map<string, { view: Preparation; fields: DraftFields }>;
+    selections: Map<string, string>;
+  };
 };
 type Line = QuoteDraftLine & { key: string };
 type Reference = { id: string; title: string };
@@ -170,8 +173,7 @@ function quoteTotals(lines: Line[]) {
 }
 
 export default function QuotePreparation({ opportunityId, quoteId, open, refresh, back, drafts }: Props) {
-  const draftKey = JSON.stringify([opportunityId, quoteId]);
-  const [selected, setSelected] = useState(() => opportunityId ?? drafts.get(draftKey)?.selected ?? '');
+  const [selected, setSelected] = useState(() => opportunityId ?? drafts.selections.get(quoteId ?? '') ?? '');
   const stream = useAssistantStream(JSON.stringify([selected, quoteId]));
   const [view, setView] = useState<Preparation | null>(null);
   const [fields, setFields] = useState<DraftFields | null>(null);
@@ -197,8 +199,8 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
     let active = true;
     readQuote(selected, quoteId).then(next => {
       if (!active) return;
-      const saved = drafts.get(draftKey);
-      if (next.opportunity && saved?.selected === selected) {
+      const saved = next.opportunity && drafts.items.get(JSON.stringify([next.opportunity.id, quoteId]));
+      if (saved) {
         const changed = saved.view.basisToken !== next.basisToken;
         setView(changed ? saved.view : next);
         setFields(saved.fields);
@@ -212,11 +214,12 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
     }).catch((failure: Error) => { if (active) setLoadError(failure.message); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [drafts, draftKey, selected, quoteId, loadAttempt]);
+  }, [drafts, selected, quoteId, loadAttempt]);
 
+  const draftKey = JSON.stringify([view?.opportunity?.id, quoteId]);
   useEffect(() => {
-    if (dirty && !loading && !loadError && !savedId && view?.opportunity && fields) drafts.set(draftKey, { selected, view, fields });
-  }, [drafts, draftKey, dirty, loading, loadError, savedId, selected, view, fields]);
+    if (dirty && !loading && !loadError && !savedId && view?.opportunity && fields) drafts.items.set(draftKey, { view, fields });
+  }, [drafts, draftKey, dirty, loading, loadError, savedId, view, fields]);
 
   useEffect(() => { if (latest) conflictHeading.current?.focus(); }, [latest]);
 
@@ -233,11 +236,13 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
   }
 
   function choose(id: string) {
+    drafts.selections.set(quoteId ?? '', id);
     setError('');
     setLoadError('');
     setInstruction('');
     setStale(false);
     setLatest(null);
+    setChoices({});
     setNotice('');
     setLoading(true);
     setSuggestion(null);
@@ -319,7 +324,8 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
     setError('');
     try {
       const { record } = await api(`${endpoint}/save`, { ...draft, requestId: request.current.id });
-      drafts.delete(draftKey);
+      if (drafts.items.get(draftKey)?.fields === fields) drafts.items.delete(draftKey);
+      if (drafts.selections.get(quoteId ?? '') === basis.opportunityId) drafts.selections.delete(quoteId ?? '');
       setSavedId(record.id);
       if (await refresh(record.id) && window.location.hash === origin) open(record.id);
     } catch (failure) { handleFailure(failure); }

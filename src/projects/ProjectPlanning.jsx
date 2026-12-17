@@ -1,6 +1,6 @@
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, CalendarDays, ClipboardList, LoaderCircle, Plus, SendHorizontal, Sparkles, Trash2 } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api, newRequestId } from '../api/api';
@@ -108,11 +108,16 @@ function PlanItem({ item, index, type, people, tasks, recordSources, change, rem
   </details>;
 }
 
-export default function ProjectPlanning({ requirementId, openRecord, onSaved, canUseSkills, initialConversation, initialTurn }) {
+const draftKey = (sourceId, threadId) => JSON.stringify([sourceId, threadId || '']);
+
+export default function ProjectPlanning({ requirementId, drafts, openRecord, onSaved, canUseSkills, initialConversation, initialTurn }) {
   const url = `/project-planning/${encodeURIComponent(requirementId)}`;
   const [context, setContext] = useState(null);
   const [thread, setThread] = useState(null);
-  const drafts = useRef(new Map());
+  const [entryConversation] = useState(() => {
+    const id = window.history.state?.planningConversation;
+    return id && drafts.has(draftKey(requirementId, id)) ? id : initialConversation;
+  });
   const [threads, setThreads] = useState([]);
   const [nextCursor, setNextCursor] = useState(null);
   const [plan, setPlan] = useState(null);
@@ -130,38 +135,56 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved, ca
   const skills = useConversationSkills('project-planning', Boolean(canUseSkills));
   useSkillReceiptFocus(initialTurn, thread?.messages);
 
+  const { setChoice } = skills;
+  const restore = useCallback((next, source) => {
+    const key = draftKey(requirementId, next?.id);
+    if (next?.receipt) drafts.delete(key);
+    const draft = drafts.get(key);
+    const changed = draft && draft.updatedAt !== next?.updatedAt;
+    setThread(next);
+    setPlan(draft?.modified ? draft.plan : next?.plan ?? null);
+    setReceipt(next?.receipt || null);
+    setTargetKey(changed ? '' : draft?.targetKey ?? '');
+    setModified(draft?.modified ?? false);
+    setNewSuggestion(Boolean(draft?.newSuggestion || (draft?.modified && changed)));
+    setProject(draft?.project ?? source.project?.id ?? '');
+    setProjectTitle(draft?.projectTitle ?? '');
+    setMessage(draft?.message ?? '');
+    setChoice(draft?.skill ?? '');
+  }, [drafts, requirementId, setChoice]);
+
   useEffect(() => {
     let alive = true;
-    api(url + (initialConversation ? '?' + new URLSearchParams({ includeId: initialConversation }) : '')).then(result => {
+    api(url + (entryConversation ? '?' + new URLSearchParams({ includeId: entryConversation }) : '')).then(result => {
       if (!alive) return;
       setContext(result);
       setThreads(result.threads || []);
       setNextCursor(result.nextCursor);
-      if (result.source.project) setProject(result.source.project.id);
-      const reopened = initialConversation && result.threads?.find(item => item.id === initialConversation);
-      if (reopened) { setThread(reopened); setPlan(reopened.plan || null); setReceipt(reopened.receipt || null); }
+      restore(result.threads?.find(item => item.id === entryConversation) ?? null, result.source);
     }).catch(err => { if (alive) setError(err.message); });
     return () => { alive = false; };
-  }, [url, initialConversation]);
+  }, [url, entryConversation, restore]);
+
+  useEffect(() => {
+    if (!context) return;
+    window.history.replaceState({ ...window.history.state, planningConversation: thread?.id }, '');
+  }, [context, thread?.id]);
+
+  useEffect(() => {
+    if (!context || receipt) return;
+    // 核对引用会离开计划页，手工编辑随登录会话保留，仍以服务端最新回执为准。
+    drafts.set(draftKey(requirementId, thread?.id), {
+      updatedAt: thread?.updatedAt, plan: modified ? plan : null, modified, newSuggestion,
+      targetKey, project, projectTitle, message, skill: skills.choice,
+    });
+  }, [drafts, context, requirementId, thread, receipt, plan, modified, newSuggestion, targetKey, project, projectTitle, message, skills.choice]);
 
   function chooseConversation(id) {
     const outgoingId = thread?.id || '';
     if (id === outgoingId) return;
-    if (!receipt) drafts.current.set(outgoingId, { plan, modified, newSuggestion, targetKey, project, projectTitle, message, skill: skills.choice });
     stream.cancel();
     setError('');
-    const next = threads.find(item => item.id === id) || null;
-    const draft = next?.receipt ? undefined : drafts.current.get(id);
-    setThread(next);
-    setPlan(draft?.plan ?? next?.plan ?? null);
-    setReceipt(next?.receipt || null);
-    setTargetKey(draft?.targetKey ?? '');
-    setModified(draft?.modified ?? false);
-    setNewSuggestion(draft?.newSuggestion ?? false);
-    setProject(draft?.project ?? context.source.project?.id ?? '');
-    setProjectTitle(draft?.projectTitle ?? '');
-    setMessage(draft?.message ?? '');
-    skills.setChoice(draft?.skill ?? '');
+    restore(threads.find(item => item.id === id) || null, context.source);
   }
 
   async function chat(input) {
@@ -172,7 +195,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved, ca
     try {
       const { thread: next } = await stream.request(`${url}/chat`, { message: content, ...skills.payload, ...(thread && { threadId: thread.id }),
         ...(targetKey && { targetKey }) });
-      if (!thread) drafts.current.delete('');
+      if (!thread) drafts.delete(draftKey(requirementId));
       setThread(next);
       setThreads(current => [next, ...current.filter(item => item.id !== next.id)]);
       setReceipt(next.receipt || null);
@@ -204,7 +227,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved, ca
         threadId: thread.id, updatedAt: thread.updatedAt, plan,
         ...(project === newProject ? { newProjectTitle: projectTitle.trim() } : { projectId: project }),
       });
-      drafts.current.delete(thread.id);
+      drafts.delete(draftKey(requirementId, thread.id));
       setThread(result.thread);
       setThreads(current => [result.thread, ...current.filter(item => item.id !== result.thread.id)]);
       setPlan(result.thread.plan);
@@ -252,7 +275,7 @@ export default function ProjectPlanning({ requirementId, openRecord, onSaved, ca
           onChoose={chooseConversation} onDeleted={id => {
             setThreads(current => current.filter(item => item.id !== id));
             if (thread?.id === id) chooseConversation('');
-            drafts.current.delete(id);
+            drafts.delete(draftKey(requirementId, id));
           }}>
           <OlderConversations cursor={nextCursor} disabled={busy} load={async cursor => {
             const { threads: older, nextCursor: next } = await api(url + '?' + new URLSearchParams(conversationQuery(cursor)));

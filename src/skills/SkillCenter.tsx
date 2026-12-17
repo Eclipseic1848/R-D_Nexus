@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, Search, Sparkles, Star } from 'lucide-react';
 import type { SkillHubSkill } from '../../server/skills/skillhub.ts';
 import SkillAuthoring, { reviewStatusLabel } from './SkillAuthoring.js';
@@ -334,6 +334,8 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
   const managingPublished = showingMaintenance && Boolean(catalog?.canMaintain && showPublished);
   const current = result?.query === query && result.assistant === assistant && result.favorites === favorites && result.published === managingPublished
     && result.page === page && result.revision === revision;
+  const displayedCatalog = useRef<Catalog | undefined>(undefined);
+  useLayoutEffect(() => { displayedCatalog.current = current ? catalog : undefined; }, [current, catalog]);
   useEffect(() => setSearchInput(query), [query]);
   useEffect(() => { if (returnAssistant) returnButton.current?.focus(); }, [returnAssistant]);
 
@@ -360,13 +362,18 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
 
   function favoriteChanged(skill: Method, starred: boolean) {
     setListFeedback(starred ? '已收藏并启用办理方法。' : '已取消收藏。');
+    // 切换名单后，按当前检索条件重读，不再沿用提交时的收藏范围和焦点。
+    if (displayedCatalog.current !== catalog) {
+      setRevision(value => value + 1);
+      return;
+    }
     if (!starred && favorites) {
       listTitle.current?.focus();
       if (expanded === skill.id) setExpanded(undefined);
     }
     setResult(previous => previous && { ...previous, catalog: { ...previous.catalog, ...(starred && { hasFavorites: true }),
       skills: previous.catalog.skills.flatMap(item => item.id !== skill.id ? [item]
-        : !starred && favorites ? [] : [{ ...item, starred }]),
+        : !starred && previous.favorites ? [] : [{ ...item, starred }]),
     } });
   }
 

@@ -399,12 +399,13 @@ function DataPage({ catalog, state, refresh, notify, navigate, open, sameSession
   const resetInput = value => { setText(value); setPreview(null); setPreviewRows([]); setReviewRow(''); setCandidate(null); setImportErrors(null); setSubmitted(null); setRefreshFailed(false); setSelected(new Set()); setError(''); setPage(1); };
   const readFile = async file => {
     if (!file || !allowed || busy) return;
-    resetInput(''); setFilename(file.name);
+    resetInput(''); setFilename('');
     if (file.size > 8 * 1024 * 1024) { setError(`${file.name} 超过 8 MB，请拆分后导入。`); return; }
     setBusy(true);
     try {
       const reader = new TextDecoder('utf-8', { fatal: true });
       setText(reader.decode(await file.arrayBuffer()));
+      setFilename(file.name);
     } catch { setError(`${file.name} 读取失败，请重新选择 UTF-8 编码的 JSON 文件。`); }
     finally { setBusy(false); }
   };
@@ -520,7 +521,14 @@ function DataPage({ catalog, state, refresh, notify, navigate, open, sameSession
         {importType}
         <label className="field"><span>Excel 业务导入（.xlsx）</span><input type="file" accept=".xlsx" disabled={busy || !allowed} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) readExcel(file); }} />
           <small>使用导入模板填写，最大 {maxBusinessSpreadsheetMB} MB。多项编号用顿号、逗号、分号或换行分隔。</small></label>
-        <label className="file-drop" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); readFile(event.dataTransfer.files[0]); }}><Upload size={26} /><b>{filename || '选择或拖入JSON文件'}</b><span>支持档案导出文件和 records 记录数组 · 最大8MB</span><input aria-label="选择导入文件" type="file" accept=".json,application/json" disabled={busy} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; readFile(file); }} /></label>
+        <label className="file-drop" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); readFile(event.dataTransfer.files[0]); }}>
+          <Upload size={26} aria-hidden="true" />
+          <b id="import-file-name" role="status">{filename ? '已载入 ' + filename : '选择或拖入 JSON 文件'}</b>
+          <span>支持档案导出文件和 records 记录数组 · 最大 8 MB</span>
+          <span className="file-choose">{filename ? '重新选择文件' : '选择导入文件'}</span>
+          <input aria-label={filename ? '重新选择文件' : '选择导入文件'} aria-describedby="import-file-name" type="file" accept=".json,application/json"
+            disabled={busy} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; readFile(file); }} />
+        </label>
         <label className="field"><span>导入内容</span><textarea rows={9} spellCheck={false} value={text} disabled={busy} onChange={event => { setFilename(''); resetInput(event.target.value); }} placeholder="粘贴JSON内容，或在上方选择文件" /></label>
         <p className="muted">重复记录自动跳过。编号已存在且内容有变化时，请在对应记录上编辑。</p>
         <div className="button-row"><button type="button" className="primary" disabled={busy || !text.trim()} data-tour="check-import" onClick={prepare}><ShieldCheck size={16} />{busy ? '正在处理…' : '检查导入文件'}</button></div>

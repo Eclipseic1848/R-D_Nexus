@@ -212,8 +212,9 @@ test('问策入口按十个指定账号与当前任职授权，中心知识发�
   const feedbackPath = 'assistant/feedback-admin/' + encodeURIComponent(answerId);
   const feedback = { id: answerId, rating: 'down', reason: '需要细化甲产品场景' };
   await productDirectors[0]('assistant/reply-feedback', { body: feedback, method: 'PUT' });
-  assert.deepEqual(await centerAdmin(feedbackPath), {
-    question: recordQuestion.Product, answer: productAnswer.message, reason: feedback.reason,
+  const { updatedAt: feedbackTime, ...feedbackDetail } = await centerAdmin(feedbackPath);
+  assert.deepEqual(feedbackDetail, {
+    question: recordQuestion.Product, answer: productAnswer.message, reason: feedback.reason, rating: 'down', status: 'pending',
   });
   await productDirectors[1](feedbackPath, { expected: 403 });
   for (const [code, type, id, title, outsideId] of [
@@ -301,7 +302,7 @@ test('问策入口按十个指定账号与当前任职授权，中心知识发�
   const { thread: refreshed } = await productDirectors[0]('wence?threadId=' + firstProductThread.id);
   assert.doesNotMatch(JSON.stringify(refreshed), /甲产品|fixture-product-one/u);
   await productDirectors[0]('wence?evidenceId=fixture-product-one', { expected: 404 });
-  assert.deepEqual(await centerAdmin(feedbackPath), { question: '', answer: '', reason: '' });
+  assert.deepEqual(await centerAdmin(feedbackPath), { question: '', answer: '', reason: '', updatedAt: feedbackTime, rating: 'down', status: 'pending' });
   await productDirectors[0]('assistant/reply-feedback', { body: feedback, method: 'PUT', expected: 404 });
   pauseProductLookup = undefined;
 

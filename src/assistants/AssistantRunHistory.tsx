@@ -1,6 +1,6 @@
 import AssistantReplyBody from './AssistantReplyBody.tsx';
 import AssistantProcessTrace from './AssistantProcessTrace.tsx';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/api.js';
 import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
@@ -36,52 +36,65 @@ export default function AssistantRunHistory({ capabilityId, contextId, latestRes
   const [open, setOpen] = useState(true);
   const [runs, setRuns] = useState<Run[]>([]);
   const [activeId, setActiveId] = useState(initialRunId || '');
-  const [message, setMessage] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  const request = useRef(0);
+  const scope = JSON.stringify([capabilityId, contextId]);
+  const [loadedScope, setLoadedScope] = useState('');
   const [cursor, setCursor] = useState<Cursor>(null);
-  const current = runs.find(item => item.id === activeId);
+  const visible = scope === loadedScope ? runs : [];
+  const current = visible.find(item => item.id === activeId);
 
   useEffect(() => {
     if (!open) return;
-    let current = true;
+    const version = ++request.current;
     const query = new URLSearchParams({ capabilityId, contextId });
     if (initialRunId) query.set('includeId', initialRunId);
-    setMessage('正在读取历史…');
+    setLoading(true);
+    setError('');
     void api('/assistant/run-history?' + query).then(({ threads, nextCursor }: RunPage) => {
-      if (!current) return;
+      if (version !== request.current) return;
+      setLoadedScope(scope);
       setRuns(threads);
       setCursor(nextCursor);
-      setMessage('');
-    }, (failure: Error) => {
-      if (!current) return;
-      setRuns([]);
+    }, (failure: Error & { status?: number }) => {
+      if (version !== request.current) return;
+      if (failure.status && failure.status < 500) setRuns([]);
       setCursor(null);
-      setMessage(failure.message);
-    });
-    return () => { current = false; };
-  }, [capabilityId, contextId, open, latestResult, initialRunId]);
+      setError(failure.message);
+    }).finally(() => { if (version === request.current) setLoading(false); });
+    return () => { request.current++; };
+  }, [capabilityId, contextId, open, latestResult, initialRunId, retry, scope]);
 
   async function loadOlder() {
     if (!cursor) return;
-    setMessage('正在读取历史…');
+    const version = request.current;
+    setLoading(true);
+    setError('');
     try {
       const query = new URLSearchParams({ capabilityId, contextId, beforeId: cursor.id, beforeAt: cursor.updatedAt });
       const page: RunPage = await api('/assistant/run-history?' + query);
+      if (version !== request.current) return;
       setRuns(items => [...items, ...page.threads]);
       setCursor(page.nextCursor);
-      setMessage('');
-    } catch (failure) { setMessage((failure as Error).message); }
+    } catch (failure) { if (version === request.current) setError((failure as Error).message); }
+    finally { if (version === request.current) setLoading(false); }
   }
 
   return <>
-    <ConversationHistory label="助手办理历史" threads={runs} activeId={activeId} disabled={message === '正在读取历史…'} onChoose={setActiveId}
+    <ConversationHistory label="助手办理历史" threads={visible} activeId={activeId} disabled={loading} onChoose={setActiveId}
+      emptyState={loading || error || loadedScope !== scope ? false : undefined}
       onOpenChange={setOpen} onDeleted={id => {
         setRuns(prior => prior.filter(item => item.id !== id));
         if (id === activeId) setActiveId('');
       }}>
-      {message && <p role="status">{message}</p>}
-      {cursor && <button type="button" className="text-button" disabled={message === '正在读取历史…'} onClick={() => void loadOlder()}>更早的办理记录</button>}
+      {loading && <p role="status">正在读取历史…</p>}
+      {error ? <div role="alert"><p>{error}</p>{!!visible.length && <p>当前显示上次读取的记录。</p>}
+        <button type="button" className="text-button" onClick={() => cursor ? void loadOlder() : setRetry(n => n + 1)}>重试</button></div>
+        : cursor && <button type="button" className="text-button" disabled={loading} onClick={() => void loadOlder()}>更早的办理记录</button>}
     </ConversationHistory>
-    {current && !message && <section aria-label="办理记录">
+    {current && !loading && <section aria-label="办理记录">
       {current.input && <><h3>本次输入</h3><p className="aw-message-content">{current.input}</p></>}
       <h3>整理结果</h3>
       <AssistantProcessTrace key={current.id} trace={current.result.replyMeta?.trace} />

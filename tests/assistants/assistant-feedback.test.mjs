@@ -73,9 +73,9 @@ test('回复评价绑定本人原话；仅指定管理员能查看单条反馈�
   t.after(() => { app.server.closeAllConnections(); return app.close(); });
   const base = 'http://127.0.0.1:' + app.server.address().port + '/api';
   async function session(username) {
-    const res = await fetch(base + '/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
-    assert.equal(res.status, 200);
-    const Cookie = res.headers.get('set-cookie').split(';')[0];
+    const login = await fetch(base + '/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
+    assert.equal(login.status, 200);
+    const Cookie = login.headers.get('set-cookie').split(';')[0];
     return async (path, body, status = 200) => {
       const res = await fetch(base + path, { method: body ? 'PUT' : 'GET', headers: { Cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const result = await res.json();
@@ -104,7 +104,9 @@ test('回复评价绑定本人原话；仅指定管理员能查看单条反馈�
   assert.equal(page.total, 1);
   assert.equal(page.items[0].assistant, '工作助手');
   assert.equal(page.items[0].answer, undefined);
-  assert.deepEqual(await admin(detail), { question: '下一步要做什么？', answer: reply.message, reason: '需要给出关联任务' });
+  const first = await admin(detail);
+  assert.deepEqual(first, { question: '下一步要做什么？', answer: reply.message, reason: '需要给出关联任务',
+    updatedAt: page.items[0].updatedAt, rating: 'down', status: 'pending' });
   const readSession = app.store.session.bind(app.store);
   let checks = 0;
   const revoked = t.mock.method(app.store, 'session', (...args) => ++checks === 1 ? readSession(...args) : null);
@@ -116,9 +118,17 @@ test('回复评价绑定本人原话；仅指定管理员能查看单条反馈�
   }
   assert.equal((await admin(list + '?status=pending')).total, 1);
   assert.equal(app.store.audits().filter(row => row.action === 'assistant.feedback.resolve' && row.result === '成功').length, 0);
-  await admin(detail, { status: 'resolved' });
+  await admin(detail, { status: 'resolved' }, 409);
+  await member(rate, { id, rating: 'down', reason: '补充最新验收时间' });
+  await admin(detail, { status: 'resolved', updatedAt: first.updatedAt }, 409);
+  const latest = await admin(detail);
+  assert.equal(latest.status, 'pending');
+  assert.equal(latest.reason, '补充最新验收时间');
+  assert.notEqual(latest.updatedAt, first.updatedAt);
+  await admin(detail, { status: 'resolved', updatedAt: latest.updatedAt });
+  await admin(detail, { status: 'resolved', updatedAt: latest.updatedAt }, 409);
   assert.equal(app.store.audits().filter(row => row.action === 'assistant.feedback.resolve' && row.result === '成功').length, 1);
-  await member(rate, { id, rating: 'down', reason: '需要给出关联任务' });
+  await member(rate, { id, rating: 'down', reason: latest.reason });
   assert.equal((await admin(list + '?status=resolved')).total, 1);
   await member(rate, { id, rating: 'up' });
   assert.equal((await admin(list + '?rating=up&status=pending')).total, 1);

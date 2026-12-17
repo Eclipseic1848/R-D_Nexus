@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BookOpen, Box, BriefcaseBusiness, CheckCircle2, ChevronLeft, ChevronRight, Database, FileText, Flag, FolderKanban, History, Layers, Menu, Network, Plus, Search, Settings2, ShieldCheck, Users, Wallet, X, Trash2, Sparkles } from 'lucide-react';
+import { ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, Bell, BookOpen, Box, BriefcaseBusiness, CheckCircle2, CircleAlert, ChevronLeft, ChevronRight, Database, FileText, Flag, FolderKanban, History, Layers, Menu, Network, Plus, Search, Settings2, ShieldCheck, Users, Wallet, X, Trash2, Sparkles } from 'lucide-react';
 import { accountRoleNames as roles } from '../../shared/organization/account-roles.mjs';
 import { workbenchDueDate, workbenchDueText } from '../../shared/workbench/workbench.ts';
 import { validCalendarDate } from '../../shared/time/time.mjs';
@@ -185,12 +185,19 @@ function PasswordForm({ account, username, busy, error, clearError, cancel, save
   </form>;
 }
 
+function createWorkspaceDrafts() {
+  return {
+    analysisDrafts: { composers: new Map(), threads: new Map(), reviews: new Map() },
+    quoteDrafts: { items: new Map(), selections: new Map() },
+    projectPlanDrafts: new Map(),
+  };
+}
+
 export function App() {
   const [passwordNotice, setPasswordNotice] = useState('');
   const workbenchReport = useRef(null);
   const workbenchQuestion = useRef('');
   const procurementDrafts = useRef(new Map());
-  const quoteDrafts = useRef(new Map());
   const analysisFromDraft = useRef('');
   const [syncError, setSyncError] = useState('');
   const [existingRecordId, setExistingRecordId] = useState('');
@@ -199,6 +206,8 @@ export function App() {
   const [recordRetry, setRecordRetry] = useState(0);
   const [state, setState] = useState(null), [catalog, setCatalog] = useState(null), [loading, setLoading] = useState(true), [fatal, setFatal] = useState('');
   const [connected, setConnected] = useState(null);
+  const [refreshError, setRefreshError] = useState('');
+  const [retrying, setRetrying] = useState(false);
   const [logoutState, setLogoutState] = useState('');
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const recordDirty = useRef(false);
@@ -224,11 +233,31 @@ export function App() {
   const [routeRoot, routeRecord, routeAnchor] = route.split('/');
   const pageKey = routeRoot === 'record' ? routeRoot + '/' + routeRecord : routeRoot;
   const previousPage = useRef(pageKey);
+  const username = state?.user?.id;
+  const pageResults = useRef(null);
+  const paging = useRef(false);
+  useLayoutEffect(() => {
+    if (!paging.current) return;
+    paging.current = false;
+    pageResults.current?.focus({ preventScroll: true });
+    pageResults.current?.scrollIntoView({ block: 'start' });
+  }, [page]);
   useLayoutEffect(() => {
     if (navOpen || !main.current) return;
     const position = pendingScroll.current;
     const entered = previousPage.current !== pageKey;
+    const returnToGovernance = previousPage.current === 'governance-review' && routeRoot === 'D11';
     previousPage.current = pageKey;
+    if (returnToGovernance) {
+      pendingScroll.current = pendingReturnFocus.current = null;
+      main.current.querySelector('[data-governance-review]')?.focus();
+      return;
+    }
+    if (route === 'search' && !pendingReturnFocus.current) {
+      pendingScroll.current = null;
+      searchField.current?.focus();
+      return;
+    }
     if (position == null) {
       if (entered && routeRoot !== 'record' && !matchMedia('(max-width: 700px)').matches) main.current.focus();
       return;
@@ -246,7 +275,7 @@ export function App() {
       }
     }
     window.scrollTo(0, position);
-  }, [route, navOpen, pageKey, routeRoot, routeAnchor]);
+  }, [route, navOpen, pageKey, routeRoot, routeAnchor, username]);
   useEffect(() => {
     if (!navOpen || !drawer.current) return;
     const mobile = matchMedia('(max-width: 700px)');
@@ -284,27 +313,28 @@ export function App() {
   const session = useRef({ username: null, generation: 0 });
   const sessionGeneration = state?.sessionGeneration;
   const conversationDrafts = useMemo(createConversationDrafts, [sessionGeneration]);
-  const analysisDrafts = useMemo(() => ({ composers: new Map(), threads: new Map() }), [sessionGeneration]);
+  const { analysisDrafts, quoteDrafts, projectPlanDrafts } = useMemo(createWorkspaceDrafts, [sessionGeneration]);
   const skillFinder = useRef(null);
   const sameSession = useCallback(() => sessionGeneration === session.current.generation, [sessionGeneration]);
-  const setToast = useCallback(value => { if (sameSession()) setToastText(value); }, [sameSession]);
+  const setToast = useCallback((value, failed = false) => {
+    if (sameSession()) setToastText(value && { message: value, failed });
+  }, [sameSession]);
   const applyWorkspace = useCallback(workspace => {
-    const username = workspace?.user?.id ?? null;
-    if (session.current.username !== username) {
-      session.current = { username, generation: session.current.generation + 1 };
+    const nextUser = workspace?.user?.id ?? null;
+    if (session.current.username !== nextUser) {
+      session.current = { username: nextUser, generation: session.current.generation + 1 };
       recordDirty.current = false;
       pendingExit.current = null;
       setModal(null); setConfirmDiscard(false); setExistingRecordId(''); setError(''); setBusy(false);
       setToastText(''); setNavOpen(false); setLogoutState(''); setLoadedActions(null); setActionLoad('loading');
-      setSyncError(''); setPasswordNotice(''); setExportError(null);
+      setSyncError(''); setRefreshError(''); setPasswordNotice(''); setExportError(null);
       listOpeners.current.clear();
       scrollPositions.current.clear();
       pendingReturnFocus.current = null;
-      clearRosterPreviews(username);
+      clearRosterPreviews(nextUser);
       workbenchReport.current = null;
       workbenchQuestion.current = '';
       procurementDrafts.current = new Map();
-      quoteDrafts.current = new Map();
       analysisFromDraft.current = '';
     }
     setState(workspace && { ...workspace, sessionGeneration: session.current.generation });
@@ -316,10 +346,11 @@ export function App() {
       const result = await readWorkspace(cachedCatalog.current);
       if (generation !== refreshGeneration.current) return;
       cachedCatalog.current = result.catalog;
-      setCatalog(result.catalog); applyWorkspace(result.state); setFatal(''); setSyncError(''); setConnected(true);
+      setCatalog(result.catalog); applyWorkspace(result.state); setFatal(''); setSyncError(''); setRefreshError(''); setConnected(true);
     } catch (failure) {
       if (generation !== refreshGeneration.current) return;
       setConnected(false);
+      setRefreshError(failure.message);
       throw failure;
     } finally {
       if (generation === refreshGeneration.current) fetchingWhileVisible.current = false;
@@ -398,7 +429,13 @@ export function App() {
       window.removeEventListener('beforeunload', beforeUnload);
     };
   }, []);
-  const username = state?.user?.id;
+  const retryWorkspace = useCallback(() => {
+    if (fetchingWhileVisible.current) return;
+    setRetrying(true);
+    refresh().catch(failure => {
+      if (route !== 'inbox') setToast(failure.message, true);
+    }).finally(() => setRetrying(false));
+  }, [refresh, route, setToast]);
   const previousView = useRef(route);
   useEffect(() => {
     const enterInbox = route === 'inbox' && previousView.current !== route;
@@ -410,7 +447,7 @@ export function App() {
       if (document.visibilityState === 'hidden') { leave(); return; }
       cancelAnimationFrame(pending);
       pending = requestAnimationFrame(() => {
-        if (!fetchingWhileVisible.current) refresh().catch(err => setToast(err.message));
+        retryWorkspace();
       });
     };
     if (enterInbox) recheck();
@@ -423,10 +460,7 @@ export function App() {
       removeEventListener('focus', recheck);
       document.removeEventListener('visibilitychange', recheck);
     };
-  }, [route, username, refresh, setToast]);
-  useEffect(() => {
-    if (route === 'search' && username) searchField.current?.focus();
-  }, [route, username]);
+  }, [route, username, retryWorkspace]);
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(''), 4500); return () => clearTimeout(timer); }, [toast, setToast]);
   const navigate = id => {
     if (!sameSession()) return;
@@ -477,7 +511,10 @@ export function App() {
     navigate(workspaceRoute(finder.route, original));
   }
   const setFilter = (name, value) => updateParams({ [name]: value, page: null });
-  const setPage = value => updateParams({ page: value > 1 ? value : null });
+  const setPage = value => {
+    paging.current = true;
+    updateParams({ page: value > 1 ? value : null });
+  };
   const setTab = label => updateParams({ view: label === detailViews.summary ? null : Object.keys(detailViews).find(key => detailViews[key] === label) });
   const allRecords = state?.records || [], records = useMemo(() => allRecords.filter(r => !r.deleted), [state?.records]), byId = useMemo(() => Object.fromEntries(records.map(r => [r.id, r])), [records]);
   const status = r => workflowStatus(r, byId[r?.data.currentStatus]);
@@ -555,7 +592,7 @@ export function App() {
     } catch (err) {
       if (!sameSession()) return;
       if (!stillAtSource()) {
-        setToast(err.message);
+        setToast(err.message, true);
         return;
       }
       setError(err.message);
@@ -675,9 +712,9 @@ export function App() {
       const { record: latest } = await api('/records/' + encodeURIComponent(target.id));
       if (!sameSession() || location.hash !== editLocation) return;
       if (latest?.canEdit) openModal({ kind: 'edit', record: latest });
-      else setToast('这条记录当前无法编辑。');
+      else setToast('这条记录当前无法编辑。', true);
     } catch (failure) {
-      if (sameSession() && location.hash === editLocation) setToast(failure.message);
+      if (sameSession() && location.hash === editLocation) setToast(failure.message, true);
     }
   };
   const remove = target => openModal({ kind: 'delete', record: target });
@@ -733,7 +770,7 @@ export function App() {
     }
   };
   const inboxToday = inInbox ? shanghaiDate() : '';
-  const table = (list, emptyText) => <div className="table-wrap"><table className={inInbox ? 'record-table inbox-table' : 'record-table search-table'}>
+  const table = (list, emptyText) => <div className="table-wrap list-results" role="region" aria-label={`第 ${currentPage} 页，共 ${pageCount} 页，${matched.length} 条记录`} ref={pageResults} tabIndex={-1}><table className={inInbox ? 'record-table inbox-table' : 'record-table search-table'}>
     <thead><tr><th>业务对象</th><th>类型</th><th>当前状态</th><th>负责人</th><th>{inInbox ? '截止日期' : '计划完成'}</th><th>{inInbox ? '下一步' : '操作'}</th></tr></thead>
     <tbody>{list.map(r => {
       const next = inInbox ? pendingById.get(r.id) : null;
@@ -842,7 +879,7 @@ export function App() {
     position={currentPositionTitle(state.user.personId, records, byId) || roles[state.user.role]}
     pendingCount={pending.length} navigate={navigate} openPassword={() => openModal({ kind: 'password' })}
     logout={logout} logoutState={logoutState} /></aside>{navOpen && <button type="button" tabIndex={-1} className="nav-backdrop" onClick={closeDrawer} aria-label="关闭导航" />}
-  <div className="workspace" inert={navOpen || undefined}><header className="topbar"><button type="button" ref={drawerToggle} className="icon-button mobile-menu" onClick={() => setNavOpen(!navOpen)} aria-label="打开导航" aria-controls="navigation-drawer" aria-expanded={navOpen}><Menu size={20} /></button><div className="breadcrumb">工作空间<ChevronRight size={14} /><span>{record ? names[group?.id] || '业务管理' : title}</span>{record && <><ChevronRight size={14} /><span>{businessName(record.type)}详情</span></>}</div><div className="topbar-right">{tour && (!navOpen || modal?.kind === 'password') && <Suspense fallback={null}><TourGuide key={JSON.stringify([state.user.id, state.user.role, route, tour.pageKey])} user={state.user.id} context={tour} /></Suspense>}<button className="search-trigger" onClick={() => route === 'search' ? searchField.current?.focus() : navigate('search')}><Search size={15} />搜索业务对象<span>全局</span></button><button className="icon-button notification-button" aria-label="查看待办" onClick={() => navigate('inbox')}><Bell size={19} />{pending.length > 0 && <i />}</button><span className="topbar-avatar">{state.user.name?.slice(0, 1)}</span></div></header><main id="workspace-main" ref={main} tabIndex={-1}><WorkspaceErrorBoundary key={JSON.stringify([sessionGeneration, route])} back={() => navigate('D02')}>{!isAnalysis && !isWorkReport && !planningRequirementId && !versionRequirementId && !valueRecordId && !isStaffing && !isResourceScheduling && !isProcurementPreparation && !preparationCaseId && !isQuotePreparation && !isIndicatorInquiry && !isGovernanceReview && <div className="page-heading"><div>{focusedCapability && <button className="back-link" onClick={() => assistantReturn ? navigate(assistantReturn) : assistantContextId ? open(assistantContextId) : navigate('D02/requirements')}><ArrowLeft size={14} />{assistantReturn ? '返回' + assistantReturnLabel : focusedAssistant.back}</button>}{record && <button className="back-link" onClick={returnToList}><ArrowLeft size={14} />返回{listLabel(parseWorkspaceRoute(returnRoute).route)}</button>}<div className="heading-line"><h1>{title}</h1>{record && showsWorkflowStatus(record.type) && <Badge>{status(record)}</Badge>}</div>{record && <p>{catalog.classes[record.type]?.name} · {record.id}{record.archived ? ' · 已归档' : ''}</p>}</div><div className="heading-actions">{(routeRoot === 'workbench' || route === 'wence' && state.canUseWence) && <button type="button" className="personal-history-jump" aria-controls="personal-chat-history" onClick={() => {
+  <div className="workspace" inert={navOpen || undefined}><header className="topbar"><button type="button" ref={drawerToggle} className="icon-button mobile-menu" onClick={() => setNavOpen(!navOpen)} aria-label="打开导航" aria-controls="navigation-drawer" aria-expanded={navOpen}><Menu size={20} /></button><div className="breadcrumb">工作空间<ChevronRight size={14} /><span>{record ? names[group?.id] || '业务管理' : title}</span>{record && <><ChevronRight size={14} /><span>{businessName(record.type)}详情</span></>}</div><div className="topbar-right">{tour && (!navOpen || modal?.kind === 'password') && <Suspense fallback={null}><TourGuide key={JSON.stringify([state.user.id, state.user.role, route, tour.pageKey])} user={state.user.id} context={tour} /></Suspense>}<button className="search-trigger" onClick={() => route === 'search' ? searchField.current?.focus() : navigate('search')}><Search size={15} />搜索业务对象<span>全局</span></button><button className="icon-button notification-button" aria-label="查看待办" onClick={() => inInbox ? retryWorkspace() : navigate('inbox')}><Bell size={19} />{pending.length > 0 && <i />}</button><span className="topbar-avatar">{state.user.name?.slice(0, 1)}</span></div></header><main id="workspace-main" ref={main} tabIndex={-1}><WorkspaceErrorBoundary key={JSON.stringify([sessionGeneration, route])} back={() => navigate('D02')}>{!isAnalysis && !isWorkReport && !planningRequirementId && !versionRequirementId && !valueRecordId && !isStaffing && !isResourceScheduling && !isProcurementPreparation && !preparationCaseId && !isQuotePreparation && !isIndicatorInquiry && !isGovernanceReview && <div className={record ? 'page-heading record-heading' : 'page-heading'}><div>{focusedCapability && <button className="back-link" onClick={() => assistantReturn ? navigate(assistantReturn) : assistantContextId ? open(assistantContextId) : navigate('D02/requirements')}><ArrowLeft size={14} />{assistantReturn ? '返回' + assistantReturnLabel : focusedAssistant.back}</button>}{record && <button className="back-link" onClick={returnToList}><ArrowLeft size={14} />返回{listLabel(parseWorkspaceRoute(returnRoute).route)}</button>}<div className="heading-line"><h1>{title}</h1>{record && showsWorkflowStatus(record.type) && <Badge>{status(record)}</Badge>}</div>{record && <p>{catalog.classes[record.type]?.name} · {record.id}{record.archived ? ' · 已归档' : ''}</p>}</div><div className="heading-actions">{(routeRoot === 'workbench' || route === 'wence' && state.canUseWence) && <button type="button" className="personal-history-jump" aria-controls="personal-chat-history" onClick={() => {
       const conversationHistory = document.getElementById('personal-chat-history');
       if (!conversationHistory) return;
       conversationHistory.open = true;
@@ -922,7 +959,7 @@ export function App() {
   {versionRequirementId && !invalidRouteReturn && <ProductVersionPlanning key={versionRequirementId} requirementId={versionRequirementId} openRecord={open}
     canUseSkills={state.canUseSkills} initialConversation={params.get('conversation')} initialTurn={params.get('turn')}
     projectPlanningEntry={nextProjectPlan} navigate={navigate} onSaved={async () => { await refresh(); setToast('已保存版本范围规划'); }} />}
-  {planningRequirementId && !invalidRouteReturn && <ProjectPlanning key={planningRequirementId} requirementId={planningRequirementId}
+  {planningRequirementId && !invalidRouteReturn && <ProjectPlanning drafts={projectPlanDrafts} key={planningRequirementId} requirementId={planningRequirementId}
     canUseSkills={state.canUseSkills} initialConversation={params.get('conversation')} initialTurn={params.get('turn')}
     onSaved={() => refresh().catch(failure => setToast(failure.message))} openRecord={open} />}
 
@@ -955,7 +992,7 @@ export function App() {
   </Suspense>}
 
   {isQuotePreparation && <Suspense fallback={<p role="status">正在打开报价资料…</p>}>
-    <QuotePreparation key={route} open={open} refresh={refreshAfterWrite} drafts={quoteDrafts.current}
+    <QuotePreparation key={route} open={open} refresh={refreshAfterWrite} drafts={quoteDrafts}
       opportunityId={quotePreparationKind === 'opportunity' ? quotePreparationId : undefined}
       quoteId={quotePreparationKind === 'quote' ? quotePreparationId : undefined}
       back={() => quotePreparationId ? open(quotePreparationId) : navigate('D08/quotes')} />
@@ -970,14 +1007,22 @@ export function App() {
       catalogKind={governanceEntry === 'ontology' ? governanceTarget : undefined}
       catalogId={governanceEntry === 'ontology' ? governanceCatalogId : undefined}
       backLabel={governanceEntry === 'record' ? '返回业务详情' : governanceEntry === 'ontology' ? '返回本体中心' : governanceEntry === 'data' ? '返回数据管理' : '返回数据治理'}
-      back={() => governanceEntry === 'record' ? open(governanceTarget) : navigate(governanceEntry === 'ontology' ? `ontology/${governanceTarget}/${governanceCatalogId}` : governanceEntry === 'data' ? 'data' : `D11/${governanceEntry || 'sources'}`)}
+      back={() => governanceEntry === 'record' ? open(governanceTarget) : navigate(governanceEntry === 'ontology' ? `ontology/${governanceTarget}/${governanceCatalogId}` : governanceEntry === 'data' ? 'data' : workspaceRoute(`D11/${governanceEntry || 'sources'}`, params))}
       onSaved={async (id, message) => { await refreshAfterWrite(id); open(id); setToast(message); }} />
   </Suspense>}
   {route === 'home' && <><section className="home-metrics">{[['待办理事项', pending.length, '需要确认与审批', 'inbox'], ['需求档案', visible.filter(r => isA(catalog, r.type, 'Requirement')).length, '从来源追溯到验收', 'D02/requirements'], ['在管项目', visible.filter(r => isA(catalog, r.type, 'Project')).length, '计划、执行与交付', 'D04/projects'], ['产品版本', visible.filter(r => r.type === 'ProductVersion').length, '基线与质量状态', 'D03/versions']].map(([label, num, sub, dest]) => <button key={label} onClick={() => navigate(dest)}><span>{label}<ArrowUpRight size={16} /></span><strong>{num}</strong><small>{sub}</small></button>)}</section><div className="home-columns"><section className="panel"><div className="panel-title"><div><h2>最近更新</h2></div></div>{!recentlyUpdated.length && <Empty text="尚无需求、项目或产品记录" />}{recentlyUpdated.map(r => <button className="focus-row" key={r.id} onClick={() => open(r.id)}><span className="focus-icon"><FileText size={20} /></span><div><strong>{titleOf(r)}</strong><p>{catalog.classes[r.type]?.name} · {titleOf(byId[r.data.ownedBy])}</p></div><Badge>{status(r)}</Badge><ChevronRight size={17} /></button>)}<div className="journey-strip">{['需求确认', '实施任务', '验证与验收', '版本发布'].map((label, i) => <button key={label} onClick={() => navigate(['D02/requirements', 'D04/tasks', 'D05/reviews', 'D05/releases'][i])}><span>{String(i + 1).padStart(2, '0')}</span>{label}{i < 3 && <ChevronRight size={14} />}</button>)}</div></section><section className="panel"><div className="panel-title"><div><h2>待办与关注</h2></div><span className="count-label">{pending.length}</span></div>{pending.slice(0, 5).map(r => <button key={r.id} className="todo-row" onClick={() => open(r.id)}><span className="todo-dot" /><div><strong>{titleOf(r)}</strong><p>{status(r)} · {r.data.plannedEnd || '期限待安排'}</p></div><ChevronRight size={15} /></button>)}{!pending.length && <Empty text="当前没有待确认事项" />}</section></div><section className="panel domain-panel"><div className="panel-title"><div><h2>业务模块</h2></div><button className="text-button" onClick={() => navigate('ontology')}>查看本体模型<Network size={15} /></button></div><div className="domain-grid">{order.map(id => { const Icon = icons[id]; return <button key={id} onClick={() => navigate(id)}><Icon size={21} /><b>{names[id]}</b><span>{visible.filter(r => catalog.groups.find(g => g.id === id)?.members.includes(r.type)).length} 项记录</span><ChevronRight size={14} /></button>; })}</div></section></>}
 
   {(activeGroup || route === 'work' || route === 'recycle' || route.startsWith('work/')) && <ManagementWorkspace key={routeRoot} route={route} params={params} updateParams={updateParams} catalog={catalog} records={allRecords} state={state} status={status} navigate={navigate} open={open} create={create} edit={edit} remove={remove} restore={restore} notify={setToast} sameSession={sameSession} />}
+  {inInbox && refreshError && <div className="error inbox-refresh" role="status">
+    <span>待办未更新，当前显示上次读取的内容。{refreshError}</span>
+    <button type="button" onClick={retryWorkspace} disabled={retrying}>{retrying ? '正在更新…' : '重新加载待办'}</button>
+  </div>}
   {['search', 'inbox'].includes(route) && exportError?.index === workspaceHistory.current.index && <p className="error" role="alert">{exportError.message}</p>}
-  {(['search', 'inbox'].includes(route)) && !record && <section className="panel list-panel"><div className="list-tabs"><button aria-pressed={!typeFilter} className={!typeFilter ? 'selected' : ''} onClick={() => setFilter('type', '')}>全部记录 <span>{counts.length}</span></button>{(inInbox ? inboxTypes : activeGroup?.members || ['Requirement', 'Project', 'ProductVersion']).slice(0, 5).map(type => <button key={type} aria-pressed={typeFilter === type} className={typeFilter === type ? 'selected' : ''} onClick={() => setFilter('type', type)}>{catalog.classes[type]?.name}</button>)}</div><div className="filterbar"><label className="search-input"><Search size={16} /><input ref={route === 'search' ? searchField : undefined} aria-label="搜索当前记录" placeholder="搜索名称、编号或业务描述" value={query} onChange={e => setFilter('q', e.target.value)} /></label><select aria-label="对象类型筛选" value={typeFilter} onChange={e => setFilter('type', e.target.value)}><option value="">全部对象类型</option>{Object.values(catalog.classes).filter(c => inInbox ? inboxTypes.includes(c.id) : !activeGroup || activeGroup.members.includes(c.id)).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select><select aria-label="状态筛选" value={statusFilter} onChange={e => setFilter('status', e.target.value)}><option value="">全部状态</option>{[...new Set(counts.map(status).filter(Boolean))].map(s => <option key={s}>{s}</option>)}</select><select aria-label="负责人筛选" value={ownerFilter} onChange={e => setFilter('owner', e.target.value)}><option value="">全部负责人</option>{visible.filter(r => r.type === 'Person').map(r => <option key={r.id} value={r.id}>{titleOf(r)}</option>)}</select>{route === 'search' && <label className="archive-filter"><input type="checkbox" checked={includeArchived} onChange={e => setFilter('archived', e.target.checked ? 'yes' : '')} />包含已归档</label>}</div>{table(matched.slice((currentPage - 1) * 20, currentPage * 20), route === 'inbox' && !pending.length ? '暂无待办事项' : undefined)}<div className="pagination"><span>共 {matched.length} 条 · 每页 20 条</span><div><button aria-label="上一页" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={16} /></button><span>{currentPage} / {pageCount}</span><button aria-label="下一页" disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)}><ChevronRight size={16} /></button></div></div></section>}
+  {(['search', 'inbox'].includes(route)) && !record && <section className="panel list-panel"><div className="list-tabs"><button aria-pressed={!typeFilter} className={!typeFilter ? 'selected' : ''} onClick={() => setFilter('type', '')}>全部记录 <span>{counts.length}</span></button>{(inInbox ? inboxTypes : activeGroup?.members || ['Requirement', 'Project', 'ProductVersion']).slice(0, 5).map(type => <button key={type} aria-pressed={typeFilter === type} className={typeFilter === type ? 'selected' : ''} onClick={() => setFilter('type', type)}>{catalog.classes[type]?.name}</button>)}</div>
+    <div className={inInbox ? 'filterbar' : 'filterbar search-filters'}><label className="search-input"><Search size={16} /><input ref={route === 'search' ? searchField : undefined} aria-label="搜索当前记录" placeholder="搜索名称、编号或业务描述" value={query} onChange={e => setFilter('q', e.target.value)} /></label><select aria-label="对象类型筛选" value={typeFilter} onChange={e => setFilter('type', e.target.value)}><option value="">全部对象类型</option>{Object.values(catalog.classes).filter(c => inInbox ? inboxTypes.includes(c.id) : !activeGroup || activeGroup.members.includes(c.id)).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select><select aria-label="状态筛选" value={statusFilter} onChange={e => setFilter('status', e.target.value)}><option value="">全部状态</option>{[...new Set(counts.map(status).filter(Boolean))].map(s => <option key={s}>{s}</option>)}</select><select aria-label="负责人筛选" value={ownerFilter} onChange={e => setFilter('owner', e.target.value)}><option value="">全部负责人</option>{visible.filter(r => r.type === 'Person').map(r => <option key={r.id} value={r.id}>{titleOf(r)}</option>)}</select>{route === 'search' && <label className="archive-filter"><input type="checkbox" checked={includeArchived} onChange={e => setFilter('archived', e.target.checked ? 'yes' : '')} />包含已归档</label>}
+      {!inInbox && (typeFilter || statusFilter || ownerFilter || includeArchived) &&
+        <button type="button" onClick={() => updateParams({ type: null, status: null, owner: null, archived: null, page: null })}>清除筛选</button>}
+    </div>{table(matched.slice((currentPage - 1) * 20, currentPage * 20), route === 'inbox' && !pending.length ? '暂无待办事项' : undefined)}<div className="pagination"><span>共 {matched.length} 条 · 每页 20 条</span><div><button aria-label="上一页" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={16} /></button><span>{currentPage} / {pageCount}</span><button aria-label="下一页" disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)}><ChevronRight size={16} /></button></div></div></section>}
 
   {record && <>{actionLoad === 'failed' && <div className="panel content-panel" role="alert">暂时无法读取办理事项。 <button type="button" onClick={() => setActionRetry(value => value + 1)}>重新读取办理事项</button></div>}{error && !modal && <p className="error" role="alert">{error}</p>}<WorkspaceTabs className="detail-tabs" label="记录详情" tabs={detailTabs.filter(id => id !== '统计分析' || showStatistics).map(id => ({ id, label: id, count: id === '关联对象' ? related.length : undefined }))} active={tab} select={setTab}>
   {tab === '业务信息' && <BusinessDetail record={record} records={visible} catalog={catalog} status={status} focusId={recordFocus}
@@ -1044,7 +1089,7 @@ export function App() {
   </Modal>}
   {route === 'skill-center' && !modal && confirmDiscard && <Modal title="离开技能草稿" close={continueForm}><p>这份草稿还有未保存的修改。</p><div className="button-row"><button type="button" autoFocus onClick={continueForm}>继续编辑</button><button type="button" onClick={discardForm}>放弃修改</button></div></Modal>}
   {modal && modal.kind !== 'password' && <Modal title={modal.kind === 'edit' ? modal.record ? `编辑${businessName(modal.record.type)}` : `${modal.initialType === 'WorkLog' ? '填写' : '新建'}${businessName(modal.initialType)}` : modal.kind === 'action' ? modal.action.label : modal.kind === 'impact' ? '多层关联' : modal.kind === 'delete' ? '删除记录' : modal.kind === 'restore' ? '恢复记录' : '确认归档'} close={closeRecordModal} busy={busy} wide={['edit', 'impact'].includes(modal.kind)} onFocusCapture={event => { if (event.target.matches('form input, form select, form textarea')) lastFormField.current = event.target; }}>{confirmDiscard && <section className="form-intro" aria-label="离开已填写的表单"><p>这份表单还有未保存的填写。</p><div className="button-row"><button type="button" autoFocus onClick={continueForm}>继续填写</button><button type="button" onClick={discardForm}>放弃修改</button></div></section>}{error && <div className="error" role="alert">{error}{existingRecordId && <button type="button" className="text-button" onClick={() => { setModal(null); open(existingRecordId); }}>打开已提交的记录</button>}</div>}{modal.kind === 'edit' && <RecordForm catalog={catalog} records={records} record={modal.record} initialType={modal.initialType} initialData={modal.initialData} lockType workDatabase={state.workDatabase} latest={modal.latest} onResolve={() => setError('')} save={saveRecord} busy={busy} cancel={closeRecordModal} onDirtyChange={markRecordDirty} />}{modal.kind === 'action' && <ActionForm action={modal.action} catalog={catalog} record={modal.record} records={records} initialInput={modal.initialInput} onDirtyChange={markRecordDirty} busy={busy} save={(input, requestId) => executeAction(modal.record, modal.action, input, requestId)} />}{modal.kind === 'impact' && <><p className="form-intro">{titleOf(record)}的三层以内关联</p><div className="table-wrap"><table><thead><tr><th>关联对象</th><th>关系路径</th><th>距离</th></tr></thead><tbody>{impactOf(record.id, edges).map(item => <tr key={item.id}><td>{recordLink(item.id)}</td><td>{item.path.join(' / ')}</td><td>{item.depth} 层</td></tr>)}</tbody></table></div></>}{['delete', 'restore'].includes(modal.kind) && <><p>{modal.kind === 'delete' ? '将以下记录移入回收站。' : '将以下记录恢复到原业务列表。'}</p><p className="delete-record-name"><b>{titleOf(modal.record)}</b> · {businessName(modal.record.type)}</p><div className="form-footer"><button onClick={() => setModal(null)} disabled={busy}>取消</button><button className={modal.kind === 'delete' ? 'danger-button' : 'primary'} disabled={busy} onClick={() => perform(async () => { const result = modal.kind === 'delete' ? await api(`/records/${encodeURIComponent(modal.record.id)}`, { version: modal.record.version }, 'DELETE') : await api(`/records/${encodeURIComponent(modal.record.id)}/restore`, { version: modal.record.version }); if (record?.id === modal.record.id) navigate(homeRouteFor(modal.record.type, catalog)); return result; }, modal.kind === 'restore' ? () => open(modal.record.id) : undefined)}>{busy ? '正在处理…' : modal.kind === 'delete' ? '确认删除' : '确认恢复'}</button></div></>}{modal.kind === 'archive' && <><p>将归档“<b>{titleOf(modal.record)}</b>”（{modal.record.id}）。</p><div className="form-footer"><button type="button" onClick={closeRecordModal} disabled={busy}>取消</button><button type="button" className="danger-button" disabled={busy} onClick={archiveRecord}>{busy ? '正在归档…' : '确认归档'}</button></div></>}</Modal>}
-  {toast && <div className="toast" role="status"><CheckCircle2 size={18} />{toast}<button aria-label="关闭提示" onClick={() => setToast('')}><X size={15} /></button></div>}</div></ConversationDraftContext.Provider></AssistantReplyFeedbackScope>;
+  {toast && <div className="toast" role="status">{toast.failed ? <CircleAlert size={18} /> : <CheckCircle2 size={18} />}{toast.message}<button aria-label="关闭提示" onClick={() => setToast('')}><X size={15} /></button></div>}</div></ConversationDraftContext.Provider></AssistantReplyFeedbackScope>;
 }
 function RecordAuditHistory({ recordId, workflows }) {
   const [cursor, setCursor] = useState({});

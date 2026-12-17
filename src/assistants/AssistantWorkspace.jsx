@@ -2,10 +2,10 @@ import { assistantDraftForms, restoreAssistantDraft } from '../../shared/assista
 import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { LoadedSkills, useConversationSkills, useSkillReceiptFocus } from '../skills/TurnSkillPicker.tsx';
 import { FollowUpInput } from './FollowUpInput.tsx';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { assistantPurposeProps } from './assistant-purpose.js';
 import { ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronRight, ClipboardList, FileText, FolderOpen, LoaderCircle, MessageSquare, Plus, RefreshCw, SendHorizontal, SlidersHorizontal, Sparkles, X } from 'lucide-react';
-import { api, dateText, isA, shanghaiDate, titleOf } from '../api/api';
+import { api, dateText, isA, newRequestId, shanghaiDate, titleOf } from '../api/api';
 import { contractCounterparts } from '../../shared/sales/contract-comparison.ts';
 import { discussionCapabilities } from '../../shared/assistants/discussion-capabilities.mjs';
 import { projectTaskTitles } from '../../shared/projects/project-task-titles.mjs';
@@ -17,6 +17,7 @@ import { releaseTestPlans, releaseTestStatus, VersionReleaseChecklist } from '..
 import OperationsBrief from '../operations/OperationsBrief';
 import ConversationDelete from '../conversations/ConversationDelete.tsx';
 import { ConversationTitle } from '../conversations/ConversationHistory.tsx';
+import { ConversationDraftContext, createConversationDrafts } from '../conversations/conversation-drafts.ts';
 import { readDraft, writeDraft } from '../work-reports/report-draft.ts';
 import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import AssistantReplyActions from './AssistantReplyActions.tsx';
@@ -543,7 +544,16 @@ export function AssistantMessage({ message, catalog, records, open, proposalHand
 }
 
 export function AssistantWorkspace({ catalog, records, user, contextId, focusedCapability, knowledgeSourceOnly, comparisonType, testDesignRevisionIds, inspectionRectificationFindingIds, addDeliveryReceipt, costCheckContextIds, open, refresh, notify, startAnalysis, canUseSkills, initialConversation, initialTurn, initialSkill, clearSkillLink }) {
-  const [capabilities, setCapabilities] = useState([]), [threads, setThreads] = useState([]), [activeThreadId, setActiveThreadId] = useState(initialConversation || null);
+  const sessionDrafts = useContext(ConversationDraftContext);
+  const drafts = useMemo(() => sessionDrafts ?? createConversationDrafts(), [sessionDrafts]);
+  // 历史条目只记本页标识。返回原件前的对话和输入均留在本次登录会话内。
+  const [visit] = useState(() => globalThis.history?.state?.assistantVisit || newRequestId());
+  const [capabilities, setCapabilities] = useState([]), [threads, setThreads] = useState([]);
+  const [activeThreadId, setActiveThreadId] = useState(() => drafts.read(visit) || initialConversation || null);
+  useLayoutEffect(() => {
+    window.history.replaceState({ ...window.history.state, assistantVisit: visit }, '');
+    drafts.write(visit, activeThreadId || '');
+  }, [activeThreadId, drafts, visit]);
   // 切换对话沿用已加载的分页，仅在重新读取历史时携带当前选择。
   const selectedThread = useRef(activeThreadId);
   useLayoutEffect(() => { selectedThread.current = activeThreadId; }, [activeThreadId]);
@@ -647,6 +657,48 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     ? thread?.messages.at(-1)?.replyMeta : undefined;
   const scrollOnProposal = reviewOnly ? null : proposalBusy;
   const allowedContexts = useMemo(() => assistantContexts(capability, activeRecords, catalog), [capability, activeRecords, catalog]);
+  const inputKey = (kind, threadId, project = '') => JSON.stringify(['assistant-input', kind,
+    threadId || [contextId, comparisonType, knowledgeSourceOnly, project]]);
+  const inputSlot = inputKey(capabilityId, activeThreadId, draftOnly ? selectedContext : '');
+  const projectKey = JSON.stringify(['assistant-project', contextId]);
+  const lastProject = drafts.read(projectKey);
+  const draftProject = lastProject && allowedContexts.some(item => item.id === lastProject) ? lastProject : '';
+  const restoredSlot = useRef('');
+  useLayoutEffect(() => {
+    if (!capability || loading || loadError || adjustingProposalId || (activeThreadId && !thread)) return;
+    if (draftOnly && !activeThreadId) {
+      if (!restoredSlot.current && draftProject && draftProject !== selectedContext) {
+        setSelectedContext(draftProject);
+        return;
+      }
+      drafts.write(projectKey, selectedContext);
+    }
+    if (restoredSlot.current !== inputSlot) {
+      restoredSlot.current = inputSlot;
+      const saved = JSON.parse(drafts.read(inputSlot) || 'null');
+      if (saved && (!saved.contextId || allowedContexts.some(item => item.id === saved.contextId))) {
+        setSelectedContext(saved.contextId);
+        setMessage(saved.message);
+        setFields(saved.fields);
+        return;
+      }
+    }
+    const hasInput = message || Object.values(fields).some(value => value != null && value !== '');
+    drafts.write(inputSlot, hasInput ? JSON.stringify({ contextId: selectedContext, message, fields }) : '');
+  }, [drafts, draftOnly, draftProject, projectKey, inputSlot, thread, activeThreadId, capability, allowedContexts, adjustingProposalId, loading, loadError, selectedContext, message, fields]);
+  const chooseContext = next => {
+    setSelectedContext(next);
+    setInputError('');
+    if (adjustingProposalId || !(draftOnly || businessQueries.includes(capability?.id))) return;
+    setActiveThreadId(null);
+    // 首次关联项目时带入已填内容。已有项目草稿则分别恢复，避免覆盖。
+    if (draftOnly && !selectedContext && !activeThreadId && !drafts.read(inputKey(capabilityId, null, next))) {
+      drafts.write(inputSlot, '');
+      return;
+    }
+    setMessage('');
+    setFields({});
+  };
   const chooseCapability = (next, preferredContext = selectedContext) => {
     if (next?.id !== capabilityId) setActiveThreadId(null);
     setCapabilityId(next?.id || ''); setMessage(''); setFields({}); setInputError(''); setAdjustingProposalId('');
@@ -775,7 +827,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   }, [completedReply]);
   const startNew = () => {
     stream.cancel();
-    clearSelection(businessQuery ? contextId : selectedContext);
+    clearSelection(draftOnly ? draftProject : businessQuery ? contextId : selectedContext);
     inputRef.current?.focus();
   };
   const selectThread = item => {
@@ -784,6 +836,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
     const saved = readDraft(adjustmentKey(user?.id, item.id));
     const adjustment = saved && item.messages.some(entry => entry.proposal?.id === saved.proposalId && entry.proposal.status === 'pending') ? saved : null;
     if (saved && !adjustment) writeDraft(adjustmentKey(user?.id, item.id));
+    if (activeThreadId === item.id && !adjustment) return;
     const selectedCapability = adjustment?.capabilityId || item.capabilityId;
     setActiveThreadId(item.id); setMessage(adjustment?.message || ''); setFields(adjustment?.fields || {}); setInputError('');
     setAdjustingProposalId(adjustment?.proposalId || '');
@@ -830,6 +883,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
         ...payload, ...skills.payload, ...(threadId ? { threadId } : {}), ...(adjustingProposalId && { replacesProposalId: adjustingProposalId }),
       });
       if (adjustingProposalId) writeDraft(adjustmentKey(user?.id, threadId));
+      drafts.write(inputSlot, '');
       mergeThread(data.thread); setMessage(''); setFields(costDates || (comparing ? { counterpartId } : {})); setAdjustingProposalId('');
       skills.reset();
       const reply = data.thread.messages.findLast(entry => entry.role === 'assistant');
@@ -968,6 +1022,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
             </button>
             <ConversationDelete threadId={item.id} title={title} icon disabled={busy || olderLoading} onDeleted={id => {
               setThreads(current => current.filter(entry => entry.id !== id));
+              drafts.write(inputKey(item.capabilityId, id), '');
               writeDraft(adjustmentKey(user?.id, id));
               if (id === activeThreadId) startNew();
             }} />
@@ -978,7 +1033,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
       {olderError && <p className="aw-inline-error" role="alert">{olderError}</p>}
       {historyCursor && <button type="button" className="aw-older-threads" disabled={busy || olderLoading} onClick={loadOlder}>{olderLoading ? '正在读取更早对话…' : '加载更早对话'}</button>}
     </aside>
-    <aside className={businessQuery ? "aw-settings aw-knowledge-settings" : "aw-settings"}><div className="aw-settings-heading"><SlidersHorizontal size={15} /><h3>{periodOnly ? '核算项目' : briefOnly ? '简报范围' : comparisonOnly ? '本次核对' : deadlinesOnly ? '申报范围' : knowledgeOnly ? context ? '查询来源' : '检索范围' : costOnly ? '核算范围' : deliveryOnly ? '当前批次' : inspectionOnly ? '巡检发现' : releaseOnly ? '当前版本' : testOnly ? '验收来源' : changeOnly ? '当前变更' : riskOnly || projectTasksOnly ? '当前项目' : draftOnly ? '需求来源' : linksOnly ? '当前需求档案' : focusedCapability ? '关联任务' : '办理事项'}</h3></div>{(!focusedCapability || draftOnly) && <>{!draftOnly && <label className="aw-setting-field"><span>事项</span><select {...assistantPurposeProps(capabilityId)} value={capabilityId} disabled={busy || !capabilities.length} onChange={event => chooseCapability(capabilities.find(item => item.id === event.target.value))}>{!capabilities.length && <option value="">请选择</option>}{capabilities.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}<label className="aw-setting-field"><span>{draftOnly ? '关联项目' : '业务对象'}{(draftOnly || capability?.optionalContext) && <small>可选</small>}</span><select value={selectedContext} disabled={busy || !capability} onChange={event => { setSelectedContext(event.target.value); setInputError(''); if (!adjustingProposalId && (draftOnly || businessQueries.includes(capability?.id))) { setActiveThreadId(null); setFields({}); } }}><option value="">{capability?.optionalContext && !capability.contextTypes?.length ? '无需选择' : capability?.id === 'application.deadlines' ? '全部可见申报' : capability?.id === 'knowledge.search' ? '不关联记录' : draftOnly || capability?.optionalContext ? '不关联项目' : '请选择业务对象'}</option>{allowedContexts.map(record => <option key={record.id} value={record.id}>{titleOf(record)}</option>)}</select>{!allowedContexts.length && capability && !capability.optionalContext && <small className="aw-setting-warning">暂无可办理的{capability.contextTypes?.map(type => catalog.classes[type]?.name || '业务对象').join('、')}。</small>}</label></>}
+    <aside className={businessQuery ? "aw-settings aw-knowledge-settings" : "aw-settings"}><div className="aw-settings-heading"><SlidersHorizontal size={15} /><h3>{periodOnly ? '核算项目' : briefOnly ? '简报范围' : comparisonOnly ? '本次核对' : deadlinesOnly ? '申报范围' : knowledgeOnly ? context ? '查询来源' : '检索范围' : costOnly ? '核算范围' : deliveryOnly ? '当前批次' : inspectionOnly ? '巡检发现' : releaseOnly ? '当前版本' : testOnly ? '验收来源' : changeOnly ? '当前变更' : riskOnly || projectTasksOnly ? '当前项目' : draftOnly ? '需求来源' : linksOnly ? '当前需求档案' : focusedCapability ? '关联任务' : '办理事项'}</h3></div>{(!focusedCapability || draftOnly) && <>{!draftOnly && <label className="aw-setting-field"><span>事项</span><select {...assistantPurposeProps(capabilityId)} value={capabilityId} disabled={busy || !capabilities.length} onChange={event => chooseCapability(capabilities.find(item => item.id === event.target.value))}>{!capabilities.length && <option value="">请选择</option>}{capabilities.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}<label className="aw-setting-field"><span>{draftOnly ? '关联项目' : '业务对象'}{(draftOnly || capability?.optionalContext) && <small>可选</small>}</span><select value={selectedContext} disabled={busy || !capability} onChange={event => chooseContext(event.target.value)}><option value="">{capability?.optionalContext && !capability.contextTypes?.length ? '无需选择' : capability?.id === 'application.deadlines' ? '全部可见申报' : capability?.id === 'knowledge.search' ? '不关联记录' : draftOnly || capability?.optionalContext ? '不关联项目' : '请选择业务对象'}</option>{allowedContexts.map(record => <option key={record.id} value={record.id}>{titleOf(record)}</option>)}</select>{!allowedContexts.length && capability && !capability.optionalContext && <small className="aw-setting-warning">暂无可办理的{capability.contextTypes?.map(type => catalog.classes[type]?.name || '业务对象').join('、')}。</small>}</label></>}
       {deadlinesOnly && !context && <div className="aw-context-card">本人可查看的成果申报</div>}
       {briefOnly && <div className="aw-context-card">本人可查看的指标观测、目标和项目</div>}
       {periodOnly && !context && !loading && <div className="aw-context-card">可查看的项目 · {allowedContexts.length} 项</div>}

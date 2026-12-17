@@ -9,9 +9,9 @@ type Entry = {
   hasReason: boolean; status: 'pending' | 'resolved'; updatedAt: string;
 };
 type Page = { items: Entry[]; page: number; total: number; pageSize: number };
-type Detail = { question: string; answer: string; reason: string };
+type Detail = Pick<Entry, 'rating' | 'updatedAt' | 'status'> & { question: string; answer: string; reason: string };
 
-function FeedbackDetail({ item, onResolve }: { item: Entry; onResolve: () => void }) {
+function FeedbackDetail({ item, onRefresh }: { item: Entry; onRefresh: (message: string) => void }) {
   const [detail, setDetail] = useState<Detail>();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -26,23 +26,29 @@ function FeedbackDetail({ item, onResolve }: { item: Entry; onResolve: () => voi
   }, [url, retry]);
 
   async function resolve() {
+    if (!detail || saving) return;
     setSaving(true);
     setError('');
     try {
-      await api(url, { status: 'resolved' }, 'PUT');
-      onResolve();
-    } catch (cause) { setError((cause as Error).message); }
+      await api(url, { status: 'resolved', updatedAt: detail.updatedAt }, 'PUT');
+      onRefresh('反馈已标为已处理。');
+    } catch (cause) {
+      const failure = cause as Error & { status?: number };
+      if (failure.status === 409 || failure.status === 404) onRefresh(failure.message);
+      else setError(failure.message);
+    }
     finally { setSaving(false); }
   }
   return <div className="feedback-context" data-tour-page={detail ? 'feedback-admin/detail' : undefined}>
     {!detail && !error && <p role="status">正在读取这条对话…</p>}
     {detail && <>
       <dl>
+        <div><dt>本次评价</dt><dd>{detail.rating === 'up' ? '点赞' : '点踩'}</dd></div>
         <div><dt>用户提问</dt><dd>{detail.question || '未记录'}</dd></div>
         <div><dt>助手回复</dt><dd>{detail.answer ? <AssistantReplyBody text={detail.answer} /> : '未记录'}</dd></div>
         {detail.reason && <div><dt>评价原因</dt><dd>{detail.reason}</dd></div>}
       </dl>
-      {item.status === 'pending' && <button type="button" disabled={saving} onClick={() => void resolve()}>
+      {detail.status === 'pending' && <button type="button" disabled={saving} onClick={() => void resolve()}>
         {saving ? '正在保存…' : '标为已处理'}</button>}
     </>}
     {error && <div role="alert" className="error"><p>{error}</p>{!detail && <button type="button" onClick={() => setRetry(n => n + 1)}>重试</button>}</div>}
@@ -113,8 +119,8 @@ export default function AssistantFeedbackAdmin() {
             <time dateTime={item.updatedAt}>{dateText(item.updatedAt).slice(0, 16)}</time>
             <ChevronDown aria-hidden="true" size={16} />
           </button>
-          {expanded === item.id && <FeedbackDetail item={item} onResolve={() => {
-            setNotice('反馈已标为已处理。');
+          {expanded === item.id && <FeedbackDetail item={item} onRefresh={message => {
+            setNotice(message);
             setRevision(n => n + 1);
           }} />}
         </li>)}</ul>

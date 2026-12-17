@@ -1482,9 +1482,14 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           editable(target, user, before);
           const status = before.find(record => record.id === target.data.currentStatus)?.data.nameZh;
           if (status !== '草稿' || before.some(record => !record.deleted && record.data.revisionOfRequirement === target.id)) {
-            fail(409, '需求已进入评审流程，请打开需求详情办理后续变更');
+            fail(409, '需求已进入评审流程，请打开需求详情办理后续变更', { conflict: 'review' });
           }
-          if (target.version !== previous.recordVersion) fail(409, '需求详情已更新，请打开需求核对最新内容');
+          if (target.version !== previous.recordVersion && input.reviewedVersion !== target.version) {
+            fail(409, '需求详情已更新，请核对最新内容后再确认。', {
+              conflict: 'record', version: target.version,
+              latest: { title: target.data.nameZh, description: target.data.description ?? '', acceptanceCriteria: target.data.acceptanceCriteria ?? '' },
+            });
+          }
           next = { ...target, data: { ...target.data, ...recordInput.data } };
         } else {
           if (thread.feedbackIds?.length) recordInput.data.aboutEntity = thread.feedbackIds;

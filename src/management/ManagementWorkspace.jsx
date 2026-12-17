@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, FilePlus2, Pencil, Plus, RotateCcw, Search, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react';
 import { effectiveManagementOrganizationId, isManagementRole } from '../../shared/organization/account-roles.mjs';
 import { csv, dateText, download, exportRecordList, formatIndicatorValue, formatMappingStatus, formatTestOutcome, newRequestId, previousCalendarDate, showsWorkflowStatus, titleOf, workflowStatus } from '../api/api';
@@ -6,7 +6,7 @@ import { assistantRecordTabs, assistantWorkspaces, businessModules, formProfiles
 import { Badge, Empty } from '../app/App';
 import { WorkspaceTabs } from '../workspace/WorkspaceTabs';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
-import { globalSearchRank, listState, matchesRecordSearch } from '../workspace/workspace-route.js';
+import { globalSearchRank, listState, matchesRecordSearch, workspaceRoute } from '../workspace/workspace-route.js';
 import './management.css';
 
 const mobileFields = {
@@ -33,9 +33,38 @@ const listNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 12 })
 const effortUnits = { hour: '小时', 'person-hour': '人时', 'person-day': '人日' };
 const workModule = { label: '工作填报', tabs: [{ id: 'logs', label: '工作日报', types: ['WorkLog'], createType: 'WorkLog', columns: ['workFor', 'reportedDate', 'effortValue', 'effortUnit'] }, { id: 'allocations', label: '工作安排', types: ['WorkAllocation'], createType: 'WorkAllocation', columns: ['workAssignee', 'workFor', 'effortValue', 'effortUnit', 'effectiveFrom', 'effectiveTo'] }] };
 
+function MoreTypes({ types, label, create }) {
+  const [expanded, setExpanded] = useState(false);
+  const container = useRef(null);
+  const trigger = useRef(null);
+  useEffect(() => {
+    if (!expanded) return;
+    function dismiss(event) {
+      if (!container.current?.contains(event.target)) setExpanded(false);
+    }
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [expanded]);
+  return <div ref={container} className="create-dropdown" onBlur={event => {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
+  }} onKeyDown={event => {
+    if (expanded && event.key === 'Escape') {
+      event.preventDefault();
+      setExpanded(false);
+      trigger.current?.focus();
+    }
+  }}>
+    <button ref={trigger} type="button" className="create-more" aria-label="其他新增类型" aria-expanded={expanded}
+      onClick={() => setExpanded(!expanded)}><ChevronDown size={16} /></button>
+    {expanded && <div className="create-options">{types.map(type =>
+      <button key={type} type="button" data-create-type={type} onClick={() => { setExpanded(false); create(type); }}>
+        <FilePlus2 size={14} />新建{label(type)}
+      </button>)}</div>}
+  </div>;
+}
+
 export function ManagementWorkspace({ route, params, updateParams, catalog, records, state, status, navigate, open, create, edit, remove, restore, notify, sameSession }) {
   const { query, owner, stage, type, page, sort } = listState(params);
-  const [showMore, setShowMore] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const filtersId = useId();
   const setFilter = (key, value) => updateParams({ [key]: value, page: null });
@@ -108,7 +137,6 @@ export function ManagementWorkspace({ route, params, updateParams, catalog, reco
   const filtered = Boolean(query.trim() || filterCount);
   const clearFilters = () => updateParams({ q: null, type: null, status: null, owner: null, sort: null, archived: null, page: null });
   const columnLabel = key => key === 'effectiveFrom' && dateRange ? (domain === 'D06' ? '预约时段' : '安排期间') : fieldLabel(key);
-  useEffect(() => { setShowMore(false); }, [route]);
   const fieldLabel = key => (key === 'effectiveTo' && (activeTab?.createType === 'PriceRecord' || activeTab?.types.includes('CalibrationRecord')) ? '有效截止日'
     : { deletedAt: '删除时间', ownedBy: '负责人', plannedEnd: '计划完成', nameZh: '名称', resultCode: '执行结论', inPeriod: '统计期间' }[key] || formProfiles[activeTab?.createType]?.labels?.[key] || catalog.relations[key]?.name || catalog.attributes[key]?.name || key);
   const fieldValue = (r, key) => {
@@ -154,7 +182,7 @@ export function ManagementWorkspace({ route, params, updateParams, catalog, reco
   };
   const content = <>
     {/* 标题与主操作保留在移动端列表。 */}
-    <div className="management-toolbar"><div><h2>{recycled ? '已删除记录' : activeTab.label}</h2><p role="status">{filtered && `匹配 ${matched.length} 条，`}共 {source.length} 条</p></div><div className="management-buttons">{weeklyIntake && <button {...assistantPurposeProps('department-weekly-review')} type="button" onClick={() => navigate('department-weekly-review/' + activeTab.id)}><Sparkles size={16} aria-hidden="true" />核对本周人员投入</button>}{staffingList && <button {...assistantPurposeProps('staffing-match')} type="button" onClick={() => navigate(domain === 'work' ? 'staffing-match/work' : 'staffing-match')}><Sparkles size={16} aria-hidden="true" />匹配人员与排期</button>}{schedulingList && <button {...assistantPurposeProps('resource-scheduling')} type="button" onClick={() => navigate('resource-scheduling/' + activeTab.id)}><Sparkles size={16} aria-hidden="true" />核对可用时段</button>}{procurementList && <button {...assistantPurposeProps('procurement.prepare')} type="button" onClick={() => navigate('procurement-preparation')}><Sparkles size={16} aria-hidden="true" />准备采购申请</button>}{listAssistant && <button {...assistantPurposeProps(listAssistant.capability)} type="button" onClick={() => navigate(listAssistant.path)}><Sparkles size={16} aria-hidden="true" />{listAssistant.label}</button>}{quoteList && <button {...assistantPurposeProps('quote.prepare')} type="button" onClick={() => navigate('quote-preparation')}><Sparkles size={16} aria-hidden="true" />准备报价</button>}{indicatorList && <button {...assistantPurposeProps('indicator-inquiry')} type="button" onClick={() => navigate('indicator-inquiry/' + activeTab.id)}><Sparkles size={16} aria-hidden="true" />经营问数</button>}{governanceList && <button {...assistantPurposeProps('governance.review')} type="button" onClick={() => navigate('governance-review/' + activeTab.id)}><Sparkles size={16} aria-hidden="true" />核对治理影响</button>}{requirementPool && <>{state.user.role !== 'viewer' && <button {...assistantPurposeProps('requirement.draft')} onClick={() => navigate('assistant/requirement-draft/')}><Sparkles size={16} aria-hidden="true" />整理需求草稿</button>}<button {...assistantPurposeProps('analysis')} className="primary" onClick={() => navigate('analysis?draft=' + newRequestId())}><Sparkles size={16} aria-hidden="true" />开始分析新需求</button></>}{workReportList && <button {...assistantPurposeProps('work-report')} type="button" onClick={() => navigate(domain === 'D01' ? 'work-report/organization' : 'work-report')}><Sparkles size={16} aria-hidden="true" />帮我填日报</button>}<button data-tour="list-export" onClick={exportCurrent}><ArrowDownToLine size={15} />导出</button>{!recycled && primary && <div className="create-menu"><button className="primary" data-create-type={primary} onClick={() => create(primary)}><Plus size={16} />{primary === 'WorkLog' ? '填写日报' : `新建${label(primary)}`}</button>{available.length > 1 && <><button className="create-more" aria-label="其他新增类型" aria-expanded={showMore} onClick={() => setShowMore(!showMore)}><ChevronDown size={16} /></button>{showMore && <div className="create-options">{available.filter(t => t !== primary).map(t => <button key={t} data-create-type={t} onClick={() => { setShowMore(false); create(t); }}><FilePlus2 size={14} />新建{label(t)}</button>)}</div>}</>}</div>}</div></div>
+    <div className="management-toolbar"><div><h2>{recycled ? '已删除记录' : activeTab.label}</h2><p role="status">{filtered && `匹配 ${matched.length} 条，`}共 {source.length} 条</p></div><div className="management-buttons">{weeklyIntake && <button {...assistantPurposeProps('department-weekly-review')} type="button" onClick={() => navigate('department-weekly-review/' + activeTab.id)}><Sparkles size={16} aria-hidden="true" />核对本周人员投入</button>}{staffingList && <button {...assistantPurposeProps('staffing-match')} type="button" onClick={() => navigate(domain === 'work' ? 'staffing-match/work' : 'staffing-match')}><Sparkles size={16} aria-hidden="true" />匹配人员与排期</button>}{schedulingList && <button {...assistantPurposeProps('resource-scheduling')} type="button" onClick={() => navigate('resource-scheduling/' + activeTab.id)}><Sparkles size={16} aria-hidden="true" />核对可用时段</button>}{procurementList && <button {...assistantPurposeProps('procurement.prepare')} type="button" onClick={() => navigate('procurement-preparation')}><Sparkles size={16} aria-hidden="true" />准备采购申请</button>}{listAssistant && <button {...assistantPurposeProps(listAssistant.capability)} type="button" onClick={() => navigate(listAssistant.path)}><Sparkles size={16} aria-hidden="true" />{listAssistant.label}</button>}{quoteList && <button {...assistantPurposeProps('quote.prepare')} type="button" onClick={() => navigate('quote-preparation')}><Sparkles size={16} aria-hidden="true" />准备报价</button>}{indicatorList && <button {...assistantPurposeProps('indicator-inquiry')} type="button" onClick={() => navigate('indicator-inquiry/' + activeTab.id)}><Sparkles size={16} aria-hidden="true" />经营问数</button>}{governanceList && <button {...assistantPurposeProps('governance.review')} type="button" data-governance-review="" onClick={() => navigate(workspaceRoute('governance-review/' + activeTab.id, params))}><Sparkles size={16} aria-hidden="true" />核对治理影响</button>}{requirementPool && <>{state.user.role !== 'viewer' && <button {...assistantPurposeProps('requirement.draft')} onClick={() => navigate('assistant/requirement-draft/')}><Sparkles size={16} aria-hidden="true" />整理需求草稿</button>}<button {...assistantPurposeProps('analysis')} className="primary" onClick={() => navigate('analysis?draft=' + newRequestId())}><Sparkles size={16} aria-hidden="true" />开始分析新需求</button></>}{workReportList && <button {...assistantPurposeProps('work-report')} type="button" onClick={() => navigate(domain === 'D01' ? 'work-report/organization' : 'work-report')}><Sparkles size={16} aria-hidden="true" />帮我填日报</button>}<button data-tour="list-export" onClick={exportCurrent}><ArrowDownToLine size={15} />导出</button>{!recycled && primary && <div className="create-menu"><button className="primary" data-create-type={primary} onClick={() => create(primary)}><Plus size={16} />{primary === 'WorkLog' ? '填写日报' : `新建${label(primary)}`}</button>{available.length > 1 && <MoreTypes key={route} types={available.filter(t => t !== primary)} label={label} create={create} />}</div>}</div></div>
     <div className="management-filters"><label className="search-input"><Search size={16} /><input aria-label="搜索当前记录" placeholder={domain === 'D01' && activeTab.id === 'people' ? '搜索姓名、工号或部门' : `搜索${recycled ? '已删除记录' : activeTab.label}名称、编号`} value={query} onChange={e => setFilter('q', e.target.value)} /></label>
       <button type="button" className="management-filter-toggle" aria-expanded={showFilters} aria-controls={filtersId} onClick={() => setShowFilters(!showFilters)}><SlidersHorizontal size={15} />{filterCount ? `筛选（${filterCount}）` : '筛选'}</button>
       {filtered && <button type="button" className="text-button" onClick={clearFilters}>清除筛选</button>}

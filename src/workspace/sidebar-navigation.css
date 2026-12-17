@@ -36,6 +36,13 @@
 .sidebar-account-label small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--nav-muted); font-size: 11px; }
 .sidebar-account-toggle[aria-expanded="true"] .sidebar-chevron { transform: rotate(180deg); }
 .sidebar-account-actions .sidebar-link { min-height: 36px; }
+.sidebar-scroll-area { display: contents; }
+/* 账户展开后分组不足一行时，共用滚动区域，顶部三项仍固定。 */
+@media (max-height: 470px) {
+  .sidebar .brand { height: 52px; }
+  .sidebar-scroll-area { display: block; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .sidebar-groups { flex: none; overflow: visible; }
+}
 @media (min-width: 701px) and (max-width: 1000px) {
   .sidebar .brand { gap: 8px; }
   .sidebar .brand img { width: 42px; }

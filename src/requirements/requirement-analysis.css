@@ -424,6 +424,16 @@
   overflow: auto;
 }
 
+.rna-review-compare {
+  margin: 0 0 16px;
+  padding: 12px;
+  background: var(--surface-soft);
+  overflow-wrap: anywhere;
+}
+
+.rna-review-compare div { margin: 12px 0; }
+.rna-review-compare p { margin: 4px 0; white-space: pre-wrap; }
+
 .rna-review-fields {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
