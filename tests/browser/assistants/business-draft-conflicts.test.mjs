@@ -239,7 +239,9 @@ test('评估更新、详情变更、进入评审三种冲突分别引导，核�
   await edit.click();
   assert.equal(await title.inputValue(), '再补充月份选择');
   await checked.check();
-  change({ currentStatus: 'STATUS-REVIEW' });
+  change({ currentStatus: 'STATUS-REVIEW', nameZh: '按站点统计巡检' });
   assert.equal((await submit(save, 409)).details.conflict, 'review');
-  await button(dialog, '打开需求办理变更').waitFor();
+  await button(dialog, '打开需求办理变更').click();
+  await page.getByRole('tab', { name: '业务信息' }).waitFor();
+  assert.equal(await page.locator('.page-heading h1').innerText(), '按站点统计巡检');
 });

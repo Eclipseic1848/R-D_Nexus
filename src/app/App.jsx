@@ -266,7 +266,12 @@ export function App() {
     const opener = pendingReturnFocus.current;
     pendingReturnFocus.current = null;
     if (routeRoot !== 'record' || !routeAnchor) {
-      const target = opener && main.current.querySelector(`[data-record-id="${CSS.escape(opener)}"] .object-name`);
+      let target = opener && main.current.querySelector(`[data-record-id="${CSS.escape(opener.recordId)}"] .object-name`);
+      // 记录被改名或办结后可能不再命中列表，优先回到同一行，末行消失时退到上一行。
+      if (!target && opener?.rowIndex != null && pageResults.current) {
+        const rows = pageResults.current.querySelectorAll('tr[data-record-id] .object-name');
+        target = rows[Math.min(opener.rowIndex, rows.length - 1)];
+      }
       if (target) target.focus({ preventScroll: true });
       else {
         const heading = main.current.querySelector('h1') || main.current;
@@ -275,6 +280,7 @@ export function App() {
       }
     }
     window.scrollTo(0, position);
+    if (pageResults.current?.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: 'nearest' });
   }, [route, navOpen, pageKey, routeRoot, routeAnchor, username]);
   useEffect(() => {
     if (!navOpen || !drawer.current) return;
@@ -347,6 +353,7 @@ export function App() {
       if (generation !== refreshGeneration.current) return;
       cachedCatalog.current = result.catalog;
       setCatalog(result.catalog); applyWorkspace(result.state); setFatal(''); setSyncError(''); setRefreshError(''); setConnected(true);
+      return true;
     } catch (failure) {
       if (generation !== refreshGeneration.current) return;
       setConnected(false);
@@ -392,7 +399,7 @@ export function App() {
       if (readWorkspaceHash(hash).route !== readWorkspaceHash(current.hash).route) {
         if (nextIndex != null) {
           pendingScroll.current = scrollPositions.current.get(resolvedIndex) ?? 0;
-          pendingReturnFocus.current = listOpeners.current.get(resolvedIndex)?.recordId ?? null;
+          pendingReturnFocus.current = listOpeners.current.get(resolvedIndex) ?? null;
         } else if (appNavigation && explicitReturn.current) {
           const destination = explicitReturn.current;
           explicitReturn.current = null;
@@ -476,7 +483,7 @@ export function App() {
         const destination = explicitReturn.current;
         if (destination || nextRoute.startsWith('record/') || matchMedia('(max-width: 700px)').matches) {
           pendingScroll.current = destination?.position ?? 0;
-          pendingReturnFocus.current = destination?.recordId ?? null;
+          pendingReturnFocus.current = destination ?? null;
         }
       }
       scheduledHash.current = '#' + encodeURIComponent(target);
@@ -672,6 +679,7 @@ export function App() {
       detailParams.from = origin;
       if (listLabel(route) && workspaceHistory.current) listOpeners.current.set(workspaceHistory.current.index, {
         route: origin, position: window.scrollY, recordId: id,
+        rowIndex: pageResults.current?.querySelector(`tr[data-record-id="${CSS.escape(id)}"]`)?.sectionRowIndex,
       });
     }
     if (action) detailParams.action = action;
@@ -680,6 +688,15 @@ export function App() {
   };
   const visible = useMemo(() => records.filter(r => !r.archived), [records]);
   const insightRoute = record && homeRouteFor(record.type, catalog);
+  const openAnalysisRecord = async (...args) => {
+    // 另一位经办人可能刚更新或提交了需求，详情和可办理动作须使用同一版工作区。
+    const sourcePage = workspaceHistory.current;
+    try {
+      if (await refresh() && sameSession() && sourcePage === workspaceHistory.current) open(...args);
+    } catch (failure) {
+      if (sourcePage === workspaceHistory.current) setToast(failure.message, true);
+    }
+  };
   const showStatistics = hasRecordInsights(insightRoute, record, visible, catalog);
   const tab = requestedTab === '统计分析' && !showStatistics ? detailViews.summary : requestedTab;
   const activeGroup = catalog?.groups.find(g => g.id === route.split('/')[0]);
@@ -954,7 +971,7 @@ export function App() {
     canMaintainSkills={Boolean(state.canMaintainSkills)}
     entryId={params.get('draft') || route} analysisDrafts={analysisDrafts}
     onThreadDeleted={() => navigate('analysis')}
-    onSaved={() => refresh().catch(failure => setToast(failure.message))} openRecord={open} />}
+    onSaved={() => refresh().catch(failure => setToast(failure.message))} openRecord={openAnalysisRecord} />}
 
   {versionRequirementId && !invalidRouteReturn && <ProductVersionPlanning key={versionRequirementId} requirementId={versionRequirementId} openRecord={open}
     canUseSkills={state.canUseSkills} initialConversation={params.get('conversation')} initialTurn={params.get('turn')}
