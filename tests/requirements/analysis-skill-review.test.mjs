@@ -218,16 +218,16 @@ test('换版时未列出所需能力不等于明确反证，已证实一部分�
 });
 
 test('交付清单按已核验的连续引文定位附件行号，避开重名、表格和未引用内容', async () => {
-  const spec = {id:'offer',materialId:'order',sourceName:'客户采购.txt',locator:'第 7–10 行',
+  const purchase = {id:'offer',materialId:'order',sourceName:'客户采购.txt',locator:'第 7–10 行',
     text:'第 3 节 交付说明\n提交资料。\n提交设备两套。随设备提交验收单。\n提交资料。'};
-  const item = {title:'终端交付',evidence:[{...proof(spec,['acceptanceCriteria']),quote:'提交设备两套。随设备提交验收单。'},
-    {...proof(spec,['scope']),quote:'提交资料。'}]};
+  const item = {title:'终端交付',evidence:[{...proof(purchase,['acceptanceCriteria']),quote:'提交设备两套。随设备提交验收单。'},
+    {...proof(purchase,['scope']),quote:'提交资料。'}]};
   const reply='交付清单：\n- 客户采购.txt 第 8 行“提交设备两套”。\n- 第 8 行「随设备提交验收单」。\n- 第 8 行“提交资料”。\n- 第 8 行“交付说明”。';
-  const options={skills:[split],previous:[],messages:[initial],materials:[spec],reply};
+  const options={skills:[split],previous:[],messages:[initial],materials:[purchase],reply};
   const result=await review([item],options);
   assert.equal(result.reply,reply.replace('第 8 行“提交设备','第 9 行“提交设备').replace('第 8 行「随','第 9 行「随'));
-  for (const extra of [{loaded:[]},{materials:[{...spec,locator:'工作表「附表」第 8 行'}]},
-    {materials:[{...spec,locator:'第 7–12 行'}]}]) {
+  for (const extra of [{loaded:[]},{materials:[{...purchase,locator:'工作表「附表」第 8 行'}]},
+    {materials:[{...purchase,locator:'第 7–12 行'}]}]) {
     assert.equal((await review([item],{...options,...extra})).reply,reply);
   }
 });
