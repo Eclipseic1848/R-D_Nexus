@@ -222,8 +222,8 @@ export async function analyzeRequirement({
     matching && '采用需求匹配时，逐项按当前有效证据判定，连同原评估中未变化的条目一起复核。产品换版后，没有新版依据的能力必须改为“？ 待核实”，不能凭没有反证而沿用。仅将直接支持或限制本项能力的原文标为 capability，缺证时说明缺口，不引用无关段落。',
     matching && '数据交付与工具功能分别取证。采购条款用于范围和验收条件；数据供应、样例、质量记录、交付承诺或限制才可用于核对交付能力。只有软件功能说明时，数据交付记为“？ 待核实”，保留采购依据，卡片、正文和摘要均不附工具说明。',
     matching && '引用产品资料时，原文有章节号就连同章节号摘录到 quote。答复和评估按各自引文标明出处，不能用条目序号、行号代替章节号。',
-    matching && '功能条目的 capability 以“✓ 满足”“△ 部分满足”“✗ 明确不支持”或“？ 待核实”开头，紧跟（已证实 x/y 项），x 是已证实的独立必需条件数，y 是总数。正文与评估同一口径。基础能力仅在有直接证据且属于独立要求时计入分子和分母。明确反证判不支持；缺证且已证实为零判待核实；有证据支持部分但未全部满足才判部分满足。不同操作方向分别取证。',
-    comparing && '按原条目 id 复核。验收要求没有变化时逐字保留 acceptanceCriteria，并沿用该条原核对条件总数逐项查新证据，不能因新材料少提或多提一项而更换分母。每项 capability 写清结论和依据，由系统按条目汇总变化。',
+    matching && '功能条目的 capability 以“✓ 满足”“△ 部分满足”“✗ 明确不支持”或“？ 待核实”开头，紧跟（已证实 x/y 项），x 是已证实的独立必需条件数，y 是总数。正文与评估同一口径。基础能力属于独立要求就计入分母，有直接证据才计入分子。明确反证判不支持；缺证且已证实为零判待核实；有证据支持部分但未全部满足才判部分满足。不同操作方向分别取证。',
+    comparing && '按原条目 id 复核。验收要求没有变化时逐字保留 acceptanceCriteria，并沿用该条原核对条件总数逐项查新证据，不能因新材料少提或多提一项而更换分母。产品名称本身不能证明同名功能。完整引用新版明确支持的功能，旧版反证作废后，其余条件缺证不影响已经证实的项。每项 capability 写清结论和依据，由系统按条目汇总变化。',
     restricted && '本轮允许作为当前产品能力依据的来源仅限 capabilitySourceIds。其他材料只用于理解需求和历史对照，不能证明当前能力。同步更新每条评估、引用和变化清单。',
   ].filter(Boolean);
   const input = {
@@ -322,7 +322,7 @@ export async function analyzeRequirement({
       result.analysis.requirements = completeAttachedCriteria(result.analysis.requirements, sources, previousAnalysis?.requirements);
     }
     const items = result.analysis.requirements;
-    const corrected = match && verifyCapabilities(items, new Set(permitted.map(s => s.id)), prior);
+    const corrected = match && verifyCapabilities(items, new Map(permitted.map(s => [s.id, s])), prior);
     const locations = match ? verifiedLocations(items, sources, result.reply + '\n' + result.analysis.summary) : undefined;
     const requests = messages.filter(m => m.role === 'user').map(m => m.content || '');
     const delivery = loaded(splitting) || prior
