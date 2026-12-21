@@ -14,8 +14,8 @@ const supported = { id: 'a', title: '批量导出', capability: '✓ 满足（1/
 const previousAnalysis = { requirements: [supported] };
 
 async function review(items, { messages = [initial, changed], skills = [match], loaded = skills,
-  reply = '导出仍为满足。', inspect, materials = [spec,old,current] } = {}) {
-  return analyzeRequirement({ messages, materials, skills, previousAnalysis }, { run: async request => {
+  reply = '导出仍为满足。', previous = previousAnalysis.requirements, inspect, materials = [spec,old,current] } = {}) {
+  return analyzeRequirement({ messages, materials, skills, previousAnalysis: { requirements: previous } }, { run: async request => {
     inspect?.(request);
     return { value: { reply, analysis: { summary: reply, requirements: items } },
       runtime: { skillLoads: loaded } };
@@ -112,4 +112,35 @@ test('引用从数量开始时仍按原句判断是否有下限', async () => {
   const item = {title:'交付',scope:'交付 ≥ 800 件',evidence:[{...proof(limit,['scope']),quote:'800 件'}]};
   const result = await review([item],{skills:[split],reply:item.scope,materials:[limit]});
   assert.equal(result.reply,item.scope);
+});
+
+test('换版复核按编号比较四档结论，分母沿用未变的验收条件，单独列出新增项', async () => {
+  const criteria = '支持批量导入；提供预检结果。';
+  const past = [
+    {...supported, acceptanceCriteria:'批量导出'},
+    {id:'b',title:'导入',acceptanceCriteria:criteria,capability:'✗ 明确不支持（已证实 0/2 项）'},
+    {id:'c',title:'报告',capability:'？ 待核实'},
+  ];
+  const next = [
+    {...past[1],capability:'✓ 满足（已证实 1/1 项）',evidence:[proof(current)]},
+    {...past[0],capability:'？ 待核实（已证实 0/1 项）',evidence:[]},
+    {...past[2],capability:'？ 待核实，缺少记录'},
+    {title:'索引',capability:'？ 待核实'},
+  ];
+  const {reply,analysis}=await review(next,{previous:past,reply:'仅一条改变。交付清单：一份报告。'});
+  assert.match(analysis.requirements[0].capability,/部分满足.*1\/2/);
+  assert.match(reply,/判断变化（2 项）[\s\S]*导入.*明确不支持.*部分满足[\s\S]*批量导出.*满足.*待核实/);
+  assert.match(reply,/判断未变（1 项）[\s\S]*报告/);
+  assert.match(reply,/首次评估（1 项）[\s\S]*索引/);
+  assert.match(reply,/交付清单：一份报告/);
+  assert.doesNotMatch(analysis.summary+reply,/仅一条改变|1\/1/);
+});
+
+test('即使每条判断都正确也要按条目计算变化，验收条件变更后允许调整分母', async () => {
+  const previous=[{...supported,acceptanceCriteria:'原范围',capability:'？ 待核实（已证实 0/2 项）'}];
+  const next=[{...supported,acceptanceCriteria:'新范围',capability:'✓ 满足（已证实 1/1 项）',evidence:[proof(current)]}];
+  const result=await review(next,{previous,reply:'判断未变。'});
+  assert.match(result.reply,/判断变化（1 项）/);
+  assert.match(result.analysis.requirements[0].capability,/满足.*1\/1/);
+  assert.doesNotMatch(result.reply,/判断未变/);
 });
