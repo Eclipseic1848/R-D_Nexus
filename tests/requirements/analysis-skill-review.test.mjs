@@ -194,3 +194,40 @@ test('随附文档只列为交付物，保留主项验收和数量，关联不�
     assert.doesNotMatch(result.reply + result.analysis.summary,/R-002|2 条独立需求/);
   }
 });
+
+test('换版时未列出所需能力不等于明确反证，已证实一部分时也不能遗漏支持数', async () => {
+  const partial = '？ 待核实（已证实 1/2 项）：手册证实导入，预检无直接表述。';
+  const absent = '✗ 明确不支持（已证实 0/2 项）：未包含导出和日志，两项均无新版支持证据。';
+  const items = [
+    { ...supported, capability:absent, evidence:[proof(current)] },
+    { title:'批量导入', capability:partial, evidence:[proof(current)] },
+  ];
+  const {analysis,reply} = await review(items);
+  assert.match(analysis.requirements[0].capability,/^？ 待核实.*0\/2/);
+  assert.match(analysis.requirements[1].capability,/^△ 部分满足.*1\/2.*预检/);
+  assert.match(reply,/批量导出.*满足 → ？ 待核实/);
+  assert.match(reply,/批量导入.*部分满足/);
+  const rejection = { ...current, text:'不支持导出。' };
+  const cases = [
+    { ...items[0], capability:'✗ 明确不支持（已证实 0/2 项）：导出被明确禁止，日志无支持证据。', evidence:[proof(rejection)] },
+    { ...items[1], capability:partial+'不同配置的证据存在冲突。' },
+  ];
+  const kept=await review(cases,{materials:[old,rejection]});
+  assert.deepEqual(kept.analysis.requirements.map(r=>r.capability),cases.map(r=>r.capability));
+  assert.equal((await review(items,{loaded:[]})).analysis.requirements[0].capability,absent);
+});
+
+test('交付清单按已核验的连续引文定位附件行号，避开重名、表格和未引用内容', async () => {
+  const spec = {id:'offer',materialId:'order',sourceName:'客户采购.txt',locator:'第 7–10 行',
+    text:'第 3 节 交付说明\n提交资料。\n提交设备两套。随设备提交验收单。\n提交资料。'};
+  const item = {title:'终端交付',evidence:[{...proof(spec,['acceptanceCriteria']),quote:'提交设备两套。随设备提交验收单。'},
+    {...proof(spec,['scope']),quote:'提交资料。'}]};
+  const reply='交付清单：\n- 客户采购.txt 第 8 行“提交设备两套”。\n- 第 8 行「随设备提交验收单」。\n- 第 8 行“提交资料”。\n- 第 8 行“交付说明”。';
+  const options={skills:[split],previous:[],messages:[initial],materials:[spec],reply};
+  const result=await review([item],options);
+  assert.equal(result.reply,reply.replace('第 8 行“提交设备','第 9 行“提交设备').replace('第 8 行「随','第 9 行「随'));
+  for (const extra of [{loaded:[]},{materials:[{...spec,locator:'工作表「附表」第 8 行'}]},
+    {materials:[{...spec,locator:'第 7–12 行'}]}]) {
+    assert.equal((await review([item],{...options,...extra})).reply,reply);
+  }
+});

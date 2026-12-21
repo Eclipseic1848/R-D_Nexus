@@ -56,11 +56,24 @@ function supportCount(text: string) {
   }
 }
 
-function verifiedLevel(before: string, hasProof: boolean) {
-  if (!/^(?:[✓✔✗✘△×]|(?:完全|部分)?满足|明确不支持|已支持|不支持)/u.test(before)) return before;
-  if (!hasProof) return unknown;
-  if (/^(?:[✗✘×]|明确不支持|不支持)/u.test(before)) return before;
+function verifiedLevel(before: string, proof: Citation[], comparing: boolean) {
   const count = supportCount(before);
+  const level = judgment(before);
+  // 引用了新版其他功能的说明，只能表明本次查阅的范围。缺证不能充当反证。
+  const missing = /未(?:包含|涉及|说明|列出|提及|覆盖)|(?:缺少|没有|无)[^，。；\n]{0,12}(?:证据|依据|表述|说明)|缺证/u.test(before);
+  if (comparing && missing && count?.total && proof.length) {
+    const contrary = proof.some(e => /不支持|不具备|不提供|禁止|不得|不能|无法|仅限|仅支持|只支持|上限|最多|不允许/u.test(e.quote));
+    if (level === '明确不支持' && !count.proven && !contrary) {
+      return '？ 待核实（已证实 0/' + count.total + ' 项）。当前资料未说明这些条件，请补充对应功能说明或测试记录。';
+    }
+    if (level === '待核实' && !contrary && count.proven > 0 && count.proven < count.total
+      && !/冲突|矛盾|间接|适用范围不明/u.test(before)) {
+      return before.replace(/^(?:[？?]\s*(?:待核实)?|待核实)/u, '△ 部分满足');
+    }
+  }
+  if (!/^(?:[✓✔✗✘△×]|(?:完全|部分)?满足|明确不支持|已支持|不支持)/u.test(before)) return before;
+  if (!proof.length) return unknown;
+  if (/^(?:[✗✘×]|明确不支持|不支持)/u.test(before)) return before;
   if (!count) return before;
   const { total, proven } = count;
   if (!total || proven <= 0 || proven > total) return unknown;
@@ -111,7 +124,7 @@ export function verifyCapabilities(items: Assessment[], allowed: Set<string>, pr
     }
     item.evidence = item.evidence.filter(e => e.fields.length);
     const before = item.capability;
-    item.capability = expired ? unknown : verifiedLevel(before, item.evidence.some(e => e.fields.includes('capability')));
+    item.capability = expired ? unknown : verifiedLevel(before, item.evidence.filter(e => e.fields.includes('capability')), !!previous);
     if (!expired && previous && item.capability !== unknown) {
       item.capability = stableCount(item, previous.get(item.id)) ?? item.capability;
     }
@@ -161,9 +174,34 @@ export function verifiedLocations(items: Assessment[], sources: Map<string, Sour
 }
 
 type Attachment = { item: { title: string }; parent: { title: string } };
+// 交付物后的普通段落也可能是旧判断，不能随清单复制回来。
+const deliveryBlock = /(?:^|\n|(?<=。)|\*\*)(?:#{1,4} )?(?:\*\*)?交付清单[\s\S]*?(?=\n(?:#{1,4} |\*\*|\s*(?![-*•|])[^。\n]{1,50}[：:]\s*\n)|$)/u;
+
+export function locateDeliveries(reply: string, items: Assessment[], sources: Map<string, Source>) {
+  const references = items.flatMap(item => item.evidence).filter(ref =>
+    ref.fields.some(f => ['scope', 'description', 'acceptanceCriteria'].includes(f)));
+  // 文本附件按物理行计数，标题也占一行。只校正有唯一原文位置的清单短引文。
+  return reply.replace(deliveryBlock, block => block.replace(/第\s*\d+\s*行(\s*[“「"]([^”」"\n]{3,})[”」"])/gu,
+    (original, quoted, phrase) => {
+      const hits = new Map<string, number>();
+      for (const ref of references) {
+        if (!ref.quote.includes(phrase)) continue;
+        const range = ref.locator?.match(/^第 (\d+)(?:–(\d+))? 行$/u);
+        const source = sources.get(ref.sourceId);
+        if (!range || !source?.materialId) return original;
+        const lines = source.text.split('\n');
+        const first = Number(range[1]);
+        if (lines.length !== Number(range[2] || range[1]) - first + 1) return original;
+        lines.forEach((line, i) => {
+          if (line.includes(phrase)) hits.set(ref.sourceId + '/' + i, first + i);
+        });
+      }
+      return hits.size === 1 ? '第 ' + [...hits.values()][0] + ' 行' + quoted : original;
+    }));
+}
+
 function deliveryList(reply: string, attachments: Attachment[]) {
-  // 交付物后的普通段落也可能是旧判断，不能随清单复制回来。
-  const block = reply.match(/(?:^|\n|(?<=。)|\*\*)(?:#{1,4} )?(?:\*\*)?交付清单[\s\S]*?(?=\n(?:#{1,4} |\*\*|\s*(?![-*•|])[^。\n]{1,50}[：:]\s*\n)|$)/u);
+  const block = reply.match(deliveryBlock);
   let delivery = block?.[0].trim() || '';
   for (const { item, parent } of attachments) {
     const name = item.title.split(/[（(]/u)[0].trim();
