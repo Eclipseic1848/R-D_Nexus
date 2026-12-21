@@ -1,7 +1,7 @@
 type Turn = { id: string; role: string; content?: string; materialIds?: string[] };
 type Source = { id: string; materialId?: string; sourceName: string; text: string };
 type Citation = { sourceId: string; fields: string[]; sourceName: string };
-type Assessment = { title: string; capability: string; evidence: Citation[] };
+type Assessment = { id: string; acceptanceCriteria: string; title: string; capability: string; evidence: Citation[] };
 
 const exclusive = /(?:仅|只)(?:能|允许)?(?:使用|按|采用|依据|参考|根据|以|用)[^。，；\n]{0,18}(?:新|本次|本轮|刚上传)[^。，；\n]{0,8}(?:手册|版本|资料|报告|附件|证据|文件)/u;
 const withdraw = /(?:已失效|不再(?:使用|采用|引用|有效|适用)|停止使用|撤回|作废)/u;
@@ -72,7 +72,34 @@ function verifiedLevel(before: string, hasProof: boolean) {
   return before;
 }
 
-export function verifyCapabilities(items: Assessment[], allowed: Set<string>) {
+
+type Prior = Pick<Assessment, 'id' | 'capability' | 'acceptanceCriteria'>;
+
+function stableCount(item: Assessment, previous?: Prior) {
+  if (!previous?.acceptanceCriteria || !item.acceptanceCriteria
+    || previous.acceptanceCriteria.replace(/\s/gu, '') !== item.acceptanceCriteria.replace(/\s/gu, '')) return;
+  const prior = supportCount(previous.capability);
+  const current = supportCount(item.capability);
+  if (!prior?.total || prior.proven > prior.total || !current || prior.total === current.total) return;
+  // 只带入旧清单的条件总数。新手册少核对一项，不能据此把部分证实改成全部满足。
+  const { total } = prior;
+  const { proven } = current;
+  if (proven < 0 || proven >= total || proven > current.total) return unknown;
+  const ratio = '（已证实 ' + proven + '/' + total + ' 项）。';
+  const level = judgment(item.capability);
+  if (level === '明确不支持') return '✗ 明确不支持' + ratio + '当前材料对必需条件有明确反证。';
+  if (!proven || level === '待核实') return '？ 待核实' + ratio + '请逐项补充原验收条件对应的有效依据。';
+  return '△ 部分满足' + ratio + '仍有 ' + (total - proven) + ' 项原验收条件需要核实。';
+}
+
+function judgment(value: string) {
+  if (/^(?:[✓✔]|完全满足|满足)/u.test(value)) return '满足';
+  if (/^(?:△|部分满足)/u.test(value)) return '部分满足';
+  if (/^(?:[✗✘×]|明确不支持|不支持)/u.test(value)) return '明确不支持';
+  if (/^(?:[？?]|待核实)/u.test(value)) return '待核实';
+}
+
+export function verifyCapabilities(items: Assessment[], allowed: Set<string>, previous?: Map<string, Prior>) {
   let changed = false;
   for (const item of items) {
     let expired = false;
@@ -85,18 +112,33 @@ export function verifyCapabilities(items: Assessment[], allowed: Set<string>) {
     item.evidence = item.evidence.filter(e => e.fields.length);
     const before = item.capability;
     item.capability = expired ? unknown : verifiedLevel(before, item.evidence.some(e => e.fields.includes('capability')));
+    if (!expired && previous && item.capability !== unknown) {
+      item.capability = stableCount(item, previous.get(item.id)) ?? item.capability;
+    }
     if (item.capability !== before) changed = true;
   }
   return changed;
 }
 
 // 模型原答复可能在正文和合计中重复失效的判断，统一按校验后的条目展示，保留独立交付清单。
-export function checkedReply(items: Assessment[], reply: string) {
-  const lines = items.map(item => {
+export function checkedReply(items: Assessment[], reply: string, previous?: Map<string, Prior>) {
+  const groups = new Map<string, string[]>();
+  for (const item of items) {
     const names = new Set(item.evidence.filter(e => e.fields.includes('capability')).map(e => e.sourceName));
-    return '- ' + item.title + '：' + (item.capability || '待核实') + (names.size ? '（依据：' + [...names].join('、') + '）' : '');
-  });
-  const delivery = reply.match(/(?:^|\n|\*\*)(?:#{1,4} )?(?:\*\*)?交付清单[\s\S]*?(?=\n(?:#{1,4} |\*\*)|$)/u)?.[0].trim();
-  const summary = lines.join('\n');
+    const old = previous?.get(item.id);
+    const from = old && judgment(old.capability);
+    const to = judgment(item.capability);
+    const title = !previous ? '' : !old ? '首次评估' : !from || !to ? '待逐项核对' : from === to ? '判断未变' : '判断变化';
+    const lines = groups.get(title) || [];
+    const change = from && to && from !== to ? from + ' → ' : '';
+    lines.push('- ' + item.title + '：' + change + (item.capability || '待核实') + (names.size ? '（依据：' + [...names].join('、') + '）' : ''));
+    groups.set(title, lines);
+  }
+  const delivery = reply.match(/(?:^|\n|(?<=。)|\*\*)(?:#{1,4} )?(?:\*\*)?交付清单[\s\S]*?(?=\n(?:#{1,4} |\*\*)|$)/u)?.[0].trim();
+  const summary = ['', '判断变化', '判断未变', '首次评估', '待逐项核对'].flatMap(title => {
+    const lines = groups.get(title);
+    if (!lines) return [];
+    return (title ? '**' + title + '（' + lines.length + ' 项）**\n' : '') + lines.join('\n');
+  }).join('\n\n');
   return { summary, reply: delivery ? summary + '\n\n' + delivery : summary };
 }

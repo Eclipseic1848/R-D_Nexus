@@ -212,10 +212,12 @@ export async function analyzeRequirement({
   const splitting = skills.find(s => s.slug === 'requirement-decomposition');
   const permitted = matching ? capabilitySources(messages, allSources) : [];
   const restricted = matching && permitted.length !== allSources.length;
+  const comparing = restricted && previousAnalysis?.requirements?.length && /复核|重新核对|变化|变更|差异|对比|比较|重评/u.test(messages.at(-1)?.content);
   const skillRules = [
     splitting && '采用需求拆分时，答复、清单与评估的数量、单位、上下限须与原文一致。定量交付不能自行改为至少、至多或区间。',
     matching && '采用需求匹配时，逐项按当前有效证据判定，连同原评估中未变化的条目一起复核。产品换版后，没有新版依据的能力必须改为“？ 待核实”，不能凭没有反证而沿用。每项判断引用对应产品原文，fields 含 capability。',
     matching && '功能条目的 capability 以“✓ 满足”“△ 部分满足”“✗ 明确不支持”或“？ 待核实”开头，紧跟（已证实 x/y 项），x 是已证实的独立必需条件数，y 是总数。正文与评估同一口径。基础能力仅在有直接证据且属于独立要求时计入分子和分母。明确反证判不支持；缺证且已证实为零判待核实；有证据支持部分但未全部满足才判部分满足。不同操作方向分别取证。',
+    comparing && '按原条目 id 复核。验收要求没有变化时逐字保留 acceptanceCriteria，并沿用该条原核对条件总数逐项查新证据，不能因新材料少提或多提一项而更换分母。每项 capability 写清结论和依据，由系统按条目汇总变化。',
     restricted && '本轮允许作为当前产品能力依据的来源仅限 capabilitySourceIds。其他材料只用于理解需求和历史对照，不能证明当前能力。同步更新每条评估、引用和变化清单。',
   ].filter(Boolean);
   const input = {
@@ -301,11 +303,15 @@ export async function analyzeRequirement({
   if (result.analysisRetained && closeoutReply) result.reply = closeoutReply;
   const loaded = skill => skill && runtime?.skillLoads?.some(s => s.id === skill.id);
   if (!result.analysisRetained && loaded(splitting)) preserveQuantities(result, sources);
-  if (!result.analysisRetained && loaded(matching)
-      && verifyCapabilities(result.analysis.requirements, new Set(permitted.map(s => s.id)))) {
-    const checked = checkedReply(result.analysis.requirements, result.reply);
-    result.analysis.summary = limitedText(checked.summary, 2400);
-    result.reply = limitedText(checked.reply, 5000);
+  if (!result.analysisRetained && loaded(matching)) {
+    const items = result.analysis.requirements;
+    const prior = comparing ? new Map(previousAnalysis.requirements.map(r => [r.id, r])) : undefined;
+    const corrected = verifyCapabilities(items, new Set(permitted.map(s => s.id)), prior);
+    if (corrected || (prior && items.length)) {
+      const checked = checkedReply(items, result.reply, prior);
+      result.analysis.summary = limitedText(checked.summary, 2400);
+      result.reply = limitedText(checked.reply, 5000);
+    }
   }
   if (result.reply !== limitedText(value.reply, 5000) && (loaded(splitting) || loaded(matching))) {
     const stream = currentAssistantStream();
