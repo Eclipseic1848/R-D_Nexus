@@ -171,12 +171,13 @@ function draftStatus(assistantId, value) {
   return '';
 }
 
-export function subscribeModelStream(session, stream, { assistantId, input, previewText, tools = [], selectedSkills }, meter = stream) {
+export function subscribeModelStream(session, stream, { assistantId, input, previewText, tools = [], selectedSkills, reusedSkillCalls }, meter = stream) {
   const fields = streamedFields(assistantId, previewText, input);
   const markdownField = changeMarkdownField(assistantId);
   const original = revisionOriginal(assistantId, input);
   const selfReporting = new Set(tools.filter(tool => tool.reportsProgress).map(tool => tool.name));
   const skillCalls = new Map();
+  const readingSkills = new Set();
   const internalResult = ['workbench-memory-intent', 'workbench-document-layout', 'test-design-coverage'].includes(assistantId);
   let source = '', sent = '', timer, lastFlush = 0, stage = '';
   let pendingRequest, shownAnswer = false, queried = false, started = false;
@@ -263,14 +264,20 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
       reset();
       // 工作台和问策在获准执行时记录；其余工具由此记录每次调用，包括连续查询同一工具。
       if (!selfReporting.has(event.tool)) {
-        const started = meter?.status?.(toolProgress(event.tool, event.args), true);
-        if (event.tool === 'load_skill' || event.tool === 'load_personal_skill') skillCalls.set(event.callId, { started, skill: selectedSkills?.get(event.args?.id) });
+        const skill = selectedSkills?.get(event.args?.id);
+        // 需求分析可能并发请求同一版本，只有首次读取开启进度。失败后重试可重新开启。
+        const singleRead = assistantId === 'requirement-analysis' && event.tool === 'load_personal_skill' && skill;
+        const progress = singleRead && readingSkills.has(skill) ? undefined : meter?.status?.(toolProgress(event.tool, event.args), true);
+        if (singleRead) readingSkills.add(skill);
+        if (event.tool === 'load_skill' || event.tool === 'load_personal_skill') skillCalls.set(event.callId, { started: progress, skill });
       }
     } else if (event.type === 'tool_result') {
       queried = true;
       const load = (event.tool === 'load_skill' || event.tool === 'load_personal_skill') && skillCalls.get(event.callId);
       if (load) {
         skillCalls.delete(event.callId);
+        if (!event.isError && reusedSkillCalls?.has(event.callId)) return;
+        if (event.isError && load.started) readingSkills.delete(load.skill);
         const received = !event.isError && load.skill;
         const details = { source: '本次业务可使用的已发布办理方法', action: '查找选定的版本并读取办理步骤。',
           result: received ? '已取得办理步骤，供本轮参考。' : '未取得可用的办理步骤。' };

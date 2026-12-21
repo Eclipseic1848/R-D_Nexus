@@ -168,6 +168,7 @@ async function runCoreMindAttempt({
   const personal = new Map(skills.filter(skill => typeof skill.loadBody === 'function').map(skill => [skill.id, skill]));
   const standard = await publishRunSkills(workspace, skills.filter(skill => typeof skill.loadBody !== 'function'));
   const selectedSkills = new Map(standard);
+  const reusedSkillCalls = new Set();
   if (personal.size) {
     for (const skill of personal.values()) selectedSkills.set(skill.id, { id: skill.id, name: skill.name, version: skill.version });
     const loader = defineTool({
@@ -175,11 +176,15 @@ async function runCoreMindAttempt({
       parameters: { type: 'object', properties: { id: { type: 'string', enum: [...personal.keys()] } },
         required: ['id'], additionalProperties: false },
       effect: { operations: ['read'], reversible: true },
-      execute: async args => {
+      execute: async (args, { callId }) => {
         const skill = personal.get(args.id);
         if (!skill) return { text: '本轮无法读取此办理方法。', isError: true };
-        try { return await skill.loadBody(); }
-        catch (error) {
+        try {
+          const body = await skill.loadBody();
+          if (assistantId !== 'requirement-analysis' || body !== null) return body;
+          reusedSkillCalls.add(callId);
+          return '本轮已读取该版本，请沿用前文的办理步骤。';
+        } catch (error) {
           if ([401, 403, 404, 409, 429, 502].includes(error.status)) return { text: error.message, isError: true };
           throw error;
         }
@@ -261,12 +266,14 @@ async function runCoreMindAttempt({
     });
     resumed = runtime.resumedContextLength > 0;
     const session = new ChatSession(runtime, assistantId);
-    if (meter) subscription = subscribeModelStream(session, stream, { assistantId, input, previewText, tools, selectedSkills }, meter);
+    if (meter) subscription = subscribeModelStream(session, stream,
+      { assistantId, input, previewText, tools, selectedSkills, reusedSkillCalls }, meter);
     for (const message of [
       JSON.stringify(mapJsonRefs(input, toModelRefText)),
       markdownField ? '请按原请求的分段格式重新输出本轮答复。补全标记、实际出处和正文，末尾 [办理结果] 段须为完整 JSON 对象。'
         : '请重新返回刚才那项业务结果。按原请求保留字段、结论和引用，只输出一个完整的 JSON 对象，核对每个数组和对象都已闭合。',
     ]) {
+      reusedSkillCalls.clear();
       subscription?.start();
       rounds++;
       turn = await session.chat(message);
@@ -285,7 +292,7 @@ async function runCoreMindAttempt({
         } else if (event.type === 'tool_result' && !event.isError) {
           if (loadingSkill) {
             const skill = skillCalls.get(event.callId);
-            if (skill) {
+            if (skill && !reusedSkillCalls.has(event.callId)) {
               skillLoads.add(skill);
               skillIds.add(skill.id);
             }
