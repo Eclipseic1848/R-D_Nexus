@@ -1,3 +1,5 @@
+import { deliveryBlock, withDeliveries } from './delivery-list.ts';
+
 type Turn = { id: string; role: string; content?: string; materialIds?: string[] };
 type Source = { id: string; materialId?: string; sourceName: string; text: string };
 type Citation = { sourceId: string; fields: string[]; sourceName: string; locator?: string; quote: string };
@@ -174,32 +176,6 @@ export function verifiedLocations(items: Assessment[], sources: Map<string, Sour
 }
 
 type Attachment = { item: { title: string }; parent: { title: string } };
-// 交付物后的普通段落也可能是旧判断，不能随清单复制回来。
-const deliveryBlock = /(?:^|\n|(?<=。)|\*\*)(?:#{1,4} )?(?:\*\*)?交付清单[\s\S]*?(?=\n(?:#{1,4} |\*\*|\s*(?![-*•|])[^。\n]{1,50}[：:]\s*\n)|$)/u;
-
-export function locateDeliveries(reply: string, items: Assessment[], sources: Map<string, Source>) {
-  const references = items.flatMap(item => item.evidence).filter(ref =>
-    ref.fields.some(f => ['scope', 'description', 'acceptanceCriteria'].includes(f)));
-  // 文本附件按物理行计数，标题也占一行。只校正有唯一原文位置的清单短引文。
-  return reply.replace(deliveryBlock, block => block.replace(/第\s*\d+\s*行(\s*[“「"]([^”」"\n]{3,})[”」"])/gu,
-    (original, quoted, phrase) => {
-      const hits = new Map<string, number>();
-      for (const ref of references) {
-        if (!ref.quote.includes(phrase)) continue;
-        const range = ref.locator?.match(/^第 (\d+)(?:–(\d+))? 行$/u);
-        const source = sources.get(ref.sourceId);
-        if (!range || !source?.materialId) return original;
-        const lines = source.text.split('\n');
-        const first = Number(range[1]);
-        if (lines.length !== Number(range[2] || range[1]) - first + 1) return original;
-        lines.forEach((line, i) => {
-          if (line.includes(phrase)) hits.set(ref.sourceId + '/' + i, first + i);
-        });
-      }
-      return hits.size === 1 ? '第 ' + [...hits.values()][0] + ' 行' + quoted : original;
-    }));
-}
-
 function deliveryList(reply: string, attachments: Attachment[]) {
   const block = reply.match(deliveryBlock);
   let delivery = block?.[0].trim() || '';
@@ -217,9 +193,9 @@ function deliveryList(reply: string, attachments: Attachment[]) {
 
 // 模型原答复可能在正文和合计中重复失效的判断，统一按校验后的条目展示，保留独立交付清单。
 type ReviewOptions = {
-  previous?: Map<string, Prior>; locations?: Map<string, string[]>; attachments: Attachment[]; matching: boolean;
+  previous?: Map<string, Prior>; locations?: Map<string, string[]>; attachments: Attachment[]; matching: boolean; delivery?: string;
 };
-export function checkedReply(items: Assessment[], reply: string, { previous, locations, attachments, matching }: ReviewOptions) {
+export function checkedReply(items: Assessment[], reply: string, { previous, locations, attachments, matching, delivery }: ReviewOptions) {
   const groups = new Map<string, string[]>();
   for (const item of items) {
     const names = new Set(locations?.get(item.id) ?? item.evidence.filter(e => e.fields.includes('capability')).map(e => e.sourceName));
@@ -233,12 +209,11 @@ export function checkedReply(items: Assessment[], reply: string, { previous, loc
     lines.push('- ' + item.title + '：' + change + finding + (names.size ? '（依据：' + [...names].join('、') + '）' : ''));
     groups.set(title, lines);
   }
-  const delivery = deliveryList(reply, attachments);
   const count = attachments.length ? '共 ' + items.length + ' 条独立需求。\n\n' : '';
   const summary = count + ['', '判断变化', '判断未变', '首次评估', '待逐项核对'].flatMap(title => {
     const lines = groups.get(title);
     if (!lines) return [];
     return (title ? '**' + title + '（' + lines.length + ' 项）**\n' : '') + lines.join('\n');
   }).join('\n\n');
-  return { summary, reply: delivery ? summary + '\n\n' + delivery : summary };
+  return { summary, reply: withDeliveries(summary, delivery || deliveryList(reply, attachments)) };
 }

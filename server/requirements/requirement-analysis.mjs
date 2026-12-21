@@ -4,7 +4,8 @@ import { redactSensitiveText } from 'coremind-ai/internal';
 import { catalog } from '../ontology/catalog.mjs';
 import { coreMindModel, modelReplyExample, runCoreMindJson } from '../assistants/coremind-runtime.mjs';
 import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
-import { capabilitySources, checkedReply, locateDeliveries, verifiedLocations, verifyCapabilities } from './capability-review.ts';
+import { capabilitySources, checkedReply, verifiedLocations, verifyCapabilities } from './capability-review.ts';
+import { deliveryBlock, locateDeliveries, verifiedDeliveries, withDeliveries } from './delivery-list.ts';
 import { completeAttachedCriteria, groupAttachedDeliverables } from './attached-deliverables.ts';
 import { preserveQuantityTerms } from './quantity-fidelity.ts';
 import { validCalendarDate } from '../../shared/time/time.mjs';
@@ -217,6 +218,7 @@ export async function analyzeRequirement({
   const skillRules = [
     splitting && '采用需求拆分时，答复、清单与评估的数量、单位、上下限须与原文一致。定量交付不能自行改为至少、至多或区间。',
     splitting && 'requirements 只列独立需求。随主项一并提交的文档写入主项 acceptanceCriteria 和交付清单，关联主项编号。原文另行采购、计价或独立验收时才单列。交付清单单独成段，每项单独一行。引用附件时保留原有位置和连续原文。',
+    splitting && '列交付清单时，在对应需求的 evidence 中用 scope 或 acceptanceCriteria 引用采购原文。主交付和随附义务都要有出处，若在同一行请完整引用该行。交付物编号与对应需求编号分开。',
     matching && '采用需求匹配时，逐项按当前有效证据判定，连同原评估中未变化的条目一起复核。产品换版后，没有新版依据的能力必须改为“？ 待核实”，不能凭没有反证而沿用。每项判断引用对应产品原文，fields 含 capability。',
     matching && '引用产品资料时，原文有章节号就连同章节号摘录到 quote。答复和评估按各自引文标明出处，不能用条目序号、行号代替章节号。',
     matching && '功能条目的 capability 以“✓ 满足”“△ 部分满足”“✗ 明确不支持”或“？ 待核实”开头，紧跟（已证实 x/y 项），x 是已证实的独立必需条件数，y 是总数。正文与评估同一口径。基础能力仅在有直接证据且属于独立要求时计入分子和分母。明确反证判不支持；缺证且已证实为零判待核实；有证据支持部分但未全部满足才判部分满足。不同操作方向分别取证。',
@@ -321,10 +323,15 @@ export async function analyzeRequirement({
     const items = result.analysis.requirements;
     const corrected = match && verifyCapabilities(items, new Set(permitted.map(s => s.id)), prior);
     const locations = match ? verifiedLocations(items, sources, result.reply + '\n' + result.analysis.summary) : undefined;
+    const requests = messages.filter(m => m.role === 'user').map(m => m.content || '');
+    const delivery = loaded(splitting) || prior
+      ? verifiedDeliveries(items, sources, requests, prior ? previousAnalysis.requirements : undefined) : '';
     if (corrected || (prior && items.length) || locations?.size || attachments.length) {
-      const checked = checkedReply(items, result.reply, { previous: prior, locations, attachments, matching: match });
+      const checked = checkedReply(items, result.reply, { previous: prior, locations, attachments, matching: match, delivery });
       result.analysis.summary = limitedText(checked.summary, 2400);
       result.reply = limitedText(checked.reply, 5000);
+    } else if (delivery) {
+      result.reply = withDeliveries(result.reply.replace(deliveryBlock, '').trim(), delivery);
     }
     if (loaded(splitting)) {
       result.reply = locateDeliveries(result.reply, items, sources);
