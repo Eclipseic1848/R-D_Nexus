@@ -298,10 +298,10 @@ test('自动选用排除无关方法，旧会话重新判断，分类只计用�
     assert.match(basename(dataRoot), /^rd-demand-skills-/u);
     await rm(dataRoot, { recursive: true, force: true });
   });
-  let decisions = [false, true], questionToAsk = '';
+  let decisions = { selected: ['M2'] }, questionToAsk = '';
   const provider = createServer((request, response) => {
     request.resume();
-    const content = JSON.stringify({ uses: decisions, question: questionToAsk, reply: '内部分类结果' });
+    const content = JSON.stringify({ ...decisions, question: questionToAsk, reply: '内部分类结果' });
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
     response.end('data: ' + JSON.stringify({ id: 'scope', model: 'deepseek-flash', choices: [
       { index: 0, delta: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { prompt_tokens: 30, completion_tokens: 8, total_tokens: 38 } })
@@ -346,27 +346,34 @@ test('自动选用排除无关方法，旧会话重新判断，分类只计用�
   assert.match(checks[0].input.materials[0].text, /填报人/u);
   const uploaded = replies[0].input.sources.find(source => source.sourceName === '备注说明.txt');
   assert.equal(uploaded.materialId, first.materials[0].id);
-  assert.deepEqual(checks[0].input.candidates, catalog.map(({ name, description }) => ({ name, description })));
+  assert.deepEqual(checks[0].input.candidates, catalog.map(({ name, description }, i) => ({ ref: 'M' + (i + 1), name, description })));
   assert.doesNotMatch(output, /event: delta|内部分类结果/u);
   assert.equal(replies[0].preferredSkillId, undefined);
   assert.equal(first.selectedSkill, '');
   assert.deepEqual(first.messages.at(-1).skillLoads.map(skill => skill.id), ['skillhub-8-10']);
   store.saveThread(user.id, { ...store.thread(user.id, first.id), selectedSkill: selected });
 
-  decisions = [true, true];
+  decisions = { uses: [true, true] };
   await workspace.chat(user, { threadId: first.id, message: '沿用上轮的工时要求，补查巡检工单尚未关单的原因。' }, options);
   assert.ok(checks[1].input.history.some(item => item.content === question));
   assert.deepEqual(replies[1].skills.map(item => item.id), ['skillhub-8-10', 'skillhub-7-10']);
   assert.equal(replies[1].preferredSkillId, undefined);
-  decisions = [false, false];
+  decisions = { selected: [] };
   questionToAsk = '本轮要核对工单关单，还是编制工时填报规则？';
   const clarification = await workspace.chat(user, { threadId: first.id, message: '整理一下这两种业务' }, options);
   assert.equal(clarification.messages.at(-1).content, questionToAsk);
   assert.deepEqual(clarification.reuse.skills, []);
   assert.equal(replies.length, 2);
-  decisions = [];
-  await assert.rejects(workspace.chat(user, { threadId: first.id, message: '继续核对' }, options), { status: 502 });
-  assert.deepEqual(store.thread(user.id, first.id).messages, clarification.messages);
+  decisions = { uses: [] };
+  await withAssistantUsage(async () => {
+    const continued = await workspace.chat(user, { threadId: first.id, message: '继续核对' }, options);
+    assert.equal(currentAssistantUsage().measuredUsage().calls, 1);
+    assert.ok(currentAssistantUsage().trace.some(step => step.details?.result?.includes('未选用办理方法')));
+    assert.deepEqual(replies[2].skills, []);
+    assert.deepEqual(continued.reuse.skills, []);
+    assert.equal(continued.messages.at(-1).content, completion([]).value.reply);
+    assert.deepEqual(store.thread(user.id, first.id).messages.slice(0, -2), clarification.messages);
+  });
 });
 
 test('复盘知识保留原权限，尚未上架收藏的复盘方法不进入需求分析', async t => {

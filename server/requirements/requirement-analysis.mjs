@@ -4,7 +4,8 @@ import { redactSensitiveText } from 'coremind-ai/internal';
 import { catalog } from '../ontology/catalog.mjs';
 import { coreMindModel, modelReplyExample, runCoreMindJson } from '../assistants/coremind-runtime.mjs';
 import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
-import { capabilitySources, checkedReply, verifyCapabilities } from './capability-review.ts';
+import { capabilitySources, checkedReply, verifiedLocations, verifyCapabilities } from './capability-review.ts';
+import { groupAttachedDeliverables } from './attached-deliverables.ts';
 import { preserveQuantityTerms } from './quantity-fidelity.ts';
 import { validCalendarDate } from '../../shared/time/time.mjs';
 
@@ -215,7 +216,9 @@ export async function analyzeRequirement({
   const comparing = restricted && previousAnalysis?.requirements?.length && /复核|重新核对|变化|变更|差异|对比|比较|重评/u.test(messages.at(-1)?.content);
   const skillRules = [
     splitting && '采用需求拆分时，答复、清单与评估的数量、单位、上下限须与原文一致。定量交付不能自行改为至少、至多或区间。',
+    splitting && 'requirements 只列独立需求。随主项一并提交的文档写入主项验收条件和交付清单，关联主项编号。原文另行采购、计价或独立验收时才单列。交付清单单独成段，每项单独一行。',
     matching && '采用需求匹配时，逐项按当前有效证据判定，连同原评估中未变化的条目一起复核。产品换版后，没有新版依据的能力必须改为“？ 待核实”，不能凭没有反证而沿用。每项判断引用对应产品原文，fields 含 capability。',
+    matching && '引用产品资料时，原文有章节号就连同章节号摘录到 quote。答复和评估按各自引文标明出处，不能用条目序号、行号代替章节号。',
     matching && '功能条目的 capability 以“✓ 满足”“△ 部分满足”“✗ 明确不支持”或“？ 待核实”开头，紧跟（已证实 x/y 项），x 是已证实的独立必需条件数，y 是总数。正文与评估同一口径。基础能力仅在有直接证据且属于独立要求时计入分子和分母。明确反证判不支持；缺证且已证实为零判待核实；有证据支持部分但未全部满足才判部分满足。不同操作方向分别取证。',
     comparing && '按原条目 id 复核。验收要求没有变化时逐字保留 acceptanceCriteria，并沿用该条原核对条件总数逐项查新证据，不能因新材料少提或多提一项而更换分母。每项 capability 写清结论和依据，由系统按条目汇总变化。',
     restricted && '本轮允许作为当前产品能力依据的来源仅限 capabilitySourceIds。其他材料只用于理解需求和历史对照，不能证明当前能力。同步更新每条评估、引用和变化清单。',
@@ -302,13 +305,21 @@ export async function analyzeRequirement({
   const result = resultOf(value, sources, previousAnalysis, keepAssessment);
   if (result.analysisRetained && closeoutReply) result.reply = closeoutReply;
   const loaded = skill => skill && runtime?.skillLoads?.some(s => s.id === skill.id);
-  if (!result.analysisRetained && loaded(splitting)) preserveQuantities(result, sources);
-  if (!result.analysisRetained && loaded(matching)) {
+  if (!result.analysisRetained && (loaded(splitting) || loaded(matching))) {
+    let attachments = [];
+    if (loaded(splitting)) {
+      preserveQuantities(result, sources);
+      const grouped = groupAttachedDeliverables(result.analysis.requirements, previousAnalysis?.requirements);
+      result.analysis.requirements = grouped.requirements;
+      attachments = grouped.attachments;
+    }
     const items = result.analysis.requirements;
-    const prior = comparing ? new Map(previousAnalysis.requirements.map(r => [r.id, r])) : undefined;
-    const corrected = verifyCapabilities(items, new Set(permitted.map(s => s.id)), prior);
-    if (corrected || (prior && items.length)) {
-      const checked = checkedReply(items, result.reply, prior);
+    const match = Boolean(loaded(matching));
+    const prior = match && comparing ? new Map(previousAnalysis.requirements.map(r => [r.id, r])) : undefined;
+    const corrected = match && verifyCapabilities(items, new Set(permitted.map(s => s.id)), prior);
+    const locations = match ? verifiedLocations(items, sources, result.reply + '\n' + result.analysis.summary) : undefined;
+    if (corrected || (prior && items.length) || locations?.size || attachments.length) {
+      const checked = checkedReply(items, result.reply, { previous: prior, locations, attachments, matching: match });
       result.analysis.summary = limitedText(checked.summary, 2400);
       result.reply = limitedText(checked.reply, 5000);
     }

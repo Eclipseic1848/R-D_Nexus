@@ -144,3 +144,53 @@ test('即使每条判断都正确也要按条目计算变化，验收条件变�
   assert.match(result.analysis.requirements[0].capability,/满足.*1\/1/);
   assert.doesNotMatch(result.reply,/判断未变/);
 });
+
+test('正文与评估按同一条已核实的手册引文标节，交付清单不带入后面的旧判断', async () => {
+  const manual = { ...old, locator: '第 1–5 行', text: '使用说明\n第 2 节 支持离线归档。\n第 8 节 暂不支持合并。' };
+  const items = [
+    { title: '归档', capability: '✓ 满足，手册第 9 节支持离线归档。',
+      evidence: [{ ...proof(manual), quote: '支持离线归档。' }] },
+    { title: '合并', capability: '✗ 明确不支持，手册第 8 节暂不支持合并。',
+      evidence: [{ ...proof(manual), quote: '第 8 节 暂不支持合并。' }] },
+  ];
+  const reply = '交付清单：\n\n- 软件一套（采购书第 5 行）\n\n对照手册的结论：\n\n- 归档见手册第 9 节。\n- 合并见手册第 9 节。';
+  const options = { messages:[initial], previous:[], materials:[manual], reply };
+  const result = await review(items, options);
+  assert.match(result.reply, /归档.*第 2 节/);
+  assert.match(result.reply, /合并.*第 8 节/);
+  assert.match(result.reply, /软件一套（采购书第 5 行）/);
+  assert.doesNotMatch(JSON.stringify(result.analysis) + result.reply, /第 9 节/);
+  assert.equal(result.analysis.requirements[0].evidence[0].quote, '支持离线归档。');
+  assert.equal((await review(items, { ...options, loaded:[] })).reply, reply);
+});
+
+test('引文无法唯一定位时采用实际段落，保留同一手册多个明示出处', async () => {
+  const manual = { ...old, locator:'第 1–6 行', text:'第 2 节 可导出。\n第 3 节 可导出。\n第 6 节 支持导入。' };
+  const ref = quote => ({ ...proof(manual), quote });
+  const items = [
+    { title:'导出', capability:'✓ 满足，手册第 7 节可导出。', evidence:[ref('可导出。')] },
+    { title:'数据交换', capability:'✓ 满足，支持双向传输。', evidence:[ref('第 3 节 可导出。'),ref('第 6 节 支持导入。')] },
+  ];
+  const { reply } = await review(items,{ messages:[initial], previous:[], materials:[manual], reply:'手册第 7 节确认。' });
+  assert.match(reply,/导出：.*第 1–6 行/);
+  assert.match(reply,/数据交换：.*第 3 节.*第 6 节/);
+  assert.doesNotMatch(reply,/第 7 节/);
+});
+
+test('随附文档只列为交付物，保留主项验收和数量，关联不再指向独立条目', async () => {
+  const clause = '随数据交付一份质检报告。';
+  const order = { ...spec, text:'交付 800 件数据。' + clause };
+  const parent = { title:'数据交付', scope:order.text, acceptanceCriteria:order.text,
+    capability:'？ 待核实', evidence:[proof(order,['scope','acceptanceCriteria'])] };
+  const attachment = { title:'质检报告（文档交付）', scope:'随数据交付的质检报告', acceptanceCriteria:clause,
+    capability:'不适用（文档交付）。', evidence:[{ ...proof(order,['scope','acceptanceCriteria']), quote:clause }] };
+  for (const skills of [[split], [split,match]]) {
+    const result = await review([parent,attachment],{ skills, messages:[initial],previous:[],materials:[order],
+      reply:'2 条独立需求。\n\n交付清单：\n- D-001（关联 R-002）：质检报告。\n- 数据 800 件。' });
+    assert.equal(result.analysis.requirements.length,1);
+    assert.equal(result.analysis.requirements[0].acceptanceCriteria,order.text);
+    assert.match(result.reply,/交付清单[\s\S]*质检报告/);
+    assert.match(result.reply,/800 件/);
+    assert.doesNotMatch(result.reply + result.analysis.summary,/R-002|2 条独立需求/);
+  }
+});

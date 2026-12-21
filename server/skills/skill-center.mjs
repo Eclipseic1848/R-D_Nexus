@@ -164,7 +164,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
         const description = (item.name + ' ' + item.description).toLowerCase();
         return { item, score: [...terms].filter(term => description.includes(term)).length };
       }).sort((left, right) => right.score - left.score).map(row => row.item);
-      decision = choose ? await choose(ranked) : await chooseTurnSkills(ranked, { message: query, history, materials }, runtimeOptions);
+      decision = choose ? await choose(ranked) : await chooseTurnSkills(ranked, { assistantKey, message: query, history, materials }, runtimeOptions);
     }
     const actor = currentUser();
     if (actor?.id !== user.id) fail(401, '请重新登录。');
