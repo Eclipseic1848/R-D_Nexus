@@ -50,7 +50,9 @@ test('数据交付缺证时，首轮和换版都不把工具功能列为依据�
 
 test('数据项只去掉无关能力引用，同一材料的供货、质检与拒供说明均保留', async () => {
   const clauses = ['软件支持查询档案。', '团队可提供 800 条清洗数据。', '质检记录显示抽检合格率为 99%。',
-    '仅提供工具，不承接数据标注服务。', '工具厂商明确不提供质检报告。'];
+    '仅提供工具，不承接数据标注服务。', '工具厂商明确不提供质检报告。',
+    '工具厂商承诺每批出具一份质检报告。', '本公司提供标注工具，不含数据服务。', '工具厂商每天可标注 800 条实体数据。',
+    '软件支持导出，同时承诺按批出具质检报告。', '工具支持在线编辑，不承担数据标注服务。'];
   const manual = { ...old, text: clauses.join('\n') };
   const item = { title: '标注数据集及质检报告', acceptanceCriteria: '提交标注数据集和质检报告',
     capability: '？ 待核实，供货说明与服务限制有冲突。', evidence: clauses.map((quote, i) => ({
@@ -74,9 +76,11 @@ test('统计合格率的功能无法证明供货质量，明确的批次质检�
       { messages: [initial], previous: [], materials: [source] });
     return result.analysis.requirements[0];
   };
-  const unsupported = await inspect('平台支持统计样本合格率，自动生成报告。');
-  assert.equal(unsupported.evidence.length, 0);
-  assert.match(unsupported.capability, /待核实.*0\/1/u);
+  for (const feature of ['平台支持统计样本合格率，自动生成报告。', '供应商的工具支持导出 JSON。', '平台支持导出质检记录。']) {
+    const unsupported = await inspect(feature);
+    assert.equal(unsupported.evidence.length, 0, feature);
+    assert.match(unsupported.capability, /待核实.*0\/1/u);
+  }
   const record = '平台留存的批次质检报告显示该批样本合格率为 99%。';
   assert.equal((await inspect(record)).evidence[0].quote, record);
 });

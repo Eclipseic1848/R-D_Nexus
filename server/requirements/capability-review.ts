@@ -123,10 +123,12 @@ function isDataDelivery(item: Assessment) {
 
 // 同一本手册可能同时描述软件和供货服务。按引文本身判断，保留直接承诺、限制和质检事实。
 function toolDescription(quote: string) {
-  if (!software.test(quote) && !/导入|导出|支持(?:批量|自动|在线|离线)/u.test(quote)) return false;
-  const supply = /交付|供应|供货|承接|移交|随附|产能|拒供|(?:提供|提交|生产)[^，。；\n]{0,24}(?:数据集|语料|样本|标注服务|质检报告|数据(?!导出|导入|处理|查询))/u;
-  const quality = /数据样例|数据规范|质检记录|抽检结果|(?:质检报告|合格率)[^。；\n]{0,10}(?:显示|载明|达到|不低于|\d+\s*%)/u;
-  return !supply.test(quote) && !quality.test(quote);
+  const operation = /导入|导出|支持(?:批量|自动|在线|离线)|(?:自动|支持|可)(?:录入|生成|统计|计算|查询|编辑)/u;
+  if (!operation.test(quote) && !(software.test(quote) && /支持|具备|用于|功能|查询|统计|编辑/u.test(quote))) return false;
+  const supply = /交付|供应(?!商)|供货|承接|移交|随附|产能|拒供/u;
+  const obligation = /(?:提供|提交|生产|出具|不含|不承担)[^，。；\n]{0,24}(?:数据集|语料|样本|标注服务|质检报告|数据(?!导出|导入|处理|查询))/u;
+  const quality = /(?:质检记录|抽检结果|质检报告|合格率)[^。；\n]{0,10}(?:显示|载明|达到|不低于|\d+\s*%)/u;
+  return !supply.test(quote) && !obligation.test(quote) && !quality.test(quote);
 }
 
 export function verifyCapabilities(items: Assessment[], allowed: Set<string>, previous?: Map<string, Prior>) {
