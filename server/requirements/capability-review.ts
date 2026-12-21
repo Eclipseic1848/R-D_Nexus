@@ -1,6 +1,6 @@
 type Turn = { id: string; role: string; content?: string; materialIds?: string[] };
 type Source = { id: string; materialId?: string; sourceName: string; text: string };
-type Citation = { sourceId: string; fields: string[]; sourceName: string };
+type Citation = { sourceId: string; fields: string[]; sourceName: string; locator?: string; quote: string };
 type Assessment = { id: string; acceptanceCriteria: string; title: string; capability: string; evidence: Citation[] };
 
 const exclusive = /(?:仅|只)(?:能|允许)?(?:使用|按|采用|依据|参考|根据|以|用)[^。，；\n]{0,18}(?:新|本次|本轮|刚上传)[^。，；\n]{0,8}(?:手册|版本|资料|报告|附件|证据|文件)/u;
@@ -120,22 +120,84 @@ export function verifyCapabilities(items: Assessment[], allowed: Set<string>, pr
   return changed;
 }
 
+const section = /第\s*[〇零一二三四五六七八九十百千万\d.]+\s*[章节]/gu;
+
+// 一个摘录可能跨好几节。只采信原文标题，短引文在多处出现时不猜节号。
+function headings(ref: Citation, sources: Map<string, Source>) {
+  const text = sources.get(ref.sourceId)?.text || '';
+  const position = text.indexOf(ref.quote);
+  if (position < 0 || position !== text.lastIndexOf(ref.quote)) return [];
+  const start = text.lastIndexOf('\n', position) + 1;
+  return text.slice(start, position + ref.quote.length).split('\n').flatMap(line => {
+    const lineText = line.trimStart().replace(/^#+\s*/u, '');
+    const title = lineText.match(section)?.[0];
+    return title && lineText.startsWith(title) ? [title] : [];
+  });
+}
+
+export function verifiedLocations(items: Assessment[], sources: Map<string, Source>, prose: string) {
+  const references = new Map<string, string[]>();
+  let rebuild = Boolean(prose.match(section));
+  if (!rebuild && !items.some(item => item.capability.match(section))) return references;
+  for (const item of items) {
+    const names = new Set<string>();
+    const labels = new Set<string>();
+    for (const ref of item.evidence.filter(e => e.fields.includes('capability'))) {
+      const titles = headings(ref, sources);
+      for (const title of titles) labels.add(title);
+      names.add([ref.sourceName, titles.join('、') || ref.locator].filter(Boolean).join(' '));
+    }
+    if (!names.size) continue;
+    references.set(item.id, [...names]);
+    const compact = (s: string) => s.replace(/\s+/gu, '');
+    item.capability = item.capability.replace(section, claim => {
+      const actual = [...labels].find(label => compact(label) === compact(claim));
+      if (actual) return actual;
+      rebuild = true;
+      return labels.size === 1 && names.size === 1 ? [...labels][0] : '原文';
+    });
+  }
+  return rebuild ? references : undefined;
+}
+
+type Attachment = { item: { title: string }; parent: { title: string } };
+function deliveryList(reply: string, attachments: Attachment[]) {
+  // 交付物后的普通段落也可能是旧判断，不能随清单复制回来。
+  const block = reply.match(/(?:^|\n|(?<=。)|\*\*)(?:#{1,4} )?(?:\*\*)?交付清单[\s\S]*?(?=\n(?:#{1,4} |\*\*|\s*(?![-*•|])[^。\n]{1,50}[：:]\s*\n)|$)/u);
+  let delivery = block?.[0].trim() || '';
+  for (const { item, parent } of attachments) {
+    const name = item.title.split(/[（(]/u)[0].trim();
+    if (!delivery.includes(name)) {
+      delivery = (delivery || '交付清单') + '\n- ' + name + '（随' + parent.title + '交付）';
+      continue;
+    }
+    delivery = delivery.split('\n').map(line => line.includes(name)
+      ? line.replace(/(关联|对应)\s*R-\d+/gu, (_, link) => link + parent.title) : line).join('\n');
+  }
+  return delivery;
+}
+
 // 模型原答复可能在正文和合计中重复失效的判断，统一按校验后的条目展示，保留独立交付清单。
-export function checkedReply(items: Assessment[], reply: string, previous?: Map<string, Prior>) {
+type ReviewOptions = {
+  previous?: Map<string, Prior>; locations?: Map<string, string[]>; attachments: Attachment[]; matching: boolean;
+};
+export function checkedReply(items: Assessment[], reply: string, { previous, locations, attachments, matching }: ReviewOptions) {
   const groups = new Map<string, string[]>();
   for (const item of items) {
-    const names = new Set(item.evidence.filter(e => e.fields.includes('capability')).map(e => e.sourceName));
+    const names = new Set(locations?.get(item.id) ?? item.evidence.filter(e => e.fields.includes('capability')).map(e => e.sourceName));
     const old = previous?.get(item.id);
     const from = old && judgment(old.capability);
     const to = judgment(item.capability);
     const title = !previous ? '' : !old ? '首次评估' : !from || !to ? '待逐项核对' : from === to ? '判断未变' : '判断变化';
     const lines = groups.get(title) || [];
     const change = from && to && from !== to ? from + ' → ' : '';
-    lines.push('- ' + item.title + '：' + change + (item.capability || '待核实') + (names.size ? '（依据：' + [...names].join('、') + '）' : ''));
+    const finding = matching ? (item.capability || '待核实') : item.acceptanceCriteria;
+    lines.push('- ' + item.title + '：' + change + finding + (names.size ? '（依据：' + [...names].join('、') + '）' : ''));
     groups.set(title, lines);
   }
-  const delivery = reply.match(/(?:^|\n|(?<=。)|\*\*)(?:#{1,4} )?(?:\*\*)?交付清单[\s\S]*?(?=\n(?:#{1,4} |\*\*)|$)/u)?.[0].trim();
-  const summary = ['', '判断变化', '判断未变', '首次评估', '待逐项核对'].flatMap(title => {
+  const delivery = deliveryList(reply, attachments);
+  const count = attachments.length ? '共 ' + items.length + ' 条独立需求。\n\n' : '';
+  const summary = count + ['', '判断变化', '判断未变', '首次评估', '待逐项核对'].flatMap(title => {
     const lines = groups.get(title);
     if (!lines) return [];
     return (title ? '**' + title + '（' + lines.length + ' 项）**\n' : '') + lines.join('\n');
