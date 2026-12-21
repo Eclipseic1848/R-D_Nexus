@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { analyzeRequirement } from './requirement-analysis.mjs';
 import { parseAnalysisMaterial } from './analysis-materials.mjs';
+import { quoteLocation } from './evidence-location.ts';
 import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { conversationPage, conversationPageSize } from '../conversations/conversation-page.mjs';
 import { requirementReplyText } from '../../shared/assistants/planning-reply-text.mjs';
@@ -16,11 +17,25 @@ function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
 
+// 旧记录保存的是整段位置。只校准当前评估的展示，不覆盖原会话和已确认快照。
+function visibleAnalysis({ analysis, materials }) {
+  if (!analysis?.requirements?.some(item => item.evidence?.some(e => /^第 \d+–\d+ 行$/u.test(e.locator)))) return analysis;
+  const excerpts = new Map(materials.flatMap(m => m.excerpts.map(e =>
+    [e.id, { materialId: m.id, locator: e.location, text: e.text }])));
+  return { ...analysis, requirements: analysis.requirements.map(item => ({
+    ...item, evidence: item.evidence?.map(ref => {
+      const source = excerpts.get(ref.sourceId);
+      if (!source?.text || ref.locator !== source.locator) return ref;
+      return { ...ref, locator: quoteLocation(source, ref.quote) };
+    }),
+  })) };
+}
 
 function view(store, thread) {
   const available = new Set(store.availableAnalysisMaterials(thread.id, thread.materials.filter(material => !material.feedbackId).map(material => material.id)));
   return {
     ...thread,
+    analysis: visibleAnalysis(thread),
     materials: thread.materials.map(material => ({
       id: material.id,
       name: material.name,
@@ -90,7 +105,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
         const addedMaterials = [];
         if (files.length) currentAssistantUsage()?.status('正在读取你上传的需求材料');
         for (const file of files) {
-          const parsed = await parseAnalysisMaterial(file);
+          const parsed = await parseAnalysisMaterial(file, { preciseLines: true });
           const material = {
             ...parsed,
             id: randomUUID(),
