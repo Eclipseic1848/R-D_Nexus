@@ -199,6 +199,52 @@ test('换版复核按编号比较四档结论，分母沿用未变的验收条�
   assert.doesNotMatch(analysis.summary+reply,/仅一条改变|1\/1/);
 });
 
+test('换版从当前原文逐项核对，工具名称不证明同名功能，旧反证不抹去新支持', async () => {
+  const title = '三维影像分割工具';
+  const manual = { ...current, text: '第 1 节 三维影像分割工具支持 MPR 多平面重建。' };
+  const last = { id: 'a', title, capability: '✗ 明确不支持（已证实 0/2 项）' };
+  for (const [acceptanceCriteria, capability, mixed] of [
+    ['1. 工具须支持三维影像分割；2. 工具须支持 MPR 多平面重建。', '？ 待核实。', false],
+    ['须支持三维影像分割；须支持 MPR 多平面重建。两项条件分别验收。', '△ 部分满足（已证实 1/2 项）', true],
+    ['1）须支持三维影像分割；2）须支持 MPR 多平面重建。', '✓ 满足（已证实 2/2 项）', false],
+    ['须支持三维影像分割；须支持 MPR 多平面重建。', '？ 待核实（已证实 0/2 项）', false],
+  ]) {
+    const prior = { ...last, acceptanceCriteria };
+    const item = { ...prior, capability, evidence: [...(mixed ? [proof(old)] : []), proof(manual)] };
+    const result = await review([item], { previous: [prior], materials: [old, manual] });
+    const [card] = result.analysis.requirements;
+    assert.deepEqual(card.evidence.map(e => e.sourceId), ['new']);
+    for (const text of [card.capability, result.reply, result.analysis.summary]) {
+      assert.match(text, /△ 部分满足（已证实 1\/2 项）.*MPR 多平面重建/u);
+      assert.doesNotMatch(text, /已证实 [02]\/2/u);
+    }
+  }
+});
+
+test('换版只按同一对象明确支持的独立条件计数，不从截断、限制、反证或变更的条件推断', async () => {
+  const title = '全文检索工具';
+  const prior = { id: 'a', title, acceptanceCriteria: '支持全文检索；支持批量导入。', capability: '✗ 明确不支持（已证实 0/2 项）' };
+  const positive = '全文检索工具支持批量导入';
+  const check = async (text, options = {}) => {
+    const manual = { ...current, text };
+    const evidence = [{ ...proof(manual, options.fields), quote: options.quote || text }];
+    const item = { ...prior, capability: '？ 待核实', evidence, ...options.item };
+    const result = await review([item], { previous: [prior], materials: [old, manual] });
+    return result.analysis.requirements[0].capability;
+  };
+  assert.match(await check(positive), /部分满足.*1\/2.*批量导入/u);
+  for (const text of ['全文检索工具支持导出', '归档工具支持批量导入', '全文检索工具暂不支持批量导入',
+    '全文检索工具计划支持批量导入', '全文检索工具支持批量导入吗？', '全文检索工具支持批量导入，但不支持全文检索。']) {
+    assert.equal(await check(text), '？ 待核实', text);
+  }
+  for (const options of [{ fields: ['acceptanceCriteria'] }, { item: { acceptanceCriteria: '支持联机检索；支持批量导入。' } },
+    { item: { capability: '？ 待核实，资料冲突。' } }, { item: { evidence: [proof(old)] } }]) {
+    assert.match(await check(positive, options), /待核实/u);
+  }
+  assert.equal(await check('尚未确认' + positive, { quote: positive }), '？ 待核实');
+  assert.match(await check(positive + '，但不支持全文检索。', { item: { capability: '✗ 明确不支持' } }), /明确不支持/u);
+});
+
 test('即使每条判断都正确也要按条目计算变化，验收条件变更后允许调整分母', async () => {
   const previous=[{...supported,acceptanceCriteria:'原范围',capability:'？ 待核实（已证实 0/2 项）'}];
   const next=[{...supported,acceptanceCriteria:'新范围',capability:'✓ 满足（已证实 1/1 项）',evidence:[proof(current)]}];

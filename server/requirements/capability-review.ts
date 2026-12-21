@@ -88,12 +88,48 @@ function verifiedLevel(before: string, proof: Citation[], comparing: boolean) {
 }
 
 
-type Prior = Pick<Assessment, 'id' | 'capability' | 'acceptanceCriteria'>;
+type Prior = Pick<Assessment, 'id' | 'capability' | 'acceptanceCriteria' | 'title'>;
 
-function stableCount(item: Assessment, previous?: Prior) {
+function unchangedCount(item: Assessment, previous?: Prior) {
   if (!previous?.acceptanceCriteria || !item.acceptanceCriteria
     || previous.acceptanceCriteria.replace(/\s/gu, '') !== item.acceptanceCriteria.replace(/\s/gu, '')) return;
-  const prior = supportCount(previous.capability);
+  return supportCount(previous.capability);
+}
+
+// 换版只重算明确分列、且有同一工具原文逐项对应的条件。工具名里的功能不是支持声明。
+function partialSupport(item: Assessment, previous: Prior, proof: Citation[], allowed: Map<string, Source>) {
+  const prior = unchangedCount(item, previous);
+  if (!prior || prior.total < 2 || prior.proven > prior.total || item.title !== previous.title
+    || !software.test(item.title) || !proof.length || /冲突|矛盾|间接|适用范围不明/u.test(item.capability)) return;
+  const compact = (s: string) => s.replace(/\s+/gu, '');
+  const criteria = item.acceptanceCriteria.replace(/[。；]\s*[一二两三四五六七八九十\d]+项条件分别验收。?$/u, '');
+  const terms = criteria.split(/[；;。\n]/u).map(s => s.trim()).filter(Boolean).map(s =>
+    s.replace(/^\d+[.、)）]\s*/u, '').replace(/^(?:该)?(?:工具|软件|系统|平台|模块)?(?:须|应|必须)?(?:支持|具备|提供)\s*/u, ''));
+  const required = new Set(terms.map(compact));
+  if (terms.length !== prior.total || required.size !== prior.total || required.has('')) return;
+  const proven = new Set<string>();
+  for (const ref of proof) {
+    const source = allowed.get(ref.sourceId);
+    if (!source?.materialId) return;
+    // 检查整行，避免截掉计划、否定或适用条件后，把局部引文当成无条件支持。
+    const lines = source.text.split('\n').filter(line => line.includes(ref.quote));
+    if (lines.length !== 1) return;
+    const statement = compact(lines[0]).replace(/^第[〇零一二三四五六七八九十百千万\d.]+[章节]/u, '').replace(/。$/u, '');
+    const title = compact(item.title);
+    if (!statement.startsWith(title) || !compact(ref.quote).includes(statement)) return;
+    const claim = statement.slice(title.length).match(/^(?:已)?(?:支持|具备|提供)(.+)$/u)?.[1];
+    if (!claim || !required.has(claim)) return;
+    proven.add(claim);
+  }
+  if (proven.size === required.size) return;
+  const supported = terms.filter(t => proven.has(compact(t)));
+  const missing = terms.filter(t => !proven.has(compact(t)));
+  return '△ 部分满足（已证实 ' + proven.size + '/' + required.size + ' 项）。已证实支持' + supported.join('、')
+    + '。' + missing.join('、') + '仍需补充依据。';
+}
+
+function stableCount(item: Assessment, previous?: Prior) {
+  const prior = unchangedCount(item, previous);
   const current = supportCount(item.capability);
   if (!prior?.total || prior.proven > prior.total || !current || prior.total === current.total) return;
   // 只带入旧清单的条件总数。新手册少核对一项，不能据此把部分证实改成全部满足。
@@ -131,7 +167,7 @@ function toolDescription(quote: string) {
   return !supply.test(quote) && !obligation.test(quote) && !quality.test(quote);
 }
 
-export function verifyCapabilities(items: Assessment[], allowed: Set<string>, previous?: Map<string, Prior>) {
+export function verifyCapabilities(items: Assessment[], allowed: Map<string, Source>, previous?: Map<string, Prior>) {
   let changed = false;
   for (const item of items) {
     let expired = false;
@@ -147,16 +183,20 @@ export function verifyCapabilities(items: Assessment[], allowed: Set<string>, pr
     item.evidence = item.evidence.filter(e => e.fields.length);
     const before = item.capability;
     const proof = item.evidence.filter(e => e.fields.includes('capability'));
-    if (removedTool && !proof.length) {
+    const prior = previous?.get(item.id);
+    const partial = prior && partialSupport(item, prior, proof, allowed);
+    if (partial) {
+      item.capability = partial;
+    } else if (removedTool && !proof.length) {
       const total = supportCount(before)?.total;
       item.capability = '？ 待核实' + (total ? '（已证实 0/' + total + ' 项）' : '') + '。请补充数据交付承诺、数据样例或质检记录。';
     } else {
       item.capability = expired ? unknown : verifiedLevel(before, proof, !!previous);
     }
     if (!expired && previous && item.capability !== unknown) {
-      item.capability = stableCount(item, previous.get(item.id)) ?? item.capability;
+      item.capability = stableCount(item, prior) ?? item.capability;
     }
-    if (removedTool || item.capability !== before) changed = true;
+    if (expired || removedTool || item.capability !== before) changed = true;
   }
   return changed;
 }
