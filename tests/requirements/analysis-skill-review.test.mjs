@@ -22,6 +22,65 @@ async function review(items, { messages = [initial, changed], skills = [match], 
   } });
 }
 
+test('数据交付缺证时，首轮和换版都不把工具功能列为依据，同一引文仍可证明工具需求', async () => {
+  const order = { ...spec, text: '须交付 800 条清洗数据，随附质检报告。' };
+  const manual = { ...current, text: '第 1 节 平台支持导出数据。\n第 2 节 软件可自动生成质检报告。' };
+  const data = { id: 'd', title: '清洗数据交付', acceptanceCriteria: order.text,
+    capability: '？ 待核实（已证实 0/2 项），见第 1 节、第 2 节。', evidence: [
+      proof(order, ['scope', 'acceptanceCriteria']), proof(manual),
+    ] };
+  const tool = { title: '数据交付管理工具', capability: '✓ 满足（已证实 2/2 项）', evidence: [proof(manual)] };
+  for (const options of [{ messages: [initial], previous: [] }, { previous: [data] }]) {
+    const result = await review([data, tool], { ...options, materials: [order, manual],
+      reply: '清洗数据交付依据第 1 节和第 2 节。' });
+    const [delivery, feature] = result.analysis.requirements;
+    assert.deepEqual(delivery.evidence.map(e => e.sourceId), [order.id]);
+    assert.deepEqual(delivery.evidence[0].fields, ['scope', 'acceptanceCriteria']);
+    assert.match(delivery.capability, /待核实.*0\/2/u);
+    assert.doesNotMatch(delivery.capability, /第 [12] 节/u);
+    for (const text of [result.reply, result.analysis.summary]) {
+      const line = text.split('\n').find(l => l.includes(data.title));
+      assert.match(line, /待核实/u);
+      assert.doesNotMatch(line, /手册|依据|第 [12] 节/u);
+    }
+    assert.equal(feature.evidence[0].quote, manual.text);
+    assert.equal(feature.capability, tool.capability);
+  }
+});
+
+test('数据项只去掉无关能力引用，同一材料的供货、质检与拒供说明均保留', async () => {
+  const clauses = ['软件支持查询档案。', '团队可提供 800 条清洗数据。', '质检记录显示抽检合格率为 99%。',
+    '仅提供工具，不承接数据标注服务。', '工具厂商明确不提供质检报告。'];
+  const manual = { ...old, text: clauses.join('\n') };
+  const item = { title: '标注数据集及质检报告', acceptanceCriteria: '提交标注数据集和质检报告',
+    capability: '？ 待核实，供货说明与服务限制有冲突。', evidence: clauses.map((quote, i) => ({
+      ...proof(manual, i === 0 ? ['capability', 'description'] : ['capability']), quote,
+    })) };
+  const options = { messages: [initial], previous: [], materials: [manual] };
+  const result = await review([item], options);
+  const [data] = result.analysis.requirements;
+  assert.deepEqual(data.evidence.filter(e => e.fields.includes('capability')).map(e => e.quote), clauses.slice(1));
+  assert.deepEqual(data.evidence[0].fields, ['description']);
+  assert.equal(data.capability, item.capability);
+  const untouched = await review([item], { ...options, loaded: [] });
+  assert.deepEqual(untouched.analysis.requirements[0].evidence[0].fields, ['capability', 'description']);
+});
+
+test('统计合格率的功能无法证明供货质量，明确的批次质检结果仍可引用', async () => {
+  const item = { title: '训练样本', scope: '交付一批样本', capability: '✓ 满足（已证实 1/1 项）' };
+  const inspect = async text => {
+    const source = { ...old, text };
+    const result = await review([{ ...item, evidence: [proof(source)] }],
+      { messages: [initial], previous: [], materials: [source] });
+    return result.analysis.requirements[0];
+  };
+  const unsupported = await inspect('平台支持统计样本合格率，自动生成报告。');
+  assert.equal(unsupported.evidence.length, 0);
+  assert.match(unsupported.capability, /待核实.*0\/1/u);
+  const record = '平台留存的批次质检报告显示该批样本合格率为 99%。';
+  assert.equal((await inspect(record)).evidence[0].quote, record);
+});
+
 test('换版只允许新产品证据，保留采购依据、有效结论和原条目编号', async () => {
   const items = [{ ...supported, evidence: [proof(old),proof(spec,['scope'])] },
     { title: '批量导入', capability: '✓ 满足（1/1），支持导入。', evidence: [proof(current)] }];
