@@ -111,6 +111,16 @@ test('评估卡片按附件物理行定位，换行、长行、空白及重开�
   store.saveThread(user.id, stored);
   assert.deepEqual(refs(workspace.thread(user, row.id)), refs(row));
   assert.deepEqual(refs(store.thread(user.id, row.id)), refs(stored));
+
+  // 旧解析在长行中插入换行，又裁掉了文件末尾的空行，行数相等也不能精确定位。
+  const [material] = stored.materials;
+  const [part] = material.excerpts;
+  stored.materials = [{ id: material.id, name: material.name, excerpts: [{
+    id: part.id, location: '第 1–3 行', text: '甲'.repeat(1800) + '\n甲甲\n须提交 质检报告',
+  }] }];
+  stored.analysis.requirements[0].evidence = [{ ...refs(stored)[0], locator: '第 1–3 行' }];
+  store.saveThread(user.id, stored);
+  assert.equal(refs(workspace.thread(user, row.id))[0].locator, '第 1–3 行');
 });
 
 test('重复引文、非文本位置和不完整片段保留来源位置，不猜行号', async () => {

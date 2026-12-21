@@ -17,11 +17,19 @@ function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
 
+function materialSources(materials) {
+  return materials.flatMap(material => material.excerpts.map(excerpt => ({
+    id: excerpt.id, materialId: material.id, sourceName: material.name, locator: excerpt.location, text: excerpt.text,
+    ...(material.truncated && { materialTruncated: true }),
+    // 旧解析每 1800 字切段时可能插入换行，尾部空行被裁掉后，段落行数仍可能恰好匹配。
+    ...(!material.preciseLines && /(?:^|\n)[^\n]{1800}\n/u.test(excerpt.text) && { possibleWrap: true }),
+  })));
+}
+
 // 旧记录保存的是整段位置。只校准当前评估的展示，不覆盖原会话和已确认快照。
 function visibleAnalysis({ analysis, materials }) {
   if (!analysis?.requirements?.some(item => item.evidence?.some(e => /^第 \d+–\d+ 行$/u.test(e.locator)))) return analysis;
-  const excerpts = new Map(materials.flatMap(m => m.excerpts.map(e =>
-    [e.id, { materialId: m.id, locator: e.location, text: e.text }])));
+  const excerpts = new Map(materialSources(materials).map(source => [source.id, source]));
   return { ...analysis, requirements: analysis.requirements.map(item => ({
     ...item, evidence: item.evidence?.map(ref => {
       const source = excerpts.get(ref.sourceId);
@@ -108,6 +116,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           const parsed = await parseAnalysisMaterial(file, { preciseLines: true });
           const material = {
             ...parsed,
+            preciseLines: true,
             id: randomUUID(),
             excerpts: parsed.excerpts.map(excerpt => ({ ...excerpt, id: randomUUID() })),
           };
@@ -122,10 +131,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           createdAt: new Date().toISOString(),
         };
         const messages = [...thread.messages, userMessage];
-        const sources = materials.flatMap(material => material.excerpts.map(excerpt => ({
-          id: excerpt.id, materialId: material.id, sourceName: material.name, locator: excerpt.location, text: excerpt.text,
-          ...(material.truncated && { materialTruncated: true }),
-        })));
+        const sources = materialSources(materials);
         for (const { recordId } of Object.values(thread.savedItems || {})) {
           const origin = store.analysisOrigin(recordId);
           if (origin?.threadId !== thread.id || !canReadSources(user, origin)) continue;
