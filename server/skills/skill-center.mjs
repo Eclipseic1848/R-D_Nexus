@@ -179,15 +179,33 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
         const reader = currentUser();
         return reader?.id === user.id && row.versionId === item.versionId && !!eligible(reader, row, assistantKey);
       }
-      return { id: 'skillhub-' + item.id + '-' + item.versionId, name: item.displayName, description: item.summary,
+      const reader = item.namespace === sourceNamespace ? sourceToken : readToken;
+      function unavailable() {
+        fail(409, '此办理方法的收藏、发布版本或来源权限已变化，请重新选择。');
+      }
+      async function readPublished() {
+        const published = await fromHub(() => hub.loadPublished(item.namespace, item.slug, reader, item.id, mayRead));
+        if (!published || !mayRead(published)) unavailable();
+        return skillBody(published.markdown);
+      }
+      // 每轮选用时新建闭包。并发调用和格式纠正共用首次读取，失败后允许重新读取。
+      let reading;
+      return { id: 'skillhub-' + item.id + '-' + item.versionId, slug: item.slug, name: item.displayName, description: item.summary,
         version: item.version, ...(item.sourceRecordId && { recordId: item.sourceRecordId }),
         async loadBody() {
-          if (mayRead(item)) {
-            const reader = item.namespace === sourceNamespace ? sourceToken : readToken;
-            const published = await fromHub(() => hub.loadPublished(item.namespace, item.slug, reader, item.id, mayRead));
-            if (published && mayRead(published)) return skillBody(published.markdown);
+          if (!mayRead(item)) unavailable();
+          if (assistantKey !== 'analysis') return readPublished();
+          if (reading) {
+            await reading;
+            if (!mayRead(item)) unavailable();
+            const current = await fromHub(() => hub.get(item.namespace, item.slug, reader, item.id));
+            if (!current || !mayRead(current)) unavailable();
+            // 仍可使用原版本，模型上下文已有正文，本次不重复发送。
+            return null;
           }
-          fail(409, '此办理方法的收藏、发布版本或来源权限已变化，请重新选择。');
+          reading = readPublished();
+          try { return await reading; }
+          catch (error) { reading = undefined; throw error; }
         } };
     });
   }

@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
+import { redactSensitiveText } from 'coremind-ai/internal';
 import { catalog } from '../ontology/catalog.mjs';
 import { coreMindModel, modelReplyExample, runCoreMindJson } from '../assistants/coremind-runtime.mjs';
-import { currentAssistantUsage } from '../assistants/assistant-stream.mjs';
+import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
+import { capabilitySources, checkedReply, verifyCapabilities } from './capability-review.ts';
+import { preserveQuantityTerms } from './quantity-fidelity.ts';
 import { validCalendarDate } from '../../shared/time/time.mjs';
 
 const estimateFields = ['people', 'hours', 'cost'];
@@ -172,6 +175,20 @@ function resultOf(result, sources, previousAnalysis, keepAssessment) {
   return { reply, analysis: { summary: limitedText(result.analysis.summary, 2400), requirements } };
 }
 
+function preserveQuantities(result, sources) {
+  const all = [];
+  const fields = ['description', 'scope', 'acceptanceCriteria'];
+  for (const item of result.analysis.requirements) {
+    // 短引文可能恰好从数字开始，回看原文段落，避免漏掉数字前的限定词。
+    const quotes = item.evidence.filter(e => e.fields.some(f => fields.includes(f)))
+      .map(e => sources.get(e.sourceId).text);
+    all.push(...quotes);
+    for (const field of fields) item[field] = preserveQuantityTerms(item[field], quotes);
+  }
+  result.analysis.summary = preserveQuantityTerms(result.analysis.summary, all);
+  result.reply = preserveQuantityTerms(result.reply, all);
+}
+
 export async function analyzeRequirement({
   messages, materials = [], previousAnalysis, sessionId, skills = [], knowledge = [], preferredSkillId,
 }, { run = runCoreMindJson, ...runtimeOptions } = {}) {
@@ -191,10 +208,21 @@ export async function analyzeRequirement({
   if (!userTurn) throw analysisError(400, '请先输入客户需求。');
 
   const allSources = [...sources.values()];
+  const matching = skills.find(s => s.slug === 'capability-matching');
+  const splitting = skills.find(s => s.slug === 'requirement-decomposition');
+  const permitted = matching ? capabilitySources(messages, allSources) : [];
+  const restricted = matching && permitted.length !== allSources.length;
+  const skillRules = [
+    splitting && '采用需求拆分时，答复、清单与评估的数量、单位、上下限须与原文一致。定量交付不能自行改为至少、至多或区间。',
+    matching && '采用需求匹配时，逐项按当前有效证据判定，连同原评估中未变化的条目一起复核。产品换版后，没有新版依据的能力必须改为“？ 待核实”，不能凭没有反证而沿用。每项判断引用对应产品原文，fields 含 capability。',
+    matching && '功能条目的 capability 以“✓ 满足”“△ 部分满足”“✗ 明确不支持”或“？ 待核实”开头，紧跟（已证实 x/y 项），x 是已证实的独立必需条件数，y 是总数。正文与评估同一口径。基础能力仅在有直接证据且属于独立要求时计入分子和分母。明确反证判不支持；缺证且已证实为零判待核实；有证据支持部分但未全部满足才判部分满足。不同操作方向分别取证。',
+    restricted && '本轮允许作为当前产品能力依据的来源仅限 capabilitySourceIds。其他材料只用于理解需求和历史对照，不能证明当前能力。同步更新每条评估、引用和变化清单。',
+  ].filter(Boolean);
   const input = {
     confirmedAssessments: allSources.filter(source => source.sourceType === 'confirmed-assessment'),
     turns,
     sources: allSources.filter(source => source.sourceType !== 'confirmed-assessment'),
+    ...(restricted && { capabilitySourceIds: permitted.map(s => s.id) }),
     previousAnalysis,
   };
   const hasDraft = Boolean(previousAnalysis?.requirements?.length);
@@ -259,7 +287,8 @@ export async function analyzeRequirement({
   });
   const { value, runtime } = await run({
     assistantId: 'requirement-analysis', sessionId, skills, tools: [{ ...readSources, reportsProgress: true }],
-    systemPrompt: `${instructions(hasDraft, closeoutRequested, closeoutOnly)}\n本体业务定义：${JSON.stringify(ontology)}`,
+    systemPrompt: [instructions(hasDraft, closeoutRequested, closeoutOnly), ...skillRules,
+      '本体业务定义：' + JSON.stringify(ontology)].join('\n'),
     ...(hasDraft && { previewText: partial => {
       if (!closeoutReply) return partial.reply;
       if (partial.analysis === null) return closeoutReply;
@@ -270,5 +299,18 @@ export async function analyzeRequirement({
   }, runtimeOptions);
   const result = resultOf(value, sources, previousAnalysis, keepAssessment);
   if (result.analysisRetained && closeoutReply) result.reply = closeoutReply;
+  const loaded = skill => skill && runtime?.skillLoads?.some(s => s.id === skill.id);
+  if (!result.analysisRetained && loaded(splitting)) preserveQuantities(result, sources);
+  if (!result.analysisRetained && loaded(matching)
+      && verifyCapabilities(result.analysis.requirements, new Set(permitted.map(s => s.id)))) {
+    const checked = checkedReply(result.analysis.requirements, result.reply);
+    result.analysis.summary = limitedText(checked.summary, 2400);
+    result.reply = limitedText(checked.reply, 5000);
+  }
+  if (result.reply !== limitedText(value.reply, 5000) && (loaded(splitting) || loaded(matching))) {
+    const stream = currentAssistantStream();
+    stream?.reset();
+    stream?.delta(redactSensitiveText(result.reply));
+  }
   return { ...result, model: runtime?.model ?? coreMindModel, runtime };
 }
