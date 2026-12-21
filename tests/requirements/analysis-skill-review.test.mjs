@@ -207,6 +207,7 @@ test('换版从当前原文逐项核对，工具名称不证明同名功能，�
     ['1. 工具须支持三维影像分割；2. 工具须支持 MPR 多平面重建。', '？ 待核实。', false],
     ['须支持三维影像分割；须支持 MPR 多平面重建。两项条件分别验收。', '△ 部分满足（已证实 1/2 项）', true],
     ['1）须支持三维影像分割；2）须支持 MPR 多平面重建。', '✓ 满足（已证实 2/2 项）', false],
+    ['须支持三维影像分割（该项为采购对象本身）；须支持 MPR 多平面重建。按采购书第 2 项独立验收。', '✓ 满足（已证实 2/2 项）', false],
     ['须支持三维影像分割；须支持 MPR 多平面重建。', '？ 待核实（已证实 0/2 项）', false],
   ]) {
     const prior = { ...last, acceptanceCriteria };
@@ -218,6 +219,22 @@ test('换版从当前原文逐项核对，工具名称不证明同名功能，�
       assert.match(text, /△ 部分满足（已证实 1\/2 项）.*MPR 多平面重建/u);
       assert.doesNotMatch(text, /已证实 [02]\/2/u);
     }
+  }
+});
+
+test('明确反证不算支持，只有实际命中的必需条件才计入已证实数', async () => {
+  const acceptanceCriteria = '须支持全文检索（该项为采购对象本身）；须支持批量导入。按采购书第 12 项独立验收。';
+  for (const [text, count] of [
+    ['第 2 节 归档工具仅支持目录检索，明确不支持全文检索。', '0/2'],
+    ['第 2 节 归档工具仅支持批量导入，明确不支持全文检索。', '1/2'],
+    ['第 2 节 归档工具支持批量导入，暂不支持全文检索。', '1/2'],
+  ]) {
+    const manual = { ...old, text };
+    const item = { title: '全文检索工具', acceptanceCriteria, capability: '✗ 明确不支持（已证实 1/2 项）。全文检索有反证。',
+      evidence: [proof(manual)] };
+    const result = await review([item], { previous: [], messages: [initial], materials: [manual] });
+    assert.equal(result.analysis.requirements[0].capability, '✗ 明确不支持（已证实 ' + count + ' 项）。全文检索有反证。');
+    if (count === '0/2') assert.match(result.reply, /明确不支持.*已证实 0\/2/u);
   }
 });
 

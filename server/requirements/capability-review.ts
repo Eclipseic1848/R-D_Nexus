@@ -96,17 +96,28 @@ function unchangedCount(item: Assessment, previous?: Prior) {
   return supportCount(previous.capability);
 }
 
-// 换版只重算明确分列、且有同一工具原文逐项对应的条件。工具名里的功能不是支持声明。
-function partialSupport(item: Assessment, previous: Prior, proof: Citation[], allowed: Map<string, Source>) {
-  const prior = unchangedCount(item, previous);
-  if (!prior || prior.total < 2 || prior.proven > prior.total || item.title !== previous.title
-    || !software.test(item.title) || !proof.length || /冲突|矛盾|间接|适用范围不明/u.test(item.capability)) return;
-  const compact = (s: string) => s.replace(/\s+/gu, '');
-  const criteria = item.acceptanceCriteria.replace(/[。；]\s*[一二两三四五六七八九十\d]+项条件分别验收。?$/u, '');
-  const terms = criteria.split(/[；;。\n]/u).map(s => s.trim()).filter(Boolean).map(s =>
-    s.replace(/^\d+[.、)）]\s*/u, '').replace(/^(?:该)?(?:工具|软件|系统|平台|模块)?(?:须|应|必须)?(?:支持|具备|提供)\s*/u, ''));
+const compact = (s: string) => s.replace(/\s+/gu, '');
+
+// 独立验收的说明和采购对象标注不增加功能条件。版本、范围等实际限定仍保留。
+function requiredTerms(criteria: string) {
+  const acceptanceNote = /^(?:[一二两三四五六七八九十\d]+项条件|按(?:采购书|采购文件|采购需求)第[一二两三四五六七八九十\d]+项)?(?:独立|分别)验收$/u;
+  return criteria.split(/[；;。\n]/u).map(s => s.trim()).filter(s => s && !acceptanceNote.test(compact(s))).map(s =>
+    s.replace(/^\d+[.、)）]\s*/u, '')
+      .replace(/^(?:该)?(?:工具|软件|系统|平台|模块)?(?:须|应|必须)?(?:支持|具备|提供)\s*/u, '')
+      .replace(/[（(](?:该项|本项)?(?:为|是)?采购(?:对象|标的)(?:本身)?[）)]$/u, '').trim());
+}
+
+// 只重算明确分列、且有当前原文逐项对应的条件。工具名里的功能不是支持声明。
+function checkedSupport(item: Assessment, previous: Prior | undefined, proof: Citation[], allowed: Map<string, Source>) {
+  if (!item.acceptanceCriteria || !software.test(item.title) || !proof.length
+    || /冲突|矛盾|间接|适用范围不明/u.test(item.capability)) return;
+  const negative = judgment(item.capability) === '明确不支持';
+  if (previous ? item.title !== previous.title : !negative) return;
+  const count = previous ? unchangedCount(item, previous) : supportCount(item.capability);
+  if (!count || count.total < 2 || count.proven > count.total) return;
+  const terms = requiredTerms(item.acceptanceCriteria);
   const required = new Set(terms.map(compact));
-  if (terms.length !== prior.total || required.size !== prior.total || required.has('')) return;
+  if (terms.length !== count.total || required.size !== count.total || required.has('')) return;
   const proven = new Set<string>();
   for (const ref of proof) {
     const source = allowed.get(ref.sourceId);
@@ -115,8 +126,16 @@ function partialSupport(item: Assessment, previous: Prior, proof: Citation[], al
     const lines = source.text.split('\n').filter(line => line.includes(ref.quote));
     if (lines.length !== 1) return;
     const statement = compact(lines[0]).replace(/^第[〇零一二三四五六七八九十百千万\d.]+[章节]/u, '').replace(/。$/u, '');
+    if (!compact(ref.quote).includes(statement)) return;
+    // 只有明确反证，且唯一支持的功能不在验收条件中，不能把反证计为已证实。
+    if (proof.length === 1 && negative) {
+      const restriction = statement.match(/^[^，。；,]*(?:工具|软件|系统|平台|模块)仅支持([^，。；,、]+)[，,](?:明确)?不支持(.+)$/u);
+      if (restriction && required.has(restriction[2]) && ![...required].some(t => restriction[1].includes(t) || t.includes(restriction[1]))) {
+        return item.capability.replace(/(已证实\s*)\d+(?=\s*[/／])/u, (_, label) => label + '0');
+      }
+    }
     const title = compact(item.title);
-    if (!statement.startsWith(title) || !compact(ref.quote).includes(statement)) return;
+    if (!previous || !statement.startsWith(title)) return;
     const claim = statement.slice(title.length).match(/^(?:已)?(?:支持|具备|提供)(.+)$/u)?.[1];
     if (!claim || !required.has(claim)) return;
     proven.add(claim);
@@ -184,9 +203,9 @@ export function verifyCapabilities(items: Assessment[], allowed: Map<string, Sou
     const before = item.capability;
     const proof = item.evidence.filter(e => e.fields.includes('capability'));
     const prior = previous?.get(item.id);
-    const partial = prior && partialSupport(item, prior, proof, allowed);
-    if (partial) {
-      item.capability = partial;
+    const checked = checkedSupport(item, prior, proof, allowed);
+    if (checked) {
+      item.capability = checked;
     } else if (removedTool && !proof.length) {
       const total = supportCount(before)?.total;
       item.capability = '？ 待核实' + (total ? '（已证实 0/' + total + ' 项）' : '') + '。请补充数据交付承诺、数据样例或质检记录。';
@@ -230,7 +249,6 @@ export function verifiedLocations(items: Assessment[], sources: Map<string, Sour
     }
     if (!names.size) continue;
     references.set(item.id, [...names]);
-    const compact = (s: string) => s.replace(/\s+/gu, '');
     item.capability = item.capability.replace(section, claim => {
       const actual = [...labels].find(label => compact(label) === compact(claim));
       if (actual) return actual;
