@@ -3,7 +3,7 @@ import { deliveryBlock, withDeliveries } from './delivery-list.ts';
 type Turn = { id: string; role: string; content?: string; materialIds?: string[] };
 type Source = { id: string; materialId?: string; sourceName: string; text: string };
 type Citation = { sourceId: string; fields: string[]; sourceName: string; locator?: string; quote: string };
-type Assessment = { id: string; acceptanceCriteria: string; title: string; capability: string; evidence: Citation[] };
+type Assessment = { id: string; acceptanceCriteria: string; title: string; scope?: string; capability: string; evidence: Citation[] };
 
 const exclusive = /(?:仅|只)(?:能|允许)?(?:使用|按|采用|依据|参考|根据|以|用)[^。，；\n]{0,18}(?:新|本次|本轮|刚上传)[^。，；\n]{0,8}(?:手册|版本|资料|报告|附件|证据|文件)/u;
 const withdraw = /(?:已失效|不再(?:使用|采用|引用|有效|适用)|停止使用|撤回|作废)/u;
@@ -114,23 +114,49 @@ function judgment(value: string) {
   if (/^(?:[？?]|待核实)/u.test(value)) return '待核实';
 }
 
+// 交付数据和采购数据处理工具是不同的验收对象。
+const software = /工具|软件|系统|平台|模块|功能|接口|算法/u;
+function isDataDelivery(item: Assessment) {
+  if (software.test(item.title) || !/数据|语料|样本/u.test(item.title)) return false;
+  return /交付|供应|供货|移交|提交/u.test([item.title, item.scope, item.acceptanceCriteria].join('\n'));
+}
+
+// 同一本手册可能同时描述软件和供货服务。按引文本身判断，保留直接承诺、限制和质检事实。
+function toolDescription(quote: string) {
+  const operation = /导入|导出|支持(?:批量|自动|在线|离线)|(?:自动|支持|可)(?:录入|生成|统计|计算|查询|编辑)/u;
+  if (!operation.test(quote) && !(software.test(quote) && /支持|具备|用于|功能|查询|统计|编辑/u.test(quote))) return false;
+  const supply = /交付|供应(?!商)|供货|承接|移交|随附|产能|拒供/u;
+  const obligation = /(?:提供|提交|生产|出具|不含|不承担)[^，。；\n]{0,24}(?:数据集|语料|样本|标注服务|质检报告|数据(?!导出|导入|处理|查询))/u;
+  const quality = /(?:质检记录|抽检结果|质检报告|合格率)[^。；\n]{0,10}(?:显示|载明|达到|不低于|\d+\s*%)/u;
+  return !supply.test(quote) && !obligation.test(quote) && !quality.test(quote);
+}
+
 export function verifyCapabilities(items: Assessment[], allowed: Set<string>, previous?: Map<string, Prior>) {
   let changed = false;
   for (const item of items) {
     let expired = false;
+    const delivery = isDataDelivery(item);
+    let removedTool = false;
     for (const e of item.evidence) {
-      if (e.fields.includes('capability') && !allowed.has(e.sourceId)) {
-        e.fields = e.fields.filter(f => f !== 'capability');
-        expired = true;
-      }
+      if (!e.fields.includes('capability')) continue;
+      if (!allowed.has(e.sourceId)) expired = true;
+      else if (delivery && toolDescription(e.quote)) removedTool = true;
+      else continue;
+      e.fields = e.fields.filter(f => f !== 'capability');
     }
     item.evidence = item.evidence.filter(e => e.fields.length);
     const before = item.capability;
-    item.capability = expired ? unknown : verifiedLevel(before, item.evidence.filter(e => e.fields.includes('capability')), !!previous);
+    const proof = item.evidence.filter(e => e.fields.includes('capability'));
+    if (removedTool && !proof.length) {
+      const total = supportCount(before)?.total;
+      item.capability = '？ 待核实' + (total ? '（已证实 0/' + total + ' 项）' : '') + '。请补充数据交付承诺、数据样例或质检记录。';
+    } else {
+      item.capability = expired ? unknown : verifiedLevel(before, proof, !!previous);
+    }
     if (!expired && previous && item.capability !== unknown) {
       item.capability = stableCount(item, previous.get(item.id)) ?? item.capability;
     }
-    if (item.capability !== before) changed = true;
+    if (removedTool || item.capability !== before) changed = true;
   }
   return changed;
 }
