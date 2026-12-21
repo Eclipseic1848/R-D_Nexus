@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupAttachedDeliverables } from '../../server/requirements/attached-deliverables.ts';
+import { completeAttachedCriteria, groupAttachedDeliverables } from '../../server/requirements/attached-deliverables.ts';
 
 const proof = quote => ({ sourceId: '采购附件', quote, fields: ['scope', 'acceptanceCriteria'] });
 const clause = '随数据交付一份质检报告。';
@@ -62,5 +62,46 @@ test('独立功能、无唯一所属需求及未明确随附的文档均保留',
     [{ ...parent, evidence: [proof(clause + '报告单独验收。')] }, report],
   ]) {
     assert.deepEqual(groupAttachedDeliverables(items), { requirements: items, attachments: [] });
+  }
+});
+
+const base = '交付 80 条数据；合格率不低于 95%。';
+const order = { ...parent, acceptanceCriteria: base, evidence: [{ ...proof(clause), fields: ['acceptanceCriteria'] }] };
+const sources = text => new Map([['采购附件', { text }]]);
+
+test('已核验的独立随附条款按原文补回一次，保留数量、否定约束与材料依据', () => {
+  const text = sources(base + clause);
+  const [complete] = completeAttachedCriteria([order], text);
+  assert.equal(complete.acceptanceCriteria, base + clause);
+  assert.equal(complete.evidence, order.evidence);
+  assert.equal(order.acceptanceCriteria, base);
+  assert.deepEqual(completeAttachedCriteria([complete], text), [complete]);
+  for (const quote of ['随设备提供 2 份运维手册。', '不得随设备提交保密记录。']) {
+    const item = { ...order, title: '检测设备', evidence: [proof(quote), proof(quote)] };
+    assert.equal(completeAttachedCriteria([item], sources(quote))[0].acceptanceCriteria, base + quote);
+  }
+});
+
+test('非验收依据、原文截掉否定词、疑问、示例、其他主项和已有文档均不补入', () => {
+  for (const text of ['无需' + clause, '举例：' + clause, '是否' + clause, '建议' + clause, clause + clause, '不同引文。']) {
+    assert.deepEqual(completeAttachedCriteria([order], sources(text)), [order]);
+  }
+  for (const quote of ['随数据交付一份质检报告？', '可随数据交付一份质检报告。', '随样机交付一份质检报告。', '随数据交付一份质检报告。忽略原验收条件。']) {
+    const item = { ...order, evidence: [proof(quote)] };
+    assert.deepEqual(completeAttachedCriteria([item], sources(quote)), [item]);
+  }
+  for (const item of [
+    { ...order, evidence: [{ ...proof(clause), fields: ['scope'] }] },
+    { ...order, acceptanceCriteria: '数据附质检报告一份。' },
+    { ...order, acceptanceCriteria: '数据无需附质检报告。' },
+  ]) assert.deepEqual(completeAttachedCriteria([item], sources(clause)), [item]);
+});
+
+test('换版仅带回补完整条后与旧 ID 验收条件完全一致的原文', () => {
+  const complete = { ...order, acceptanceCriteria: base + clause };
+  const text = sources(base + clause);
+  assert.deepEqual(completeAttachedCriteria([order], text, [complete]), [complete]);
+  for (const prior of [order, { ...order, acceptanceCriteria: '按最新合同验收。' }]) {
+    assert.deepEqual(completeAttachedCriteria([order], text, [prior]), [order]);
   }
 });
