@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { extname } from 'node:path';
 import { MAX_BUSINESS_SPREADSHEET_BYTES } from '../../shared/imports/business-import.mjs';
+import { lineLocation } from './evidence-location.ts';
 
 export const MAX_ANALYSIS_MATERIAL_BYTES = 5 * 1024 * 1024;
 const MAX_TEXT_LENGTH = 40_000;
@@ -25,27 +26,31 @@ function readText(bytes) {
   }
 }
 
-function* textPassages(text) {
+function* textPassages(text, preciseLines) {
   let start = 1;
   let end = 1;
   let passage = '';
+  function excerpt() {
+    const value = passage.trim();
+    if (!preciseLines || !value) return { location: lineLocation(start, end), text: value };
+    // 摘录去掉首尾空白后，区间也只保留正文实际覆盖的行。
+    const first = start + passage.slice(0, passage.indexOf(value)).split('\n').length - 1;
+    return { location: lineLocation(first, first + value.split('\n').length - 1), text: value };
+  }
   for (const [index, rawLine] of text.split(/\r\n?|\n/u).entries()) {
     const line = index + 1;
     for (const part of rawLine.match(/[\s\S]{1,1800}/gu) || ['']) {
       if (passage && (line - start >= 12 || passage.length + part.length + 1 > MAX_PASSAGE_LENGTH)) {
-        yield { location: lineLocation(start, end), text: passage.trim() };
+        yield excerpt();
         passage = '';
       }
       if (!passage) start = line;
+      // 同一长行拆出的连续片段之间没有物理换行。
+      passage += (passage && (!preciseLines || line !== end) ? '\n' : '') + part;
       end = line;
-      passage = passage ? passage + '\n' + part : part;
     }
   }
-  if (passage.trim()) yield { location: lineLocation(start, end), text: passage.trim() };
-}
-
-function lineLocation(start, end) {
-  return start === end ? '第 ' + start + ' 行' : '第 ' + start + '–' + end + ' 行';
+  if (passage.trim()) yield excerpt();
 }
 
 function collectPassages(passages) {
@@ -357,7 +362,7 @@ export function businessSpreadsheetTemplate(headings) {
   return readOffice('import-template', JSON.stringify(headings));
 }
 
-export async function parseAnalysisMaterial({ name, content } = {}) {
+export async function parseAnalysisMaterial({ name, content } = {}, { preciseLines = false } = {}) {
   if (typeof name !== 'string' || !name.trim() || name.length > 255) throw new Error('请使用有效的资料文件名。');
   const type = extname(name).toLowerCase();
   if (!supportsMaterialText(name)) {
@@ -375,7 +380,7 @@ export async function parseAnalysisMaterial({ name, content } = {}) {
     } catch {
       throw new Error('文本编码无法识别，请另存为 UTF-8 后重试。');
     }
-    result = collectPassages(textPassages(text));
+    result = collectPassages(textPassages(text, preciseLines));
   }
   if (!result.excerpts.length) {
     throw new Error(type === '.pdf'

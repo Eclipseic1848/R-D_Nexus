@@ -41,6 +41,10 @@ test('拆分未返回清单、换版只返回判断时，两轮都列出主交�
   assert.equal(first.analysis.requirements.length, 2);
   const boundary = result => result.analysis.requirements.map(({ id, acceptanceCriteria }) => ({ id, acceptanceCriteria }));
   assert.deepEqual(boundary(next), boundary(first));
+  for (const { analysis } of [first, next]) {
+    assert.deepEqual(analysis.requirements.map(r => r.evidence.find(e => e.sourceId === order.id).locator),
+      ['第 4 行', '第 6 行']);
+  }
   for (const { reply } of [first, next]) {
     assert.match(reply, /交付清单/u);
     const rows = reply.slice(reply.indexOf('交付清单')).split('\n').filter(line => /第\s*6\s*行/u.test(line));

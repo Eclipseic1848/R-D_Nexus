@@ -6,6 +6,7 @@ import { coreMindModel, modelReplyExample, runCoreMindJson } from '../assistants
 import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { capabilitySources, checkedReply, verifiedLocations, verifyCapabilities } from './capability-review.ts';
 import { deliveryBlock, locateDeliveries, verifiedDeliveries, withDeliveries } from './delivery-list.ts';
+import { quoteLocation, whitespace } from './evidence-location.ts';
 import { completeAttachedCriteria, groupAttachedDeliverables } from './attached-deliverables.ts';
 import { preserveQuantityTerms } from './quantity-fidelity.ts';
 import { validCalendarDate } from '../../shared/time/time.mjs';
@@ -51,7 +52,6 @@ function analysisError(status, message) {
 }
 
 const limitedText = (value, maximum = 1200) => typeof value === 'string' ? value.trim().slice(0, maximum) : '';
-const whitespace = value => value.replace(/\s+/gu, ' ').trim();
 const supportsEstimate = (field, quote) => quantity.test(quote) && estimateBasis[field].test(quote);
 
 function evidenceOf(value, sources) {
@@ -63,7 +63,7 @@ function evidenceOf(value, sources) {
     const fields = Array.isArray(reference?.fields) ? [...new Set(reference.fields.filter(field =>
       evidenceFields.has(field) && (!Object.hasOwn(estimateBasis, field) || supportsEstimate(field, quote))))] : [];
     if (fields.length && source && quote.length >= 3 && whitespace(source.text).includes(whitespace(quote))) {
-      evidence.push({ sourceId: source.id, quote, sourceName: source.sourceName, locator: source.locator, fields,
+      evidence.push({ sourceId: source.id, quote, sourceName: source.sourceName, locator: quoteLocation(source, quote), fields,
         ...(source.sourceType === 'knowledge' && { sourceType: source.sourceType, sourceRecordId: source.recordId }) });
     }
   }

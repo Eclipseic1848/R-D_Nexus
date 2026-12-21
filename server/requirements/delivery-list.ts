@@ -1,18 +1,11 @@
+import { linesOf } from './evidence-location.ts';
+
 type Source = { id: string; materialId?: string; sourceType?: string; sourceName: string; locator?: string; text: string };
 type Reference = { sourceId: string; quote: string; fields: string[] };
 type Item = { id: string; title: string; acceptanceCriteria: string; evidence: Reference[] };
 
 // 兼容已有回复中的编号、Markdown 标题和行内清单。下一节的判断不属于清单。
 export const deliveryBlock = /(?:^|\n|(?<=。))[ \t]*(?:#{1,4}\s*)?(?:\*\*)?(?:[（(]?[一二三四五六七八九十\d]+[、.．)）]\s*)?(?:\*\*)?交付(?:物)?清单[\s\S]*?(?=\n[ \t]*(?:#{1,4} |\*\*|[一二三四五六七八九十]+、|(?![-*•|])[^。\n]{1,50}[：:]\s*\n)|$)/u;
-
-// 只有真实的文本行区间才能换算物理行。表格、页码、重复片段继续使用原始定位。
-function linesOf(source: Source) {
-  const range = source.locator?.match(/^第 (\d+)(?:–(\d+))? 行$/u);
-  if (!source.materialId || !range) return;
-  const lines = source.text.split('\n');
-  const first = Number(range[1]);
-  if (lines.length === Number(range[2] || range[1]) - first + 1) return { lines, first };
-}
 
 const orderEvidence = (ref: Reference) => ref.fields.some(f => ['scope', 'description', 'acceptanceCriteria'].includes(f));
 

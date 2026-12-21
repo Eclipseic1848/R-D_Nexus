@@ -84,6 +84,57 @@ test('真实模型请求携带多轮需求和本体，估算只保留逐字核�
   assert.equal(item.evidence[1].locator, '工作表「管线项目」第 4 行');
 });
 
+test('评估卡片按附件物理行定位，换行、长行、空白及重开不改变引文', async t => {
+  const user = { id: 'reader' };
+  const store = openStore(':memory:', undefined, 'requirement-fixture-password', { username: user.id, name: '经办人' });
+  t.after(() => store.close());
+  const workspace = createAnalysisWorkspace(store, { retrieve: () => ({ skills: [], knowledge: [] }) });
+  const text = ['同'.repeat(1810), '采购目录', '分批交付', '', '须提交  质检报告', '附录', ''].join('\r\n');
+  const quotes = ['须提交 质检报告', '分批交付 须提交 质检报告'];
+  const row = await workspace.chat(user, { message: '核对数据交付条件', materials: [
+    { name: '验收说明.txt', content: Buffer.from(text, 'utf8').toString('base64') },
+  ] }, { run: async ({ input }) => {
+    const source = input.sources.find(s => s.sourceName === '验收说明.txt');
+    return completion([{ title: '数据交付', evidence: quotes.map(quote => ({
+      sourceId: source.id, quote, fields: ['scope'],
+    })) }]);
+  } });
+  const refs = thread => thread.analysis.requirements[0].evidence;
+  const expected = ['第 5 行', '第 3–5 行'];
+  assert.deepEqual(refs(row).map(r => r.locator), expected);
+  assert.deepEqual(refs(row).map(r => r.quote), quotes);
+  assert.match(row.messages.at(-1).copyText, /验收说明.txt · 第 5 行/u);
+  const stored = store.thread(user.id, row.id);
+  assert.deepEqual(refs(stored), refs(row));
+  // 旧会话仅存片段区间，展示时校准，不回写当时的记录。
+  for (const ref of refs(stored)) ref.locator = stored.materials[0].excerpts[0].location;
+  store.saveThread(user.id, stored);
+  assert.deepEqual(refs(workspace.thread(user, row.id)), refs(row));
+  assert.deepEqual(refs(store.thread(user.id, row.id)), refs(stored));
+
+  // 旧解析在长行中插入换行，又裁掉了文件末尾的空行，行数相等也不能精确定位。
+  const [material] = stored.materials;
+  const [part] = material.excerpts;
+  stored.materials = [{ id: material.id, name: material.name, excerpts: [{
+    id: part.id, location: '第 1–3 行', text: '甲'.repeat(1800) + '\n甲甲\n须提交 质检报告',
+  }] }];
+  stored.analysis.requirements[0].evidence = [{ ...refs(stored)[0], locator: '第 1–3 行' }];
+  store.saveThread(user.id, stored);
+  assert.equal(refs(workspace.thread(user, row.id))[0].locator, '第 1–3 行');
+});
+
+test('重复引文、非文本位置和不完整片段保留来源位置，不猜行号', async () => {
+  const quote = '出具合格证';
+  const materials = ['第 9–11 行', '第 2 页', '第 12–17 行'].map((locator, i) => ({
+    id: 'part' + i, sourceName: '材料' + i, materialId: 'file' + i, locator,
+    text: i ? '目录\n出具合格证' : '出具合格证\n复核\n出具合格证',
+  }));
+  const evidence = materials.map(({ id }) => ({ sourceId: id, quote, fields: ['scope'] }));
+  const result = await analyzeRequirement({ messages: [{ role: 'user', id: 'u', content: '核对证件' }], materials },
+    { run: async () => completion([{ title: '合格证', evidence }]) });
+  assert.deepEqual(result.analysis.requirements[0].evidence.map(r => r.locator), materials.map(m => m.locator));
+});
+
 test('缺少模型凭据时返回可公开的业务错误', async () => {
   await assert.rejects(() => runCoreMindJson({
     assistantId: 'requirement-test',
