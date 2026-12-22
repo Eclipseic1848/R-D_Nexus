@@ -192,6 +192,6 @@ export function businessTourSteps(context: TourContext, scope?: ParentNode): Tou
     step('.aw-context-card, .aw-settings select', '核对本次范围', '先看业务对象和范围，核对记录名称后再开始。'),
     step('.aw-message-input textarea', '输入问题或调整要求', '写明要核对的事项。收到答复后，可以结合上文继续追问。'),
     step('.aw-composer .aw-send', '开始本次办理', '按下按钮生成本轮结果。收到答复后先核对引用的记录或草稿。'),
-    step('.aw-history-heading', '找回这次对话', '在历史对话里选择标题，再查看当时的回复。'),
+    step('.aw-history-heading', '找回这次对话', '选择历史对话的标题回看回复。点「收起」腾出办理空间，点「展开」找回列表。'),
   ];
 }

@@ -89,7 +89,6 @@
   padding: 6px 16px;
 }
 
-.rna-history .conversation-history { width: 100%; }
 .rna-history .conversation-history ul { max-block-size: clamp(6rem, 24dvh, 15rem); }
 .rna-history .conversation-history-open > span {
   display: -webkit-box;
@@ -505,10 +504,12 @@
 }
 
 @media (min-width: 881px) {
+  .rna-assessment { flex: 1; }
   .rna-sidebar:has(.rna-empty-assessment) .rna-assessment { flex: none; }
-  .rna-sidebar:has(.rna-empty-assessment) .rna-history { flex-shrink: 1; overflow-y: auto; scrollbar-width: thin; }
-  .rna-sidebar:has(.rna-empty-assessment) .conversation-history ul { max-block-size: none; overflow: visible; }
-  .rna-history summary { position: sticky; top: 0; z-index: 1; background: #fff; }
+  .rna-history { max-block-size: 46%; overflow-y: auto; scrollbar-width: thin; }
+  .rna-sidebar:has(.rna-empty-assessment) .rna-history { flex-shrink: 1; max-block-size: none; }
+  .rna-history .conversation-history ul { max-block-size: none; overflow: visible; }
+  .rna-history summary { position: sticky; top: -6px; z-index: 1; background: #fff; }
 }
 
 @media (max-width: 880px) {

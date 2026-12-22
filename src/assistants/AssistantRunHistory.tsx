@@ -83,7 +83,7 @@ export default function AssistantRunHistory({ capabilityId, contextId, latestRes
   }
 
   return <>
-    <ConversationHistory label="助手办理历史" threads={visible} activeId={activeId} disabled={loading} onChoose={setActiveId}
+    <ConversationHistory layout="record" label="助手办理历史" threads={visible} activeId={activeId} disabled={loading} onChoose={setActiveId}
       emptyState={loading || error || loadedScope !== scope ? false : undefined}
       onOpenChange={setOpen} onDeleted={id => {
         setRuns(prior => prior.filter(item => item.id !== id));

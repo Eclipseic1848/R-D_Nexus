@@ -54,6 +54,15 @@ test('工作台与问策历史的长标题、移动定位、翻页和键盘删�
   await openSidebarItem(page, '平台能力', '问策Agent');
   await checkTitles();
   assert.equal(await rows.count(), 30);
+  const toggle = page.locator('#personal-chat-history summary');
+  const dialogue = page.locator('.wence-dialogue');
+  const width = (await dialogue.boundingBox()).width;
+  await toggle.press('Space');
+  assert.equal(await list.isVisible(), false);
+  assert.ok((await dialogue.boundingBox()).width > width + 100);
+  await toggle.press('Enter');
+  assert.equal(await rows.count(), 30);
+  await toggle.click();
   await page.setViewportSize({ width: 390, height: 844 });
   const jump = page.getByRole('button', { name: '历史对话', exact: true });
   const header = page.getByRole('heading', { name: '问策Agent', exact: true });

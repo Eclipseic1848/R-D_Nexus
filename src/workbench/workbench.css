@@ -76,7 +76,6 @@
 .workbench-key-hint { margin: 7px 0 0; color: var(--muted); font-size: 12px; }
 
 .workbench-agenda { border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; background: var(--surface-soft); }
-.workbench-history .conversation-history { width: 100%; }
 .workbench-history .conversation-history ul { max-block-size: 10rem; }
 .workbench-agenda section + section { margin-top: 15px; padding-top: 16px; border-top: 1px solid var(--border); }
 .workbench-agenda header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; }

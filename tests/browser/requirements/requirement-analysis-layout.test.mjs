@@ -121,6 +121,12 @@ test('需求池进入空白分析，长历史独立于对话，电脑与手机�
   await assessment.getByText(summary(36), { exact: true }).waitFor();
   assert.equal(await questionBox.inputValue(), '');
   await questionBox.fill('历史会话草稿：补充责任人');
+  const before = await assessment.boundingBox();
+  assert.ok(before.height >= (await chat.boundingBox()).height * 0.45);
+  await toggle.press('Enter');
+  assert.ok((await assessment.boundingBox()).height > before.height + 60);
+  assert.equal(await questionBox.inputValue(), '历史会话草稿：补充责任人');
+  await toggle.press('Space');
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileChat = await chat.boundingBox(), mobileAssessment = await assessment.boundingBox(), mobileHistory = await history.boundingBox();
   assert.ok(mobileAssessment.y >= mobileChat.y + mobileChat.height - 1 && mobileHistory.y >= mobileAssessment.y + mobileAssessment.height - 1);

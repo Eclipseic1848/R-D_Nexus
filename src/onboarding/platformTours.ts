@@ -4,7 +4,7 @@ function step(target: string, title: string, body: string): TourStep {
   return { target, title, body };
 }
 
-const conversationHistory = step('.conversation-history summary', '接着上次聊', '从历史记录打开以前的对话，接着追问。每一行右侧的垃圾桶可以删除那次对话。');
+const conversationHistory = step('.conversation-history summary', '接着上次聊', '点标题继续追问，点右侧垃圾桶删除对话。点「收起」隐藏列表，点「展开」再次查看。');
 const knowledgeText = step('.knowledge-detail .panel-title', '核对来源和版本', '这里显示资料名称、状态和版本。引用结论前，先核对适用范围，再向下看原文。');
 const knowledgeAsk = step('.knowledge-detail [data-assistant-purpose="knowledge.search"]', '围绕这份资料提问', '点「查这份资料」，可以请助手寻找原文并标出出处。');
 const accountScope = step('#account-management-org', '指定管理范围', '选择这个账户负责的组织，下面会显示管理范围。');
@@ -211,7 +211,7 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
         step('.rna-assessment h2', '核对当前评估', '这里随对话更新需求范围、投入和验收条件，遇到疑点可以继续追问。'),
         step('.rna-requirement-heading button', '修改并确认需求', '先核对原文和估算依据，确认后才保存到需求池。'),
         step('.aln-open', '提炼可复用的做法', '从已确认的需求和客户原文生成知识草稿，再核对适用范围。'),
-        step('.rna-history summary', '继续以前的分析', '打开历史对话即可接着补充材料或追问。'),
+        step('.rna-history summary', '继续以前的分析', '选择历史对话，接着补充材料或追问。收起列表可以看到更多评估内容。'),
       ];
     case 'analysis/learning/start':
       return [

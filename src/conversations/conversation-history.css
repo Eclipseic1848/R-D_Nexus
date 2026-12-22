@@ -33,3 +33,36 @@
 .conversation-delete.icon-button:hover:not(:disabled), .conversation-delete.icon-button:focus-visible { color: #a32835; }
 .conversation-history-row > button:focus-visible { outline-offset: -2px; }
 .conversation-history-row > [role="alert"] { grid-column: 1 / -1; margin: .2rem .6rem; }
+
+.history-panel { min-width: 0; }
+.history-panel .conversation-history { width: 100%; }
+.history-heading {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  min-width: 0; min-height: 44px; width: 100%; margin: 0; padding: 0;
+  background: transparent; border: 0; color: var(--ink); font-size: 14px; font-weight: 650; cursor: pointer;
+}
+.history-heading::-webkit-details-marker { display: none; }
+.history-heading .history-title { text-align: start; }
+.history-heading :is(.history-fold, .history-unfold) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 32px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 7px;
+  background: #fff; color: var(--ink); font-size: 13px; font-weight: 500; white-space: nowrap;
+}
+details[open] > .history-heading .history-unfold, details:not([open]) > .history-heading .history-fold,
+.history-heading[aria-expanded=true] .history-unfold, .history-heading[aria-expanded=false] .history-fold { display: none; }
+.history-heading:is(:hover, :focus-visible) :is(.history-fold, .history-unfold) {
+  border-color: var(--primary-border); background: var(--primary-tint); color: var(--primary-hover);
+}
+.history-panel .history-new, .aw-history .history-new {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  width: 100%; min-height: 40px; padding: 7px; margin: 5px 0 9px; border-radius: 8px;
+  color: white; font-weight: 550; border: 1px solid var(--primary); background: var(--primary);
+}
+.history-new:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+:is(.history-panel, .aw-history) .conversation-history-row {
+  border: 0; padding-block: 2px; border-radius: 8px;
+}
+:is(.history-panel, .aw-history) .conversation-history-row:has(.conversation-history-open:is([aria-current=true], [aria-pressed=true])) {
+  background: var(--primary-soft);
+}
+:is(.history-panel, .aw-history) .conversation-history-open { border-radius: 7px; padding-block: 7px; }
