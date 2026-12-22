@@ -4,7 +4,7 @@ preload.rel = 'preload';
 preload.as = 'fetch';
 preload.crossOrigin = 'anonymous';
 preload.href = '/api/state?includeCatalog=1&includeAudit=0&compactKnowledge=1';
-const entry = /^#(D0[1-9]|D1[01]|work)(?:[/?]|%2F|%3F|$)/.exec(location.hash);
+const entry = /^#(D0[1-9]|D1[01]|work|home)(?:[/?]|%2F|%3F|$)/.exec(location.hash);
 if (entry) preload.href += '&module=' + entry[1];
 else if (!location.hash || /^#(?:analysis|project-planning|product-version-planning)(?:[/?]|%2F|%3F|$)/.test(location.hash)) preload.href += '&module=D02';
 else if (!/^#work-report(?:\/|%2F)log(?:[/?]|%2F|%3F|$)/.test(location.hash)

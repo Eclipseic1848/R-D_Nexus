@@ -654,14 +654,18 @@ function AuditPage({ state, records, open, params, updateParams }) {
   const error = loading ? '' : response.error;
   const previousResult = result && response.dataSearch !== search;
   const items = previousResult && (!loading || response.error) ? [] : result?.items || [];
+  const previousQuery = useRef(query);
   useEffect(() => {
     let active = true;
+    // 只为连续输入留出间隔，首次打开、翻页、切换筛选和重试立即查询。
+    const delay = previousQuery.current === query ? 0 : 220;
+    previousQuery.current = query;
     const timer = setTimeout(() => {
       api('/audit?' + search).then(data => { if (active) setResponse({ search, retry, data, dataSearch: search }); })
         .catch(failure => { if (active) setResponse(previous => ({ ...previous, search, retry, error: failure.message })); });
-    }, 220);
+    }, delay);
     return () => { active = false; clearTimeout(timer); };
-  }, [search, retry]);
+  }, [query, search, retry]);
   const setFilter = (key, value) => updateParams({ [key]: value, page: null });
   const labelOf = item => auditActionName(item, state.workflowCatalog);
   const byId = new Map(records.map(record => [record.id, record]));

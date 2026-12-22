@@ -5,6 +5,35 @@ import { catalog as ontology } from '../../server/ontology/catalog.mjs';
 import { projectModule } from '../../server/workspace/module-records.mjs';
 import { pageTourContext } from '../../src/onboarding/page-context.js';
 import { createApp } from '../../server/index.mjs';
+import { seedRecords } from '../../server/fixtures/seed.mjs';
+
+test('跨模块只发送详情和摘要的变化，合并结果与独立读取一致，旧数据不再适用时返回完整投影', async t => {
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialAdmin: { username: 'admin' } });
+  await new Promise(ready => app.server.listen(0, '127.0.0.1', ready));
+  t.after(() => app.close());
+  const root = 'http://127.0.0.1:' + app.server.address().port + '/api/state?compactKnowledge=1&includeAudit=0&module=';
+  const headers = { cookie: 'rd_session=' + app.store.createSession({ id: 'admin' }) };
+  const read = async path => {
+    const response = await fetch(root + path, { headers });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  let previous = await read('D02');
+  for (const module of ['D04', 'work', 'navigation', 'D11', 'D02']) {
+    const target = await read(module);
+    const { recordChanges, ...state } = await read(module + '&from=' + previous.workspaceModule + '&known=' + previous.recordVersion);
+    assert.equal(state.records, undefined, module);
+    assert.ok(recordChanges.length < target.records.length);
+    const changes = new Map(recordChanges.map(item => [item.id, item]));
+    assert.deepEqual({ ...state, records: previous.records.map(item => changes.get(item.id) ?? item) }, target);
+    previous = target;
+  }
+  const record = app.store.records().find(item => item.id === 'REQ-017');
+  app.store.save([{ ...record, data: { ...record.data, nameZh: '重新核对需求' } }]);
+  const refreshed = await read('D04&from=D02&known=' + previous.recordVersion);
+  assert.deepEqual(refreshed, await read('D04'));
+  assert.equal(refreshed.records.find(item => item.id === record.id).data.nameZh, '重新核对需求');
+});
 
 test('登录后一次读取压缩的工作区，个人数据不缓存，业务字典可单独校验版本', async t => {
   const password = randomBytes(16).toString('hex');
@@ -104,6 +133,9 @@ test('精简工作区快照不会随知识正文增长，详情仍按授权返�
   const differentUser = await (await read(moduleUrl + '&known=' + pool.recordVersion, member)).json();
   assert.notEqual(differentUser.recordVersion, pool.recordVersion);
   assert.ok(!differentUser.records.some(record => record.id === item.id));
+  const switched = await (await read(compact + '&module=D07&from=D02&known=' + pool.recordVersion, member)).json();
+  assert.deepEqual(switched, await (await read(compact + '&module=D07', member)).json());
+  assert.ok(!switched.records.some(record => record.id === item.id));
   assert.equal((await read('/records/' + id, member)).status, 404);
   assert.ok(!(await (await read(compact, member)).json()).records.some(record => record.id === item.id));
 });

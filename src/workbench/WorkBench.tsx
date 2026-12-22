@@ -1,5 +1,5 @@
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { MutableRefObject, RefObject } from 'react';
 import { ArrowRight, Bell, ChevronRight, ClipboardList, LoaderCircle, SendHorizontal, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
@@ -11,7 +11,7 @@ import { mergeConversations } from '../conversations/OlderConversations.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import AssistantReplyActions, { type ReplyMeta } from '../assistants/AssistantReplyActions.tsx';
-import { useConversationDraft, type ConversationDrafts } from '../conversations/conversation-drafts.ts';
+import { useConversationDraft, workbenchDraftKey, type ConversationDrafts } from '../conversations/conversation-drafts.ts';
 import './workbench.css';
 
 export type WorkBenchMessage = WorkBenchTurn & { items?: WorkBenchItem[]; links?: WorkBenchLink[]; memorySuggestion?: string; trace?: ReplyMeta['trace']; replyMeta?: ReplyMeta };
@@ -47,11 +47,11 @@ function ItemRows({ items, today, reminders, openingId, openItem }: {
   })}</ul>;
 }
 
-export default function WorkBench({ openItem, openInbox, openLink, context, backToRecord, drafts, incomingQuestion, initialThreadId = '' }: {
+export default function WorkBench({ openItem, openInbox, openLink, context, backToRecord, drafts, focusOnEntry, initialThreadId = '' }: {
   openItem: OpenItem; openInbox: () => void; openLink: (link: WorkBenchLink, threadId: string) => void;
   initialThreadId?: string;
   conversation?: RefObject<WorkBenchMessage[]> & { byRecord?: Map<string, WorkBenchMessage[]> };
-  drafts: ConversationDrafts; incomingQuestion?: MutableRefObject<string>;
+  drafts: ConversationDrafts; focusOnEntry?: MutableRefObject<boolean>;
   context?: { id: string; title: string; kind: 'resource' | 'staffing' | 'own' }; backToRecord?: () => void;
 }) {
   const [data, setData] = useState<WorkBenchData>();
@@ -63,7 +63,7 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
   const stream = useAssistantStream(JSON.stringify([context?.id, threadId]));
   const messages = threads.find(thread => thread.id === threadId)?.messages ?? [];
   const lastTurn = messages.at(-1);
-  const draftScope = (id: string) => JSON.stringify(['workbench', context?.id ?? '', id]);
+  const draftScope = (id: string) => workbenchDraftKey(context?.id, id);
   const key = draftScope(threadId);
   const [draft, setDraft] = useConversationDraft(drafts, key);
   const [pending, setPending] = useState('');
@@ -88,12 +88,11 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
     return () => { active.current = false; };
   }, []);
 
-  useEffect(() => {
-    if (threadId || context || !incomingQuestion?.current) return;
-    if (!drafts.read(key)) drafts.write(key, incomingQuestion.current);
-    incomingQuestion.current = '';
+  useLayoutEffect(() => {
+    if (threadId || context || !focusOnEntry?.current) return;
+    focusOnEntry.current = false;
     editor.current?.focus();
-  }, [context, drafts, incomingQuestion, key, threadId]);
+  }, [context, focusOnEntry, threadId]);
 
   useEffect(() => {
     let ignore = false;
