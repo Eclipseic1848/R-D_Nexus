@@ -3,7 +3,26 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { createApp } from '../../server/index.mjs';
+import { readKnowledgeLibrary } from '../../server/knowledge/knowledge-library.ts';
 import { answerFromRetrievedPassage } from '../browser/knowledge/knowledge-model.mjs';
+
+test('知识清单批量读取人员和状态名称，归档人员和下次请求的变更不沿用旧值', () => {
+  let reads = 0;
+  const records = Array.from({ length: 80 }, (_, i) => ({ id: 'item-' + i, type: 'KnowledgeItem',
+    data: { nameZh: '验收' + i, ownedBy: 'person', currentStatus: 'ready' } }));
+  records.push({ id: 'person', type: 'Person', data: { nameZh: '经办人' } },
+    { get id() { reads++; return 'ready'; }, type: 'ControlledConcept', data: { nameZh: '已生效' } });
+  const context = { user: { role: 'viewer' }, store: { records: () => records, accounts: () => [] }, canRead: () => true };
+  const { items } = readKnowledgeLibrary(context);
+  assert.equal(items.length, 80);
+  assert.ok(items.every(row => row.ownerName === '经办人' && row.sourceStatus === '已生效'));
+  assert.ok(reads < 10, '同一状态不应为每条知识重新遍历记录');
+  records.at(-2).archived = true;
+  records.at(-1).data.nameZh = '待核对';
+  const page = readKnowledgeLibrary(context, new URLSearchParams({ filter: 'reference' }));
+  assert.equal(page.items.length, 15);
+  assert.ok(page.items.every(row => row.ownerName === '' && row.sourceStatus === '待核对'));
+});
 
 async function libraryFixture(t, { memoryBackend = inMemoryTestBackend(), weknoraClient = null } = {}) {
   const password = randomBytes(18).toString('base64url');
@@ -108,6 +127,29 @@ test('知识复审只交接给能查看原件的同部门人员，提交时复�
   assert.equal((await reviewer(entry)).item.review.lastReview.actorName, 'library.writer');
 });
 
+test('知识详情等待原件时被退回，审核人不再收到草稿和复审资料', async t => {
+  let duringRead;
+  const { author, reviewer, testDept } = await libraryFixture(t, { weknoraClient: {
+    async upload() { return { id: 'document', status: 'completed' }; },
+    async document(id) {
+      if (duringRead) await duringRead();
+      return { id, status: 'completed' };
+    },
+  } });
+  const path = 'knowledge-library';
+  const { item } = await author(path, { action: 'save', scope: 'department', organizationId: testDept.id,
+    title: '操作手册', body: '内部流程' });
+  await author('files', { recordId: item.id, name: '操作手册.pdf', mediaType: 'application/pdf',
+    content: Buffer.from('%PDF-1.4', 'utf8').toString('base64') }, 201);
+  const { item: submitted } = await author(path, { action: 'submit', id: item.id, version: item.version });
+  const entry = path + '?entry=' + item.id;
+  assert.equal((await reviewer(entry)).item.documents[0].status, 'ready');
+  duringRead = () => reviewer(path, { action: 'return', id: item.id, version: submitted.version, reason: '修订流程' });
+  assert.equal((await reviewer(entry)).item, null);
+  duringRead = undefined;
+  assert.equal((await author(entry)).item.returned.reason, '修订流程');
+});
+
 test('撤回和归档的知识不再查询附件解析状态，原件仍可回查', async t => {
   let uploads = 0, reads = 0;
   const removed = [];
@@ -205,10 +247,15 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   await other('records/' + published.id, undefined, 404);
   assert.equal((await viewer(path + '?filter=current&category=manual&q=测试管理')).items[0].id, published.id);
   const entryPath = path + '?entry=' + published.id;
+  const reads = t.mock.method(app.store, 'records');
   const { item: beforeSchedule } = await author(entryPath);
+  const detailReads = reads.mock.callCount();
   assert.equal(beforeSchedule.review.canCompleteReview, true);
   const scheduling = { action: 'setReviewDate', id: published.id, version: published.version, reviewVersion: beforeSchedule.review.version };
   const { item: scheduled } = await author(path, { ...scheduling, dueOn: '2099-06-01' });
+  assert.deepEqual([detailReads, reads.mock.callCount() - detailReads], [1, 1], '同步详情和复审日期保存各自只读取一次业务记录');
+  reads.mock.restore();
+  assert.equal(scheduled.review.dueOn, '2099-06-01');
   await reviewer(path, { ...scheduling, dueOn: '2099-06-02' }, 409);
   assert.equal((await reviewer(entryPath)).item.review.dueOn, '2099-06-01');
   const { item: withFeedback } = await viewer(path, { action: 'giveFeedback', id: published.id, content: '请更新检查项', location: '第 2 页' });

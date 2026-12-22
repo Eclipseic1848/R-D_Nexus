@@ -4,7 +4,7 @@ import type { MemoryBackend } from './hindsight-memory.ts';
 import { personalMemoryIndex } from './personal-memory-index.ts';
 import { currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 
-type Memory = { id: string; text: string; updatedAt: string };
+type Memory = { id: string; text: string; updatedAt: string; synced: number | null };
 type Draft = { title: string; body: string };
 type DraftWriter = (draft: Draft) => { id: string; title: string };
 type Link = { id: string; label: string; route: string };
@@ -39,16 +39,18 @@ export function createPersonalMemory(db: DatabaseSync, backend?: MemoryBackend) 
   db.exec(`CREATE TABLE IF NOT EXISTS personal_memory_suggestions(
     username TEXT NOT NULL REFERENCES users(username), fingerprint TEXT NOT NULL, PRIMARY KEY(username, fingerprint)
   );`);
-  const listByOwner = db.prepare('SELECT id,text,updatedAt FROM personal_memories WHERE username=? ORDER BY updatedAt DESC,rowid DESC');
+  const listByOwner = db.prepare(`SELECT m.id,m.text,m.updatedAt,h.synced FROM personal_memories m
+    LEFT JOIN personal_memory_hindsight h ON h.id=m.id AND h.username=m.username
+    WHERE m.username=? ORDER BY m.updatedAt DESC,m.rowid DESC`);
   const removeByOwner = db.prepare('DELETE FROM personal_memories WHERE username=? AND id=?');
   const findByKey = db.prepare('SELECT id FROM personal_memories WHERE username=? AND matchKey=?');
   const findByOwner = db.prepare('SELECT id,text FROM personal_memories WHERE username=? AND id=?');
   const updateByOwner = db.prepare('UPDATE personal_memories SET text=?,matchKey=?,updatedAt=? WHERE username=? AND id=?');
   const addByOwner = db.prepare('INSERT INTO personal_memories (id, username, text, matchKey, updatedAt) VALUES (?,?,?,?,?)');
   const offerOnce = db.prepare('INSERT OR IGNORE INTO personal_memory_suggestions (username, fingerprint) VALUES (?,?)');
-  const list = (owner: string) => (listByOwner.all(owner) as Memory[]).map(memory => ({
+  const list = (owner: string) => (listByOwner.all(owner) as Memory[]).map(({ synced, ...memory }) => ({
     ...memory, kind: /提醒|核对|确认|检查|复核|跟进|截止日期/u.test(memory.text) ? '工作约定' : '表达偏好',
-    ...(!index.state(owner, memory.id)?.synced && { pending: true }),
+    ...(!synced && { pending: true }),
   }));
   async function remove(owner: string, id: string) {
     const state = index.state(owner, id);

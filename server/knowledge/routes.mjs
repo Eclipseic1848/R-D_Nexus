@@ -10,7 +10,8 @@ export async function handleKnowledgeLibrary(
     reviewSubject, recordById, checkVersion, fail, bodyOf },
 ) {
   if (req.method === 'GET') {
-    let result = readKnowledgeLibrary(libraryContext(user), requestUrl.searchParams);
+    let records = store.records();
+    let result = readKnowledgeLibrary(libraryContext(user), requestUrl.searchParams, records);
     if (weknora && indexed(result.item)) {
       const before = result.item;
       if (before.canEdit || before.canPublish || before.active) void syncKnowledgeFiles(before.id);
@@ -24,7 +25,9 @@ export async function handleKnowledgeLibrary(
         comparisonText = [before.body, ...parts].filter(Boolean).join('\n\n');
       }
       const actor = store.session(token) || fail(401, '请重新登录');
-      result = readKnowledgeLibrary(libraryContext(actor), requestUrl.searchParams);
+      // 原件服务返回后重读权限和版本，复审信息与这次核对共用同一批业务记录。
+      records = store.records();
+      result = readKnowledgeLibrary(libraryContext(actor), requestUrl.searchParams, records);
       if (indexed(result.item)) {
         const attached = new Set(filesForRecord(result.item.id).map(file => file.id));
         result.item.documents = documents.filter(file => attached.has(file.fileId)).map(({ fileId, status, message }) => ({ fileId, status,
@@ -34,7 +37,7 @@ export async function handleKnowledgeLibrary(
         }
       }
     }
-    if (result.item?.managed) result.item.review = describeKnowledgeReview(store.session(token) || fail(401, '请重新登录'), result.item, undefined, true);
+    if (result.item?.managed) result.item.review = describeKnowledgeReview(store.session(token) || fail(401, '请重新登录'), result.item, records, true);
     const response = JSON.stringify(result);
     return await sendWorkspaceJson(req, res, response, elapsed);
   }
@@ -44,9 +47,10 @@ export async function handleKnowledgeLibrary(
   if (['giveFeedback', 'setReviewDate', 'completeReview', 'transferReview'].includes(input?.action)) {
     if (typeof input.id !== 'string') fail(400, '请选择知识记录');
     const params = new URLSearchParams({ entry: input.id });
-    const { item } = readKnowledgeLibrary(libraryContext(actor), params);
+    const records = store.records();
+    const { item } = readKnowledgeLibrary(libraryContext(actor), params, records);
     if (!item?.managed) fail(404, '知识记录不存在或无查看权限');
-    const records = store.records(), row = recordById(records, input.id), subject = reviewSubject(row);
+    const row = recordById(records, input.id), subject = reviewSubject(row);
     const rights = describeKnowledgeReview(actor, item, records, input.action === 'transferReview');
     if (input.action !== 'giveFeedback') checkVersion(row, input.version);
     const audit = subjectId => store.audit(actor.id, 'knowledge.review.' + input.action, item.id, '成功', subjectId);
@@ -81,7 +85,8 @@ export async function handleKnowledgeLibrary(
         audit(input.ownerId);
       }
     });
-    item.review = describeKnowledgeReview(actor, item, undefined, true);
+    // 本事务只写复审表和审计，重新读取复审结果时业务记录未改变。
+    item.review = describeKnowledgeReview(actor, item, records, true);
     return send(200, { item });
   }
   let documentReady = false;

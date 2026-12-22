@@ -1,3 +1,4 @@
+import { isA } from '../ontology/catalog.mjs';
 import { assistantRecordTabs, businessModules, workModule } from '../../shared/management/modules.mjs';
 
 // 组织范围、负责人和侧栏当前岗位在各个业务模块都会用到。
@@ -16,7 +17,9 @@ export function projectModule(state, module) {
   state.records = state.records.map(record => {
     const { id, type, data, archived, deleted, knowledgeBodyOmitted } = record;
     if (types.has(type) || pending.has(id)) return record;
+    // 项目计划的操作入口与教程按可编辑、未冻结两个条件判定。
     return { id, type, data: { nameZh: data.nameZh }, archived: archived || undefined,
-      deleted: deleted || undefined, knowledgeBodyOmitted };
+      ...(isA(type, 'Project') && { canEdit: record.canEdit, frozen: record.frozen }),
+      deleted: deleted || undefined, knowledgeBodyOmitted, managedKnowledge: record.knowledgeLibrary ? true : undefined };
   });
 }

@@ -231,7 +231,7 @@ export function App() {
   const [actionLoad, setActionLoad] = useState('loading'), [actionRetry, setActionRetry] = useState(0);
   const main = useRef(null), drawer = useRef(null), drawerToggle = useRef(null), searchField = useRef(null);
   const [routeRoot, routeRecord, routeAnchor] = route.split('/');
-  const requestedModule = workspaceModule(routeRoot, state?.workspaceModule);
+  const requestedModule = workspaceModule(route, state?.workspaceModule);
   const needsRecords = Boolean(state?.workspaceModule && state.workspaceModule !== requestedModule);
   const pageKey = routeRoot === 'record' ? routeRoot + '/' + routeRecord : routeRoot;
   const previousPage = useRef(pageKey);
@@ -357,7 +357,7 @@ export function App() {
     backgroundRead.current?.abort();
     backgroundRead.current = reason === 'background' ? new AbortController() : null;
     fetchingWhileVisible.current = true;
-    const currentModule = () => workspaceModule(readWorkspaceHash(location.hash).route.split('/')[0], snapshot.current?.workspaceModule);
+    const currentModule = () => workspaceModule(readWorkspaceHash(location.hash).route, snapshot.current?.workspaceModule);
     const module = currentModule();
     try {
       const result = await readWorkspace(cachedCatalog.current, module, snapshot.current, backgroundRead.current?.signal);
@@ -960,7 +960,7 @@ export function App() {
   </Suspense> : <Empty text="当前账号无法打开此页面" />)}
   {route === 'knowledge-library' && <Suspense fallback={<p role="status">正在打开知识库…</p>}>
     <KnowledgeLibrary key={state.user.id} params={params} navigate={navigate} updateParams={updateParams} open={open} drafts={conversationDrafts}
-      sourceChoices={visible.filter(item => !item.knowledgeLibrary && !item.archived && !item.deleted && item.data.nameZh)
+      sourceChoices={visible.filter(item => !item.knowledgeLibrary && !item.managedKnowledge && !item.archived && !item.deleted && item.data.nameZh)
         .map(item => ({ id: item.id, title: titleOf(item) }))}
       search={async id => {
         if (id && !byId[id]) await refresh();

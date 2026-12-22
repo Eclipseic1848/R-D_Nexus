@@ -58,8 +58,8 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
     if (!current || current.recordId !== recordId) fail(409, '知识附件已更新，请重新提问');
     observedFiles.set(id, current.sha256);
   }
-  function currentScope() {
-    const actor = currentUser(), records = store.records();
+  function currentScope(records = store.records()) {
+    const actor = currentUser();
     const knowledge = ordinaryKnowledgeSources(records).filter(record => canRead(actor, record, records));
     const byId = new Map(knowledge.map(record => [record.id, record]));
     if (contextId && !byId.has(contextId)) fail(404, '这条知识记录已移除或当前无权查看');
@@ -145,7 +145,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
         result: `按相关性取到 ${top.length} 个候选片段${incomplete ? '。部分附件无法完整读取' : ''}`,
       });
       if (shared) {
-        const hits = await sharedSearch(text(query), () => choose(currentScope()));
+        const hits = await sharedSearch(text(query), all => choose(currentScope(all)));
         top.unshift(...hits);
         progress?.recordStep('已核对共享知识的检索结果', {
           source: '对当前账号生效的共享知识', action: '查找语义相关的知识，并与可查看的条目核对', result: `本次返回 ${hits.length} 个候选片段`,

@@ -302,6 +302,10 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
     saveAnalysisOrigin(recordId, snapshot) {
       db.prepare('INSERT INTO analysis_origins(recordId,threadId,itemId,json) VALUES(?,?,?,?) ON CONFLICT(recordId) DO UPDATE SET json=excluded.json').run(recordId, snapshot.threadId, snapshot.itemId, JSON.stringify(snapshot));
     },
+    activeAccount(username) {
+      const row = userByName.get(username);
+      return row?.active && (!row.expiresAt || row.expiresAt > Date.now()) ? publicUser(row) : null;
+    },
     accounts: () => db.prepare('SELECT username,name,role,personId,active,expiresAt,managementOrgId,version FROM users ORDER BY rowid').all().map(row => ({ ...publicUser(row), username: row.username, active: !!row.active, version: row.version })),
     saveAccount(input, credentials, expectedVersion) {
       if (credentials) {

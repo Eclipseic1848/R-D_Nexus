@@ -36,7 +36,7 @@ test('计划与日报的正文可跨无关更新继续，依据更新后停止�
           model(project);
           return { reply: '拟订结果', plan: { tasks: [], milestones: [] } };
         } });
-        const versions = createProductVersionPlanningWorkspace({ ...context, requirementContext: projects.get, run: async () => {
+        const versions = createProductVersionPlanningWorkspace({ ...context, requirementContext: projects.requirementContext, run: async () => {
           model(reference);
           return { value: { reply: '版本核对结果', items: [] } };
         } });

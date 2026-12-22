@@ -58,9 +58,10 @@ export async function handleConversationHistory({
     const contextId = params.get('contextId'), capabilityId = params.get('capabilityId');
     if (!contextId || !capabilityId) fail(400, '请从对应业务页面查看记录');
     if (capabilityId === 'governance.note' && user.role !== 'admin') fail(403, '请由治理负责人打开记录');
-    const canReadReference = referenceReader();
     const beforeAt = params.get('beforeAt'), beforeId = params.get('beforeId');
     if ((beforeAt || beforeId) && (!beforeId || !Number.isFinite(Date.parse(beforeAt)))) fail(400, '请重新读取助手历史');
+    const records = store.records();
+    const canReadReference = referenceReader(records);
     const page = store.threads(user.id, runKind, contextId, capabilityId, {
       limit: 31, before: beforeAt ? { id: beforeId, updatedAt: beforeAt } : undefined,
     });
@@ -68,7 +69,8 @@ export async function handleConversationHistory({
       const thread = store.thread(user.id, id);
       return thread?.kind === runKind && thread.contextId === contextId && thread.capabilityId === capabilityId ? thread : null;
     })
-      .filter(thread => thread.sourceIds.every(canReadReference) && canReadSkillHistory(user, { reuse: { skills: thread.result.skillLoads } }))
+      .filter(thread => thread.sourceIds.every(canReadReference)
+        && canReadSkillHistory(user, { reuse: { skills: thread.result.skillLoads } }, records))
       .map(({ id, title, updatedAt, result, input: { text, history } }) => ({
         id, title, updatedAt, result, input: text,
         ...(Array.isArray(history) && result.answer && { previousTurns: [...history, { question: text, answer: result.answer }] }),
@@ -80,8 +82,9 @@ export async function handleConversationHistory({
     const contextId = params.get('contextId');
     const beforeAt = params.get('beforeAt'), beforeId = params.get('beforeId');
     if ((beforeAt || beforeId) && (!beforeId || !Number.isFinite(Date.parse(beforeAt)))) fail(400, '请重新读取历史对话');
-    if (contextId) readWorkbenchContext(contextId, user);
-    const canReadReference = referenceReader();
+    const records = store.records();
+    if (contextId) readWorkbenchContext(contextId, user, records);
+    const canReadReference = referenceReader(records);
     const page = store.threads(user.id, workbenchKind, contextId ?? '', null, {
       limit: 31, before: beforeAt ? { id: beforeId, updatedAt: beforeAt } : undefined,
     });

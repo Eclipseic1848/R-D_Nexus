@@ -759,26 +759,30 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     }
     return limit;
   }
+  function indexedRecords() {
+    const records = store.records();
+    indexWorkspaceRecords(records);
+    return records;
+  }
   function learningAccess(user, recordId, write, records = store.records()) {
-    const record = records.find(item => item.id === recordId);
+    const record = recordById(records, recordId);
     return !!record && !record.archived && !record.deleted && (write ? canWrite(user, record, records) : canRead(user, record, records));
   }
   const skillSources = createSkillHubSources(store);
   const sourceAccess = analysisSourceAccess(store, (user, id, records = store.records()) => {
-    const account = store.accounts().find(item => item.username === user.id);
+    const account = store.activeAccount(user.id);
     const record = recordById(records, id);
-    return account?.active && (!account.expiresAt || Date.parse(account.expiresAt) > Date.now())
-      && record && !record.archived && !record.deleted && canRead({ ...user, ...account }, record, records);
+    return account && record && !record.archived && !record.deleted && canRead({ ...user, ...account }, record, records);
   }, id => skillSources.bySkillHubId(id)?.recordId);
   function canReadAnalysisSources(user, value, records = store.records()) {
     return (value?.feedbackIds || []).every(id => canRead(user, recordById(records, id), records))
       && sourceAccess.canRead(user, value, records);
   }
   const visibleThread = (thread, records, user, readRecord) =>
-    projectVisibleThread(thread, records, user, readRecord, canReadAnalysisSources);
+    projectVisibleThread(thread, records, user, readRecord, canReadAnalysisSources, workspaceRecordIndexes.get(records)?.byId);
   const learning = createAnalysisLearning(store, {
     canReadRecord: (user, id, records) => learningAccess(user, id, false, records),
-    canPublishRecord: (user, id) => learningAccess(user, id, true),
+    canPublishRecord: (user, id, records) => learningAccess(user, id, true, records),
     canReadSources: canReadAnalysisSources,
   });
   function canManageSkillSource(user, id) {
@@ -826,43 +830,42 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     };
   }
   async function recentSkillTurns(user) {
-    const recent = [], readableThreads = new Map(), records = store.records();
-    const canReadItem = id => {
-      const row = recordById(records, id);
-      return row && !row.deleted && !row.archived && canRead(user, row, records);
-    };
-    function readableThread(turn) {
-      const thread = store.thread(user.id, turn.threadId);
-      if (!thread) return null;
-      if (thread.kind === 'requirement-analysis') {
-        if (!canReadAnalysisSources(user, thread, records)) return null;
-        return { page: 'analysis/' + thread.id, thread };
-      }
-      if (['project-planning', 'product-version-planning'].includes(thread.kind)) {
-        const workspace = thread.kind === 'project-planning' ? planning : versionPlanning;
-        const page = thread.kind + '/' + encodeURIComponent(thread.requirementId);
-        try {
-          const view = workspace.get(user, thread.requirementId, undefined, thread.id);
-          return { page, thread: view.threads.find(item => item.id === thread.id) };
-        } catch (error) {
-          if (![403, 404, 409].includes(error.status)) throw error;
-          return null;
+    const recent = [];
+    function readableTurns(turns) {
+      const readableThreads = new Map(), records = indexedRecords();
+      const canReadItem = id => {
+        const row = recordById(records, id);
+        return row && !row.deleted && !row.archived && canRead(user, row, records);
+      };
+      function readableThread(turn) {
+        const thread = store.thread(user.id, turn.threadId);
+        if (!thread) return null;
+        if (thread.kind === 'requirement-analysis') {
+          if (!canReadAnalysisSources(user, thread, records)) return null;
+          return { page: 'analysis/' + thread.id, thread };
         }
+        if (['project-planning', 'product-version-planning'].includes(thread.kind)) {
+          const workspace = thread.kind === 'project-planning' ? planning : versionPlanning;
+          const page = thread.kind + '/' + encodeURIComponent(thread.requirementId);
+          try {
+            const view = workspace.get(user, thread.requirementId, undefined, thread.id, records);
+            return { page, thread: view.threads.find(item => item.id === thread.id) };
+          } catch (error) {
+            if (![403, 404, 409].includes(error.status)) throw error;
+            return null;
+          }
+        }
+        if (thread.kind === 'assistant-run' && thread.capabilityId === 'project-weekly-review') {
+          if (!thread.sourceIds.every(canReadItem) || !canReadAnalysisSources(user, { reuse: { skills: thread.result.skillLoads } }, records)) return null;
+          const separator = thread.contextId.lastIndexOf(':');
+          const page = 'project-weekly-review/' + encodeURIComponent(thread.contextId.slice(0, separator));
+          return { page, date: thread.contextId.slice(separator + 1), thread };
+        }
+        const path = { 'knowledge.search': 'assistant/knowledge/', 'test.design': 'assistant/test-design/' }[thread.capabilityId];
+        if (!path || (thread.contextId && !canReadItem(thread.contextId))) return null;
+        return { page: path + encodeURIComponent(thread.contextId || ''), thread: visibleThread(thread, records, user, canRead) };
       }
-      if (thread.kind === 'assistant-run' && thread.capabilityId === 'project-weekly-review') {
-        if (!thread.sourceIds.every(canReadItem) || !canReadAnalysisSources(user, { reuse: { skills: thread.result.skillLoads } }, records)) return null;
-        const separator = thread.contextId.lastIndexOf(':');
-        const page = 'project-weekly-review/' + encodeURIComponent(thread.contextId.slice(0, separator));
-        return { page, date: thread.contextId.slice(separator + 1), thread };
-      }
-      const path = { 'knowledge.search': 'assistant/knowledge/', 'test.design': 'assistant/test-design/' }[thread.capabilityId];
-      if (!path || (thread.contextId && !canReadItem(thread.contextId))) return null;
-      return { page: path + encodeURIComponent(thread.contextId || ''), thread: visibleThread(thread, records, user, canRead) };
-    }
-    const size = 30;
-    for (let offset = 0; recent.length < 8; offset += size) {
-      const turns = store.skillTurns(user.id, size, offset);
-      const allowed = turns.flatMap(turn => {
+      return turns.flatMap(turn => {
         if (!/^skillhub-(\d+)-\d+$/u.test(turn.skillId)) return [];
         if (!readableThreads.has(turn.threadId)) readableThreads.set(turn.threadId, readableThread(turn));
         const view = readableThreads.get(turn.threadId);
@@ -874,6 +877,12 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         if (view.date) params.set('date', view.date);
         return [{ ...turn, route: view.page + '?' + params }];
       });
+    }
+    const size = 30;
+    for (let offset = 0; recent.length < 8; offset += size) {
+      const turns = store.skillTurns(user.id, size, offset);
+      if (!turns.length) break;
+      const allowed = readableTurns(turns);
       const skillId = entry => entry.skillId.split('-')[1];
       const visible = await skillCenter.visibleRecent(user, new Set(allowed.map(skillId)));
       recent.push(...allowed.filter(entry => visible.has(skillId(entry))));
@@ -938,7 +947,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     getVersionPlan: (user, requirementId, records) => versionPlanning.latestPlan(user, requirementId, records),
   });
   const versionPlanning = createProductVersionPlanningWorkspace({
-    store, canRead, canWrite, prepareCreate, commit, digest, requirementContext: planning.get, canReadSkillHistory: canReadAnalysisSources,
+    store, canRead, canWrite, prepareCreate, commit, digest, requirementContext: planning.requirementContext, canReadSkillHistory: canReadAnalysisSources,
   });
   function inspectQuote(records, user, opportunityId, quoteId) {
     const quote = quoteId ? recordOf(records, quoteId, user) : null;
@@ -964,8 +973,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     return { ...view, canSuggest: user.role === 'admin', canSave: user.role === 'admin' && !!subject?.canEdit, reviewToken: digest(view) };
   }
   function readWorkbench(user) {
-    const all = store.records();
-    indexWorkspaceRecords(all);
+    const all = indexedRecords();
     const active = visibleRecords(user, all).filter(item => !item.deleted && !item.archived);
     return { all, records: active, desk: workbenchData(active, inboxNotifications(user, active, all)) };
   }
@@ -1343,9 +1351,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         return send(200, await personalMemory.apply(actor.id, input));
       }
       if (route === '/api/wence' || route === '/api/wence/chat') {
-        const current = () => {
+        const current = (records = store.records()) => {
           const actor = readCurrentUser() || fail(401, '请重新登录');
-          const records = store.records();
           const profile = wenceProfile(actor, administrator, records, store.accounts());
           if (!profile) fail(403, '当前账号无法使用问策Agent');
           indexWorkspaceRecords(records);
@@ -1355,14 +1362,15 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const centerAccess = initial.profile.role === 'center';
         const sharedRecall = new Map(), indexedRecall = new Map();
         const wence = createWence({
-          user: current, store, run: withModelAudit(user, 'wence', wenceRuntimeOptions?.run, centerAccess),
+          // 列表、详情和出处同步返回；对话跨越模型调用，仍按阶段重新验权。
+          user: req.method === 'GET' ? () => initial : current, store, run: withModelAudit(user, 'wence', wenceRuntimeOptions?.run, centerAccess),
           dataRoot: wenceRuntimeOptions?.dataRoot ?? (workDatabase ? resolve(dirname(filename), 'coremind') : undefined),
           command: (message, requestId) => centerAccess ? memoryCommand(user, message, requestId) : personalMemory.command(user.id, message),
           attachments: filesForRecord,
           knowledge: async (rows, query) => {
             const scopeIds = new Set(rows.map(row => row.id));
-            const currentSources = () => {
-              const latest = current();
+            const currentSources = records => {
+              const latest = current(records);
               return ordinaryKnowledgeSources(latest.records.filter(row => scopeIds.has(row.id) && latest.canRead(row)), false, latest.records);
             };
             const sources = currentSources();
@@ -1396,10 +1404,9 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         saveMemory: preference => personalMemory.savePreference(user.id, preference),
         forgetMemory: (id, text) => personalMemory.forgetPreference(user.id, id, text),
         readCurrentUser, canReadSkillHistory: canReadAnalysisSources,
-        readWorkbenchContext: (id, actor) => recordOf(store.records(), id, actor),
-        referenceReader: () => {
+        readWorkbenchContext: (id, actor, records = store.records()) => recordOf(records, id, actor),
+        referenceReader: (records = store.records()) => {
           const actor = store.session(token);
-          const records = store.records();
           return id => {
             const row = recordById(records, id);
             return Boolean(actor && row && !row.archived && canRead(actor, row, records));
@@ -1439,7 +1446,10 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         return send(200, { thread });
       }
       if (route === '/api/requirement-analysis/learning' && req.method === 'GET') {
-        const options = { threadId: requestUrl.searchParams.get('threadId') || undefined };
+        // 没有发布记录或草稿时无需读取业务表。两者同时存在时使用同一份权限依据。
+        let records;
+        const options = { threadId: requestUrl.searchParams.get('threadId') || undefined,
+          readRecords: () => records ??= indexedRecords() };
         return send(200, { published: learning.published(user, options), draft: learning.latestDraft(user, options) });
       }
       if (['/api/requirement-analysis/learning/draft', '/api/requirement-analysis/learning/revise'].includes(route) && req.method === 'POST') {
@@ -1459,7 +1469,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const requirementId = decodeURIComponent(versionPlanRoute[1]);
         const action = versionPlanRoute[2];
         if (!action && req.method === 'GET') return send(200, versionPlanning.get(user, requirementId,
-          conversationCursor(Object.fromEntries(requestUrl.searchParams)), requestUrl.searchParams.get('includeId')));
+          conversationCursor(Object.fromEntries(requestUrl.searchParams)), requestUrl.searchParams.get('includeId'), indexedRecords()));
         if (action === 'chat' && req.method === 'POST') {
           const input = await bodyOf(req);
           const run = withTurnSkills(withModelAudit(user, 'product-version-planning', productVersionPlanningRuntimeOptions?.run),
@@ -1474,7 +1484,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const requirementId = decodeURIComponent(projectPlanRoute[1]);
         const action = projectPlanRoute[2];
         if (!action && req.method === 'GET') return send(200, planning.get(user, requirementId,
-          conversationCursor(Object.fromEntries(requestUrl.searchParams)), requestUrl.searchParams.get('includeId')));
+          conversationCursor(Object.fromEntries(requestUrl.searchParams)), requestUrl.searchParams.get('includeId'), indexedRecords()));
         if (action === 'chat' && req.method === 'POST') return send(200, { thread: await planning.chat(user, requirementId, await bodyOf(req), readCurrentUser) });
         if (action === 'confirm' && req.method === 'POST') return send(200, planning.confirm(user, requirementId, await bodyOf(req)));
       }
@@ -1691,7 +1701,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         return send(200, { ...inspect().view, recordId: result.record.id });
       }
       if (route === '/api/assistant' && req.method === 'GET') {
-        const records = store.records();
+        const records = indexedRecords();
         const contextId = requestUrl.searchParams.get('contextId');
         const capabilityId = requestUrl.searchParams.get('capabilityId');
         const contextType = requestUrl.searchParams.get('contextType');
@@ -1828,7 +1838,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const input = req.method === 'GET' ? Object.fromEntries(requestUrl.searchParams) : await bodyOf(req);
         const selection = { contextId: input.contextId, catalogKind: input.catalogKind, catalogId: input.catalogId, candidate: input.candidate };
         const scope = governanceScope(selection, digest), capabilityId = 'governance.review';
-        const records = store.records();
+        const records = indexedRecords();
         if (route.endsWith('/chat')) {
           return send(200, await discussBusiness({ capabilityId, contextId: scope, message: input.message, threadId: input.threadId,
             previousMessageId: input.previousMessageId, fields: input.findingId ? { findingId: input.findingId } : {} }, {
@@ -2663,8 +2673,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       }
       if (route === '/api/audit' && req.method === 'GET') {
         const params = requestUrl.searchParams;
-        const all = store.records();
-        indexWorkspaceRecords(all);
+        const all = indexedRecords();
         const visibleIds = readableRecords(user, all).map(record => record.id);
         const recordId = params.get('record') || '';
         if (recordId && !visibleIds.includes(recordId)) fail(404, '找不到该记录');
@@ -2681,8 +2690,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       if (route === '/api/state' && req.method === 'GET') {
         timing = requestTiming(res, 'state', correlationId, elapsed);
         // 包括读取、反序列化和建立内存索引，不能当作纯 SQL 时间。
-        const all = store.records();
-        indexWorkspaceRecords(all);
+        const all = indexedRecords();
         timing.mark('records');
         const records = visibleRecords(user, all), ids = new Set(records.map(r => r.id));
         timing.mark('scope');
@@ -2737,8 +2745,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const selection = readExportSelection(await bodyOf(req));
         user = readCurrentUser();
         if (!user) fail(401, '请先登录');
-        const all = store.records();
-        indexWorkspaceRecords(all);
+        const all = indexedRecords();
         const visible = readableRecords(user, all);
         const recycled = selection.scope === 'recycle' ? recycledKnowledge(user, all, new Set(visible.map(record => record.id))) : [];
         const result = selectExportRecords(selection, visible, recycled);
@@ -2746,8 +2753,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         return send(200, result);
       }
       if (route === '/api/export' && req.method === 'GET') {
-        const all = store.records();
-        indexWorkspaceRecords(all);
+        const all = indexedRecords();
         const visible = visibleRecords(user, all);
         if (requestUrl.searchParams.get('recycle') === '1') {
           const records = [...visible.filter(record => record.deleted), ...recycledKnowledge(user, all, new Set(visible.map(record => record.id)))]

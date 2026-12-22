@@ -460,9 +460,23 @@ test('发布人只能交接给仍可查看来源的员工，接手人从我的�
   const act = (action, fields) => request('knowledge-library', { id: item.id, action, ...fields });
   const { item: submitted } = await act('submit', { version: item.version });
   await act('publish', { version: submitted.version });
+  // 在需求池刷新刚才新增的业务来源，再从模块摘要进入知识库。
+  const snapshot = publisher.waitForResponse(response => response.url().includes('/api/state?'));
+  await publisher.reload();
+  const { records, workspaceModule } = await (await snapshot).json();
+  assert.equal(workspaceModule, 'D02');
+  const summary = records.find(record => record.id === item.id);
+  assert.equal(summary.managedKnowledge, true);
+  assert.equal(summary.knowledgeLibrary, undefined);
+  assert.equal(summary.data.answerText, undefined);
   await act('giveFeedback', { content: '核实负责人' });
   await openSidebarItem(publisher, '平台能力', '知识库');
   const button = name => publisher.getByRole('button', { name, exact: true });
+  await button('起草知识').click();
+  const sources = await publisher.locator('#knowledge-source-choices option').evaluateAll(options => options.map(option => option.value));
+  assert.ok(sources.includes(source.id));
+  assert.ok(!sources.includes(item.id));
+  await button('取消').click();
   await button(title).click();
   await button('交接负责人').click();
   const select = publisher.getByRole('combobox', { name: '接手人', exact: true });

@@ -328,6 +328,34 @@ test('同一需求的池列表、详情和两处 CSV 沿用相同业务状态', 
   assert.deepEqual((await receipt.json()).records.map(record => record.id), ['REQ-STATUS-2']);
 }));
 
+test('工作台、知识库、经营问数和填报沿用已加载的模块，直接刷新只预加载一次', { timeout: 45_000 }, () => workspace(async ({ app, page, url, login }) => {
+  await page.goto(url);
+  await login('manager');
+  await page.getByRole('heading', { name: '需求池', exact: true }).waitFor();
+  const reads = [];
+  app.server.prependListener('request', req => {
+    if (req.url.startsWith('/api/state?')) reads.push(new URL(req.url, url).searchParams.get('module'));
+  });
+  await openSidebarItem(page, null, '我的工作台');
+  await page.getByRole('region', { name: '待办事项' }).waitFor();
+  await openSidebarItem(page, '平台能力', '知识库');
+  await page.locator('.knowledge-library').waitFor();
+  assert.deepEqual(reads, []);
+  await openSidebarItem(page, '经营管理', '目标指标');
+  await page.locator('.management-toolbar').getByRole('button', { name: '经营问数', exact: true }).click();
+  await page.getByRole('heading', { name: '经营问数', exact: true }).waitFor();
+  await openSidebarItem(page, null, '工作填报');
+  await page.locator('.management-toolbar').getByRole('button', { name: '帮我填日报' }).click();
+  await page.getByLabel('工作原文').waitFor();
+  assert.deepEqual(reads, ['D10', 'work']);
+  reads.length = 0;
+  await page.reload();
+  await page.getByLabel('工作原文').waitFor();
+  assert.deepEqual(reads, ['navigation']);
+  assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').find(entry =>
+    entry.name.includes('/api/state?'))?.initiatorType), 'link');
+}));
+
 test('从项目管理快速返回需求分析，迟到的项目记录不能替换当前模块', { timeout: 45_000 }, () => workspace(async ({ page, url, login }) => {
   await page.goto(url);
   await login();
@@ -580,7 +608,7 @@ test('登录后重读、退出重试、操作审计回查和本体页签可从�
   let failed = false;
   await page.goto(url + '/#audit');
   await page.getByRole('textbox', { name: '账号', exact: true }).waitFor();
-  await page.route('**/api/state?includeCatalog=1&includeAudit=0&compactKnowledge=1', route => {
+  await page.route('**/api/state?includeCatalog=1&includeAudit=0&compactKnowledge=1&module=navigation', route => {
     if (failed) return route.continue();
     failed = true;
     return route.abort();
@@ -779,6 +807,27 @@ test('不完整的计划助手及知识库地址提供所属模块的恢复入�
     await page.getByRole('heading', { name: '找不到这个页面' }).waitFor();
     await page.getByRole('button', { name: link, exact: true }).click();
     await page.getByRole('heading', { name: '找不到这个页面' }).waitFor({ state: 'hidden' });
+  }
+}));
+
+test('从需求池进入项目计划或版本规划不再串行读取全站工作区，刷新仅预加载一次', { timeout: 40_000 }, () => workspace(async ({ app, page, url, login }) => {
+  await page.goto(url);
+  await login();
+  const reads = [];
+  app.server.prependListener('request', req => {
+    if (req.url.startsWith('/api/state?')) reads.push(new URL(req.url, url).searchParams.get('module'));
+  });
+  for (const [name, route] of [['拟订项目计划', 'project-planning'], ['规划产品版本', 'product-version-planning']]) {
+    await openSidebarItem(page, '研发交付', '需求管理');
+    const entry = page.getByRole('button', { name, exact: true }).first();
+    await entry.waitFor();
+    reads.length = 0;
+    const ready = () => page.waitForResponse(r => r.url().startsWith(url + '/api/' + route + '/') && r.ok());
+    await Promise.all([ready(), entry.click()]);
+    assert.deepEqual(reads, []);
+    await Promise.all([ready(), page.reload()]);
+    assert.deepEqual(reads, ['D02']);
+    await page.getByRole('button', { name: '返回需求详情', exact: true }).waitFor();
   }
 }));
 
