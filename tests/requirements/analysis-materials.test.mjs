@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { MAX_ANALYSIS_MATERIAL_BYTES, parseAnalysisMaterial } from '../../server/requirements/analysis-materials.mjs';
@@ -35,7 +36,6 @@ import json
 import zipfile
 from docx import Document
 from openpyxl import Workbook
-from pptx import Presentation
 import pypdf
 
 word = Document()
@@ -47,9 +47,6 @@ book.active.append(["实施", 32])
 hidden = book.create_sheet("内部暂存")
 hidden.sheet_state = "hidden"
 hidden.append(["保留的草稿"])
-slides = Presentation()
-slide = slides.slides.add_slide(slides.slide_layouts[5])
-slide.shapes.title.text = "首期支持两类图片"
 
 def encoded(document):
     stream = io.BytesIO()
@@ -61,7 +58,7 @@ with zipfile.ZipFile(large, mode="w", compression=zipfile.ZIP_DEFLATED) as archi
     archive.writestr("word/document.xml", b" " * (17 * 1024**2))
 
 print(json.dumps({
-    "word": encoded(word), "book": encoded(book), "slides": encoded(slides),
+    "word": encoded(word), "book": encoded(book),
     "large": base64.b64encode(large.getvalue()).decode("ascii"),
 }))
 `;
@@ -80,7 +77,7 @@ test('从 Word 正文和表格、Excel 工作表、幻灯片及 PDF 页获取可
     parseAnalysisMaterial({ name: '需求说明.docx', content: samples.word }),
     parseAnalysisMaterial({ name: '工时台账.xlsx', content: samples.book }),
     parseAnalysisMaterial({ name: pdfName, content: pdfContent }),
-    parseAnalysisMaterial({ name: '评审结论.pptx', content: samples.slides }),
+    parseAnalysisMaterial({ name: '评审结论.pptx', content: readFileSync(new URL('./fixtures/slide-text.pptx', import.meta.url)) }),
   ]);
   assert.deepEqual(word.excerpts, [
     { location: '第 1 段', text: '本期范围仅包含批量导入' },
@@ -88,7 +85,13 @@ test('从 Word 正文和表格、Excel 工作表、幻灯片及 PDF 页获取可
   ]);
   assert.deepEqual(book.excerpts, [{ location: '工作表「工时记录」第 1 行', text: 'A: 实施 ｜ B: 32' }]);
   assert.deepEqual(pdf.excerpts, [{ location: '第 1 页', text: '支持批量导入' }]);
-  assert.deepEqual(slides.excerpts, [{ location: '第 1 张幻灯片', text: '首期支持两类图片' }]);
+  // 样本按第 2、3、1 个文件播放，中间页隐藏。保留组合图形、软换行和表格，忽略讲者备注。
+  assert.deepEqual(slides.excerpts, [
+    { location: '第 1 张幻灯片', text: '验收范围\n支持批量导入\v含结果校验\n验收按项目进行\n交付物 ｜ 份数\n验收报告 ｜ 2' },
+    { location: '第 3 张幻灯片', text: '首期支持两类图片' },
+  ]);
+  await assert.rejects(parseAnalysisMaterial({ name: '错误格式.pptx', content: samples.word }), /无法读取/u);
+  await assert.rejects(parseAnalysisMaterial({ name: '压缩资料.pptx', content: samples.large }), /展开后体积过大/u);
   await assert.rejects(parseAnalysisMaterial({ name: '损坏的资料.docx', content: Buffer.from('test', 'utf8') }), /无法读取/u);
   await assert.rejects(parseAnalysisMaterial({ name: '压缩资料.docx', content: samples.large }), /展开后体积过大/u);
   await assert.rejects(parseAnalysisMaterial({ name: '损坏的资料.pdf', content: Buffer.from('%PDF-1.4\n', 'ascii') }), /无法读取/u);
