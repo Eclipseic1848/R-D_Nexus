@@ -48,7 +48,7 @@ test('可用的已批准修订可独立开启项目计划和版本核对', async
       assert.equal(source.revision.description, approvedScope);
       return { reply: '基于批准范围推进', plan: { tasks: [], milestones: [] }, runtime: {} };
     } });
-  const versions = createProductVersionPlanningWorkspace({ ...common, requirementContext: projects.get,
+  const versions = createProductVersionPlanningWorkspace({ ...common, requirementContext: projects.requirementContext,
     run: async ({ input, systemPrompt }) => {
       assert.equal(input.source.scope, approvedScope);
       assert.doesNotMatch(JSON.stringify(input), new RegExp(privateText, 'u'));

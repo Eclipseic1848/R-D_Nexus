@@ -4,12 +4,16 @@ import { getApi } from '../api/api.js';
 /** @param {AbortSignal} [signal] */
 const readCatalog = signal => getApi('/catalog', signal).then(response => response.catalog || response);
 
-/** @param {string} root @param {string} [loaded] */
-export function workspaceModule(root, loaded = '') {
+/** @param {string} route @param {string} [loaded] */
+export function workspaceModule(route, loaded = '') {
+  const [root, source] = route.split('/');
   if (/^(D0[1-9]|D1[01]|work)$/.test(root)) return root;
-  if (root === 'analysis') return loaded || 'D02';
-  // 这些页面有独立接口，待办数据随任一模块返回。
-  return ['inbox', 'wence', 'personal-memory', 'skill-center', 'feedback-admin'].includes(root) ? loaded || 'navigation' : '';
+  if (['analysis', 'project-planning', 'product-version-planning'].includes(root)) return loaded || 'D02';
+  // 从已有日报补写时要先读取原日期、状态和工作事项。
+  if (root === 'work-report' && source === 'log') return '';
+  // 这些页面由各自接口取数，导航、待办和来源摘要随任一模块返回。
+  return ['inbox', 'wence', 'personal-memory', 'skill-center', 'feedback-admin', 'workbench',
+    'knowledge-library', 'indicator-inquiry', 'work-report', 'audit'].includes(root) ? loaded || 'navigation' : '';
 }
 
 /**

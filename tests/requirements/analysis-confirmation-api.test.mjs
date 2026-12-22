@@ -377,6 +377,30 @@ test('核对多条已发布需求及其来源只读一次业务记录，再次�
   assert.equal(reads.mock.callCount(), 1);
 });
 
+test('同时打开学习草稿和发布版本共用业务记录，多个来源按当前账号核验', async t => {
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: fixturePassword });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const admin = await login('http://127.0.0.1:' + app.server.address().port, 'admin');
+  const [source, dependency] = app.store.records().filter(row => row.type === 'Requirement' && !row.archived && !row.deleted);
+  for (const status of ['published', 'draft']) {
+    const id = randomUUID();
+    app.store.db.prepare('INSERT INTO analysis_learning VALUES(?,?,?,?,?,?,?,?)')
+      .run(id, 'admin', 'learning-page', source.id, status, 1, '2026-11-18T08:00:00.000Z',
+        JSON.stringify({ id, recordId: source.id, knowledgeDependencies: [dependency.id] }));
+  }
+  const reads = t.mock.method(app.store, 'records');
+  const accounts = t.mock.method(app.store, 'accounts');
+  const get = () => admin('/api/requirement-analysis/learning?threadId=learning-page');
+  const response = await get();
+  assert.equal(response.status, 200);
+  assert.equal(response.data.published.length, 1);
+  assert.equal(response.data.draft.recordId, source.id);
+  assert.deepEqual([reads.mock.callCount(), accounts.mock.callCount()], [1, 0]);
+  app.store.save([{ ...dependency, archived: true }]);
+  assert.deepEqual((await get()).data, { published: [], draft: null });
+});
+
 test('分析引文沿用知识所属需求的实时授权，兼容原有知识标识', async t => {
   const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: fixturePassword });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));

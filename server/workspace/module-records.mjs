@@ -17,6 +17,6 @@ export function projectModule(state, module) {
     const { id, type, data, archived, deleted, knowledgeBodyOmitted } = record;
     if (types.has(type) || pending.has(id)) return record;
     return { id, type, data: { nameZh: data.nameZh }, archived: archived || undefined,
-      deleted: deleted || undefined, knowledgeBodyOmitted };
+      deleted: deleted || undefined, knowledgeBodyOmitted, managedKnowledge: record.knowledgeLibrary ? true : undefined };
   });
 }

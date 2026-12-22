@@ -137,10 +137,12 @@ const isActive = (item: Row, latest: Map<string, PublicationRow>) => item.knowle
   && !item.knowledgeLibrary.archive && latest.get(item.knowledgeLibrary.seriesId)?.id === item.id;
 const isArchivable = (item: PublicationRow, active: boolean) => wasPublished(item.knowledgeLibrary) && !item.knowledgeLibrary.archive && !active;
 
-function describe(context: Context, item: Row, records: Row[], latest: Map<string, PublicationRow>, withBody = true) {
+function describe(context: Context, item: Row, records: Row[], latest: Map<string, PublicationRow>, withBody = true,
+  names?: Map<string, string>) {
   const publication = item.knowledgeLibrary;
   const owner = item.data.ownedBy;
-  const name = (id: unknown) => text(records.find(record => live(record) && record.id === id)?.data.nameZh);
+  const name = (id: unknown) => typeof id !== 'string' ? '' : names ? names.get(id) ?? ''
+    : text(records.find(record => live(record) && record.id === id)?.data.nameZh);
   const active = isActive(item, latest);
   return { id: item.id, title: text(item.data.nameZh), ...(withBody && { body: knowledgeBody(item) }),
     version: item.version, updatedAt: item.updatedAt, managed: !!publication, active, status: publication?.status || 'existing',
@@ -159,8 +161,8 @@ function describe(context: Context, item: Row, records: Row[], latest: Map<strin
       && latest.get(item.knowledgeLibrary.seriesId)?.id === item.id && canRevise(context, item, records) };
 }
 
-export function readKnowledgeLibrary(context: Context, params?: URLSearchParams) {
-  const { user, store, canRead } = context, records = store.records(), latest = latestRevisions(records);
+export function readKnowledgeLibrary(context: Context, params?: URLSearchParams, records = context.store.records()) {
+  const { user, canRead } = context, latest = latestRevisions(records);
   const actor = { ...user, knowledgeAdministrator: context.administrator };
   const visible = (item: Row) => live(item) && knowledgeTypes.has(item.type) && canRead(actor, item, records);
   const organizationOptions = organizationsOf(user, records).map(record => ({ id: record.id, name: text(record.data.nameZh) }));
@@ -177,8 +179,10 @@ export function readKnowledgeLibrary(context: Context, params?: URLSearchParams)
       .map(item => ({ id: item.id, revision: item.knowledgeLibrary.revision })).sort((a, b) => b.revision - a.revision) : [];
     return { ...options, item: describe(context, entry, records, latest), versions };
   }
+  const names = new Map<string, string>();
+  for (const record of records) if (live(record)) names.set(record.id, text(record.data.nameZh));
   if (!params?.has('filter')) return { ...options, items: records.filter(item => !item.knowledgeLibrary?.archive && visible(item))
-    .map(item => describe(context, item, records, latest)) };
+    .map(item => describe(context, item, records, latest, true, names)) };
 
   const filter = params.get('filter');
   const category = params.get('category');
@@ -197,7 +201,7 @@ export function readKnowledgeLibrary(context: Context, params?: URLSearchParams)
   const pageCount = Math.max(1, Math.ceil(source.length / pageSize));
   const page = Math.min(pageCount, Math.max(1, Number.parseInt(params.get('page') || '', 10) || 1));
   const items = source.slice((page - 1) * pageSize, page * pageSize).map(item => ({
-    ...describe(context, item, records, latest, false), hit: query ? knowledgeMatch(knowledgeBody(item), query) : undefined,
+    ...describe(context, item, records, latest, false, names), hit: query ? knowledgeMatch(knowledgeBody(item), query) : undefined,
   }));
   return { ...options, items, total: source.length, pageCount, page, pageSize };
 }

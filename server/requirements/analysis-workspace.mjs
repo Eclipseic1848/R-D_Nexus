@@ -138,9 +138,10 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
         };
         const messages = [...thread.messages, userMessage];
         const sources = materialSources(materials);
+        let confirmedRecords;
         for (const { recordId } of Object.values(thread.savedItems || {})) {
           const origin = store.analysisOrigin(recordId);
-          if (origin?.threadId !== thread.id || !canReadSources(user, origin)) continue;
+          if (origin?.threadId !== thread.id || !canReadSources(user, origin, confirmedRecords ??= store.records())) continue;
           const text = confirmedFields.filter(([field]) => origin.assessment[field])
             .map(([field, label]) => `${label}：${origin.assessment[field]}`).join('\n');
           sources.push({

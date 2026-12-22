@@ -421,8 +421,8 @@ function traceImpact({ context, visible, references, progress }) {
   return { content };
 }
 
-export function visibleThread(thread, records, user, canRead, canReadSkillHistory = () => true) {
-  const byId = new Map(records.map(record => [record.id, record]));
+export function visibleThread(thread, records, user, canRead, canReadSkillHistory = () => true,
+  byId = new Map(records.map(record => [record.id, record]))) {
   const context = byId.get(thread.contextId);
   const scoped = usesRecordHistory(thread.capabilityId);
   const readableContext = context && !(scoped && (context.deleted || context.archived)) && canRead(user, context, records);

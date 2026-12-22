@@ -133,6 +133,82 @@ test('工作台首问在历史跨页后重放原答复，同请求并发只生�
   assert.equal(calls, 4);
 });
 
+test('打开助手历史时，每个请求只读取一次全量业务记录', async t => {
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialAdmin: { username: 'admin' } });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const root = 'http://127.0.0.1:' + app.server.address().port + '/api';
+  const headers = { cookie: 'rd_session=' + app.store.createSession({ id: 'admin' }) };
+  const runs = [
+    ['quote.note', 'REC-QUOTE-001', 'REC-QUOTE-001'],
+    ['work-report.organize', '2026-11-24', 'TASK-031'],
+    ['project-weekly-review', 'PRJ-A:2026-11-23', 'PRJ-A'],
+  ];
+  for (const [kind, extra] of [
+    ['project-planning', { requirementId: 'REQ-017' }],
+    ['product-version-planning', { requirementId: 'REQ-017', accessIds: [] }],
+    ...runs.map(([capabilityId, contextId, source]) =>
+      ['assistant-run', { contextId, capabilityId, input: {}, result: {}, sourceIds: [source] }]),
+    ['workbench', { contextId: 'REQ-017' }],
+    ['wence', {}],
+  ]) {
+    for (let i = 0; i < 30; i++) {
+      const id = (extra.capabilityId || kind) + '-' + i;
+      app.store.saveThread('admin', { id, kind, title: id, messages: [], updatedAt: '2026-11-24T02:33:00.000Z', ...structuredClone(extra) });
+    }
+  }
+  const records = t.mock.method(app.store, 'records');
+  const counts = {};
+  for (const path of ['/project-planning/REQ-017', '/product-version-planning/REQ-017',
+    ...runs.map(([capabilityId, contextId]) => '/assistant/run-history?' + new URLSearchParams({ contextId, capabilityId })),
+    '/workbench/history?contextId=REQ-017',
+    '/wence', '/wence?threadId=wence-1']) {
+    records.mock.resetCalls();
+    const response = await fetch(root + path, { headers });
+    assert.equal(response.status, 200, path);
+    const data = await response.json();
+    if (path.includes('threadId=')) assert.equal(data.thread.id, 'wence-1');
+    else assert.equal(data.threads.length, 30, path);
+    counts[path] = records.mock.callCount();
+  }
+  assert.deepEqual(counts, Object.fromEntries(Object.keys(counts).map(path => [path, 1])));
+});
+
+test('通用助手整页共用业务索引，下一次读取仍按最新报价权限核对', async t => {
+  const app = createApp({ filename: ':memory:', seed: seedRecords });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const quote = app.store.records().find(record => record.id === 'REC-QUOTE-001');
+  const capabilityId = 'contract.quote-diff';
+  for (let i = 0; i < 30; i++) {
+    app.store.saveThread('manager', {
+      id: 'review-' + i, title: '原报价', capabilityId, contextId: quote.id, updatedAt: '2026-11-24T02:33:00.000Z',
+      messages: [{ role: 'assistant', content: '报价说明', references: [{ id: quote.id }] }],
+    });
+  }
+  const headers = { cookie: 'rd_session=' + app.store.createSession({ id: 'manager' }) };
+  const url = 'http://127.0.0.1:' + app.server.address().port + '/api/assistant?capabilityId=' + capabilityId;
+  const load = app.store.records;
+  let mappings;
+  t.mock.method(app.store, 'records', () => {
+    const rows = load();
+    mappings = t.mock.fn(Array.prototype.map);
+    Object.defineProperty(rows, 'map', { value: mappings });
+    return rows;
+  });
+  const read = async () => {
+    const response = await fetch(url, { headers });
+    assert.equal(response.status, 200);
+    const { threads } = await response.json();
+    assert.equal(threads.length, 30);
+    assert.ok(mappings.mock.callCount() <= 1, '整页映射业务记录的次数为 ' + mappings.mock.callCount());
+    return threads;
+  };
+  assert.ok((await read()).every(thread => thread.messages[0].content === '报价说明'));
+  app.store.save([{ ...quote, data: { ...quote.data, securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN' } }]);
+  assert.doesNotMatch(JSON.stringify(await read()), /原报价|报价说明/u);
+});
+
 test('五个专用助手从同一正常入口找回第 31 条历史，同秒会话不重不漏', async t => {
   const password = randomBytes(18).toString('base64url');
   const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password });

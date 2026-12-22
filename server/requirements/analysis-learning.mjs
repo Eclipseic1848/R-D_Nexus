@@ -114,17 +114,18 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
     if (!origin || origin.threadId !== thread.id || origin.username !== user.id) {
       fail(404, '这条需求不属于当前会话的确认结果');
     }
-    if (!canPublishRecord(user, recordId)) fail(403, '请由需求经办人整理并发布');
-    if (!canReadSources(user, origin) || !canReadSources(user, thread)) fail(403, '当前账号无权读取原分析使用的来源');
+    const records = store.records?.();
+    if (!canPublishRecord(user, recordId, records)) fail(403, '请由需求经办人整理并发布');
+    if (!canReadSources(user, origin, records) || !canReadSources(user, thread, records)) fail(403, '当前账号无权读取原分析使用的来源');
     return { origin, thread };
   }
 
-  function published(user, { threadId } = {}) {
+  function published(user, { threadId, readRecords = store.records } = {}) {
     const rows = threadId
       ? db.prepare("SELECT json FROM analysis_learning WHERE status='published' AND threadId=? ORDER BY version DESC, updatedAt DESC").all(threadId)
       : db.prepare("SELECT json FROM analysis_learning WHERE status='published' ORDER BY updatedAt DESC, version DESC").all();
     // 同一次同步遍历共用记录，下一轮查询重新核对来源和权限。
-    const records = rows.length ? store.records?.() : undefined;
+    const records = rows.length ? readRecords?.() : undefined;
     const latest = new Map();
     for (const row of rows) {
       const entry = JSON.parse(row.json);
@@ -156,13 +157,14 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
 
   return {
     published,
-    latestDraft(user, { threadId } = {}) {
+    latestDraft(user, { threadId, readRecords = store.records } = {}) {
       if (typeof threadId !== 'string') return null;
       const row = db.prepare("SELECT json FROM analysis_learning WHERE owner=? AND threadId=? AND status='draft' ORDER BY updatedAt DESC LIMIT 1").get(user.id, threadId);
       if (!row) return null;
       const entry = JSON.parse(row.json);
-      return canPublishRecord(user, entry.recordId) && canReadSources(user, entry)
-        && canReadSources(user, store.analysisOrigin(entry.recordId)) ? replyMetadata(entry) : null;
+      const records = readRecords?.();
+      return canPublishRecord(user, entry.recordId, records) && canReadSources(user, entry, records)
+        && canReadSources(user, store.analysisOrigin(entry.recordId), records) ? replyMetadata(entry) : null;
     },
     async draft(user, { threadId, recordId, basedOnId }, currentUser = () => user, model = run) {
       const { origin, thread } = findOrigin(user, threadId, recordId);

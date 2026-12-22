@@ -14,7 +14,7 @@ export function createSharedMemory(store: { db: DatabaseSync; records(): Row[] }
   const projections = store.db.prepare('SELECT bank,id,version,state FROM shared_memory_projection');
   const mark = store.db.prepare(`INSERT INTO shared_memory_projection VALUES (?,?,?,?)
     ON CONFLICT(bank,id) DO UPDATE SET version=excluded.version,state=excluded.state`);
-  const active = (all = store.records()) => new Map(ordinaryKnowledgeSources(all)
+  const active = (all: Row[]) => new Map(ordinaryKnowledgeSources(all)
     .filter(row => row.knowledgeLibrary).map(row => [row.id, row]));
   const bankOf = (row: Row) => {
     const publication = row.knowledgeLibrary!;
@@ -56,14 +56,14 @@ export function createSharedMemory(store: { db: DatabaseSync; records(): Row[] }
     queued = operation;
     return operation;
   }
-  function visible(currentSources: () => Row[]) {
-    const latest = active();
-    return new Map(currentSources().flatMap(row => {
+  function visible(currentSources: (records: Row[]) => Row[]) {
+    const records = store.records(), latest = active(records);
+    return new Map(currentSources(records).flatMap(row => {
       const current = latest.get(row.id);
       return current?.version === row.version ? [[row.id, current] as const] : [];
     }));
   }
-  async function search(query: string, currentSources: () => Row[], cache = new Map<string, ReturnType<MemoryBackend['recall']>>()) {
+  async function search(query: string, currentSources: (records: Row[]) => Row[], cache = new Map<string, ReturnType<MemoryBackend['recall']>>()) {
     if (!query.trim()) return [];
     const banks = new Map<string, string[]>();
     for (const row of visible(currentSources).values()) {
