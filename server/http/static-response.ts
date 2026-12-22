@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { basename, dirname, extname, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
+import type { requestTiming } from './request-timing.ts';
 
 const gzipBytes = promisify(gzip);
 const contentTypes: Record<string, string> = {
@@ -32,7 +33,8 @@ function encodingOf(accepted: string | undefined, text: boolean, size: number) {
   return identityWeight === 0 ? null : 'identity';
 }
 
-export async function sendWorkspaceJson(req: IncomingMessage, res: ServerResponse, json: string, elapsed: () => number, etag?: string) {
+export async function sendWorkspaceJson(req: IncomingMessage, res: ServerResponse, json: string, elapsed: () => number,
+  etag?: string, timing?: ReturnType<typeof requestTiming>) {
   const encoding = encodingOf(req.headers['accept-encoding'], true, Buffer.byteLength(json));
   if (!encoding) throw Object.assign(new Error('浏览器不支持此数据的传输格式'), { status: 406 });
   res.setHeader('Vary', 'Accept-Encoding');
@@ -47,7 +49,8 @@ export async function sendWorkspaceJson(req: IncomingMessage, res: ServerRespons
   }
   const body = encoding === 'gzip' ? await gzipBytes(json, { level: 3 }) : Buffer.from(json);
   res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': body.length,
-    'Server-Timing': `app;dur=${elapsed()}`, ...(encoding === 'gzip' && { 'Content-Encoding': 'gzip' }) });
+    'Server-Timing': timing?.header(encoding === 'gzip' ? 'gzip' : 'encode') ?? `app;dur=${elapsed()}`,
+    ...(encoding === 'gzip' && { 'Content-Encoding': 'gzip' }) });
   res.end(body);
 }
 

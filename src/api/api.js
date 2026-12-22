@@ -6,6 +6,10 @@ export async function api(path, body, method = 'POST') {
   return requestApi(path, body, method);
 }
 
+export function getApi(path, signal) {
+  return requestApi(path, undefined, 'GET', undefined, true, signal);
+}
+
 export function streamApi(path, body, callbacks) {
   return requestApi(path, body, 'POST', callbacks);
 }
@@ -14,17 +18,17 @@ export function exportRecordList(ids, fields, scope) {
   return requestApi('/export', { ids, fields, scope }, 'POST', undefined, true);
 }
 
-async function requestApi(path, body, method, stream, readOnly = false) {
+async function requestApi(path, body, method, stream, readOnly = false, signal = stream?.signal) {
   const hasBody = body !== undefined;
   const unavailable = hasBody && !readOnly ? '暂未收到办理结果，请检查网络后重试。' : '暂时无法读取，请检查网络后重试。';
   let response;
   try {
     response = await fetch(`/api${path}`, hasBody ? {
       method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', ...(stream && { Accept: 'text/event-stream' }) },
-      body: JSON.stringify(body), signal: stream?.signal,
-    } : { credentials: 'same-origin' });
+      body: JSON.stringify(body), signal,
+    } : { credentials: 'same-origin', signal });
   } catch {
-    stream?.signal?.throwIfAborted();
+    signal?.throwIfAborted();
     throw new Error(unavailable);
   }
   if (stream && response.ok) {

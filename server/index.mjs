@@ -12,6 +12,7 @@ import { dirname, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { deploymentHoldPath } from './deployment/deployment-hold.mjs';
 import { setResponseSecurityHeaders, serveStatic, sendWorkspaceJson } from './http/static-response.ts';
+import { requestTiming, watchEventLoop } from './http/request-timing.ts';
 import { catalog, isA } from './ontology/catalog.mjs';
 import { validateAll, validDateTime } from './ontology/validate.mjs';
 import { seedRecords } from './fixtures/seed.mjs';
@@ -758,8 +759,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     }
     return limit;
   }
-  function learningAccess(user, recordId, write) {
-    const records = store.records();
+  function learningAccess(user, recordId, write, records = store.records()) {
     const record = records.find(item => item.id === recordId);
     return !!record && !record.archived && !record.deleted && (write ? canWrite(user, record, records) : canRead(user, record, records));
   }
@@ -777,7 +777,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
   const visibleThread = (thread, records, user, readRecord) =>
     projectVisibleThread(thread, records, user, readRecord, canReadAnalysisSources);
   const learning = createAnalysisLearning(store, {
-    canReadRecord: (user, id) => learningAccess(user, id, false),
+    canReadRecord: (user, id, records) => learningAccess(user, id, false, records),
     canPublishRecord: (user, id) => learningAccess(user, id, true),
     canReadSources: canReadAnalysisSources,
   });
@@ -786,6 +786,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       && learning.published(user).some(entry => entry.recordId === id);
   }
   const skillCenter = skillHub && createSkillCenter(store, skillHub, {
+    publishedSources: user => new Map(learning.published(user).map(entry => [entry.recordId, entry.skill?.name])),
     canReadSource: (user, id) => learning.published(user).some(entry => entry.recordId === id),
     sourceSkillName: (user, id) => learning.published(user).find(entry => entry.recordId === id)?.skill?.name,
     maintainerName: '系统管理员',
@@ -1148,12 +1149,20 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     setResponseSecurityHeaders(res);
     const correlationId = randomUUID();
     res.setHeader('X-Request-Id', correlationId);
-    const send = (status, data) => {
-      if (user && status < 400 && /assistant|workbench|wence|inquiry|planning|requirement-analysis|weekly-review|work-reports|preparation|governance-review/u.test(route))
+    let timing;
+    const send = (status, data, { compress = false } = {}) => {
+      if (user && status < 400 && /assistant|workbench|wence|inquiry|planning|requirement-analysis|weekly-review|work-reports|preparation|governance-review/u.test(route)) {
         feedback.ratings(user.id, data);
+        timing?.mark('feedback');
+      }
       if (res.destroyed || stream?.finish(status, data)) return;
       const response = JSON.stringify(data);
-      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Server-Timing': `app;dur=${elapsed()}` });
+      if (compress) {
+        timing?.mark('json');
+        return sendWorkspaceJson(req, res, response, elapsed, undefined, timing);
+      }
+      const metrics = status === 200 && timing ? timing.header('json') : `app;dur=${elapsed()}`;
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Server-Timing': metrics });
       res.end(response);
     };
     let user, route;
@@ -1254,6 +1263,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       }
       if (route === '/api/catalog' && req.method === 'GET') return await sendWorkspaceJson(req, res, catalogJson, elapsed, catalogEtag);
       if (skillCenter && route === '/api/skill-center' && req.method === 'GET') {
+        timing = requestTiming(res, 'skill-center', correlationId, elapsed);
         const query = (requestUrl.searchParams.get('q') || '').trim().slice(0, 120);
         const recordId = requestUrl.searchParams.get('source');
         const favorites = requestUrl.searchParams.get('favorite') === '1';
@@ -1262,15 +1272,21 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         if (!Number.isSafeInteger(page) || page < 0) return send(400, { error: '页码无效' });
         const assistant = requestUrl.searchParams.get('assistant') || '';
         if (favorites && !recordId && requestUrl.searchParams.get('view') === 'picker') {
-          return send(200, await skillCenter.picker(user, assistant, readCurrentUser));
+          const options = await skillCenter.picker(user, assistant, readCurrentUser);
+          timing.mark('skills');
+          return send(200, options);
         }
         const catalog = await skillCenter.list(user, query, recordId, favorites, page, manage, assistant);
+        timing.mark('skills');
         if (!favorites || recordId || requestUrl.searchParams.get('recent') === '0') return send(200, catalog);
         if (catalog.issue) return send(200, { ...catalog, recentIssue: '暂时无法读取近期使用。' });
         try {
-          return send(200, { ...catalog, recent: await recentSkillTurns(user) });
+          const recent = await recentSkillTurns(user);
+          timing.mark('recent');
+          return send(200, { ...catalog, recent });
         } catch (error) {
           if (error.status !== 502) throw error;
+          timing.mark('recent');
           return send(200, { ...catalog, recentIssue: '暂时无法读取近期使用。' });
         }
       }
@@ -1411,10 +1427,11 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         return send(201, { threadId: thread.id });
       }
       if (route === '/api/requirement-analysis' && req.method === 'GET') {
+        timing = requestTiming(res, 'requirement-analysis', correlationId, elapsed);
         const summary = requestUrl.searchParams.get('view') === 'summary';
         const page = analysisWorkspace.threads(user.id, user, conversationCursor(Object.fromEntries(requestUrl.searchParams)), summary);
-        if (summary) return await sendWorkspaceJson(req, res, JSON.stringify(page), elapsed);
-        return send(200, page);
+        timing.mark('history');
+        return await send(200, page, { compress: summary });
       }
       if (route === '/api/requirement-analysis/chat' && req.method === 'POST') {
         const thread = await analysisWorkspace.chat(user, await bodyOf(req),
@@ -1464,7 +1481,12 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       const analysisRoute = /^\/api\/requirement-analysis\/([a-zA-Z0-9_-]+)(?:\/materials\/([a-f0-9-]+))?$/.exec(route);
       if (analysisRoute && req.method === 'GET') {
         const [, threadId, materialId] = analysisRoute;
-        if (!materialId) return await sendWorkspaceJson(req, res, JSON.stringify({ thread: analysisWorkspace.thread(user, threadId) }), elapsed);
+        if (!materialId) {
+          timing = requestTiming(res, 'requirement-analysis.detail', correlationId, elapsed);
+          const thread = analysisWorkspace.thread(user, threadId);
+          timing.mark('detail');
+          return await send(200, { thread }, { compress: true });
+        }
         const file = analysisWorkspace.material(user, threadId, materialId);
         store.audit(user.id, 'file.download', threadId, '成功', `下载分析附件：${file.name}`);
         res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.content.length, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
@@ -2657,9 +2679,13 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       }
       if (route === '/api/workbench' && req.method === 'GET') return send(200, readWorkbench(user).desk);
       if (route === '/api/state' && req.method === 'GET') {
+        timing = requestTiming(res, 'state', correlationId, elapsed);
+        // 包括读取、反序列化和建立内存索引，不能当作纯 SQL 时间。
         const all = store.records();
         indexWorkspaceRecords(all);
+        timing.mark('records');
         const records = visibleRecords(user, all), ids = new Set(records.map(r => r.id));
+        timing.mark('scope');
         const live = all.filter(record => !record.deleted);
         const notifications = [...inboxNotifications(user, records, all), ...knowledgeReviewNotices(user, records, all)];
         const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type)
@@ -2695,15 +2721,17 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
             audit: store.auditPage({ user, workDatabase, visibleIds: [...ids], size: 300 }).items,
           }),
           notifications, workflowCatalog };
+        timing.mark('workspace');
         const module = requestUrl.searchParams.get('module');
         if (module) {
           projectModule(state, module);
           // 比较本次实际可见的记录。账号、授权或记录变化后必须重新下发，其他状态始终返回。
           state.recordVersion = digest(JSON.stringify([user.id, module, state.records]));
           if (requestUrl.searchParams.get('known') === state.recordVersion) delete state.records;
+          timing.mark('projection');
         }
         if (requestUrl.searchParams.get('includeCatalog') === '1') state.catalog = catalog;
-        return await sendWorkspaceJson(req, res, JSON.stringify(state), elapsed);
+        return await send(200, state, { compress: true });
       }
       if (route === '/api/export' && req.method === 'POST') {
         const selection = readExportSelection(await bodyOf(req));
@@ -3120,6 +3148,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         ...(status !== 500 && error.recordId && { recordId: error.recordId, field: error.field }) });
     }
   }
+  server.once('listening', () => watchEventLoop(server));
   const attemptExpiry = setInterval(() => pruneExpiredAttempts(attempts), attemptWindowMs);
   attemptExpiry.unref();
   server.once('close', () => clearInterval(attemptExpiry));

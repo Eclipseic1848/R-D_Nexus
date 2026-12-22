@@ -123,11 +123,13 @@ export function createAnalysisLearning(store, { run = runCoreMindJson, canReadRe
     const rows = threadId
       ? db.prepare("SELECT json FROM analysis_learning WHERE status='published' AND threadId=? ORDER BY version DESC, updatedAt DESC").all(threadId)
       : db.prepare("SELECT json FROM analysis_learning WHERE status='published' ORDER BY updatedAt DESC, version DESC").all();
+    // 同一次同步遍历共用记录，下一轮查询重新核对来源和权限。
+    const records = rows.length ? store.records?.() : undefined;
     const latest = new Map();
     for (const row of rows) {
       const entry = JSON.parse(row.json);
-      if (latest.has(entry.recordId) || !canReadRecord(user, entry.recordId)
-          || !canReadSources(user, entry) || !canReadSources(user, store.analysisOrigin(entry.recordId))) continue;
+      if (latest.has(entry.recordId) || !canReadRecord(user, entry.recordId, records)
+          || !canReadSources(user, entry, records) || !canReadSources(user, store.analysisOrigin(entry.recordId), records)) continue;
       latest.set(entry.recordId, entry);
     }
     return [...latest.values()];

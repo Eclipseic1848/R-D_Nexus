@@ -406,6 +406,64 @@ test('需求池刷新一次取得首屏；切回窗口合并读取，保存后�
   assert.equal(await page.getByText(name, { exact: true }).first().isVisible(), true);
 }));
 
+test('离开窗口取消未发出的后台刷新，切回时释放被替代的慢读取', { timeout: 35_000 }, () => workspace(async ({ app, page, url, login }) => {
+  await page.goto(url);
+  await login();
+  const pool = page.getByRole('heading', { name: '需求池', exact: true });
+  await pool.waitFor();
+  let requested = 0, hold = false;
+  const held = Promise.withResolvers(), closed = Promise.withResolvers();
+  app.server.prependListener('request', (req, res) => {
+    if (!req.url.startsWith('/api/state?')) return;
+    requested++;
+    if (!hold) return;
+    hold = false;
+    // 让第一条请求停在写回之前，观察新读取是否真的释放了旧连接。
+    res.once('close', () => closed.resolve(!res.writableFinished));
+    const end = res.end.bind(res);
+    res.end = (...args) => { held.resolve(() => end(...args)); return res; };
+  });
+  const switchWindow = (...events) => page.evaluate(async names => {
+    for (const name of names) window.dispatchEvent(new Event(name));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, events);
+  await switchWindow('focus', 'blur');
+  await page.waitForLoadState('networkidle');
+  assert.equal(requested, 0);
+  hold = true;
+  await switchWindow('focus');
+  const release = await held.promise;
+  try {
+    const fresh = page.waitForResponse(r => r.url().includes('/api/state?') && r.ok());
+    await switchWindow('blur', 'focus');
+    await (await fresh).finished();
+    assert.equal(requested, 2);
+    assert.equal(await Promise.race([closed.promise, new Promise(resolve => setTimeout(() => resolve(false), 3000).unref())]), true);
+    assert.equal(await pool.isVisible(), true);
+    assert.equal(await page.getByText('暂时无法读取，请检查网络后重试。').count(), 0);
+  } finally { release(); }
+}));
+
+test('工作区慢读取在浏览器可按同一请求编号定位首字节等待', { timeout: 35_000 }, () => workspace(async ({ app, page, url, login }) => {
+  await page.goto(url);
+  await login();
+  await page.getByRole('heading', { name: '需求池', exact: true }).waitFor();
+  app.server.prependListener('request', (req, res) => {
+    if (!req.url.startsWith('/api/state?')) return;
+    const end = res.end.bind(res);
+    res.end = (...args) => { setTimeout(() => end(...args), 1150); return res; };
+  });
+  const warning = page.waitForEvent('console', { predicate: msg => msg.type() === 'warning'
+    && msg.text().includes('http.resource.slow'), timeout: 10_000 });
+  const reply = page.waitForResponse(r => r.url().includes('/api/state?') && r.ok());
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const entry = JSON.parse((await warning).text());
+  assert.equal(entry.requestId, (await reply).headers()['x-request-id']);
+  assert.equal(entry.operation, 'state');
+  assert.ok(entry.waitMs - entry.appMs >= 1000);
+  assert.ok(!JSON.stringify(entry).includes('known='));
+}));
+
 test('商机关联候选可用方向键勾选，按一次 Tab 继续填写下一个字段', { timeout: 40_000 }, () => workspace(async ({ app, page, url, login }) => {
   await page.goto(url);
   await login();

@@ -320,6 +320,7 @@ export function App() {
   const snapshot = useRef(null);
   const refreshGeneration = useRef(0);
   const fetchingWhileVisible = useRef(false);
+  const backgroundRead = useRef(null);
   const session = useRef({ username: null, generation: 0 });
   const sessionGeneration = state?.sessionGeneration;
   const conversationDrafts = useMemo(createConversationDrafts, [sessionGeneration]);
@@ -350,13 +351,16 @@ export function App() {
     }
     setState(workspace && { ...workspace, sessionGeneration: session.current.generation });
   }, []);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async reason => {
     const generation = ++refreshGeneration.current;
+    // 新读取接替时只取消旧的后台 GET，保留首次加载、主动重试和保存流程。
+    backgroundRead.current?.abort();
+    backgroundRead.current = reason === 'background' ? new AbortController() : null;
     fetchingWhileVisible.current = true;
     const currentModule = () => workspaceModule(readWorkspaceHash(location.hash).route.split('/')[0], snapshot.current?.workspaceModule);
     const module = currentModule();
     try {
-      const result = await readWorkspace(cachedCatalog.current, module, snapshot.current);
+      const result = await readWorkspace(cachedCatalog.current, module, snapshot.current, backgroundRead.current?.signal);
       if (generation !== refreshGeneration.current) return;
       // 切回已加载的模块不会发新请求。丢弃在途旧页，账号变化和登录失效仍立即处理。
       if (snapshot.current && result.state?.user.id === snapshot.current.user.id
@@ -370,7 +374,11 @@ export function App() {
       setRefreshError(failure.message);
       throw failure;
     } finally {
-      if (generation === refreshGeneration.current) fetchingWhileVisible.current = false;
+      if (generation === refreshGeneration.current) {
+        backgroundRead.current = null;
+        fetchingWhileVisible.current = false;
+        setRetrying(false);
+      }
     }
   }, [applyWorkspace]);
   useEffect(() => { refresh().catch(err => setFatal(err.message)).finally(() => setLoading(false)); }, [refresh]);
@@ -451,12 +459,12 @@ export function App() {
       window.removeEventListener('beforeunload', beforeUnload);
     };
   }, []);
-  const retryWorkspace = useCallback(() => {
+  const retryWorkspace = useCallback(reason => {
     if (fetchingWhileVisible.current) return;
     setRetrying(true);
-    refresh().catch(failure => {
+    refresh(reason).catch(failure => {
       if (route !== 'inbox') setToast(failure.message, true);
-    }).finally(() => setRetrying(false));
+    });
   }, [refresh, route, setToast]);
   const previousView = useRef(route);
   useEffect(() => {
@@ -464,12 +472,15 @@ export function App() {
     previousView.current = route;
     if (!username) return;
     let pending;
-    const leave = () => { fetchingWhileVisible.current = false; };
+    const leave = () => {
+      cancelAnimationFrame(pending);
+      fetchingWhileVisible.current = false;
+    };
     const recheck = () => {
       if (document.visibilityState === 'hidden') { leave(); return; }
       cancelAnimationFrame(pending);
       pending = requestAnimationFrame(() => {
-        retryWorkspace();
+        retryWorkspace('background');
       });
     };
     if (enterInbox) recheck();
@@ -817,7 +828,12 @@ export function App() {
   const logout = async () => {
     if (logoutState === 'pending') return;
     setLogoutState('pending');
-    const finish = () => { if (sameSession()) { refreshGeneration.current++; applyWorkspace(null); } };
+    const finish = () => {
+      if (!sameSession()) return;
+      refreshGeneration.current++;
+      backgroundRead.current?.abort();
+      applyWorkspace(null);
+    };
     try {
       await api('/logout', {});
       finish();

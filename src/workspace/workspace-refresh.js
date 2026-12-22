@@ -1,7 +1,8 @@
 // @ts-check
-import { api } from '../api/api.js';
+import { getApi } from '../api/api.js';
 
-const readCatalog = () => api('/catalog').then(response => response.catalog || response);
+/** @param {AbortSignal} [signal] */
+const readCatalog = signal => getApi('/catalog', signal).then(response => response.catalog || response);
 
 /** @param {string} root @param {string} [loaded] */
 export function workspaceModule(root, loaded = '') {
@@ -15,18 +16,19 @@ export function workspaceModule(root, loaded = '') {
  * @param {{ version: string } | null} catalog
  * @param {string} [module]
  * @param {{workspaceModule?: string, recordVersion?: string, records: unknown[]}|null} [previous]
+ * @param {AbortSignal} [signal]
  */
-export async function readWorkspace(catalog, module = '', previous = null) {
+export async function readWorkspace(catalog, module = '', previous = null, signal) {
   try {
     const scope = module ? '&module=' + encodeURIComponent(module) : '';
     if (!catalog) {
-      const { catalog: firstCatalog, ...state } = await api('/state?includeCatalog=1&includeAudit=0&compactKnowledge=1' + scope);
+      const { catalog: firstCatalog, ...state } = await getApi('/state?includeCatalog=1&includeAudit=0&compactKnowledge=1' + scope, signal);
       return { state, catalog: firstCatalog };
     }
     const version = module && previous?.workspaceModule === module && previous.recordVersion;
-    const state = await api('/state?includeAudit=0&compactKnowledge=1' + scope + (version ? '&known=' + version : ''));
+    const state = await getApi('/state?includeAudit=0&compactKnowledge=1' + scope + (version ? '&known=' + version : ''), signal);
     if (version && previous && !state.records && state.recordVersion === version) state.records = previous.records;
-    if (state.catalogVersion && state.catalogVersion !== catalog.version) catalog = await readCatalog();
+    if (state.catalogVersion && state.catalogVersion !== catalog.version) catalog = await readCatalog(signal);
     return { state, catalog };
   } catch (error) {
     if (!(error instanceof Error && 'status' in error && error.status === 401)) throw error;
