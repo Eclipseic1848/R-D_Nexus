@@ -225,8 +225,8 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
       </form>
     </section>}
     <aside className="panel wence-history" aria-label="历史对话">
-      {historyError && <p role="alert">{historyError} <button className="text-button" onClick={() => void loadHistory()}>重试</button></p>}
-      <ConversationHistory id="personal-chat-history" threads={history.threads} activeId={threadId} disabled={busy}
+      <ConversationHistory id="personal-chat-history" layout="right" threads={history.threads} activeId={threadId} disabled={busy}
+        emptyState={historyError ? false : undefined}
         onChoose={choose}
         onDeleted={id => {
           setHistory(current => ({ ...current, threads: current.threads.filter(item => item.id !== id) }));
@@ -234,6 +234,7 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
           drafts.write(draftScope(id), '');
           if (threadId === id) choose('');
         }}>
+        {historyError && <p role="alert">{historyError} <button className="text-button" onClick={() => void loadHistory()}>重试</button></p>}
         {history.next && <OlderConversations cursor={history.next} disabled={busy} label="更早的对话" load={loadHistory} />}
       </ConversationHistory>
     </aside>

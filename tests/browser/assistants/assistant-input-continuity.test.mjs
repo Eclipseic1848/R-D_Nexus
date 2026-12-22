@@ -35,6 +35,49 @@ async function start(t, username) {
   return page;
 }
 
+test('业务助手收起任务列表释放宽度，保留草稿与筛选，窄屏可重新展开', { timeout: 40_000 }, async t => {
+  const page = await start(t, 'manager');
+  await button(page, '整理需求草稿').click();
+  const text = page.getByLabel('需求描述');
+  await text.fill('设备报修需要记录处理结果');
+  await page.getByLabel('验收条件').fill('报修人可以查看处理结果');
+  await button(page, '整理草稿').click();
+  await button(page, '保存草稿').waitFor();
+  const history = page.locator('.aw-history');
+  const main = page.locator('.aw-main');
+  const row = history.locator('.aw-thread-open').filter({ hasText: '设备报修' });
+  await row.waitFor();
+  const filter = button(history, '待确认');
+  await filter.click();
+  assert.equal(await row.isVisible(), true);
+  await button(history, '已保存').click();
+  assert.equal(await row.isVisible(), false);
+  await filter.click();
+  await button(history, '新需求草稿').click();
+  await text.fill('第二张工单尚未发送');
+  const width = (await main.boundingBox()).width;
+  await button(history, '收起历史对话').press('Enter');
+  assert.ok((await main.boundingBox()).width > width + 100);
+  assert.equal(await row.isVisible(), false);
+  assert.equal(await text.inputValue(), '第二张工单尚未发送');
+  await button(history, '展开历史对话').press('Space');
+  assert.equal(await filter.getAttribute('aria-pressed'), 'true');
+  assert.equal(await row.isVisible(), true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const height = (await history.boundingBox()).height;
+  await button(history, '收起历史对话').click();
+  assert.ok((await history.boundingBox()).height < height - 40);
+  await button(history, '展开历史对话').click();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  assert.equal(await text.inputValue(), '第二张工单尚未发送');
+  await row.click();
+  await button(page, '保存草稿').click();
+  await row.waitFor({ state: 'hidden' });
+  await button(history, '已保存').click();
+  await row.waitFor();
+  assert.equal(await row.getAttribute('aria-pressed'), 'true');
+});
+
 test('新需求浏览旧稿后仍保留原话、验收条件和关联项目，成功整理后清空', { timeout: 40_000 }, async t => {
   const page = await start(t, 'manager');
   await button(page, '整理需求草稿').click();

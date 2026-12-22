@@ -238,6 +238,10 @@ test('员工从预算查看项目期间成本，并从指标观测回查本月�
   const history = page.getByRole('region', { name: '最近问数' });
   const savedQuestion = history.getByRole('button', { name: question, exact: true });
   await savedQuestion.waitFor();
+  await history.locator('summary').click();
+  assert.equal(await savedQuestion.isVisible(), false);
+  await history.locator('summary').press('Enter');
+  assert.equal(await savedQuestion.isVisible(), true);
   assert.equal(await savedQuestion.getAttribute('aria-pressed'), 'false');
   await history.getByRole('button', { name: '删除对话 · ' + question, exact: true }).waitFor();
   const desktop = page.viewportSize();

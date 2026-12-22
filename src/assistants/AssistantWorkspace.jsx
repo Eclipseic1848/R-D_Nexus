@@ -4,7 +4,7 @@ import { LoadedSkills, useConversationSkills, useSkillReceiptFocus } from '../sk
 import { FollowUpInput } from './FollowUpInput.tsx';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { assistantPurposeProps } from './assistant-purpose.js';
-import { ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronRight, ClipboardList, FileText, FolderOpen, LoaderCircle, MessageSquare, Plus, RefreshCw, SendHorizontal, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronRight, ClipboardList, FileText, FolderOpen, LoaderCircle, Plus, RefreshCw, SendHorizontal, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { api, dateText, isA, newRequestId, shanghaiDate, titleOf } from '../api/api';
 import { contractCounterparts } from '../../shared/sales/contract-comparison.ts';
 import { discussionCapabilities } from '../../shared/assistants/discussion-capabilities.mjs';
@@ -16,7 +16,7 @@ import { InspectionEvidence, InspectionRectificationForm } from '../quality/Insp
 import { releaseTestPlans, releaseTestStatus, VersionReleaseChecklist } from '../products/VersionReleaseChecklist';
 import OperationsBrief from '../operations/OperationsBrief';
 import ConversationDelete from '../conversations/ConversationDelete.tsx';
-import { ConversationTitle } from '../conversations/ConversationHistory.tsx';
+import { ConversationTitle, HistoryHeading } from '../conversations/ConversationHistory.tsx';
 import { ConversationDraftContext, createConversationDrafts } from '../conversations/conversation-drafts.ts';
 import { readDraft, writeDraft } from '../work-reports/report-draft.ts';
 import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
@@ -574,6 +574,15 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   const [costCandidates, setCostCandidates] = useState(null);
   const [candidateRetry, setCandidateRetry] = useState(0);
   const [historyCursor, setHistoryCursor] = useState(null);
+  const [historyOpen, setHistoryOpen] = useState(true);
+  const [historyFilter, setHistoryFilter] = useState('all');
+  // 同一对话可以先保存再追加草稿。只要还有待办，就优先归入待确认。
+  const historyRows = useMemo(() => threads.map(item => {
+    const status = item.messages?.some(entry => entry.proposal?.status === 'pending') ? 'pending'
+      : item.messages?.some(entry => entry.proposal?.status === 'applied') ? 'applied' : null;
+    return { item, status };
+  }), [threads]);
+  const filteredRows = historyFilter === 'all' ? historyRows : historyRows.filter(row => row.status === historyFilter);
   const [olderLoading, setOlderLoading] = useState(false);
   const [olderError, setOlderError] = useState('');
   const [receiptUploading, setReceiptUploading] = useState(false);
@@ -1001,37 +1010,50 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
       </form>}
     </div>
     <aside className="aw-history" aria-label="历史对话">
-      <div className="aw-history-heading"><span><MessageSquare size={16} />历史对话</span><button type="button" className="aw-history-refresh" aria-label="刷新历史对话" disabled={busy || olderLoading} onClick={load}><RefreshCw size={13} /></button></div>
-      {!dailyHistoryOnly && canStartRectification && <button {...assistantPurposeProps(capability?.id || focusedCapability)} type="button" className="aw-new-thread" disabled={busy} onClick={startNew}>
-        <Plus size={15} />{inspectionOnly ? '新整改草稿' : testOnly ? '新用例设计' : changeOnly ? '新变更核对' : riskOnly ? '新风险核对' : projectTasksOnly ? '新任务编排' : draftOnly ? '新需求草稿' : linksOnly || businessQuery ? '新查询' : '新对话'}
-      </button>}
-      <ul className="aw-thread-list">
-        {threads.map(item => {
-          const title = threadTitle(item);
-          const date = item.updatedAt || item.createdAt;
-          const time = dateText(date).slice(0, 16);
-          const pending = item.messages?.some(entry => entry.proposal?.status === 'pending')
-            ? item.capabilityId === costCheckCapability ? '核对结果待保存' : '有待确认草稿'
-            : '';
-          return <li className="aw-thread-row conversation-history-row" key={item.id}>
-            <button {...assistantPurposeProps(dailyHistoryOnly ? 'daily.history' : item.capabilityId)} type="button" className="aw-thread-open conversation-history-open"
-              title={title} aria-label={title} aria-description={[time, pending].filter(Boolean).join('，')}
-              aria-pressed={item.id === activeThreadId} disabled={busy} onClick={() => selectThread(item)}>
-              <ConversationTitle title={title} />
-              <span className="aw-thread-meta"><time dateTime={date}>{time}</time>{pending && <i title={pending} aria-hidden="true" />}</span>
-            </button>
-            <ConversationDelete threadId={item.id} title={title} icon disabled={busy || olderLoading} onDeleted={id => {
-              setThreads(current => current.filter(entry => entry.id !== id));
-              drafts.write(inputKey(item.capabilityId, id), '');
-              writeDraft(adjustmentKey(user?.id, id));
-              if (id === activeThreadId) startNew();
-            }} />
-          </li>;
-        })}
-        {!threads.length && !loading && <li className="aw-history-empty">暂无历史对话</li>}
-      </ul>
-      {olderError && <p className="aw-inline-error" role="alert">{olderError}</p>}
-      {historyCursor && <button type="button" className="aw-older-threads" disabled={busy || olderLoading} onClick={loadOlder}>{olderLoading ? '正在读取更早对话…' : '加载更早对话'}</button>}
+      <button type="button" className="aw-history-heading history-heading" aria-expanded={historyOpen}
+        aria-label={historyOpen ? '收起历史对话' : '展开历史对话'} aria-controls="aw-history-content" onClick={() => setHistoryOpen(expanded => !expanded)}>
+        <HistoryHeading label="历史对话" side="left" />
+      </button>
+      <div id="aw-history-content" hidden={!historyOpen}>
+        <div className="aw-history-actions">
+          {!dailyHistoryOnly && canStartRectification && <button {...assistantPurposeProps(capability?.id || focusedCapability)} type="button" className="history-new aw-new-thread" disabled={busy} onClick={startNew}>
+            <Plus size={15} />{inspectionOnly ? '新整改草稿' : testOnly ? '新用例设计' : changeOnly ? '新变更核对' : riskOnly ? '新风险核对' : projectTasksOnly ? '新任务编排' : draftOnly ? '新需求草稿' : linksOnly || businessQuery ? '新查询' : '新对话'}
+          </button>}
+          <button type="button" className="aw-history-refresh" aria-label="刷新历史对话" title="刷新历史对话" disabled={busy || olderLoading} onClick={load}><RefreshCw size={16} /></button>
+        </div>
+        {(historyFilter !== 'all' || historyRows.some(row => row.status)) && <div className="aw-history-filters" role="group" aria-label="按草稿状态筛选">
+          {Object.entries({ all: '全部', pending: '待确认', applied: '已保存' }).map(([value, label]) =>
+            <button type="button" key={value} aria-pressed={historyFilter === value} onClick={() => setHistoryFilter(value)}>{label}</button>)}
+        </div>}
+        <ul className="aw-thread-list">
+          {filteredRows.map(({ item, status }) => {
+            const title = threadTitle(item);
+            const date = item.updatedAt || item.createdAt;
+            const time = dateText(date).slice(0, 16);
+            const pending = status === 'pending'
+              ? item.capabilityId === costCheckCapability ? '核对结果待保存' : '有待确认草稿'
+              : '';
+            return <li className="aw-thread-row conversation-history-row" key={item.id}>
+              <button {...assistantPurposeProps(dailyHistoryOnly ? 'daily.history' : item.capabilityId)} type="button" className="aw-thread-open conversation-history-open"
+                title={title} aria-label={title} aria-description={[time, pending].filter(Boolean).join('，')}
+                aria-pressed={item.id === activeThreadId} disabled={busy} onClick={() => selectThread(item)}>
+                <ConversationTitle title={title} />
+                <span className="aw-thread-meta"><time dateTime={date}>{time}</time>{pending && <i title={pending} aria-hidden="true" />}</span>
+              </button>
+              <ConversationDelete threadId={item.id} title={title} icon disabled={busy || olderLoading} onDeleted={id => {
+                setThreads(current => current.filter(entry => entry.id !== id));
+                drafts.write(inputKey(item.capabilityId, id), '');
+                writeDraft(adjustmentKey(user?.id, id));
+                if (id === activeThreadId) startNew();
+              }} />
+            </li>;
+          })}
+          {!filteredRows.length && !loading && <li className="aw-history-empty">{historyFilter === 'all' ? '暂无历史对话'
+            : (historyCursor ? '已加载的对话中没有' : '暂无') + (historyFilter === 'pending' ? '待确认的草稿' : '已保存的草稿')}</li>}
+        </ul>
+        {olderError && <p className="aw-inline-error" role="alert">{olderError}</p>}
+        {historyCursor && <button type="button" className="aw-older-threads" disabled={busy || olderLoading} onClick={loadOlder}>{olderLoading ? '正在读取更早对话…' : '加载更早对话'}</button>}
+      </div>
     </aside>
     <aside className={businessQuery ? "aw-settings aw-knowledge-settings" : "aw-settings"}><div className="aw-settings-heading"><SlidersHorizontal size={15} /><h3>{periodOnly ? '核算项目' : briefOnly ? '简报范围' : comparisonOnly ? '本次核对' : deadlinesOnly ? '申报范围' : knowledgeOnly ? context ? '查询来源' : '检索范围' : costOnly ? '核算范围' : deliveryOnly ? '当前批次' : inspectionOnly ? '巡检发现' : releaseOnly ? '当前版本' : testOnly ? '验收来源' : changeOnly ? '当前变更' : riskOnly || projectTasksOnly ? '当前项目' : draftOnly ? '需求来源' : linksOnly ? '当前需求档案' : focusedCapability ? '关联任务' : '办理事项'}</h3></div>{(!focusedCapability || draftOnly) && <>{!draftOnly && <label className="aw-setting-field"><span>事项</span><select {...assistantPurposeProps(capabilityId)} value={capabilityId} disabled={busy || !capabilities.length} onChange={event => chooseCapability(capabilities.find(item => item.id === event.target.value))}>{!capabilities.length && <option value="">请选择</option>}{capabilities.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}<label className="aw-setting-field"><span>{draftOnly ? '关联项目' : '业务对象'}{(draftOnly || capability?.optionalContext) && <small>可选</small>}</span><select value={selectedContext} disabled={busy || !capability} onChange={event => chooseContext(event.target.value)}><option value="">{capability?.optionalContext && !capability.contextTypes?.length ? '无需选择' : capability?.id === 'application.deadlines' ? '全部可见申报' : capability?.id === 'knowledge.search' ? '不关联记录' : draftOnly || capability?.optionalContext ? '不关联项目' : '请选择业务对象'}</option>{allowedContexts.map(record => <option key={record.id} value={record.id}>{titleOf(record)}</option>)}</select>{!allowedContexts.length && capability && !capability.optionalContext && <small className="aw-setting-warning">暂无可办理的{capability.contextTypes?.map(type => catalog.classes[type]?.name || '业务对象').join('、')}。</small>}</label></>}
       {deadlinesOnly && !context && <div className="aw-context-card">本人可查看的成果申报</div>}
