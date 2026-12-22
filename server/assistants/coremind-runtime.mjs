@@ -109,14 +109,55 @@ export function modelParseAudit(runtime) {
 const modelText = content => typeof content === 'string' ? content
   : Array.isArray(content) ? content.filter(part => part.type === 'text').map(part => part.text).join('') : '';
 
-export function parseModelContent(content, markdownField) {
+// 需求分析的流式正文是字符串数组，引用是独立字符串。只消除字段交界处多出的分隔符，
+// 不补全截断的内容。整份结果仍须通过 JSON 解析，原文和来源由需求分析服务逐条核对。
+function recoverAnalysis(source) {
+  // 用本轮标记确认每次修正都落在约定字段，嵌套的同名属性不能触发恢复。
+  const mark = randomUUID();
+  let repairs = 0;
+  const tag = () => { repairs++; return mark + '"'; };
+  const corrected = source
+    .replace(/"\s*\}\s*(?=\]\s*,\s*"analysis"\s*:)/u, tag)
+    .replace(/("quote"\s*:\s*"(?:[^"\\]|\\.)*)"""(?=\s*,\s*"fields"\s*:\s*\[)/gu, (_, prefix) => prefix + tag());
+  if (!repairs) return null;
+  const result = JSON.parse(corrected);
+  const items = result?.analysis?.requirements;
+  if (!Array.isArray(result?.reply) || !result.reply.every(part => typeof part === 'string')
+    || !Array.isArray(items) || !items.length) return null;
+  function unmark(value) {
+    if (!value.endsWith(mark)) return value;
+    repairs--;
+    return value.slice(0, -mark.length);
+  }
+  result.reply = result.reply.map(unmark);
+  if (!result.reply.join('').trim()) return null;
+  for (const item of items) {
+    if (typeof item?.title !== 'string' || !item.title.trim() || !Array.isArray(item.evidence)) return null;
+    for (const ref of item.evidence) {
+      if (typeof ref?.sourceId !== 'string' || !ref.sourceId.trim() || typeof ref.quote !== 'string'
+        || !Array.isArray(ref.fields) || !ref.fields.length || !ref.fields.every(f => typeof f === 'string')) return null;
+      ref.quote = unmark(ref.quote);
+      if (!ref.quote.trim()) return null;
+    }
+  }
+  if (repairs) return null;
+  return result;
+}
+
+export function parseModelContent(content, markdownField, assistantId) {
   const text = modelText(content);
   try {
     const markdown = markdownField && changeMarkdownReply(text, markdownField);
     if (markdown && (!markdown.result || !markdown.value[markdownField])) return null;
     const source = markdown ? markdown.result : text.trim();
     const fenced = /^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/iu.exec(source);
-    const value = JSON.parse(fenced?.[1] ?? source);
+    const payload = fenced?.[1] ?? source;
+    let value;
+    try {
+      value = JSON.parse(payload);
+    } catch {
+      return assistantId === 'requirement-analysis' && !markdownField ? recoverAnalysis(payload) : null;
+    }
     if (value && typeof value === 'object' && !Array.isArray(value)) return markdown ? { ...value, ...markdown.value } : value;
   } catch {
     // 完成状态之外仍要检查业务产物格式。
@@ -343,12 +384,13 @@ async function runCoreMindAttempt({
         parseRounds.push({ ...round, final: false, result: refusal ? 'refusal' : outcome.error?.code === 'provider_transient' ? 'transport' : 'failed' });
         break;
       }
-      value = parseModelContent(final?.content, markdownField);
+      value = parseModelContent(final?.content, markdownField, assistantId);
       const hasFinal = Boolean(final && final.stopReason !== 'toolUse' && modelText(final.content).trim());
       parseRounds.push({ ...round, final: hasFinal, result: value ? 'parsed' : hasFinal ? 'unparseable' : 'missing' });
       if (value) {
         subscription?.parsed();
         if (stream) restoreModelText(value, fields, assistantId);
+        else if (assistantId === 'requirement-analysis') restoreModelText(value, ['reply'], assistantId);
         value = mapJsonRefs(value, fromModelRefText);
         break;
       }
