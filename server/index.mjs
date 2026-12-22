@@ -1260,8 +1260,12 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const manage = requestUrl.searchParams.get('manage') === '1';
         const page = Number(requestUrl.searchParams.get('page') || '0');
         if (!Number.isSafeInteger(page) || page < 0) return send(400, { error: '页码无效' });
-        const catalog = await skillCenter.list(user, query, recordId, favorites, page, manage, requestUrl.searchParams.get('assistant') || '');
-        if (!favorites || recordId) return send(200, catalog);
+        const assistant = requestUrl.searchParams.get('assistant') || '';
+        if (favorites && !recordId && requestUrl.searchParams.get('view') === 'picker') {
+          return send(200, await skillCenter.picker(user, assistant, readCurrentUser));
+        }
+        const catalog = await skillCenter.list(user, query, recordId, favorites, page, manage, assistant);
+        if (!favorites || recordId || requestUrl.searchParams.get('recent') === '0') return send(200, catalog);
         if (catalog.issue) return send(200, { ...catalog, recentIssue: '暂时无法读取近期使用。' });
         try {
           return send(200, { ...catalog, recent: await recentSkillTurns(user) });

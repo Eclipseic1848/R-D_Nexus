@@ -47,6 +47,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
   const updateReviewSource = store.db.prepare('UPDATE skill_review_sources SET skillId=?,version=?,revision=?,submitter=? WHERE registry=? AND namespace=? AND slug=?');
   const submitting = new Set();
   const favorites = createSkillFavorites(store, { registry, namespace, tokenKey, hub });
+  const pendingPickers = new Map();
 
   function scopedSource(user, target) {
     const source = sources.bySkillHubId(String(target.id));
@@ -88,14 +89,15 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
     await favorites.importLegacy(user);
     const saved = favorites.ids(user);
     if (!saved.size) return [];
-    const scoped = sources.list(registry, sourceNamespace || '');
+    // 来源技能单独核对，目录中找齐其余收藏后无需继续翻页。
+    const scoped = sources.list(registry, sourceNamespace || '').filter(source => saved.delete(source.skillHubId));
     const native = [];
-    for (let page = 0; ; page += 1) {
+    for (let page = 0; saved.size; page += 1) {
       const { skills, more } = await hub.searchPage(query, readToken, namespace, 60, page);
-      native.push(...skills.filter(skill => saved.has(String(skill.id))));
+      native.push(...skills.filter(skill => saved.delete(String(skill.id))));
       if (!more) break;
     }
-    const linked = await Promise.all(scoped.filter(source => saved.has(source.skillHubId) && canReadSource(user, source.recordId))
+    const linked = await Promise.all(scoped.filter(source => canReadSource(user, source.recordId))
       .map(source => targetOf(user, { id: Number(source.skillHubId), namespace: source.namespace, slug: source.slug }, readToken, true)
         .catch(error => {
           if (error instanceof SkillHubError && error.status === 403) return null;
@@ -267,6 +269,23 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
   }
 
   return {
+    async picker(user, assistant, currentUser = () => user) {
+      if (!skillAssistantOptions.some(option => option.id === assistant)) fail(400, '请选择研枢中的助手');
+      // 只共用同一账号尚未完成的目录读取，返回前逐项重验当前来源权限、收藏和适用助手。
+      let pending = pendingPickers.get(user.id);
+      if (!pending) {
+        pending = fromHub(() => favoritesOf(user, '')).finally(() => {
+          if (pendingPickers.get(user.id) === pending) pendingPickers.delete(user.id);
+        });
+        pendingPickers.set(user.id, pending);
+      }
+      const rows = await pending;
+      const actor = currentUser();
+      if (actor?.id !== user.id) fail(401, '请重新登录');
+      const skills = rows.map(row => eligible(actor, row, assistant)).filter(Boolean)
+        .map(({ id, namespace: space, slug, displayName, version }) => ({ id, namespace: space, slug, displayName, version }));
+      return { skills };
+    },
     async visibleRecent(user, ids) {
       if (!ids.size) return new Set();
       try {
@@ -482,6 +501,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       const result = await fromHub(() => review.decide(task.id, input.action, input.reason, currentTask => {
         actor = authorize(currentTask);
       }));
+      if (input.action === 'approve') pendingPickers.clear();
       const recordId = reviewRecord(result);
       const status = reviewStatus(result.status, recordId);
       const action = input.action === 'reject' ? '退回修订' : status === 'PENDING_SOURCE_LINK' ? '通过审核，待关联来源' : '批准发布';
@@ -545,7 +565,9 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       const result = await fromHub(() => targetOf(user, target, readToken, method === 'DELETE'));
       if (!result) fail(404, '当前账号无法使用此办理方法');
       await favorites.importLegacy(user);
-      return { starred: favorites.favorite(user, target.id, method) };
+      const starred = favorites.favorite(user, target.id, method);
+      if (method === 'PUT' || method === 'DELETE') pendingPickers.delete(user.id);
+      return { starred };
     },
     async change(user, value, action, reason, currentUser, expectedVersionId) {
       const target = selection(value);

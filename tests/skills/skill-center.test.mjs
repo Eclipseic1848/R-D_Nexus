@@ -240,6 +240,38 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
   assert.deepEqual(await turn(owner), []);
   await assert.rejects(turn(owner, publicKey), { status: 409 });
   await center.star(owner, publicKey, 'PUT');
+  await t.test('助手下拉框只并发共用本账号的在途目录，逐次核对收藏、助手和发布版本', async () => {
+    const additions = Array.from({ length: 58 }, (_, i) => ({ ...target, id: 301 + i, slug: 'check-' + i }));
+    catalog.push(...additions);
+    const last = additions.at(-1), lastKey = [last.id, last.namespace, last.slug].join('/');
+    const searches = () => requests.filter(([, path]) => path === '/api/web/skills').length;
+    const expected = { id: target.id, namespace: target.namespace, slug: target.slug,
+      displayName: target.displayName, version: target.publishedVersion.version };
+    try {
+      const before = searches();
+      const picker = () => center.picker(owner, 'analysis');
+      const all = await Promise.all([picker(), picker(), center.picker(member, 'analysis'), center.picker(owner, 'test-design')]);
+      assert.deepEqual(all, [{ skills: [expected] }, { skills: [expected] }, { skills: [] }, { skills: [] }]);
+      assert.equal(searches() - before, 1);
+      await assert.rejects(center.picker(owner, 'invalid'), { status: 400 });
+      await assert.rejects(center.picker(owner, 'analysis', () => member), { status: 401 });
+      await center.star(owner, lastKey, 'PUT');
+      assert.deepEqual((await picker()).skills.map(item => item.id), [target.id, last.id]);
+      await center.star(owner, lastKey, 'DELETE');
+      marketHiddenIds.add(target.id);
+      assert.deepEqual(await picker(), { skills: [] });
+      marketHiddenIds.delete(target.id);
+      searchUnavailable = true;
+      await assert.rejects(picker(), { status: 502 });
+      searchUnavailable = false;
+      assert.deepEqual(await picker(), { skills: [expected] });
+      assert.equal(contentReads.length, initialReads);
+    } finally {
+      searchUnavailable = false;
+      marketHiddenIds.delete(target.id);
+      catalog.splice(-additions.length);
+    }
+  });
   assert.deepEqual(await turn(member), []);
   assert.deepEqual(await turn(owner, '', { assistantKey: 'test-design' }), []);
   await assert.rejects(turn(owner, publicKey, { assistantKey: 'test-design' }), { status: 409 });
@@ -257,6 +289,7 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
   await center.star(member, otherKey, 'DELETE');
   const previousPublication = target.publishedVersion;
   target.publishedVersion = { ...previousPublication, id: 34, version: '1.1.0' };
+  assert.equal((await center.picker(owner, 'analysis')).skills[0].version, '1.1.0');
   await assert.rejects(matched.loadBody(), { status: 409 });
   assert.deepEqual((await turn(owner, publicKey)).map(item => item.version), ['1.1.0']);
   target.publishedVersion = previousPublication;
@@ -336,7 +369,9 @@ test('需求问法能找到目录第四项，服务按来源权限和每轮当�
     assert.deepEqual(await center.star(member, publicTarget, 'GET'), { starred: false });
     assert.deepEqual((await center.list(member, '', undefined, true)).skills, []);
     assert.equal((await center.detail(member, publicTarget)).starred, false);
+    assert.deepEqual((await center.picker(owner, 'analysis')).skills.map(skill => skill.id), [target.id, protectedSkill.id]);
     sourceReaders.delete(owner.id);
+    assert.deepEqual((await center.picker(owner, 'analysis')).skills.map(skill => skill.id), [target.id]);
     assert.deepEqual((await center.list(owner, '', undefined, true)).skills.map(skill => skill.id), [target.id]);
     sourceReaders.add(owner.id);
     assert.deepEqual(await center.star(owner, picked, 'DELETE'), { starred: false });

@@ -331,6 +331,7 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
   const catalog = result?.catalog;
   const canManage = (catalog?.canImport || catalog?.canMaintain) && Boolean(openRecord);
   const showingMaintenance = Boolean(maintenance && canManage && !sourceRecordId);
+  const showRecent = favorites && Boolean(openRecord) && !showingMaintenance;
   const managingPublished = showingMaintenance && Boolean(catalog?.canMaintain && showPublished);
   const current = result?.query === query && result.assistant === assistant && result.favorites === favorites && result.published === managingPublished
     && result.page === page && result.revision === revision;
@@ -347,13 +348,14 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
     if (assistant && !managingPublished && !sourceRecordId) params.set('assistant', assistant);
     if (sourceRecordId) params.set('source', sourceRecordId);
     if (favorites) params.set('favorite', '1');
+    if (favorites && !showRecent) params.set('recent', '0');
     if (managingPublished) params.set('manage', '1');
     if (page) params.set('page', String(page));
     api('/skill-center?' + params).then((catalog: Catalog) => {
       if (active) setResult({ query, assistant, favorites, published: managingPublished, page, revision, catalog });
     }).catch((error: Error) => { if (active) setReadError(error.message); });
     return () => { active = false; };
-  }, [query, assistant, sourceRecordId, favorites, managingPublished, page, revision]);
+  }, [query, assistant, sourceRecordId, favorites, showRecent, managingPublished, page, revision]);
 
   function associated(skill: SkillHubSkill) {
     setClaimed('已将「' + (skill.displayName || skill.slug) + '」关联到来源需求。');
@@ -491,7 +493,7 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
         <button type="button" disabled={!current || !catalog?.more} onClick={() => changePage(page + 1)}>下一页</button>
       </nav>}
     </section>}
-    {!showingMaintenance && favorites && openRecord && <section className="panel content-panel" aria-label="近期使用" data-tour="skill-center-recent">
+    {showRecent && <section className="panel content-panel" aria-label="近期使用" data-tour="skill-center-recent">
       <div className="panel-title"><h2>近期使用</h2></div>
       {readError || (current && catalog?.recentIssue) ? <div className="error" role="alert">{catalog?.recentIssue || '暂时无法读取近期使用。'}{' '}
         <button type="button" onClick={() => setRevision(value => value + 1)}>重新读取近期使用</button></div>

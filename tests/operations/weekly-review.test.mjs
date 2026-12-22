@@ -6,7 +6,7 @@ import { createApp } from '../../server/index.mjs';
 import { nextCalendarDate, shanghaiDate } from '../../shared/time/time.mjs';
 import { createSkillScopes } from '../../server/skills/skill-scopes.mjs';
 
-test('项目周报沿用验收和日报依据，部门及中心投入按权限和状态独立计算', async () => {
+test('项目周报沿用验收和日报依据，部门及中心投入按权限和状态独立计算', async t => {
   const password = randomBytes(18).toString('base64url');
   const initialAdmin = { username: 'weekly.admin', name: '隔离管理员' };
   let modelCalls = 0, skillReads = 0;
@@ -171,15 +171,25 @@ test('项目周报沿用验收和日报依据，部门及中心投入按权限�
     await a.client(base + '/organize', 409, { date: current, basisToken: fresh.basisToken, skillMode: 'manual', skill: method });
     assert.equal(skillReads, 0);
     await a.client('/api/skill-center/star', 200, { skill: method }, 'PUT');
+    const picker = '/api/skill-center?favorite=1&assistant=project-weekly-review&view=picker';
+    const recentReads = t.mock.method(app.store, 'skillTurns');
+    assert.deepEqual(await a.client(picker), { skills: [{ id: 75, namespace: 'delivery',
+      slug: 'weekly-facts', displayName: '当周事实核对', version: '1.0.0' }] });
+    assert.deepEqual(await b.client(picker), { skills: [] });
+    assert.equal((await a.client('/api/skill-center?favorite=1&recent=0')).recent, undefined);
+    assert.equal(recentReads.mock.callCount(), 0);
+    assert.equal(skillReads, 0);
     const applied = await a.client(base + '/organize', 200, { date: current, basisToken: fresh.basisToken, skillMode: 'manual', skill: method });
     assert.match(applied.description, /已对照本周验收原件核对接口联调/u);
     assert.equal(applied.skillLoads[0].version, '1.0.0');
     assert.equal(skillReads, 1);
     await a.client('/api/skill-center/star', 200, { skill: method }, 'DELETE');
+    assert.deepEqual(await a.client(picker), { skills: [] });
     const skipped = await a.client(base + '/organize', 200, { date: current, basisToken: fresh.basisToken, skillMode: 'none' });
     assert.equal(skipped.skillLoads, undefined);
     assert.equal(skillReads, 1);
     const recent = (await a.client('/api/skill-center?favorite=1')).recent;
+    assert.equal(recentReads.mock.callCount(), 1);
     assert.equal(recent.length, 1);
     assert.equal(recent[0].version, '1.0.0');
     assert.match(recent[0].route, /^project-weekly-review\/[^?]+\?.*conversation=/u);

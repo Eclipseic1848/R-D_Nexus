@@ -258,6 +258,11 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   await openDetails(member.page);
   await detail(member.page).getByRole('button', { name: '取消收藏' }).click();
   await member.page.getByText('还没有收藏办理方法。').waitFor();
+  const pickerQueries = [];
+  member.page.on('request', request => {
+    const { pathname, searchParams } = new URL(request.url());
+    if (pathname === '/api/skill-center' && searchParams.has('favorite')) pickerQueries.push(searchParams);
+  });
   await member.page.getByRole('region', { name: '近期使用' }).getByRole('listitem').filter({ hasText: '1.0.0' })
     .getByRole('link', { name: recent[0].title }).click();
   await member.page.waitForURL('**/#analysis/source-chat?turn=skill-reply');
@@ -289,6 +294,8 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   assert.equal(await member.page.getByRole('button', { name: '发送', exact: true }).isEnabled(), true);
   await turnPicker.selectOption('14/delivery/check');
   assert.equal(await turnPicker.inputValue(), '14/delivery/check');
+  assert.deepEqual(pickerQueries.map(params => [params.get('assistant'), params.get('view')]),
+    [['analysis', 'picker'], ['analysis', 'picker']]);
   await openSidebarItem(member.page, '平台能力', 'Skill 中心');
   await member.page.getByRole('searchbox').fill('无匹配');
   await member.page.getByRole('button', { name: '搜索', exact: true }).click();
