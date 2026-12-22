@@ -1,5 +1,9 @@
 import { createContext, useSyncExternalStore } from 'react';
 
+export function workbenchDraftKey(contextId = '', threadId = '') {
+  return JSON.stringify(['workbench', contextId, threadId]);
+}
+
 export function createConversationDrafts() {
   const values = new Map<string, string>();
   const listeners = new Set<() => void>();

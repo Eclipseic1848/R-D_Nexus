@@ -3,8 +3,39 @@ import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { returningUserPage } from '../fixtures/returning-user.mjs';
+import { openSidebarItem } from '../fixtures/sidebar.mjs';
+import { closeBrowserApp } from '../fixtures/close-app.mjs';
 import { createApp } from '../../../server/index.mjs';
 import { seedRecords } from '../../../server/fixtures/seed.mjs';
+
+test('从我的记忆打开工作台，输入框首次出现就有偏好示例，已有草稿不被覆盖', { timeout: 30_000 }, async t => {
+  const app = createApp({ filename: ':memory:', seed: seedRecords, memoryBackend: null });
+  t.after(() => closeBrowserApp(app));
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + app.server.address().port;
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await returningUserPage(browser, app);
+  await page.context().addCookies([{ url, name: 'rd_session', value: app.store.createSession({ id: 'member' }) }]);
+  await page.goto(url);
+  for (const expected of ['以后汇报项目先讲风险。', '保留我的原草稿']) {
+    await openSidebarItem(page, '我的账户', '我的记忆');
+    const start = page.getByRole('button', { name: '去工作台设置偏好' });
+    await start.waitFor();
+    const first = await start.evaluate(button => new Promise(resolve => {
+      const observer = new MutationObserver(() => {
+        const field = document.querySelector('main textarea');
+        if (!field) return;
+        observer.disconnect();
+        resolve([field.value, document.activeElement === field]);
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      button.click();
+    }));
+    assert.deepEqual(first, [expected, true]);
+    await page.getByRole('textbox', { name: '向工作助手提问' }).fill('保留我的原草稿');
+  }
+});
 
 test('工作台和审计按需加载，首次打开无需等待额外定时器', { timeout: 30_000 }, async () => {
   const password = randomBytes(18).toString('base64url');

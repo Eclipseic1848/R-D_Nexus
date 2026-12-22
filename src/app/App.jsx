@@ -5,7 +5,7 @@ import { workbenchDueDate, workbenchDueText } from '../../shared/workbench/workb
 import { validCalendarDate } from '../../shared/time/time.mjs';
 import { api, csv, dateText, download, exportRecordList, edgesOf, formatMappingStatus, isA, newRequestId, shanghaiDate, showsWorkflowStatus, titleOf, workflowStatus } from '../api/api';
 import { clearRosterPreviews } from '../organization/roster-preview-storage.js';
-import { ConversationDraftContext, createConversationDrafts } from '../conversations/conversation-drafts.ts';
+import { ConversationDraftContext, createConversationDrafts, workbenchDraftKey } from '../conversations/conversation-drafts.ts';
 import { pageTourContext } from '../onboarding/page-context.js';
 import { AssistantReplyFeedbackScope } from '../assistants/AssistantReplyActions';
 import { auditActionName } from '../../shared/audit/audit-action.js';
@@ -198,7 +198,7 @@ function createWorkspaceDrafts() {
 export function App() {
   const [passwordNotice, setPasswordNotice] = useState('');
   const workbenchReport = useRef(null);
-  const workbenchQuestion = useRef('');
+  const focusWorkBench = useRef(false);
   const procurementDrafts = useRef(new Map());
   const analysisFromDraft = useRef('');
   const [syncError, setSyncError] = useState('');
@@ -252,6 +252,11 @@ export function App() {
     const entered = previousPage.current !== pageKey;
     const returnToGovernance = previousPage.current === 'governance-review' && routeRoot === 'D11';
     previousPage.current = pageKey;
+    // 从“我的记忆”进入已加载的工作台时，输入框已就绪，保留其键盘焦点。
+    if (routeRoot === 'workbench' && document.activeElement instanceof HTMLTextAreaElement && main.current.contains(document.activeElement)) {
+      pendingScroll.current = pendingReturnFocus.current = null;
+      return;
+    }
     if (returnToGovernance) {
       pendingScroll.current = pendingReturnFocus.current = null;
       main.current.querySelector('[data-governance-review]')?.focus();
@@ -347,7 +352,7 @@ export function App() {
       pendingReturnFocus.current = null;
       clearRosterPreviews(nextUser);
       workbenchReport.current = null;
-      workbenchQuestion.current = '';
+      focusWorkBench.current = false;
       procurementDrafts.current = new Map();
       analysisFromDraft.current = '';
     }
@@ -933,7 +938,7 @@ export function App() {
     }}><History size={15} aria-hidden="true" />历史对话</button>}{record && !record.archived ? <>{record.canEdit && !record.frozen && <button onClick={() => edit(record)}><Settings2 size={16} />编辑{businessName(record.type)}</button>}{record.canDelete && <button onClick={() => remove(record)}><Trash2 size={16} />删除</button>}{recordAssistantEntries(record, state, catalog).map(entry => <button {...assistantPurposeProps(entry.purpose)} type="button" className="detail-agent-button" key={entry.route} onClick={() => navigate(entry.route)}><Sparkles size={16} />{entry.label}</button>)}{actions.filter(a => a.enabled !== false && !(record.type === 'ValueCalculation' && a.id.startsWith('value.'))).slice(0, 1).map(a => <button className="primary record-primary-action" key={a.id} data-action={a.id} disabled={busy} onClick={() => runAction(a)}>{a.label}<ArrowRight size={16} /></button>)}</> : route === 'home' ? <button {...assistantPurposeProps('indicator-inquiry')} type="button" onClick={() => navigate('indicator-inquiry/home')}><Sparkles size={16} />经营问数</button> : ['search', 'inbox'].includes(route) ? <button onClick={exportList}><ArrowDownToLine size={16} />导出</button> : null}</div></div>}
 
   {feedbackSource?.type === 'Feedback' && <FeedbackAnalysis key={route} record={feedbackSource} records={records} catalog={catalog} navigate={navigate} refresh={refresh} />}
-  {routeRoot === 'workbench' && (deskId && !deskRecord ? <Empty text="当前账号无法查看这条业务记录" /> : <WorkBench fallback={<p role="status">正在打开工作台…</p>} key={JSON.stringify([route, params.get('conversation')])} initialThreadId={params.get('conversation') || ''} incomingQuestion={workbenchQuestion} drafts={conversationDrafts}
+  {routeRoot === 'workbench' && (deskId && !deskRecord ? <Empty text="当前账号无法查看这条业务记录" /> : <WorkBench fallback={<p role="status">正在打开工作台…</p>} key={JSON.stringify([route, params.get('conversation')])} initialThreadId={params.get('conversation') || ''} focusOnEntry={focusWorkBench} drafts={conversationDrafts}
       context={deskRecord ? { id: deskId, title: titleOf(deskRecord), kind: deskKind === 'resource' ? 'resource' : state.staffingTaskIds?.includes(deskId) ? 'staffing' : 'own' } : undefined}
       backToRecord={() => open(deskId)} openLink={(link, threadId) => {
       workbenchReport.current = link.reportDraft || null;
@@ -978,7 +983,9 @@ export function App() {
         else if (assistant === 'knowledge-search') navigate(workspaceRoute('assistant/knowledge/', { skill }));
       }} /> : <Empty text="当前账号无法打开此页面" />)}
   {route === 'personal-memory' && <PersonalMemory fallback={<p role="status">正在打开我的记忆…</p>} key={state.user.id} notify={setToast} startPreference={() => {
-      workbenchQuestion.current = '以后汇报项目先讲风险。';
+      const key = workbenchDraftKey();
+      if (!conversationDrafts.read(key)) conversationDrafts.write(key, '以后汇报项目先讲风险。');
+      focusWorkBench.current = true;
       navigate('workbench');
     }} />}
   {isAnalysis && <RequirementAnalysis key={JSON.stringify([state.user.id, route, params.get('draft')])} user={state.user} threadId={analysisThreadId} incoming={analysisFromDraft}
