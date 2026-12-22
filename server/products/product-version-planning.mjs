@@ -157,8 +157,12 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
 
   function latestPlan(user, requirementId, records = store.records(), revisionOnly = false) {
     const readable = records.filter(record => active(record) && canRead(user, record, records));
-    if (!readable.some(record => record.id === requirementId)) return null;
     const byId = new Map(readable.map(record => [record.id, record]));
+    return findLatestPlan(user, requirementId, records, revisionOnly, byId);
+  }
+
+  function findLatestPlan(user, requirementId, records, revisionOnly, byId) {
+    if (!byId.has(requirementId)) return null;
     for (const row of plans.iterate(kind, requirementId, requirementId)) {
       const thread = readableThread(user, JSON.parse(row.json), byId, revisionOnly, records);
       if (!thread) continue;
@@ -179,7 +183,7 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
   }
 
   function context(user, requirementId, records) {
-    const { source: requirementSource, revisionOnly } = requirementContext(user, requirementId, records);
+    const { source: requirementSource, revisionOnly } = requirementContext(user, requirementId, records, { versionBasisOnly: true });
     const readable = records.filter(record => active(record) && canRead(user, record, records));
     const byId = new Map(readable.map(record => [record.id, record]));
     const requirement = byId.get(requirementId);
@@ -231,7 +235,7 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
           ? publicThread(thread) : null;
       });
       return { source, products, canConfirm, thread: page.threads[0] || null, ...page,
-        latestPlan: latestPlan(user, requirementId, records, revisionOnly) };
+        latestPlan: findLatestPlan(user, requirementId, records, revisionOnly, byId) };
     },
     async chat(user, requirementId, input, execute = run, currentUser = () => user) {
       const message = typeof input.message === 'string' ? input.message.trim() : '';

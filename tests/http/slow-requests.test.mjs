@@ -47,6 +47,8 @@ test('只监测同源目标读取，包含一秒边界，省去会话、查询�
     ['/api/requirement-analysis?view=summary', 'requirement-analysis'],
     ['/api/requirement-analysis/private-session', 'requirement-analysis.detail'],
     ['/api/skill-center?q=private', 'skill-center'],
+    ['/api/product-version-planning/private-1?includeId=private', 'product-version-planning'],
+    ['/api/project-planning/private-2', 'project-planning'],
   ];
   for (const [path, operation] of routes) {
     const entry = read(origin + path);
@@ -54,7 +56,8 @@ test('只监测同源目标读取，包含一秒边界，省去会话、查询�
     assert.ok(!JSON.stringify(entry).includes('private'));
   }
   for (const path of ['/api/requirement-analysis/private-session/materials/abc', '/api/requirement-analysis/chat',
-    '/api/requirement-analysis/confirm', '/api/requirement-analysis/learning', '/api/skill-center/star', '/api/login']) {
+    '/api/requirement-analysis/confirm', '/api/requirement-analysis/learning', '/api/skill-center/star', '/api/login',
+    '/api/product-version-planning/private/chat', '/api/project-planning/private/confirm']) {
     assert.equal(read(origin + path), undefined);
   }
   assert.equal(read('http://localhost:8081/api/state'), undefined);
@@ -64,6 +67,31 @@ test('只监测同源目标读取，包含一秒边界，省去会话、查询�
   assert.equal(read(sample.name, { serverTiming: [{ name: 'app', duration: 'private' }, sample.serverTiming[1]] }), undefined);
   assert.equal(read(sample.name, { serverTiming: [{ name: 'rid', description: 'private' }, sample.serverTiming[0]] }), undefined);
   assert.equal(read(sample.name, { serverTiming: undefined }), undefined);
+});
+
+test('用近期快请求限制两端钟差，区分应用入口之前和响应头生成之后的等待', () => {
+  const clock = {};
+  function read(requestStart, wait, app, serverStart) {
+    return slowRequest({ ...sample, name: origin + '/api/product-version-planning/private',
+      startTime: requestStart, requestStart, responseStart: requestStart + wait, responseEnd: requestStart + wait + 1,
+      duration: wait + 1, serverTiming: [{ name: 'rid', description: id }, { name: 'app', duration: app },
+        { name: 'entered', description: String(timeOrigin + serverStart) }],
+    }, origin, timeOrigin, clock);
+  }
+  // 服务端时钟比浏览器快 5 秒，快请求的 20ms 额外等待分布未知。
+  assert.equal(read(150, 4100, 100, 9145).beforeAppMs, undefined);
+  assert.equal(read(10, 29, 9, 5016), undefined);
+  const inbound = read(150, 4100, 100, 9145);
+  assert.deepEqual(inbound.beforeAppMs, [3987, 4000]);
+  assert.deepEqual(inbound.afterAppMs, [0, 13]);
+  assert.ok(!JSON.stringify(inbound).includes('private'));
+  const outbound = read(150, 4100, 100, 5155);
+  assert.deepEqual(outbound.beforeAppMs, [0, 21]);
+  assert.deepEqual(outbound.afterAppMs, [3979, 4000]);
+  // 新样本与已知钟差矛盾，或样本已失效时，保留原始分段。
+  assert.equal(read(150, 4100, 100, 12000).beforeAppMs, undefined);
+  assert.equal(read(150, 4100, 100, 'private').afterAppMs, undefined);
+  assert.equal(read(40150, 4100, 100, 49145).beforeAppMs, undefined);
 });
 
 test('浏览器拒绝资源预加载监测时，应用仍能启动', t => {

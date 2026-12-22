@@ -171,7 +171,15 @@ test('打开助手历史时，每个请求只读取一次全量业务记录', as
     else assert.equal(data.threads.length, 30, path);
     counts[path] = records.mock.callCount();
   }
-  assert.deepEqual(counts, Object.fromEntries(Object.keys(counts).map(path => [path, 1])));
+  // 先读项目计划，再读同一需求的版本规划，第二次应复用未发生变化的工作区快照。
+  assert.deepEqual(counts, Object.fromEntries(Object.keys(counts).map(path =>
+    [path, path === '/product-version-planning/REQ-017' ? 0 : 1])));
+  const requirement = app.store.records().find(record => record.id === 'REQ-017');
+  app.store.save([{ ...requirement, data: { ...requirement.data, nameZh: '更新后的需求' } }]);
+  records.mock.resetCalls();
+  const latest = await fetch(root + '/product-version-planning/REQ-017', { headers });
+  assert.equal((await latest.json()).source.requirement.title, '更新后的需求');
+  assert.equal(records.mock.callCount(), 1);
 });
 
 test('通用助手整页共用业务索引，下一次读取仍按最新报价权限核对', async t => {

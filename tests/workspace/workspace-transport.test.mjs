@@ -2,10 +2,52 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 import { catalog as ontology } from '../../server/ontology/catalog.mjs';
-import { projectModule } from '../../server/workspace/module-records.mjs';
+import { projectModule, prepareModuleResponse } from '../../server/workspace/module-records.mjs';
+import { readWorkspace } from '../../src/workspace/workspace-refresh.js';
 import { pageTourContext } from '../../src/onboarding/page-context.js';
-import { createApp } from '../../server/index.mjs';
+import { createApp, digest } from '../../server/index.mjs';
 import { seedRecords } from '../../server/fixtures/seed.mjs';
+
+test('治理只读日志保留列表与搜索字段，待办和可维护记录保留详情，退回摘要不重复传输', async t => {
+  const data = { nameZh: '来源', sourceNamespace: '订单', description: '关键词', sourceKey: '来源标识', ownedBy: 'person' };
+  const source = { id: 's', type: 'SourceRecord', data, updatedAt: '2026-01-01', archived: true };
+  const records = [source, { ...source, id: 'edit', canEdit: true }, { ...source, id: 'pending' },
+    { id: 'act', type: 'ActionExecution', data: { ...data, executionResult: '成功' } },
+    { id: 'log', type: 'AuditRecord', data: { ...data, auditFor: 's' } },
+    { id: 'flag', type: 'StateRecord', data: { ...data, stateOf: 's' } },
+    { id: 'task', type: 'Task', data, canEdit: true }];
+  const state = { user: { id: 'admin', role: 'admin' }, records, notifications: [{ id: 'pending' }] };
+  const render = (module, params = new URLSearchParams(), input = state) => {
+    const response = { ...input };
+    prepareModuleResponse(response, module, params, digest, 'immutable');
+    return JSON.parse(JSON.stringify(response));
+  };
+  const governance = render('D11');
+  const [row, editable, pending, action, log, flag] = governance.records;
+  assert.deepEqual(row, { ...source, data: { nameZh: '来源', sourceNamespace: '订单', description: '关键词', ownedBy: 'person' } });
+  assert.deepEqual(editable, records[1]);
+  assert.deepEqual(pending, records[2]);
+  assert.equal(action.data.executionResult, '成功');
+  assert.equal(log.data.auditFor, 's');
+  assert.equal(flag.data.stateOf, 's');
+  const known = new URLSearchParams({ from: 'D11', known: governance.recordVersion, referenceRows: '1' });
+  const changes = render('work', known);
+  assert.deepEqual(changes.referenceRows, [0, 1, 3, 4, 5]);
+  assert.deepEqual(changes.recordChanges, [records[6]]);
+  t.mock.method(globalThis, 'fetch', async path => {
+    const params = new URL(path, 'http://localhost').searchParams;
+    assert.equal(params.get('referenceRows'), '1');
+    return Response.json(render(params.get('module'), params));
+  });
+  const work = (await readWorkspace({}, 'work', governance)).state;
+  assert.deepEqual(work, render('work'));
+  assert.deepEqual((await readWorkspace({}, 'D11', work)).state, governance);
+  for (const newer of [{ notifications: [] }, { records: records.slice().reverse() },
+    { records: records.map(r => ({ ...r, canEdit: false })) }, { user: { ...state.user, role: 'viewer' } }]) {
+    const current = { ...state, ...newer };
+    assert.deepEqual(render('work', known, current), render('work', undefined, current));
+  }
+});
 
 test('跨模块只发送详情和摘要的变化，合并结果与独立读取一致，旧数据不再适用时返回完整投影', async t => {
   const app = createApp({ filename: ':memory:', seed: seedRecords, initialAdmin: { username: 'admin' } });

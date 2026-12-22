@@ -38,8 +38,10 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       thread => confirmedView(usableThread(user, thread, requirementId, data, records)));
   }
 
-  function context(user, requirementId, records) {
-    const readable = records.filter(record => active(record) && canRead(user, record, records));
+  function context(user, requirementId, records, { versionBasisOnly = false } = {}) {
+    const readable = records.filter(record => active(record)
+      && (!versionBasisOnly || record.id === requirementId || record.data.revisionOfRequirement === requirementId)
+      && canRead(user, record, records));
     const project = readable.find(record => record.id === requirementId && isA(record.type, 'Project'));
     if (project) {
       if (!canConfirm(user) || project.frozen || !canWrite(user, project, records)) fail(403, '请从本人可办理的项目拟订计划');
@@ -65,6 +67,16 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       .sort((a, b) => (b.data.versionLabel || '').localeCompare(a.data.versionLabel || '', 'zh-CN', { numeric: true }) || (b.createdAt || '').localeCompare(a.createdAt || ''))[0];
     if (revisionOnly && !revision) fail(403, '请先确认一版可读取的需求修订和验收条件');
     if (!origin && !revision) fail(409, '请先从需求分析确认结果入池，或在需求详情确认一版需求范围和验收条件');
+    const describe = record => ({
+      id: record.id, title: titleOf(record), version: record.version,
+      description: record.data.description || '', acceptanceCriteria: record.data.acceptanceCriteria || '',
+    });
+    const basis = {
+      requirement: revisionOnly ? { ...describe(requirement), description: '', acceptanceCriteria: '' } : describe(requirement),
+      ...(revision && { revision: { ...describe(revision), versionLabel: revision.data.versionLabel || '' } }),
+    };
+    // 版本核对自行读取可见方案，提取需求依据时无需装载项目计划、人员和附件。
+    if (versionBasisOnly) return { source: { ...basis, assessment: origin?.assessment }, revisionOnly };
     const versionPlan = revisionOnly ? null : getVersionPlan?.(user, requirementId, records);
     const requirementStatus = records.find(record => record.id === requirement.data.currentStatus)?.data.nameZh;
     const target = versionPlan?.targetVersionId;
@@ -77,18 +89,13 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
       (!formallyPlanned && '任务可先拟订，正式纳入目标版本后即可保存并分派。')
     );
 
-    const describe = record => ({
-      id: record.id, title: titleOf(record), version: record.version,
-      description: record.data.description || '', acceptanceCriteria: record.data.acceptanceCriteria || '',
-    });
     const versionTargets = revisionOnly || revision?.data.targetsVersion?.length ? revision?.data.targetsVersion : requirement.data.targetsVersion;
     const versionIds = new Set([versionTargets].flat().filter(Boolean));
     const files = revisionOnly ? [] : store.db.prepare('SELECT id,name FROM files WHERE recordId=? ORDER BY createdAt').all(requirement.id);
     const materials = origin?.materials || [];
     const attachedIds = new Set(materials.map(material => material.downloadUrl?.split('/').at(-1)).filter(Boolean));
     const source = {
-      requirement: revisionOnly ? { ...describe(requirement), description: '', acceptanceCriteria: '' } : describe(requirement),
-      ...(revision && { revision: { ...describe(revision), versionLabel: revision.data.versionLabel || '' } }),
+      ...basis,
       versions: readable.filter(record => (versionPlan ? record.id === target : versionIds.has(record.id)) && record.type === 'ProductVersion').map(record => ({ id: record.id, title: titleOf(record) })),
       ...(versionPlan && { versionPlan }),
       assessment: origin && { ...origin.assessment, basedOnRecordVersion: origin.recordVersion },

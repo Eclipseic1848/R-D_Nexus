@@ -11,6 +11,35 @@ import { seedRecords } from '../../server/fixtures/seed.mjs';
 import { openStore } from '../../server/storage/store.mjs';
 import { validateAll } from '../../server/ontology/validate.mjs';
 
+test('版本规划只查询一次可见的最新方案，项目计划仍能接续方案', t => {
+  const store = openStore(':memory:', seedRecords);
+  t.after(() => store.close());
+  const user = { id: 'manager', role: 'manager' };
+  const requirementId = 'REQ-017';
+  const records = store.records();
+  const version = records.find(item => item.id === 'VER-012');
+  const plan = { ...version, id: 'VersionPlan-shared', type: 'ProductPlan', data: { nameZh: '版本范围' } };
+  records.push(plan);
+  store.saveThread('member', { id: 'shared-plan', kind: 'product-version-planning', requirementId,
+    selection: { productId: version.data.versionOf, targetVersionId: version.id, referenceVersionId: version.id },
+    receipt: { recordId: plan.id }, items: [], updatedAt: '2026-01-01T00:00:00.000Z' });
+  let readable = true;
+  const canReadSkillHistory = t.mock.fn(() => readable);
+  const canRead = t.mock.fn(() => true);
+  const common = { store, canRead, canWrite: () => true, canReadSkillHistory, digest: JSON.stringify };
+  const projects = createProjectPlanningWorkspace({ ...common,
+    getVersionPlan: (...args) => versions.latestPlan(...args) });
+  const versions = createProductVersionPlanningWorkspace({ ...common, requirementContext: projects.requirementContext });
+  t.mock.method(store, 'records', () => assert.fail('已有本次请求的记录，不应重新读取工作库'));
+  const result = versions.get(user, requirementId, null, null, records);
+  assert.equal(result.latestPlan.id, plan.id);
+  assert.equal(canReadSkillHistory.mock.callCount(), 1);
+  assert.equal(canRead.mock.calls.filter(call => call.arguments[1].id === version.id).length, 1);
+  assert.deepEqual(projects.get(user, requirementId, null, null, records).source.versionPlan, result.latestPlan);
+  readable = false;
+  assert.equal(versions.get(user, requirementId, null, null, records).latestPlan, null);
+});
+
 test('可用的已批准修订可独立开启项目计划和版本核对', async t => {
   const store = openStore(':memory:', seedRecords);
   t.after(() => store.close());
@@ -58,6 +87,9 @@ test('可用的已批准修订可独立开启项目计划和版本核对', async
   assert.equal(projects.get(user, requirementId).thread, null);
   assert.equal(versions.get(user, requirementId).thread, null);
   assert.equal(versions.get(user, requirementId).latestPlan, null);
+  store.saveThread('member', { ...oldVersionThread, id: 'revision-only-plan', revisionOnly: true,
+    messages: [], items: [{ title: '修订', disposition: 'include', scope: approvedScope, acceptanceCriteria: '按已批准的范围验收' }] });
+  assert.equal(versions.get(user, requirementId).latestPlan.scope, '修订：' + approvedScope);
   assert.throws(() => projects.confirm(user, requirementId, { threadId: oldThread.id }), { status: 404 });
   assert.throws(() => versions.confirm(user, requirementId, { threadId: oldVersionThread.id }), { status: 404 });
   const draft = await withAssistantUsage(async () => {

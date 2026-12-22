@@ -7,6 +7,7 @@ import { workbenchQueryEvidence } from './workbench/query-evidence.mjs';
 import { createFeedback, feedbackAdmin } from './assistants/assistant-feedback.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { prepareModuleResponse } from './workspace/module-records.mjs';
+import { createWorkspaceSnapshotReader } from './workspace/record-snapshot.mjs';
 import { recentlyUpdatedRecords } from '../shared/management/home.mjs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
@@ -1130,6 +1131,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     };
   }
   const previewVersion = previewVersionReader(store.db);
+  const readWorkspaceSnapshot = createWorkspaceSnapshotReader(store.db, previewVersion, indexedRecords);
   const server = httpServer((req, res) => {
     const path = req.url.split('?', 1)[0];
     if (!wantsAssistantStream(req, path)) return isAssistantInteraction(req, path)
@@ -1465,12 +1467,20 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       if (route === '/api/requirement-analysis/learning/publish' && req.method === 'POST') {
         return send(200, { publication: learning.publish(user, await bodyOf(req)) });
       }
+      function readPlanning(operation, workspace, requirementId) {
+        timing = requestTiming(res, operation, correlationId, elapsed);
+        const before = conversationCursor(Object.fromEntries(requestUrl.searchParams));
+        const { records } = readWorkspaceSnapshot();
+        timing.mark('records');
+        const result = workspace.get(user, requirementId, before, requestUrl.searchParams.get('includeId'), records);
+        timing.mark('detail');
+        return send(200, result);
+      }
       const versionPlanRoute = /^\/api\/product-version-planning\/([^/]+)(?:\/(chat|confirm))?$/.exec(route);
       if (versionPlanRoute) {
         const requirementId = decodeURIComponent(versionPlanRoute[1]);
         const action = versionPlanRoute[2];
-        if (!action && req.method === 'GET') return send(200, versionPlanning.get(user, requirementId,
-          conversationCursor(Object.fromEntries(requestUrl.searchParams)), requestUrl.searchParams.get('includeId'), indexedRecords()));
+        if (!action && req.method === 'GET') return readPlanning('product-version-planning', versionPlanning, requirementId);
         if (action === 'chat' && req.method === 'POST') {
           const input = await bodyOf(req);
           const run = withTurnSkills(withModelAudit(user, 'product-version-planning', productVersionPlanningRuntimeOptions?.run),
@@ -1484,8 +1494,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       if (projectPlanRoute) {
         const requirementId = decodeURIComponent(projectPlanRoute[1]);
         const action = projectPlanRoute[2];
-        if (!action && req.method === 'GET') return send(200, planning.get(user, requirementId,
-          conversationCursor(Object.fromEntries(requestUrl.searchParams)), requestUrl.searchParams.get('includeId'), indexedRecords()));
+        if (!action && req.method === 'GET') return readPlanning('project-planning', planning, requirementId);
         if (action === 'chat' && req.method === 'POST') return send(200, { thread: await planning.chat(user, requirementId, await bodyOf(req), readCurrentUser) });
         if (action === 'confirm' && req.method === 'POST') return send(200, planning.confirm(user, requirementId, await bodyOf(req)));
       }
@@ -2690,8 +2699,9 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       if (route === '/api/workbench' && req.method === 'GET') return send(200, readWorkbench(user).desk);
       if (route === '/api/state' && req.method === 'GET') {
         timing = requestTiming(res, 'state', correlationId, elapsed);
-        // 包括读取、反序列化和建立内存索引，不能当作纯 SQL 时间。
-        const all = indexedRecords();
+        // 版本变化时还包括读取、反序列化和建立内存索引，不能当作纯 SQL 时间。
+        const snapshot = readWorkspaceSnapshot();
+        const all = snapshot.records;
         timing.mark('records');
         const records = visibleRecords(user, all), ids = new Set(records.map(r => r.id));
         timing.mark('scope');
@@ -2734,7 +2744,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const module = requestUrl.searchParams.get('module');
         if (module) {
           if (module === 'home') state.recentlyUpdated = recentlyUpdatedRecords(state.records, catalog);
-          prepareModuleResponse(state, module, requestUrl.searchParams, digest);
+          prepareModuleResponse(state, module, requestUrl.searchParams, digest, snapshot.id);
           timing.mark('projection');
         }
         if (requestUrl.searchParams.get('includeCatalog') === '1') state.catalog = catalog;

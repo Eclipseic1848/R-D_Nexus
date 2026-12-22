@@ -1,6 +1,8 @@
 function operationFor(path: string) {
   if (path === '/api/state') return 'state';
   if (path === '/api/skill-center') return 'skill-center';
+  if (/^\/api\/product-version-planning\/[^/]+$/u.test(path)) return 'product-version-planning';
+  if (/^\/api\/project-planning\/[^/]+$/u.test(path)) return 'project-planning';
   if (path === '/api/requirement-analysis') return 'requirement-analysis';
   if (/^\/api\/requirement-analysis\/(?!(?:learning|chat|confirm)$)[\w-]+$/u.test(path)) return 'requirement-analysis.detail';
 }
@@ -11,8 +13,29 @@ const serverStages = new Set([
   'skills', 'recent', 'feedback', 'json', 'gzip', 'encode',
 ]);
 
-export function slowRequest(entry: PerformanceResourceTiming, origin: string, timeOrigin: number) {
-  if (entry.duration < 1000 || !entry.name.startsWith(origin + '/api/')) return;
+type Clock = { sample?: { at: number; lower: number; upper: number } };
+
+function waitRanges(entry: PerformanceResourceTiming, timeOrigin: number, appMs: number, clock: Clock) {
+  const entered = Number(entry.serverTiming.find(metric => metric.name === 'entered')?.description);
+  const extra = entry.responseStart - entry.requestStart - appMs;
+  if (!Number.isSafeInteger(entered) || entered <= 0 || extra < 0) return;
+  // 两段等待均非负，钟差介于「服务端生成响应头 - 浏览器收头」和「服务端入口 - 浏览器发出」之间。
+  const upper = entered - timeOrigin - entry.requestStart;
+  if (entry.duration < 1000) {
+    if (extra <= 100) clock.sample = { at: entry.responseStart, lower: upper - extra, upper };
+    return;
+  }
+  const ref = clock.sample;
+  if (!ref || Math.abs(entry.responseStart - ref.at) > 30_000) return;
+  // 为两次时间戳取整预留 2ms。钟差不相容时只报原始分段。
+  const min = Math.max(0, upper - ref.upper - 2);
+  const max = Math.min(extra, upper - ref.lower + 2);
+  if (min > max) return;
+  return { beforeAppMs: [ms(min), ms(max)], afterAppMs: [ms(extra - max), ms(extra - min)] };
+}
+
+export function slowRequest(entry: PerformanceResourceTiming, origin: string, timeOrigin: number, clock: Clock = {}) {
+  if (!entry.name.startsWith(origin + '/api/')) return;
   const operation = operationFor(new URL(entry.name).pathname);
   if (!operation) return;
 
@@ -21,6 +44,8 @@ export function slowRequest(entry: PerformanceResourceTiming, origin: string, ti
   if (!requestId || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu.test(requestId)) return;
   const appMs = entry.serverTiming.find(metric => metric.name === 'app')?.duration;
   if (appMs === undefined || !Number.isFinite(appMs)) return;
+  const ranges = waitRanges(entry, timeOrigin, appMs, clock);
+  if (entry.duration < 1000) return;
   const phasesMs: Record<string, number> = {};
   for (const { name, duration } of entry.serverTiming) {
     if (serverStages.has(name) && Number.isFinite(duration)) phasesMs[name] = duration;
@@ -32,15 +57,16 @@ export function slowRequest(entry: PerformanceResourceTiming, origin: string, ti
     durationMs: ms(entry.duration), beforeRequestMs: ms(entry.requestStart - entry.startTime),
     dnsMs: ms(entry.domainLookupEnd - entry.domainLookupStart), connectMs: ms(entry.connectEnd - entry.connectStart),
     waitMs: ms(entry.responseStart - entry.requestStart), receiveMs: ms(entry.responseEnd - entry.responseStart),
-    appMs, phasesMs, encodedBytes: entry.encodedBodySize, decodedBytes: entry.decodedBodySize,
+    appMs, phasesMs, ...ranges, encodedBytes: entry.encodedBodySize, decodedBytes: entry.decodedBodySize,
   };
 }
 
 export function observeSlowRequests() {
   if (!globalThis.PerformanceObserver?.supportedEntryTypes?.includes('resource')) return;
+  const clock: Clock = {};
   const observer = new PerformanceObserver(list => {
     for (const entry of list.getEntries() as PerformanceResourceTiming[]) {
-      const event = slowRequest(entry, location.origin, performance.timeOrigin);
+      const event = slowRequest(entry, location.origin, performance.timeOrigin, clock);
       if (event) console.warn(JSON.stringify(event));
     }
   });

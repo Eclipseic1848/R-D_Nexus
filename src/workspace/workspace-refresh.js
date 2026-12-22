@@ -1,5 +1,6 @@
 // @ts-check
 import { getApi } from '../api/api.js';
+import { recordReference } from '../../shared/management/record-reference.mjs';
 
 /** @param {AbortSignal} [signal] */
 const readCatalog = signal => getApi('/catalog', signal).then(response => response.catalog || response);
@@ -32,12 +33,15 @@ export async function readWorkspace(catalog, module = '', previous = null, signa
     const from = module && previous?.workspaceModule;
     const version = from && previous?.recordVersion;
     const known = version ? '&known=' + encodeURIComponent(version) + (from !== module ? '&from=' + encodeURIComponent(from) : '') : '';
-    const state = await getApi('/state?includeAudit=0&compactKnowledge=1' + scope + known, signal);
+    const references = version && from !== module ? '&referenceRows=1' : '';
+    const state = await getApi('/state?includeAudit=0&compactKnowledge=1' + references + scope + known, signal);
     if (version && previous && !state.records) {
       if (state.recordChanges) {
         const changes = new Map();
         for (const record of state.recordChanges) changes.set(record.id, record);
         state.records = previous.records.map(record => changes.get(record.id) ?? record);
+        for (const i of state.referenceRows ?? []) state.records[i] = recordReference(previous.records[i]);
+        delete state.referenceRows;
         delete state.recordChanges;
       } else if (state.recordVersion === version) state.records = previous.records;
     }
