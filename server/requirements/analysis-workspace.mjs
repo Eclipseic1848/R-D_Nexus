@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { analyzeRequirement } from './requirement-analysis.mjs';
 import { parseAnalysisMaterial } from './analysis-materials.mjs';
 import { artifactHistory, artifactType, planDelivery, prepareDelivery, deliveryPrediction } from './analysis-delivery.mjs';
+import { assessmentChanges, describeSelection, mentionedTurn, skillHistory, versionsOf } from './analysis-history.mjs';
+import { reviewText } from './analysis-review.mjs';
 import { quoteLocation } from './evidence-location.ts';
 import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { conversationPage, conversationPageSize } from '../conversations/conversation-page.mjs';
@@ -43,15 +45,20 @@ function visibleAnalysis({ analysis, materials }) {
 
 function view(store, thread) {
   const available = new Set(store.availableAnalysisMaterials(thread.id, thread.materials.filter(material => !material.feedbackId).map(material => material.id)));
+  const { previousAssessments, ...detail } = thread;
+  const analysis = visibleAnalysis(thread);
+  const versions = versionsOf({ ...detail, previousAssessments, analysis });
   return {
-    ...thread,
-    analysis: visibleAnalysis(thread),
+    ...detail, analysis,
+    versions: versions.map(({ analysis: snapshot, ...meta }, index) =>
+      index === versions.length - 1 && snapshot === analysis ? { ...meta, current: true } : { ...meta, analysis: snapshot }),
     materials: thread.materials.map(material => ({
       id: material.id,
       name: material.name,
       ...(material.feedbackId && { feedbackId: material.feedbackId, originalOnly: material.originalOnly }),
       ...(available.has(material.id) && { downloadUrl: `/api/requirement-analysis/${thread.id}/materials/${material.id}` }),
       truncated: material.truncated,
+      ...(material.coverage && { coverage: material.coverage, pages: material.pages }),
       excerpts: material.excerpts.map(({ id, location }) => ({ id, location })),
     })),
   };
@@ -113,6 +120,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
         fail(413, '每次最多上传 10 份文件，合计不超过 5 MB');
       }
       if (input.threadId != null && typeof input.threadId !== 'string') fail(400, '请重新选择分析会话');
+      if (input.analysisTurn != null && (!Number.isSafeInteger(input.analysisTurn) || input.analysisTurn < 0)) fail(400, '请选择已有的评估版本');
       if (input.skill != null && typeof input.skill !== 'string') fail(400, '请重新选择办理方法');
       if (busyUsers.has(username)) fail(409, '正在分析上一条消息，请等结果更新后继续');
 
@@ -122,13 +130,26 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
 
       if (!canReadSources(user, thread)) fail(403, '当前账号已无权读取本次分析使用的来源，请重新分析');
       const plan = planDelivery(thread, message, input.exportFormats);
+      const historyReply = !files.length && !plan && skillHistory(thread.messages, message);
+      const reportReply = !files.length && !plan && thread.analysis?.requirements?.length
+        && /^(?:请|帮我)?(?:查看|核对|检查|列出|给出|显示|生成)(?:当前|已有|本次)?(?:需求评估核对报告|评估完整性|报告完整性|完整需求清单)[。！？?]?$/u.test(message)
+        ? requirementReplyText(reviewText(thread.review, thread.analysis.requirements), thread.analysis) : '';
+      const turn = thread.messages.filter(item => item.role === 'assistant').length + 1;
+      const requestedTurn = input.analysisTurn ?? (plan ? mentionedTurn(message) : undefined);
+      const version = requestedTurn == null ? null : versionsOf(thread).find(v => v.turn === requestedTurn);
+      if (requestedTurn != null && (!plan || !version || files.length)) fail(400, '这一轮没有单独保存的评估，请选择已有版本导出。');
+      let skillDecision;
       busyUsers.add(username);
       try {
         const materials = [...thread.materials];
         const addedMaterials = [];
         if (files.length) currentAssistantUsage()?.status('正在读取你上传的需求材料');
         for (const file of files) {
-          const parsed = await parseAnalysisMaterial(file, { preciseLines: true });
+          if (/\.pptx$/iu.test(file.name)) currentAssistantUsage()?.status('正在按幻灯片页码提取文字并辨认图片');
+          const parsed = await parseAnalysisMaterial(file, { preciseLines: true, detailed: true });
+          if (parsed.coverage) currentAssistantUsage()?.recordStep('已按页核对幻灯片', {
+            source: file.name, action: '按原件页码读取正文，在本机识别图片文字', result: parsed.coverage,
+          });
           const material = {
             ...parsed,
             preciseLines: true,
@@ -150,16 +171,20 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           const updatedAt = new Date().toISOString();
           const updated = {
             ...thread, ...fields, materials, updatedAt, selectedSkill: '',
+            ...assessmentChanges(thread, materials, turn, analysisRetained, updatedAt),
             title: thread.title || (message ? message.split(/\r?\n/)[0].slice(0, 46) : addedMaterials[0].name),
           };
-          const delivery = plan ? await prepareDelivery(thread.id, plan, visibleAnalysis(updated)) : undefined;
+          const exported = version ? { ...thread, analysis: version.analysis } : updated;
+          const delivery = plan ? await prepareDelivery(thread.id, { ...plan, turn: version?.turn }, visibleAnalysis(exported),
+            version?.turn ?? updated.analysisTurn, version ? version.review : updated.review) : undefined;
           const content = [reply, delivery?.text].filter(Boolean).join('\n\n');
           const meter = currentAssistantUsage();
           if (meter) meter.prediction = deliveryPrediction(meter.prediction, updated.analysis, delivery?.files);
           updated.messages = [...messages, {
             id: randomUUID(), role: 'assistant', content, createdAt: updatedAt,
-            copyText: analysisRetained ? content : requirementReplyText(content, updated.analysis),
+            copyText: analysisRetained ? content : requirementReplyText([content, reviewText(updated.review, updated.analysis.requirements)].filter(Boolean).join('\n\n'), updated.analysis),
             ...(analysisRetained && { analysisRetained: true }),
+            ...(skillDecision && { skillDecision, skillDescription: describeSelection(skillDecision, fields.reuse?.skills || []) }),
             ...(fields.reuse?.skills?.length && { skillLoads: fields.reuse.skills }),
             ...(delivery?.files.length && { artifacts: delivery.files.map(file => file.info) }),
           }];
@@ -179,8 +204,17 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
         }
         // 仅改变文件格式或版式时直接使用已核对的评估，不再检索或请求模型。
         const analyzeFirst = /(?:重新|重做|先|请|帮我)(?:分析|评估|拆分|拆解)|(?:分析|评估|拆分|拆解)(?:后|并|完)|(?:更新|补充|修改)(?:需求|评估)|客户原话[：:]/u.test(message);
-        if (plan && !files.length && !analyzeFirst) {
-          return await finish({ analysis: thread.analysis || { summary: '', requirements: [] } }, '', true, () => {
+        if (reportReply || historyReply || (plan && !files.length && (!analyzeFirst || version))) {
+          skillDecision = { reason: reportReply ? 'report' : historyReply ? 'history' : 'export' };
+          if (historyReply) currentAssistantUsage()?.recordStep('已核对技能使用记录', {
+            source: '当前会话中已完成的回复', action: '逐轮核对选用原因和实际读取的版本', result: historyReply,
+          });
+          if (reportReply) currentAssistantUsage()?.recordStep('已逐项核对需求评估', {
+            source: '当前评估和引用', action: '按保存的条目汇总范围、投入与原文', result: '列出 ' + thread.analysis.requirements.length + ' 项需求。',
+          });
+          const response = reportReply || historyReply || '';
+          if (response) currentAssistantStream()?.delta(response);
+          return await finish({ analysis: thread.analysis || { summary: '', requirements: [] } }, response, true, () => {
             const actor = currentUser();
             if (actor?.id !== username) fail(401, '请重新登录后导出');
             if (input.threadId && findThread(username, thread.id).updatedAt !== thread.updatedAt) {
@@ -215,8 +249,11 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           assistantKey: 'analysis', skillMode, skill: selectedSkill, query: message || topics, history: thread.messages,
           attachmentOnly: !message && !thread.messages.length && addedMaterials.length > 0,
           materials: addedMaterials.length ? addedMaterials : materials.slice(-2), runtimeOptions, currentUser,
+          onDecision: value => { skillDecision = value; },
           onQuestion: (question, runtime) => { clarification = { question, runtime }; },
         }) : [];
+        skillDecision ??= { reason: skillMode === 'none' ? 'disabled' : !platformSkills ? 'unavailable'
+          : clarification ? 'clarify' : !skills.length ? 'empty' : selectedSkill ? 'manual' : 'auto' };
         const selectedId = Number(selectedSkill.split('/')[0]);
         const preferred = selectedId && skills.find(skill => skill.id.startsWith('skillhub-' + selectedId + '-'));
         const priorDependencies = [...dependencies(thread), ...knowledge.map(entry => entry.recordId),
@@ -252,11 +289,11 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           result: `本轮新增 ${addedMaterials.length} 份材料，可用的材料段落和历史评估共 ${sources.length} 条。找到 ${knowledge.length} 条知识、${skills.length} 项办理方法。`,
         });
         if (clarification) currentAssistantStream()?.delta(clarification.question);
-        const { reply, analysis, model, runtime, analysisRetained } = clarification ? {
+        const { reply, analysis, model, runtime, analysisRetained, review, assessmentMatching } = clarification ? {
           reply: clarification.question, analysis: thread.analysis ?? { summary: '', requirements: [] },
-          model: clarification.runtime?.model, runtime: clarification.runtime,
+          model: clarification.runtime?.model, runtime: clarification.runtime, analysisRetained: true,
         } : await analyzeRequirement({
-          messages, materials: sources, previousAnalysis: thread.analysis,
+          messages, materials: sources, previousAnalysis: thread.analysis, previousMatching: thread.assessmentMatching,
           sessionId: userMessage.id, skills: turnSkills, knowledge, ...(preferred && { preferredSkillId: preferred.id }),
         }, runtimeOptions);
         const cited = new Set(analysisRetained ? [] : analysis.requirements.flatMap(item => item.evidence.map(evidence => evidence.sourceId)));
@@ -266,6 +303,9 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           })),
           skills: runtime?.skillLoads || [],
         };
+        currentAssistantUsage()?.recordStep('已核对本轮技能使用情况', {
+          source: '本轮可用的办理方法', action: '按本轮选择及适用范围核对实际读取记录', result: describeSelection(skillDecision, reuse.skills),
+        }, undefined, { source: '本轮可用的办理方法', action: '核对读取记录', result: describeSelection(skillDecision, reuse.skills) });
         const loaded = new Set(reuse.skills.map(skill => skill.id));
         const knowledgeDependencies = [...new Set([...priorDependencies, ...skills
           .filter(skill => loaded.has(skill.id)).map(skill => skill.recordId)].filter(Boolean))];
@@ -276,7 +316,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           source: '本轮分析结果和仍可查看的原始依据', action: '按每项需求核对引用，并确认来源权限及版本',
           result: `整理了 ${analysis.requirements.length} 项需求，引用了 ${cited.size} 处不同来源，其中有 ${reuse.knowledge.length} 条已发布知识。`,
         });
-        return await finish({ analysis, model, runtime, reuse, knowledgeDependencies }, reply, analysisRetained, checkSources);
+        return await finish({ analysis, model, runtime, reuse, knowledgeDependencies, ...(!analysisRetained && { review, assessmentMatching }) }, reply, analysisRetained, checkSources);
       } finally {
         busyUsers.delete(username);
       }

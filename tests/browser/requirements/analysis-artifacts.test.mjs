@@ -47,7 +47,7 @@ async function setup(t) {
   await openHistory();
   const picker = page.getByRole('combobox', { name: '办理方法' });
   await picker.getByRole('option', { name: '验收核对 · 2.0.0' }).waitFor({ state: 'attached' });
-  return { page, button, id, input, chat, picker, model, openHistory };
+  return { page, button, id, input, chat, picker, model, openHistory, store: app.store };
 }
 
 test('从当前评估导出 Word 和 Excel，不发送待发资料，重开原对话可再次下载', { timeout: 40_000 }, async t => {
@@ -143,5 +143,34 @@ test('对话导出 Word 和 Excel 后只更新 Excel，原版仍能下载且评�
   assert.ok(first.excerpts.every(row => !row.text.includes('负责部门')));
   assert.ok((await read(word)).excerpts.some(row => row.text.includes('保留设备编号')));
   await page.getByRole('region', { name: '当前评估' }).getByText('请核实签收人', { exact: true }).waitFor();
+  assert.equal(model.mock.callCount(), 0);
+});
+
+test('历史评估按轮对比、只读和导出，查询技能不覆盖当前评估', { timeout: 45000 }, async t => {
+  const { page, button, id, input, chat, model, store, openHistory } = await setup(t);
+  const thread = store.thread('manager', id);
+  const old = { title: '登记巡检批次', id: 'old', scope: '原始范围', evidence: [] };
+  store.saveThread('manager', { ...thread, analysisTurn: 3, previousAssessments: [
+    { turn: 1, at: thread.updatedAt, materialIds: [], savedItems: {}, analysis: { requirements: [old] } },
+  ] });
+  await page.reload();
+  await openHistory();
+  const picker = page.getByRole('combobox', { name: '评估版本' });
+  await picker.selectOption('1');
+  await page.getByText('第 1 轮与当前评估对比').click();
+  await page.getByText('新增　导出巡检结果', { exact: true }).waitFor();
+  await page.getByRole('heading', { name: old.title }).waitFor();
+  assert.equal(await button('修改并确认').count(), 0);
+  const [download] = await Promise.all([page.waitForEvent('download'), button('导出 Word').click()]);
+  const data = await parseAnalysisMaterial({ name: download.suggestedFilename(), content: await readFile(await download.path()) });
+  assert.ok(data.excerpts.some(row => row.text.includes(old.title)));
+  assert.ok(data.excerpts.every(row => !row.text.includes('导出巡检结果')));
+  await picker.selectOption('3');
+  await button('修改并确认').waitFor();
+  await input.fill('整段会话使用过哪些技能？');
+  await button('发送').click();
+  await chat.getByText(/第 1 轮，已读取 验收核对/u).filter({ visible: true }).first().waitFor();
+  await page.setViewportSize({ width: 360, height: 800 });
+  assert.ok(await page.locator('.rna-workspace').evaluate(node => node.scrollWidth <= node.clientWidth));
   assert.equal(model.mock.callCount(), 0);
 });

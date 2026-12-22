@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { reviewText } from './analysis-review.mjs';
 import { renderOffice } from '../artifacts/office.mjs';
 import { currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 
@@ -84,7 +85,7 @@ export function planDelivery(thread, message, requested) {
   }) };
 }
 
-export async function prepareDelivery(threadId, plan, analysis) {
+export async function prepareDelivery(threadId, plan, analysis, analysisTurn, review) {
   if (plan.guidance || !analysis?.requirements?.length) {
     return { text: plan.guidance || '还没有可导出的需求评估。请上传需求材料或提供客户原话，完成分析后再导出。', files: [] };
   }
@@ -92,15 +93,20 @@ export async function prepareDelivery(threadId, plan, analysis) {
   for (const entry of plan.targets) {
     const { format, title, version, options } = entry;
     currentAssistantUsage()?.status('正在生成并检查 ' + formats[format].label + ' 文件');
-    const content = await renderOffice({ format, title, options, summary: analysis.summary, requirements: analysis.requirements });
+    // 版式排除投入或出处时，不通过核对说明重新带出原文和金额。
+    const checks = options.includeEvidence !== false && options.includeEstimates !== false
+      ? reviewText(review, analysis.requirements) : '';
+    const content = await renderOffice({ format, title, options,
+      summary: [analysis.summary, checks].filter(Boolean).join('\n\n'), requirements: analysis.requirements });
     const id = randomUUID();
     const safeTitle = title.replace(/[<>:"/\\|?*\p{Cc}]/gu, '_');
-    const info = { ...entry, id, name: safeTitle + '-V' + version + '.' + format, size: content.length,
+    const info = { ...entry, id, analysisTurn, name: safeTitle + '-V' + version + '.' + format, size: content.length,
       downloadUrl: '/api/requirement-analysis/' + threadId + '/artifacts/' + id };
     files.push({ info, content });
   }
   const versions = files.map(({ info }) => formats[info.format].label + ' 第 ' + info.version + ' 版').join('、');
-  const text = '已根据 ' + analysis.requirements.length + ' 项需求生成并检查 ' + versions + '，可以下载。';
+  const origin = plan.turn ? '第 ' + plan.turn + ' 轮的 ' : '';
+  const text = '已根据 ' + origin + analysis.requirements.length + ' 项需求生成并检查 ' + versions + '，可以下载。';
   currentAssistantUsage()?.recordStep('已生成并检查成果文件', {
     source: '本次需求评估', action: '按所选格式生成文件，重新打开并核对内容', result: text,
   });

@@ -205,3 +205,15 @@ test('首个分析请求已提供方法正文，连接重试和格式纠正不�
   await assert.rejects(runCoreMindJson({ ...request, skills: [stale] }, options), { status: 409 });
   assert.equal(calls.length, 3);
 });
+
+test('记录可选数量和真实选择原因，区分无匹配、澄清和无效推荐', async t => {
+  const { center, match } = fixture(t);
+  const decisions = [];
+  const turn = opts => center.selectForTurn(user, { onDecision: decision => decisions.push(decision), ...opts });
+  await turn({ choose: () => [] });
+  await turn({ choose: () => ({ ids: [], question: '想核实哪项？' }) });
+  await turn({ skill: key(match) });
+  await turn({ attachmentOnly: true, materials: [{ name: '说明.txt', excerpts: [] }] });
+  await turn({ runtimeOptions: { run: async () => ({ value: { selected: ['M99'] } }) } });
+  assert.deepEqual(decisions.map(d => [d.count, d.reason]), [[2,'unmatched'],[2,'clarify'],[1,'manual'],[2,'upload'],[2,'invalid']]);
+});

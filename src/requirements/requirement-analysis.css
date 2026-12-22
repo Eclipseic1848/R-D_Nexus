@@ -275,6 +275,21 @@
   padding: 2px;
 }
 
+.rna-versions {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-soft);
+  overflow-wrap: anywhere;
+}
+.rna-versions label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rna-versions select { max-width: 100%; min-height: 36px; }
+.rna-versions p { margin: 6px 0; }
+.rna-method, .rna-versions { color: var(--ink-soft); font-size: 14px; line-height: 1.6; }
+.rna-method summary, .rna-versions summary { cursor: pointer; color: var(--primary); }
+
 .rna-assessment-body {
   background: var(--surface-soft);
   border-radius: 0 0 9px 9px;

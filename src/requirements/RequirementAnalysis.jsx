@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState }
 import { ArrowUpRight, ChevronRight, Download, FileSpreadsheet, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, SendHorizontal, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api, download } from '../api/api';
+import { AnalysisVersions } from './AnalysisVersions';
 import { AnalysisLearning } from './AnalysisLearning';
 import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from '../conversations/OlderConversations.tsx';
@@ -58,23 +59,28 @@ function Evidence({ evidence, thread, inline = false }) {
   </div>;
 }
 
-function Assessment({ analysis, thread, busy, savedItems, canSave, edit, openRecord, onExport, exporting }) {
+function Assessment({ thread, busy, canSave, edit, openRecord, onExport, exporting }) {
+  const [turn, setTurn] = useState(null);
+  const selected = thread?.versions?.find(v => v.turn === turn && !v.current);
+  const analysis = selected?.analysis || thread?.analysis;
+  const savedItems = selected?.savedItems || thread?.savedItems;
   const requirements = analysis?.requirements || [];
-  const lastAnalysisAt = thread?.messages.findLast(item => item.role === 'assistant' && !item.analysisRetained)?.createdAt;
+  const lastAnalysisAt = selected?.at || thread?.messages.findLast(item => item.role === 'assistant' && !item.analysisRetained)?.createdAt;
   return <section className="rna-panel rna-assessment" aria-label="当前评估" aria-busy={busy}>
     <header className="rna-panel-header">
-      <h2><ListChecks size={17} />当前评估</h2>
+      <h2><ListChecks size={17} />{selected ? '历史评估' : '当前评估'}</h2>
       {busy && <span className="rna-updating" role="status">{exporting ? '正在导出' : '正在更新'}</span>}
       {requirements.length > 0 && <div className="rna-exports" role="group" aria-label="导出当前评估">
-        <button type="button" title={exportMessages.docx} disabled={busy} onClick={() => onExport('docx')}>
+        <button type="button" title={exportMessages.docx} disabled={busy} onClick={() => onExport('docx', selected?.turn)}>
           <FileText size={15} aria-hidden="true" />导出 Word
         </button>
-        <button type="button" title={exportMessages.xlsx} disabled={busy} onClick={() => onExport('xlsx')}>
+        <button type="button" title={exportMessages.xlsx} disabled={busy} onClick={() => onExport('xlsx', selected?.turn)}>
           <FileSpreadsheet size={15} aria-hidden="true" />导出 Excel
         </button>
       </div>}
     </header>
     <div className="rna-assessment-body">
+      <AnalysisVersions thread={thread} selected={selected} onSelect={setTurn} busy={busy} />
       {!analysis && <div className="rna-empty-assessment">
         <p>分析结果会在这里更新。</p>
         <small>可逐项核对需求范围、验收条件和承接依据。</small>
@@ -83,7 +89,7 @@ function Assessment({ analysis, thread, busy, savedItems, canSave, edit, openRec
       {requirements.map(requirement => <article className="rna-requirement" key={requirement.id}>
         <div className="rna-requirement-heading">
           <h3>{requirement.title}</h3>
-          {canSave && <button type="button" className="text-button" disabled={busy} onClick={() => edit(requirement.id)}><Pencil size={14} />修改并确认</button>}
+          {!selected && canSave && <button type="button" className="text-button" disabled={busy} onClick={() => edit(requirement.id)}><Pencil size={14} />修改并确认</button>}
         </div>
         {savedItems?.[requirement.id] && <div className="rna-saved">
           <span>{lastAnalysisAt > savedItems[requirement.id].savedAt ? '新分析待确认' : '已保存到需求池'}</span>
@@ -107,12 +113,18 @@ function Assessment({ analysis, thread, busy, savedItems, canSave, edit, openRec
   </section>;
 }
 
+// 只有已知为保留评估的对话才沿用原草稿版本。服务端提交仍严格校验最新会话时间。
+function draftVersion(thread) {
+  const last = thread.messages.at(-1);
+  return last?.analysisRetained && last.createdAt === thread.updatedAt ? thread.assessmentAt || thread.updatedAt : thread.updatedAt;
+}
+
 function ReviewDialog({ item, thread, draft, saved, saving, error, onChange, onClose, onSave, onReload, openRecord }) {
   const dialog = useRef(null);
   const alert = useRef(null);
   const [reviewed, setReviewed] = useState(false);
   const values = { ...item, ...draft?.fields };
-  const changed = draft && draft.updatedAt !== thread.updatedAt && Object.keys(draft.fields).length > 0;
+  const changed = draft && draft.updatedAt !== draftVersion(thread) && Object.keys(draft.fields).length > 0;
   const details = error?.details;
   const latest = details?.latest ?? (changed ? Object.fromEntries(Object.keys(draft.fields).map(field => [field, item[field]])) : null);
   const reload = details?.conflict === 'analysis';
@@ -362,7 +374,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     }
     if (!reviews.has(activeId)) reviews.set(activeId, new Map());
     reviews.get(activeId).set(editingId, {
-      updatedAt: conflict ? thread.updatedAt : draft?.updatedAt ?? thread.updatedAt,
+      updatedAt: conflict ? draftVersion(thread) : draft?.updatedAt ?? draftVersion(thread),
       fields, conflict: conflict ?? draft?.conflict,
     });
     refreshComposer();
@@ -427,10 +439,11 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     }
   }
 
-  async function send(exportFormat) {
+  async function send(exportFormat, analysisTurn) {
     if (exportFormat ? !canSubmit : !canSend) return;
     // 导出仅使用已完成的评估，输入框的文字、资料和技能留给下一次追问。
-    const content = exportFormat ? exportMessages[exportFormat] : message.trim();
+    const prefix = analysisTurn === 0 ? '旧会话留存版 · ' : analysisTurn ? '第 ' + analysisTurn + ' 轮 · ' : '';
+    const content = exportFormat ? prefix + exportMessages[exportFormat] : message.trim();
     const files = exportFormat ? [] : materials;
     const sentDraft = composers.get(composerKey);
     const generation = loadGeneration.current;
@@ -442,6 +455,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
       if (generation !== loadGeneration.current) return;
       const { thread: updated } = await stream.request('/requirement-analysis/chat', {
         ...(activeId && { threadId: activeId }), message: content, materials: attached,
+        ...(analysisTurn != null && { analysisTurn }),
         ...(exportFormat ? { exportFormats: [exportFormat], skillMode: 'none' }
           : canUseSkills && { skillMode: skillChoices.mode, skill: skillChoices.mode === 'manual' ? skill : '' }),
       });
@@ -504,8 +518,9 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
               <a key={file.id} className="rna-artifact" href={file.downloadUrl} download={file.name}
                 onClick={event => { event.preventDefault(); void downloadArtifact(file); }}>
                 <Download size={16} aria-hidden="true" />
-                <span>下载 {file.name}<small>第 {file.version} 版 · {Math.ceil(file.size / 1024)} KB</small></span>
+                <span>下载 {file.name}<small>第 {file.version} 版{file.analysisTurn != null && (file.analysisTurn ? ' · 第 ' + file.analysisTurn + ' 轮评估' : ' · 旧会话留存版')} · {Math.ceil(file.size / 1024)} KB</small></span>
               </a>)}
+            {item.skillDescription && <details className="rna-method"><summary>技能选用说明</summary>{item.skillDescription}</details>}
             {item.role === 'assistant' && item.skillLoads?.length > 0 &&
               <ul className="rna-turn-skills" aria-label="本轮采用的办理方法">
                 {item.skillLoads.map(methodUsed => <li key={methodUsed.id}>{methodUsed.name} · {methodUsed.version}</li>)}
@@ -528,6 +543,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
           const href = materialUrl(material);
           return <li key={material.id}>{href ? <a href={href} download>{material.name}</a> : material.name}
             {material.originalOnly && <small> · 查看原件</small>}
+            {material.coverage && <small> · {material.coverage}</small>}
             {material.truncated && <small> · 已读取部分内容</small>}
           </li>;
         })}</ul>
@@ -553,7 +569,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
       </form>
     </section>
     <div className="rna-sidebar">
-      <Assessment analysis={thread?.analysis} thread={thread} savedItems={thread?.savedItems} busy={!canSubmit}
+      <Assessment key={thread?.id} thread={thread} busy={!canSubmit}
         onExport={send} exporting={pending?.exportFormat}
         canSave={user?.role !== 'viewer'} edit={setEditingId} openRecord={openLatestRequirement} />
       {(threads.length > 0 || nextCursor || historyStatus) && <div className="rna-panel rna-history">
@@ -580,7 +596,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     </div>
     {thread && <AnalysisLearning thread={thread} user={user} openRecord={openRecord} canMaintainSkills={canMaintainSkills} />}
     {editing && !loading && <ReviewDialog item={editing} thread={thread} draft={draft} saved={thread.savedItems?.[editingId]} saving={saving}
-      error={reviewError || (draft?.updatedAt === thread.updatedAt ? draft?.conflict : null)} openRecord={openLatestRequirement}
+      error={reviewError || (draft?.updatedAt === draftVersion(thread) ? draft?.conflict : null)} openRecord={openLatestRequirement}
       onChange={updateDraft} onClose={closeReview} onSave={saveReview} onReload={reloadReview} />}
     </>}
   </>;

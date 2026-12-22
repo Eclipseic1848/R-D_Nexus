@@ -32,7 +32,8 @@ export function analysisSourceAccess(store, canReadRecord, resolveSkillSource = 
       const sourceId = resolveSkillSource(skillId);
       if (sourceId) add(sourceId);
     }
-    const assessments = [...values(value?.analysis?.requirements), ...values(value?.assessment)];
+    const assessments = [...values(value?.analysis?.requirements), ...values(value?.assessment),
+      ...values(value?.previousAssessments).flatMap(snapshot => values(snapshot.analysis?.requirements))];
     for (const assessment of assessments) for (const reference of values(assessment.evidence)) fromEvidence(reference);
     return [...ids];
   }

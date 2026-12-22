@@ -22,6 +22,8 @@
     "eval:agents:all": "node scripts/agent-eval/run.mjs --all"
   },
   "dependencies": {
+    "@tesseract.js-data/chi_sim": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
     "@vectorize-io/hindsight-client": "1.3.1",
     "coremind-ai": "2.5.0",
     "diff": "9.0.0",
@@ -31,6 +33,7 @@
     "partial-json": "0.1.7",
     "react": "19.2.0",
     "react-dom": "19.2.0",
+    "tesseract.js": "7.0.0",
     "undici": "8.14.0",
     "yaml": "2.9.1"
   },
