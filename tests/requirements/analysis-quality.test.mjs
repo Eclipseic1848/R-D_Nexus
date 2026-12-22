@@ -195,3 +195,39 @@ test('建设专项、意向规模与已确认报价即使同额也按各自上�
   assert.ok(result.review.budgets.every(s => s.includes('建设费')));
   assert.match(result.review.notes.join(), /意向规模/u);
 });
+
+test('跨百段的短材料一次核对首尾，不为查下一批重复发起读取', async () => {
+  const materials = Array.from({ length: 117 }, (_, i) => ({
+    id: 'p' + i, materialId: i < 16 ? 'm1' : 'm2', sourceName: '抽查索引', locator: '第 ' + (i + 1) + ' 行',
+    text: i === 116 ? '末段要求登记岗位' : '索引行' + i,
+  }));
+  let count = 0;
+  const result = await analyzeRequirement({ messages: [{ role: 'user', id: 'q', content: '核对附件末段' }], materials }, {
+    run: async ({ input, tools, systemPrompt }) => {
+      count++;
+      assert.equal(tools.some(t => t.name === 'read_requirement_sources'), false);
+      assert.doesNotMatch(systemPrompt, /分析前使用 read_requirement_sources/u);
+      assert.equal(input.sources.at(-1).text, '末段要求登记岗位');
+      assert.equal(input.sources[1].text, '索引行0');
+      return { value: { reply: '已核对', analysis: { requirements: [{ title: '抽查', evidence: [
+        { sourceId: 'p116', quote: '登记岗位', fields: ['scope'] },
+      ] }] } } };
+    },
+  });
+  assert.equal(count, 1);
+  assert.deepEqual(result.runtime.batches.map(b => b.count), [100, 17]);
+  assert.equal(result.analysis.requirements[0].evidence[0].locator, '第 117 行');
+});
+
+test('保留人数后接任职说明的引文，人员配置及共同投入不能证明单项成本，人次不是人数', async () => {
+  const quotes = ['部门 3+2 人不新招，年度 50 万元共同投入','接口 1 人兼运维','累计 12 人次'];
+  const materials = quotes.map((text, i) => ({ id: 'p' + i, text, sourceName: '说明', locator: '第 ' + (i+1) + ' 页' }));
+  const result = await analyzeRequirement({ messages: [{ id: 'u', role: 'user', content: '评估人员' }], materials },
+    { run: async () => ({ value: { reply: '已核对。', analysis: { requirements: materials.map(({ id, text }, i) => ({
+      title: '配置' + i, people: ['3+2 人','1 人','12 人'][i], cost: i ? null : '50 万元',
+      evidence: [{ sourceId: id, quote: text, fields: ['people','cost'] }],
+    })) } } }) });
+  assert.deepEqual(result.analysis.requirements.map(item => item.people), ['3+2 人','1 人',null]);
+  assert.equal(result.analysis.requirements[0].cost, null);
+  assert.deepEqual(result.analysis.requirements[0].evidence[0].fields, ['people']);
+});

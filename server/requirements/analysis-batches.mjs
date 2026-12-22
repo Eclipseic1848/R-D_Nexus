@@ -1,6 +1,6 @@
 import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 
-function groupSources(sources) {
+export function groupSources(sources) {
   const groups = [];
   let chars = 0, group = [];
   for (const row of sources) {
@@ -32,11 +32,21 @@ function batchSkills(skills, bodies) {
   });
 }
 
-export async function runWithBatches(run, request, options, setBatch) {
-  const groups = groupSources(request.input.sources);
+export async function runWithBatches(run, request, options, groups) {
   if (groups.length < 2) return run(request, options);
   const common = request.input.sources.filter(s => !s.materialId);
   const meter = currentAssistantUsage();
+  // 短行很多时，按批整理后一次交给模型。避免前一批寻找尚未提供的末段或重复改写原评估。
+  const total = groups.flat().reduce((sum, s) => sum + s.text.length, 0);
+  if (groups.length <= 2 && total <= 40000) {
+    const batches = groups.map(group => ({ count: group.length, start: group[0].locator, end: group.at(-1).locator }));
+    meter?.recordStep('已按批核对原文位置', {
+      source: '本次分析的附件', action: '逐批清点资料，合并首尾段落及各自的页码、行号',
+      result: batches.map((batch, i) => '第 ' + (i + 1) + ' 批 ' + batch.count + ' 段，截止' + batch.end).join('。'),
+    });
+    const result = await run(request, options);
+    return { ...result, runtime: { ...result.runtime, batches } };
+  }
   const bodies = new Map(), loads = new Map(), rows = new Map();
   const receipts = [], replies = [];
   let runtime, changed = false;
@@ -44,11 +54,10 @@ export async function runWithBatches(run, request, options, setBatch) {
     const label = '第 ' + (index + 1) + '/' + groups.length + ' 批';
     currentAssistantStream()?.signal.throwIfAborted();
     meter?.status('正在分析' + label + '资料');
-    setBatch(group);
     const result = await run({
       ...request, sessionId: request.sessionId && request.sessionId + '-' + index,
       skills: batchSkills(request.skills, bodies), previewText: () => undefined,
-      systemPrompt: request.systemPrompt + '\n本轮分批核对材料。只报告当前批中有依据的需求和本批结论，相关内容与既有条目使用相同名称。平台最终合并各批。没有相关条目时返回空数组。不要推断未读材料。',
+      systemPrompt: request.systemPrompt + '\n本轮分批核对材料。只报告当前批中有依据的需求和本批结论，相关内容与既有条目使用相同名称。平台最终合并各批。若当前批中没有用户要求的原文或末段，直接返回空数组，其余批次由平台接续核对。不要推断未读材料。',
       input: { ...request.input, batch: label, sources: [...common, ...group] },
     }, options);
     const { value } = result;
