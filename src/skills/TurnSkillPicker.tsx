@@ -8,7 +8,7 @@ const SkillCenter = lazy(() => import('./SkillCenter.js'));
 
 type SkillOption = { id: number; namespace: string; slug: string; displayName: string; version: string; lifecycle?: unknown };
 type Options = { skills: SkillOption[]; issue?: string };
-type Selection = { key: string; skill?: SkillOption; issue?: string; retryable?: boolean };
+type Selection = { assistant: string; key: string; skill?: SkillOption; issue?: string; retryable?: boolean };
 
 export function LoadedSkills({ skills }: { skills?: { id: string; name: string; version: string }[] }) {
   return skills?.length ? <ul className="assistant-skill-loads" aria-label="本轮采用的办理方法">
@@ -29,17 +29,24 @@ export function useSkillReceiptFocus(initialTurn: string | undefined, messages: 
 }
 
 export function useTurnSkill(assistant: string, choice: string, enabled: boolean) {
-  const [catalog, setCatalog] = useState<Options>();
+  const [result, setCatalog] = useState<Options & { assistant: string }>();
   const [selection, setSelection] = useState<Selection>();
   const [attempt, setAttempt] = useState(0);
   const mode = choice === 'none' ? 'none' : choice ? 'manual' : 'auto';
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    api('/skill-center?' + new URLSearchParams({ favorite: '1', assistant })).then((result: Options) => {
-      if (active) setCatalog(previous => result.issue ? { skills: previous?.skills || [], issue: result.issue } : result);
-    }).catch((error: Error) => {
-      if (active) setCatalog(previous => ({ skills: previous?.skills || [], issue: error.message }));
+    function report(issue: string, status?: number) {
+      if (active) setCatalog(previous => ({ assistant, issue,
+        skills: previous?.assistant === assistant && status !== 401 && status !== 403 ? previous.skills : [] }));
+    }
+    // 同一轮渲染中已被替换的助手无需再发目录请求。
+    queueMicrotask(() => {
+      if (!active) return;
+      api('/skill-center?' + new URLSearchParams({ favorite: '1', assistant, view: 'picker' })).then((value: Options) => {
+        if (value.issue) report(value.issue);
+        else if (active) setCatalog({ assistant, skills: value.skills });
+      }).catch((error: Error & { status?: number }) => report(error.message, error.status));
     });
     return () => { active = false; };
   }, [assistant, enabled, attempt]);
@@ -48,16 +55,17 @@ export function useTurnSkill(assistant: string, choice: string, enabled: boolean
     if (!enabled || mode !== 'manual') return;
     let active = true;
     api('/skill-center/selection?' + new URLSearchParams({ skill: choice, assistant })).then((result: { skill: SkillOption }) => {
-      if (active) setSelection({ key: choice, skill: result.skill });
+      if (active) setSelection({ assistant, key: choice, skill: result.skill });
     }).catch((error: Error & { status?: number }) => {
-      const retryable = ![400, 403, 404].includes(error.status || 0);
-      if (active) setSelection(previous => ({ key: choice, issue: error.message, retryable,
-        skill: retryable && previous?.key === choice ? previous.skill : undefined }));
+      const retryable = ![400, 401, 403, 404].includes(error.status || 0);
+      if (active) setSelection(previous => ({ assistant, key: choice, issue: error.message, retryable,
+        skill: retryable && previous?.assistant === assistant && previous.key === choice ? previous.skill : undefined }));
     });
     return () => { active = false; };
   }, [assistant, choice, enabled, mode, attempt]);
 
-  const chosen = selection?.key === choice ? selection : undefined;
+  const catalog = enabled && result?.assistant === assistant ? result : undefined;
+  const chosen = enabled && selection?.assistant === assistant && selection.key === choice ? selection : undefined;
   const options = (catalog?.skills || []).filter(item => !item.lifecycle).map(item => ({
     value: [item.id, item.namespace, item.slug].join('/'), name: item.displayName || item.slug, version: item.version, code: item.slug,
   }));

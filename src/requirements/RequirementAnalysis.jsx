@@ -11,6 +11,7 @@ import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort,
 import AssistantReplyActions from '../assistants/AssistantReplyActions.tsx';
 import { TurnSkillPicker, useTurnSkill } from '../skills/TurnSkillPicker.tsx';
 import { assessmentLabels, requirementReplyText } from '../../shared/assistants/planning-reply-text.mjs';
+import { conversationSummary } from '../../shared/conversations/conversation-summary.ts';
 import './requirement-analysis.css';
 
 const maxMaterialBytes = 5 * 1024 * 1024;
@@ -174,9 +175,11 @@ function ReviewDialog({ item, thread, draft, saved, saving, error, onChange, onC
 
 const newComposerKey = entryId => 'new/' + entryId;
 const threadComposerKey = id => 'thread/' + id;
+const historyUrl = '/requirement-analysis?view=summary';
 
 export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, openRecord, refreshWorkspace, incoming, onThreadDeleted, initialSkill = '', initialTurn, canUseSkills, canMaintainSkills, browseSkills, skillReturned, clearSkillLink }) {
   const [threads, setThreads] = useState([]);
+  const [thread, setThread] = useState(null);
   const [nextCursor, setNextCursor] = useState(null);
   const [activeId, setActiveId] = useState(() => threadId ?? analysisDrafts.threads.get(entryId) ?? '');
   const { composers, reviews } = analysisDrafts;
@@ -212,10 +215,10 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
   const messageList = useRef(null);
   const openedTurn = useRef(null);
   const input = useRef(null);
+  const focusAfterChoice = useRef(false);
   const skillBrowse = useRef(null);
   const fileInput = useRef(null);
   const form = useRef(null);
-  const thread = threads.find(item => item.id === activeId);
   const { message = '', materials = [], skill = initialSkill } = composers.get(composerKey) || {};
   const skillChoices = useTurnSkill('analysis', skill, Boolean(canUseSkills));
   useEffect(() => {
@@ -237,26 +240,38 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
   const canSend = !loading && !submitting && !saving && !loadError && (!canUseSkills || !skillChoices.unavailable)
     && (message.trim() || materials.length);
 
-  const load = useCallback(async (requestedId, blocking = Boolean(requestedId)) => {
+  const load = useCallback(async (requestedId, { blocking = Boolean(requestedId), detailOnly = false } = {}) => {
     const generation = Symbol();
     loadGeneration.current = generation;
-    setHistoryRequest({ loading: true, blocking });
+    setHistoryRequest({ loading: true, blocking, detailOnly });
+    if (requestedId) setThread(null);
     try {
-      const { threads: recent, nextCursor: next } = await api('/requirement-analysis');
-      const requested = requestedId && (recent.find(item => item.id === requestedId)
-        || (await api(`/requirement-analysis/${encodeURIComponent(requestedId)}`).catch(error => {
-          if (error.status !== 404) throw error;
+      // 直达原会话时并行读取目录和正文。点选历史只读当前正文，保留翻过的页面。
+      const [page, result] = await Promise.all([
+        !detailOnly && api(historyUrl),
+        requestedId && api(`/requirement-analysis/${encodeURIComponent(requestedId)}`).catch(error => {
+          if (error.status !== 404 || detailOnly) throw error;
           return {};
-        })).thread);
+        }),
+      ]);
       if (generation !== loadGeneration.current) return;
       setHistoryRequest({});
-      setNextCursor(next);
+      if (page) setNextCursor(page.nextCursor);
       if (!requestedId) {
         // 新建时只补入历史。首轮或追问可能先完成，保留本地的最新对话和选择。
-        setThreads(current => mergeConversations(current, recent));
+        setThreads(current => mergeConversations(current, page.threads));
         return;
       }
-      setThreads(requested && !recent.some(item => item.id === requested.id) ? [requested, ...recent] : recent);
+      const requested = result.thread;
+      setThread(requested);
+      setThreads(current => {
+        const rows = page ? page.threads : current;
+        if (!requested) return rows;
+        const summary = conversationSummary(requested);
+        return rows.some(row => row.id === requested.id)
+          ? rows.map(row => row.id === requested.id ? summary : row)
+          : [summary, ...rows];
+      });
       if (requested?.feedbackIds?.length && !requested.analysis) {
         const key = threadComposerKey(requested.id);
         if (!composers.has(key)) composers.set(key, { message: '请根据以上客户反馈和原始附件整理需求。' });
@@ -265,7 +280,8 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
       setMissingThread(Boolean(requestedId && !requested));
     } catch (error) {
       if (generation === loadGeneration.current) {
-        setHistoryRequest({ error: error.message, blocking: blocking || [401, 403].includes(error.status) });
+        const denied = [401, 403].includes(error.status);
+        setHistoryRequest({ error: error.message, blocking: blocking || denied, detailOnly: detailOnly && !denied });
       }
     }
   }, [composers]);
@@ -287,14 +303,33 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     }
     if (list) list.scrollTop = list.scrollHeight;
   }, [activeId, initialTurn, messages.length, pending]);
+  useLayoutEffect(() => {
+    if (focusAfterChoice.current && !loading && !loadError) {
+      focusAfterChoice.current = false;
+      input.current?.focus();
+    }
+  }, [activeId, loading, loadError]);
 
   function chooseThread(id) {
+    if (id && id === activeId && loading) return;
     stream.cancel();
     if (!threadId) analysisDrafts.threads.set(entryId, id);
     setActiveId(id);
     if (canUseSkills) skillChoices.refresh();
     setInputError('');
-    input.current?.focus();
+    focusAfterChoice.current = true;
+    if (id) {
+      load(id, { detailOnly: true });
+    } else {
+      loadGeneration.current = null;
+      setThread(null);
+      if (historyRequest.detailOnly) setHistoryRequest({});
+    }
+  }
+
+  function updateThread(updated) {
+    setThread(updated);
+    setThreads(current => [conversationSummary(updated), ...current.filter(item => item.id !== updated.id)]);
   }
 
   function updateComposer(changes) {
@@ -329,7 +364,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
       const { thread: updated } = await api('/requirement-analysis/confirm', {
         threadId: thread.id, updatedAt: thread.updatedAt, itemId: editingId, fields: draft?.fields || {}, reviewedVersion,
       });
-      setThreads(current => [updated, ...current.filter(item => item.id !== updated.id)]);
+      updateThread(updated);
       reviews.get(activeId)?.delete(editingId);
     } catch (error) {
       if (error.details?.conflict) updateDraft({}, error);
@@ -377,7 +412,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
         ...(activeId && { threadId: activeId }), message: content, materials: attached,
         ...(canUseSkills && { skillMode: skillChoices.mode, skill: skillChoices.mode === 'manual' ? skill : '' }),
       });
-      setThreads(current => [updated, ...current.filter(item => item.id !== updated.id)]);
+      updateThread(updated);
       if (!threadId) analysisDrafts.threads.set(entryId, updated.id);
       setActiveId(updated.id);
       if (composers.get(composerKey) === sentDraft) composers.delete(composerKey);
@@ -414,7 +449,9 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
       </header>
       <div className="rna-messages" role="log" aria-label="对话消息" ref={messageList}>
         {loading && <p className="rna-progress" role="status"><LoaderCircle size={16} />正在读取对话</p>}
-        {loadError && <div className="rna-load-error"><p role="alert">{loadError}</p><button type="button" onClick={() => load(activeId || threadId, true)}>重试读取对话</button></div>}
+        {loadError && <div className="rna-load-error"><p role="alert">{loadError}</p>
+          <button type="button" onClick={() => load(activeId || threadId, { blocking: true, detailOnly: historyRequest.detailOnly })}>重试读取对话</button>
+        </div>}
         {!loading && !loadError && !messages.length && !pending && <div className="rna-welcome">
           <h3>客户想做什么？</h3>
           <p>粘贴客户原话，或上传需求文档。助手会帮你拆分需求、找出要确认的问题，再评估能否承接和需要多少投入。</p>
@@ -476,7 +513,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
         canSave={user?.role !== 'viewer'} edit={setEditingId} openRecord={openLatestRequirement} />
       {(threads.length > 0 || nextCursor || historyStatus) && <div className="rna-panel rna-history">
         <ConversationHistory threads={threads} activeId={activeId} emptyState={historyStatus}
-          disabled={historyRequest.loading || submitting || saving || !!loadError} onChoose={chooseThread} onDeleted={id => {
+          disabled={submitting || saving || (!historyRequest.detailOnly && (historyRequest.loading || !!loadError))} onChoose={chooseThread} onDeleted={id => {
             setThreads(current => current.filter(item => item.id !== id));
             composers.delete(threadComposerKey(id));
             reviews.delete(id);
@@ -488,7 +525,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
           }}>
           {threads.length > 0 && historyStatus}
           <OlderConversations cursor={nextCursor} disabled={loading || submitting || saving} load={async cursor => {
-            const { threads: older, nextCursor: next } = await api('/requirement-analysis?' + new URLSearchParams(conversationQuery(cursor)));
+            const { threads: older, nextCursor: next } = await api(historyUrl + '&' + new URLSearchParams(conversationQuery(cursor)));
             setThreads(current => mergeConversations(current, older));
             setNextCursor(next);
           }} />

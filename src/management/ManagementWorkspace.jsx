@@ -3,6 +3,7 @@ import { ArrowDownToLine, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, F
 import { effectiveManagementOrganizationId, isManagementRole } from '../../shared/organization/account-roles.mjs';
 import { csv, dateText, download, exportRecordList, formatIndicatorValue, formatMappingStatus, formatTestOutcome, newRequestId, previousCalendarDate, showsWorkflowStatus, titleOf, workflowStatus } from '../api/api';
 import { assistantRecordTabs, assistantWorkspaces, businessModules, formProfiles, recordAssistantEntries } from './management';
+import { workModule } from '../../shared/management/modules.mjs';
 import { Badge, Empty } from '../app/App';
 import { WorkspaceTabs } from '../workspace/WorkspaceTabs';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
@@ -31,7 +32,6 @@ const mobileFields = {
 };
 const listNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 12 });
 const effortUnits = { hour: '小时', 'person-hour': '人时', 'person-day': '人日' };
-const workModule = { label: '工作填报', tabs: [{ id: 'logs', label: '工作日报', types: ['WorkLog'], createType: 'WorkLog', columns: ['workFor', 'reportedDate', 'effortValue', 'effortUnit'] }, { id: 'allocations', label: '工作安排', types: ['WorkAllocation'], createType: 'WorkAllocation', columns: ['workAssignee', 'workFor', 'effortValue', 'effortUnit', 'effectiveFrom', 'effectiveTo'] }] };
 
 function MoreTypes({ types, label, create }) {
   const [expanded, setExpanded] = useState(false);

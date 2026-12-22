@@ -66,6 +66,21 @@ test('精简工作区快照不会随知识正文增长，详情仍按授权返�
     drafts.push(item);
   }
   const compact = '/state?includeAudit=0&compactKnowledge=1';
+  const moduleUrl = compact + '&module=D02';
+  const pool = await (await read(moduleUrl)).json();
+  const original = await (await read(compact)).json();
+  assert.equal(pool.workspaceModule, 'D02');
+  assert.deepEqual(pool.records.map(r => r.id), original.records.map(r => r.id));
+  assert.deepEqual(pool.records.filter(r => r.type === 'Requirement'), original.records.filter(r => r.type === 'Requirement'));
+  const reference = pool.records.find(r => r.id === drafts[0].id);
+  assert.ok(reference.knowledgeBodyOmitted);
+  assert.equal(reference.data.nameZh, original.records.find(r => r.id === reference.id).data.nameZh);
+  assert.equal(reference.canEdit, undefined);
+  const same = await (await read(moduleUrl + '&known=' + pool.recordVersion)).json();
+  assert.equal(same.records, undefined);
+  assert.equal(same.recordVersion, pool.recordVersion);
+  assert.deepEqual(same.notifications, pool.notifications);
+  assert.ok((await (await read(compact + '&module=D11&known=' + pool.recordVersion)).json()).records);
   const baseline = Buffer.byteLength(await (await read(compact)).text());
   const body = '知识'.repeat(2000);
   for (const draft of drafts) {
@@ -83,6 +98,9 @@ test('精简工作区快照不会随知识正文增长，详情仍按授权返�
   assert.equal((await (await read('/records/' + id)).json()).record.data.answerText, body);
   assert.equal((await (await read('/knowledge-library?entry=' + id)).json()).item.body, body);
   const member = await login('compact.member');
+  const differentUser = await (await read(moduleUrl + '&known=' + pool.recordVersion, member)).json();
+  assert.notEqual(differentUser.recordVersion, pool.recordVersion);
+  assert.ok(!differentUser.records.some(record => record.id === item.id));
   assert.equal((await read('/records/' + id, member)).status, 404);
   assert.ok(!(await (await read(compact, member)).json()).records.some(record => record.id === item.id));
 });

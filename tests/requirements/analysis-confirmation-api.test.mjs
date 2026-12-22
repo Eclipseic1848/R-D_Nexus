@@ -392,11 +392,22 @@ test('分析引文沿用知识所属需求的实时授权，兼容原有知识�
   app.store.saveThread('manager', orphan);
   assert.equal((await manager('/api/requirement-analysis/' + orphan.id)).status, 404);
   const readRecords = t.mock.method(app.store, 'records');
+  const readMaterials = t.mock.method(app.store, 'availableAnalysisMaterials');
   async function historyIds() {
     readRecords.mock.resetCalls();
     const page = await manager('/api/requirement-analysis');
     assert.equal(page.status, 200);
     assert.equal(readRecords.mock.callCount(), 1, '同一页的来源验权只读取一次业务记录');
+    readRecords.mock.resetCalls();
+    readMaterials.mock.resetCalls();
+    const summary = await manager('/api/requirement-analysis?view=summary');
+    assert.equal(summary.status, 200);
+    assert.equal(readRecords.mock.callCount(), 1);
+    assert.equal(readMaterials.mock.callCount(), 0, '摘要无需读取附件下载状态');
+    assert.deepEqual(summary.data, {
+      threads: page.data.threads.map(({ id, title, updatedAt }) => ({ id, title, updatedAt })),
+      nextCursor: page.data.nextCursor,
+    });
     return page.data.threads.map(thread => thread.id).sort();
   }
   assert.deepEqual(await historyIds(), [...saved.map(row => row.thread.id), manuallyRevised.id].sort());

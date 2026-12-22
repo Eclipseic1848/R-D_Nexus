@@ -137,6 +137,9 @@ test('暂时读不到新记录时可在原地址重试', { timeout: 40_000 }, ()
   await page.goto(url);
   await login();
   await page.getByRole('heading', { name: '需求池', exact: true }).waitFor();
+  // 先打开已有记录，等详情所需的数据读完，再模拟同事新增记录。
+  await page.evaluate(() => { location.hash = 'record/REQ-017'; });
+  await page.locator('.record-heading').waitFor();
   const original = app.store.records().find(item => item.id === 'REQ-017');
   const id = 'REQ-AFTER-WORKSPACE-LOAD';
   app.store.save([{ ...original, id, data: { ...original.data, entityId: id, nameZh: '刚登记的巡检需求' } }]);
@@ -325,6 +328,38 @@ test('同一需求的池列表、详情和两处 CSV 沿用相同业务状态', 
   assert.deepEqual((await receipt.json()).records.map(record => record.id), ['REQ-STATUS-2']);
 }));
 
+test('从项目管理快速返回需求分析，迟到的项目记录不能替换当前模块', { timeout: 45_000 }, () => workspace(async ({ page, url, login }) => {
+  await page.goto(url);
+  await login();
+  const start = page.getByRole('button', { name: '开始分析新需求', exact: true });
+  await start.waitFor();
+  const received = Promise.withResolvers(), release = Promise.withResolvers();
+  const requests = [];
+  await page.route('**/api/state?**', async route => {
+    const module = new URL(route.request().url()).searchParams.get('module');
+    requests.push(module);
+    if (requests.length !== 1) return route.continue();
+    const response = await route.fetch();
+    received.resolve();
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  try {
+    await openSidebarItem(page, '研发交付', '项目管理');
+    await received.promise;
+    await openSidebarItem(page, '研发交付', '需求管理');
+    await start.click();
+    const input = page.getByRole('textbox', { name: '需求或追问' });
+    await input.fill('继续整理需求');
+    const original = await input.elementHandle();
+    release.resolve();
+    await page.waitForLoadState('networkidle');
+    assert.equal(await original.evaluate(el => el.isConnected), true);
+    assert.equal(await input.inputValue(), '继续整理需求');
+    assert.deepEqual(requests, ['D04']);
+  } finally { release.resolve(); }
+}));
+
 test('需求池刷新一次取得首屏；切回窗口合并读取，保存后的新结果不被旧响应覆盖', { timeout: 45_000 }, () => workspace(async ({ app, page, url, login }) => {
   const hits = [];
   app.server.prependListener('request', req => hits.push(req.url));
@@ -335,14 +370,14 @@ test('需求池刷新一次取得首屏；切回窗口合并读取，保存后�
   hits.length = 0;
   await page.reload();
   await pool.waitFor();
-  assert.deepEqual(hits.filter(path => path.startsWith('/api/')), ['/api/state?includeCatalog=1&includeAudit=0&compactKnowledge=1']);
+  assert.deepEqual(hits.filter(path => path.startsWith('/api/')), ['/api/state?includeCatalog=1&includeAudit=0&compactKnowledge=1&module=D02']);
   assert.ok(!hits.some(path => path.includes('PlatformPages')));
   assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').find(entry =>
-    entry.name.endsWith('/api/state?includeCatalog=1&includeAudit=0&compactKnowledge=1'))?.initiatorType), 'link');
+    entry.name.endsWith('/api/state?includeCatalog=1&includeAudit=0&compactKnowledge=1&module=D02'))?.initiatorType), 'link');
 
   const captured = Promise.withResolvers(), release = Promise.withResolvers(), delivered = Promise.withResolvers();
   let requests = 0;
-  await page.route('**/api/state?includeAudit=0&compactKnowledge=1', async route => {
+  await page.route('**/api/state?includeAudit=0&compactKnowledge=1&module=D02&known=*', async route => {
     if (++requests > 1) return route.continue();
     const old = await route.fetch();
     captured.resolve();

@@ -1,6 +1,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readWorkspace } from '../../src/workspace/workspace-refresh.js';
+import { readWorkspace, workspaceModule } from '../../src/workspace/workspace-refresh.js';
+
+test('模块刷新只复用服务器确认未变的记录，切页、岗位变化与待办各自更新', async t => {
+  const previous = { workspaceModule: 'D02', recordVersion: 'v1', records: [{ id: 'REQ-1' }] };
+  const catalog = { version: '1' };
+  assert.equal(workspaceModule('analysis', 'D03'), 'D03');
+  assert.equal(workspaceModule('wence'), 'navigation');
+  assert.equal(workspaceModule('record', 'D02'), '');
+  const answers = [
+    { workspaceModule: 'D02', recordVersion: 'v1', notifications: [{ id: 'TASK-1' }] },
+    { workspaceModule: 'D02', recordVersion: 'v2', records: [], user: { id: 'viewer' } },
+    { workspaceModule: 'D04', recordVersion: 'v3', records: [{ id: 'PROJECT-1' }] },
+  ];
+  const mock = t.mock.method(globalThis, 'fetch', async () => Response.json(answers.shift()));
+  const { state } = await readWorkspace(catalog, 'D02', previous);
+  assert.equal(state.records, previous.records);
+  assert.deepEqual(state.notifications, [{ id: 'TASK-1' }]);
+  assert.deepEqual((await readWorkspace(catalog, 'D02', previous)).state.records, []);
+  assert.deepEqual((await readWorkspace(catalog, 'D04', previous)).state.records, [{ id: 'PROJECT-1' }]);
+  assert.match(mock.mock.calls[0].arguments[0], /module=D02&known=v1$/);
+  assert.match(mock.mock.calls[2].arguments[0], /module=D04$/);
+});
 
 test('工作区首次加载业务字典，后续聚焦只读取状态，字典版本变化时重新加载', async t => {
   const user = { id: 'viewer', role: 'viewer' };
