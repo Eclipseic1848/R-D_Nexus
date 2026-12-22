@@ -63,7 +63,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       && skill.id === analysisMethodId(skill.slug);
   }
 
-  async function withAnalysisDefaults(rows, assistant, query = '') {
+  async function withAnalysisDefaults(rows, assistant, query = '', onUnavailable) {
     if (assistant !== 'analysis') return rows;
     const extra = await Promise.all(analysisMethods.map(async slug => {
       const id = analysisMethodId(slug);
@@ -75,6 +75,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       } catch (error) {
         // 默认方法暂不可见时，其余方法和普通需求分析仍可用。
         if (!(error instanceof SkillHubError)) throw error;
+        if (![403, 404].includes(error.status)) onUnavailable?.();
       }
     }));
     return [...rows, ...extra.filter(Boolean)];
@@ -176,8 +177,8 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
     return favorites.favorite(user, skill.id) || (assistantKey === 'analysis' && analysisDefault(skill)) ? skill : null;
   }
 
-  async function selectable(user, assistantKey = 'analysis', query = '') {
-    const rows = await withAnalysisDefaults(await fromHub(() => favoritesOf(user, query)), assistantKey, query);
+  async function selectable(user, assistantKey = 'analysis', query = '', onUnavailable) {
+    const rows = await withAnalysisDefaults(await fromHub(() => favoritesOf(user, query)), assistantKey, query, onUnavailable);
     const batch = sourceBatch(user);
     return rows.map(row => eligible(user, row, assistantKey, batch)).filter(Boolean)
       .map(skill => ({ ...skill, starred: favorites.favorite(user, skill.id) }));
@@ -202,18 +203,21 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
   }
 
   async function selectForTurn(user, { assistantKey = 'analysis', skill = '', skillMode = skill ? 'manual' : 'auto',
-    query = '', choose, history = [], materials = [], attachmentOnly, runtimeOptions, currentUser = () => user, onQuestion } = {}) {
+    query = '', choose, history = [], materials = [], attachmentOnly, runtimeOptions, currentUser = () => user, onQuestion, onDecision } = {}) {
     if (skillMode === 'none') return [];
     if (!['auto', 'manual'].includes(skillMode)) fail(400, '请选择本轮使用办理方法的方式。');
     const manual = skillMode === 'manual';
-    let rows;
+    let rows, partial = false, invalid = false;
     try {
-      rows = manual ? [await selectedForAssistant(user, skill, assistantKey)] : await selectable(user, assistantKey);
+      rows = manual ? [await selectedForAssistant(user, skill, assistantKey)] : await selectable(user, assistantKey, '', () => { partial = true; });
     } catch (error) {
-      if (!manual && error.status === 502) return [];
+      if (!manual && error.status === 502) { onDecision?.({ reason: 'unavailable' }); return []; }
       throw error;
     }
-    if (!rows.length) return [];
+    if (!rows.length) {
+      onDecision?.(partial ? { reason: 'unavailable' } : { reason: 'empty', count: 0 });
+      return [];
+    }
     const metadata = rows.map(item => ({ id: item.id, name: item.displayName,
       description: item.assistantScenarios?.[assistantKey] || item.summary, selected: manual }));
     // 首轮只交材料时先拆分。另有个人方法仍按场景判断，不能仅因上传了文件就做能力匹配。
@@ -227,7 +231,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
         const description = (item.name + ' ' + item.description).toLowerCase();
         return { item, score: [...terms].filter(term => description.includes(term)).length };
       }).sort((left, right) => right.score - left.score).map(row => row.item);
-      decision = choose ? await choose(ranked) : await chooseTurnSkills(ranked, { assistantKey, message: query, history, materials }, runtimeOptions);
+      decision = choose ? await choose(ranked) : await chooseTurnSkills(ranked, { assistantKey, message: query, history, materials, onInvalid: () => { invalid = true; } }, runtimeOptions);
     }
     const actor = currentUser();
     if (actor?.id !== user.id) fail(401, '请重新登录。');
@@ -237,6 +241,9 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
     const picked = Array.isArray(decision) ? decision : decision.ids;
     const ids = new Set(split ? [split.id, ...picked] : picked);
     if (decision.question && !ids.size) onQuestion?.(decision.question, decision.runtime);
+    onDecision?.({ count: rows.length, reason: manual ? 'manual' : split ? 'upload'
+      : ids.size ? 'auto' : decision.question ? 'clarify' : invalid ? 'invalid' : 'unmatched',
+      ...(partial && { partial }) });
     const candidates = new Map(rows.map(item => [item.id, item]));
     return [...ids].map(id => candidates.get(id)).filter(item => item && eligible(actor, item, assistantKey)).map(item => {
       const useDefault = assistantKey === 'analysis' && analysisDefault(item);

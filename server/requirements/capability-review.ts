@@ -6,8 +6,8 @@ type Citation = { sourceId: string; fields: string[]; sourceName: string; locato
 type Assessment = { id: string; acceptanceCriteria: string; title: string; scope?: string; capability: string; evidence: Citation[] };
 
 const exclusive = /(?:仅|只)(?:能|允许)?(?:使用|按|采用|依据|参考|根据|以|用)[^。，；\n]{0,18}(?:新|本次|本轮|刚上传)[^。，；\n]{0,8}(?:手册|版本|资料|报告|附件|证据|文件)/u;
-const withdraw = /(?:已失效|不再(?:使用|采用|引用|有效|适用)|停止使用|撤回|作废)/u;
-const hypothetical = /(?:并未|尚未|没有|不要|不能只|是否|如果|假如|取消作废|[未不]作废|[吗？?])/u;
+const withdraw = /(?:失效|不再(?:使用|采用|引用|有效|适用|(?:作为|用作)(?:能力)?(?:判断|匹配|评估|核对|证明)?(?:的)?(?:依据|证据))|停止使用|撤回|作废|废止|(?:已)?被[^。；，]{1,32}(?:替代|取代|替换))/u;
+const hypothetical = /(?:并未|尚未|没有|不要|未失效|未被|未废止|别废止|不能废止|不能作废|不能只|是否|如果|假如|取消作废|[未不]作废|[吗？?])/u;
 const versionTags = (text: string): string[] => text.toLowerCase().match(/v\d+(?:\.\d+)*/gu) || [];
 
 // 作废只改变当前的能力取证范围。保留采购条款、旧评估和原附件供追溯。
@@ -24,16 +24,27 @@ export function capabilitySources(messages: Turn[], sources: Source[]) {
     for (const clause of (turn.content || '').split(/[，。；！\n]/u)) {
       if (hypothetical.test(clause)) continue;
       if (uploads.length && exclusive.test(clause)) only = new Set();
-      if (!withdraw.test(clause)) continue;
+      const replaced = /(?:替代|取代|替换)(?:掉|了)?([^。；，]+)/u.exec(clause);
+      if (!withdraw.test(clause) && !replaced) continue;
       const previous = [...seen].filter(id => files.has(id));
-      const named = previous.filter(id => clause.includes(files.get(id)!.sourceName));
-      const versions = versionTags(clause);
+      const subject = (clause.includes('被') ? clause.split(/(?:已)?被/u, 1)[0] : replaced?.[1] || clause).toLowerCase();
+      const named = previous.filter(id => {
+        const name = files.get(id)!.sourceName.toLowerCase().replace(/\.[a-z][a-z0-9]*$/u, '');
+        return name && subject.includes(name);
+      });
+      const versions = versionTags(subject);
       // 同一版本号可能对应多个产品，优先使用明确的文件名称。
       const obsolete = named.length ? named : previous.filter(id => {
         const file = files.get(id)!;
         const tags = versionTags(file.sourceName + ' ' + file.text.split('\n', 1)[0]);
         return versions.some(v => tags.includes(v));
       });
+      // “旧版作废”只在同一产品有明确的新旧文件对应时处理，不连带撤销其他产品。
+      if (!obsolete.length && /(?:旧版|旧手册|原版本|上一版)/u.test(subject)) {
+        const family = (name: string) => name.toLowerCase().replace(/v\d+(?:\.\d+)*|\s+|\.[a-z]+$/gu, '');
+        const incoming = uploads.map(id => family(files.get(id)?.sourceName || '')).filter(Boolean);
+        obsolete.push(...previous.filter(id => incoming.includes(family(files.get(id)!.sourceName))));
+      }
       for (const id of obsolete) retired.add(id);
     }
     for (const id of uploads) {

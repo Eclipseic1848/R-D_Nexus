@@ -39,6 +39,7 @@ import { discussionCapabilities } from '../shared/assistants/discussion-capabili
 import { canReadSharedKnowledge, knowledgeReadGrant } from './knowledge/knowledge-access.ts';
 import { isSignedPrice, signedPriceOptions } from './sales/signed-price.ts';
 import { previewRoster } from './organization/roster-preview.ts';
+import { refreshCounts } from './requirements/analysis-review.mjs';
 import { prepareAnalysisConfirmation } from './requirements/analysis-confirmation.mjs';
 import { createAnalysisLearning } from './requirements/analysis-learning.mjs';
 import { createProjectPlanningWorkspace } from './projects/project-planning-workspace.mjs';
@@ -1557,15 +1558,14 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
             return { ...material, ...(fileId && { downloadUrl: `/api/files/${fileId}` }) };
           });
           store.saveAnalysisOrigin(next.id, { ...snapshot, materials, confirmedAt, recordVersion: outcome.record.version, fingerprint });
+          const requirements = thread.analysis.requirements.map(item => item.id === input.itemId ? snapshot.assessment : item);
           store.saveThread(user.id, {
             ...thread,
             ...(knowledgeDependencies.length && { knowledgeDependencies }),
-            updatedAt: confirmedAt,
+            updatedAt: confirmedAt, assessmentAt: confirmedAt,
+            ...(thread.review && { review: refreshCounts(thread.review, requirements) }),
             savedItems: { ...thread.savedItems, [input.itemId]: { recordId: next.id, savedAt: confirmedAt } },
-            analysis: {
-              ...thread.analysis,
-              requirements: thread.analysis.requirements.map(item => item.id === input.itemId ? snapshot.assessment : item),
-            },
+            analysis: { ...thread.analysis, requirements },
           });
         });
         return send(target ? 200 : 201, { recordId: next.id, thread: analysisWorkspace.thread(user, thread.id) });

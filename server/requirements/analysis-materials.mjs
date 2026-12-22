@@ -1,5 +1,8 @@
 import { execFile } from 'node:child_process';
-import { extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { mkdtemp, copyFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { extname, join } from 'node:path';
 import { MAX_BUSINESS_SPREADSHEET_BYTES } from '../../shared/imports/business-import.mjs';
 import { lineLocation } from './evidence-location.ts';
 
@@ -7,6 +10,8 @@ export const MAX_ANALYSIS_MATERIAL_BYTES = 5 * 1024 * 1024;
 const MAX_TEXT_LENGTH = 40_000;
 const MAX_EXCERPTS = 100;
 const MAX_PASSAGE_LENGTH = 2_000;
+const limits = detailed => detailed ? { characters: 160_000, passages: 1000 }
+  : { characters: MAX_TEXT_LENGTH, passages: MAX_EXCERPTS };
 const TEXT_TYPES = new Set(['.txt', '.md', '.csv']);
 const OFFICE_TYPES = new Set(['.docx', '.xlsx', '.pptx', '.pdf']);
 
@@ -53,12 +58,13 @@ function* textPassages(text, preciseLines) {
   if (passage.trim()) yield excerpt();
 }
 
-function collectPassages(passages) {
+function collectPassages(passages, detailed) {
+  const maximum = limits(detailed);
   const excerpts = [];
   let used = 0;
   for (const passage of passages) {
     if (!passage.text) continue;
-    if (excerpts.length >= MAX_EXCERPTS || used + passage.text.length > MAX_TEXT_LENGTH) {
+    if (excerpts.length >= maximum.passages || used + passage.text.length > maximum.characters) {
       return { excerpts, truncated: true };
     }
     excerpts.push(passage);
@@ -76,7 +82,9 @@ import sys
 import warnings
 import zipfile
 
-file_type, max_chars, max_excerpts, max_passage = sys.argv[1:]
+file_type, max_chars, max_excerpts, max_passage, detailed = sys.argv[1:]
+pages, images = [], {}
+image_bytes = 0
 max_chars, max_excerpts, max_passage = map(int, (max_chars, max_excerpts, max_passage))
 data = sys.stdin.buffer.read()
 warnings.filterwarnings("ignore")
@@ -99,7 +107,7 @@ def read_pdf():
     if file.is_encrypted:
         raise MaterialError("PDF 已加密，请上传已解除密码的副本。")
     for number, page in enumerate(file.pages, 1):
-        if number > 120:
+        if number > (480 if detailed else 120):
             return True
         yield f"第 {number} 页", page.extract_text() or ""
     return False
@@ -156,16 +164,52 @@ def read_slides():
                 for row in shape.findall("a:graphic/a:graphicData/a:tbl/a:tr", ns):
                     yield " ｜ ".join(text_frame(cell.find("a:txBody", ns)) for cell in row.findall("a:tc", ns))
 
-    # 以文稿中的关系顺序定位原始页码，跳过隐藏页，不读取备注和图片。
+    # 只读取可见页的内嵌图片，按部件去重。外链、隐藏页和备注不参与识别。
+    def picture(part, node):
+        global image_bytes
+        from docx.image.image import Image
+        blip = node.find("p:blipFill/a:blip", ns)
+        if blip is None:
+            return None
+        relation = part.rels.get(blip.get("{%s}embed" % ns["r"]))
+        if not relation or relation.is_external or relation.reltype != RELATIONSHIP_TYPE.IMAGE:
+            return None
+        target = relation.target_part
+        key = str(target.partname)
+        if key in images:
+            return key
+        if target.content_type not in {"image/png", "image/jpeg"} or len(images) >= 32:
+            return None
+        blob = target.blob
+        if image_bytes + len(blob) > 6 * 1024**2:
+            return None
+        try:
+            img = Image.from_blob(blob)
+            if img.px_width * img.px_height > 10000000 or min(img.px_width, img.px_height) < 16:
+                return None
+        except Exception:
+            return None
+        image_bytes += len(blob)
+        images[key] = base64.b64encode(blob).decode("ascii")
+        return key
+
+    # 以文稿中的关系顺序定位原始页码。
     root = etree.fromstring(presentation.blob, parser)
     for number, ref in enumerate(root.findall("p:sldIdLst/p:sldId", ns), 1):
         rel = presentation.rels[ref.attrib["{%s}id" % ns["r"]]]
         if rel.is_external or rel.reltype != RELATIONSHIP_TYPE.SLIDE:
             raise ValueError()
         slide = etree.fromstring(rel.target_part.blob, parser)
-        if slide.get("show") in {"0", "false"}:
+        if slide.get("show") in {"0", "false", "off"}:
+            if detailed:
+                pages.append({"number": number, "hidden": True})
             continue
-        yield f"第 {number} 张幻灯片", "\n".join(shape_text(slide.find("p:cSld/p:spTree", ns)))
+        shapes = slide.find("p:cSld/p:spTree", ns)
+        text = "\n".join(shape_text(shapes))
+        if detailed:
+            pages.append({"number": number, "hasText": bool(text.strip()),
+                          "pictures": [picture(rel.target_part, node) for node in shapes.iterfind(".//p:pic", ns)]})
+        yield f"第 {number} 张幻灯片", text
 
 def open_excel():
     from openpyxl import load_workbook
@@ -321,6 +365,8 @@ try:
     else:
         source = {".pdf": read_pdf, ".docx": read_word, ".xlsx": read_excel, ".pptx": read_slides}[file_type]
         result = collect(source())
+        if pages:
+            result.update(pages=pages, images=images)
 except MaterialError as error:
     result = {"error": str(error)}
 except ImportError:
@@ -330,14 +376,14 @@ except Exception:
 print(json.dumps(result, ensure_ascii=False))
 `;
 
-function readOffice(type, bytes) {
+function readOffice(type, bytes, detailed = false) {
   const allowed = new Set(['path', 'systemroot', 'windir', 'appdata', 'userprofile', 'homedrive', 'homepath', 'home']);
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => allowed.has(name.toLowerCase())));
   return new Promise((resolve, reject) => {
     const child = execFile('python', [
       '-E', '-P', '-X', 'utf8', '-c', OFFICE_READER,
-      type, String(MAX_TEXT_LENGTH), String(MAX_EXCERPTS), String(MAX_PASSAGE_LENGTH),
-    ], { timeout: 12000, maxBuffer: 4 * 1024 * 1024, env, windowsHide: true, encoding: 'utf8' }, (error, output) => {
+      type, String(limits(detailed).characters), String(limits(detailed).passages), String(MAX_PASSAGE_LENGTH), detailed ? '1' : '',
+    ], { timeout: 12000, maxBuffer: (detailed ? 12 : 4) * 1024 * 1024, env, windowsHide: true, encoding: 'utf8' }, (error, output) => {
       if (error) {
         reject(new Error(error.code === 'ENOENT'
           ? '暂时无法读取办公文档，请导出为文本后重试。'
@@ -355,6 +401,68 @@ function readOffice(type, bytes) {
     child.stdin.on('error', () => {});
     child.stdin.end(bytes);
   });
+}
+
+async function recognizePictures(images) {
+  const directory = await mkdtemp(join(tmpdir(), 'nexus-ocr-'));
+  try {
+    // 识别器要求多语种字库位于同一目录。只复制本机随包字库，图片始终走标准输入。
+    for (const { default: language } of await Promise.all([import('@tesseract.js-data/chi_sim'), import('@tesseract.js-data/eng')])) {
+      const file = language.code + '.traineddata.gz';
+      await copyFile(join(language.langPath, '..', '4.0.0_best_int', file), join(directory, file));
+    }
+    const reader = fileURLToPath(new URL('./slide-ocr.mjs', import.meta.url));
+    return await new Promise(resolve => {
+      const child = execFile(process.execPath, [reader, directory], {
+        env: { SystemRoot: process.env.SystemRoot }, windowsHide: true, timeout: 30000, maxBuffer: 1024 * 1024,
+      }, (_error, stdout) => resolve(stdout));
+      child.stdin.on('error', () => {});
+      child.stdin.end(JSON.stringify(images));
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+async function readPictures(result) {
+  const { images } = result;
+  delete result.images;
+  const recognized = new Map();
+  if (Object.keys(images).length) {
+    const output = await recognizePictures(images);
+    // 超时也保留已完整返回的页图，未完成部分明确列出。
+    for (const line of output.split('\n')) {
+      if (!line) continue;
+      try {
+        const { key, text } = JSON.parse(line);
+        if (text) recognized.set(key, text);
+      } catch { /* 忽略未传输完整的最后一条。 */ }
+    }
+  }
+  const visible = result.pages.filter(page => !page.hidden);
+  let total = 0, read = 0;
+  const pending = [];
+  const passages = [];
+  for (const page of visible) {
+    const { pictures } = page;
+    page.pictures = pictures.length;
+    page.recognized = 0;
+    total += pictures.length;
+    for (const [i, key] of pictures.entries()) {
+      const text = recognized.get(key);
+      if (!text) continue;
+      read++;
+      page.recognized++;
+      passages.push({ location: '第 ' + page.number + ' 张幻灯片 · 图片 ' + (i + 1) + '（文字识别）', text });
+    }
+    if (pictures.length > page.recognized || (!page.hasText && !page.recognized)) pending.push(page.number);
+  }
+  const combined = collectPassages([...result.excerpts, ...passages], true);
+  result.excerpts = combined.excerpts;
+  result.truncated ||= combined.truncated;
+  result.coverage = '可见 ' + visible.length + ' 页，跳过隐藏页 ' + (result.pages.length - visible.length)
+    + ' 页，' + total + ' 张图片中 ' + read + ' 张识别出文字'
+    + (pending.length ? '。第 ' + pending.join('、') + ' 页有空白或未识别的内容，请对照原件核实' : '');
 }
 
 function materialBytes(content, maxBytes = MAX_ANALYSIS_MATERIAL_BYTES) {
@@ -388,7 +496,7 @@ export function businessSpreadsheetTemplate(headings) {
   return readOffice('import-template', JSON.stringify(headings));
 }
 
-export async function parseAnalysisMaterial({ name, content } = {}, { preciseLines = false } = {}) {
+export async function parseAnalysisMaterial({ name, content } = {}, { preciseLines = false, detailed = false } = {}) {
   if (typeof name !== 'string' || !name.trim() || name.length > 255) throw new Error('请使用有效的资料文件名。');
   const type = extname(name).toLowerCase();
   if (!supportsMaterialText(name)) {
@@ -397,7 +505,8 @@ export async function parseAnalysisMaterial({ name, content } = {}, { preciseLin
   const bytes = materialBytes(content);
   let result;
   if (OFFICE_TYPES.has(type)) {
-    result = await readOffice(type, bytes);
+    result = await readOffice(type, bytes, detailed);
+    if (result.pages) await readPictures(result);
   } else {
     let text;
     try {
@@ -406,9 +515,11 @@ export async function parseAnalysisMaterial({ name, content } = {}, { preciseLin
     } catch {
       throw new Error('文本编码无法识别，请另存为 UTF-8 后重试。');
     }
-    result = collectPassages(textPassages(text, preciseLines));
+    result = collectPassages(textPassages(text, preciseLines), detailed);
   }
+  if (detailed && result.truncated) throw new Error('这份资料只读到部分内容，请按章节或工作表拆分上传后再分析。');
   if (!result.excerpts.length) {
+    if (result.pages) throw new Error('幻灯片没有可辨认的文字，请上传清晰图片或补充对应页的原文。');
     throw new Error(type === '.pdf'
       ? 'PDF 没有可复制的文字，请上传文字版或粘贴相关内容。'
       : '资料里没有可读取的内容。');

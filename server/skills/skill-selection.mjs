@@ -13,7 +13,7 @@ function selectionFlags(value, methods, analysis) {
     && value.uses.every(flag => typeof flag === 'boolean')) return value.uses;
 }
 
-export async function chooseTurnSkills(candidates, { assistantKey = 'analysis', message, history = [], materials = [] },
+export async function chooseTurnSkills(candidates, { assistantKey = 'analysis', message, history = [], materials = [], onInvalid },
   { run = runCoreMindJson, ...options } = {}) {
   if (!candidates.length) return { ids: [] };
   const analysis = assistantKey === 'analysis';
@@ -43,6 +43,7 @@ export async function chooseTurnSkills(candidates, { assistantKey = 'analysis', 
   const { value, runtime } = result ?? {};
   const flags = selectionFlags(value, methods, analysis);
   if (!flags) {
+    onInvalid?.();
     if (!analysis) throw Object.assign(new Error('暂时无法判断办理方法的适用范围，请重试'), { status: 502 });
     currentAssistantUsage()?.recordStep('已核对候选办理方法', {
       source: `本轮可用的 ${methods.length} 项候选方法`, action: '将自动选用结果与候选名单核对',
