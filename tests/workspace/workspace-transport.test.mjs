@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
-import { catalog } from '../../server/ontology/catalog.mjs';
+import { catalog as ontology } from '../../server/ontology/catalog.mjs';
 import { projectModule } from '../../server/workspace/module-records.mjs';
 import { pageTourContext } from '../../src/onboarding/page-context.js';
 import { createApp } from '../../server/index.mjs';
@@ -115,7 +115,7 @@ test('项目计划的摘要保留教程需要的编辑与冻结状态，权限�
   ]) {
     const record = { id: 'p', type: 'Project', canEdit, frozen, data: { nameZh: '试点项目', description: '项目范围' } };
     const state = { user: { role }, records: [record], notifications: [] };
-    const tour = project => pageTourContext({ route: 'project-planning/p', state, byId: { p: project }, catalog });
+    const tour = project => pageTourContext({ route: 'project-planning/p', state, byId: { p: project }, catalog: ontology });
     assert.equal(Boolean(tour(record)), enabled);
     projectModule(state, 'D02');
     assert.deepEqual(tour(state.records[0]), tour(record));
