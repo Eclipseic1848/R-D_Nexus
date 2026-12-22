@@ -1407,7 +1407,10 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         return send(201, { threadId: thread.id });
       }
       if (route === '/api/requirement-analysis' && req.method === 'GET') {
-        return send(200, analysisWorkspace.threads(user.id, user, conversationCursor(Object.fromEntries(requestUrl.searchParams))));
+        const summary = requestUrl.searchParams.get('view') === 'summary';
+        const page = analysisWorkspace.threads(user.id, user, conversationCursor(Object.fromEntries(requestUrl.searchParams)), summary);
+        if (summary) return await sendWorkspaceJson(req, res, JSON.stringify(page), elapsed);
+        return send(200, page);
       }
       if (route === '/api/requirement-analysis/chat' && req.method === 'POST') {
         const thread = await analysisWorkspace.chat(user, await bodyOf(req),
@@ -1454,10 +1457,10 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         if (action === 'chat' && req.method === 'POST') return send(200, { thread: await planning.chat(user, requirementId, await bodyOf(req), readCurrentUser) });
         if (action === 'confirm' && req.method === 'POST') return send(200, planning.confirm(user, requirementId, await bodyOf(req)));
       }
-      const analysisRoute = /^\/api\/requirement-analysis\/([a-f0-9-]+)(?:\/materials\/([a-f0-9-]+))?$/.exec(route);
+      const analysisRoute = /^\/api\/requirement-analysis\/([a-zA-Z0-9_-]+)(?:\/materials\/([a-f0-9-]+))?$/.exec(route);
       if (analysisRoute && req.method === 'GET') {
         const [, threadId, materialId] = analysisRoute;
-        if (!materialId) return send(200, { thread: analysisWorkspace.thread(user, threadId) });
+        if (!materialId) return await sendWorkspaceJson(req, res, JSON.stringify({ thread: analysisWorkspace.thread(user, threadId) }), elapsed);
         const file = analysisWorkspace.material(user, threadId, materialId);
         store.audit(user.id, 'file.download', threadId, '成功', `下载分析附件：${file.name}`);
         res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.content.length, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });

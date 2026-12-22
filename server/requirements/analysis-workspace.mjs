@@ -4,6 +4,7 @@ import { parseAnalysisMaterial } from './analysis-materials.mjs';
 import { quoteLocation } from './evidence-location.ts';
 import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { conversationPage, conversationPageSize } from '../conversations/conversation-page.mjs';
+import { conversationSummary } from '../../shared/conversations/conversation-summary.ts';
 import { requirementReplyText } from '../../shared/assistants/planning-reply-text.mjs';
 
 const kind = 'requirement-analysis';
@@ -68,11 +69,14 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
     return thread;
   }
   return {
-    threads(username, user, before) {
+    threads(username, user, before, summary = false) {
       const rows = store.threads(username, kind, null, null, { before, limit: conversationPageSize + 1 });
       // 只在本页复用业务记录，来源权限仍逐条核对，下一次请求重新读取。
       const records = rows.length ? store.records() : [];
-      return conversationPage(rows, thread => canReadSources(user, thread, records) && view(store, thread));
+      return conversationPage(rows, thread => {
+        if (!canReadSources(user, thread, records)) return null;
+        return summary ? conversationSummary(thread) : view(store, thread);
+      });
     },
     thread: (user, id) => view(store, readableThread(user, id)),
     material(user, threadId, materialId) {

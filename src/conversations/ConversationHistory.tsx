@@ -1,14 +1,8 @@
 import { ChevronDown, History, Plus } from 'lucide-react';
+import { conversationTitle, type HistoryThread } from '../../shared/conversations/conversation-summary.ts';
 import { dateText } from '../api/api.js';
 import ConversationDelete from './ConversationDelete.tsx';
 import './conversation-history.css';
-
-type Thread = {
-  id: string;
-  title?: string;
-  updatedAt?: string;
-  messages?: { role: string; content?: string; message?: string }[];
-};
 
 export function ConversationTitle({ title }: { title: string }) {
   return title.length > 32
@@ -17,7 +11,7 @@ export function ConversationTitle({ title }: { title: string }) {
 }
 
 export default function ConversationHistory({ id, threads, activeId, disabled, onChoose, onDeleted, label = '历史对话', onOpenChange, emptyState, children }: {
-  id?: string; threads: Thread[]; activeId?: string | null; disabled?: boolean; label?: string; children?: React.ReactNode;
+  id?: string; threads: HistoryThread[]; activeId?: string | null; disabled?: boolean; label?: string; children?: React.ReactNode;
   onChoose: (threadId: string) => void; onDeleted: (threadId: string) => void;
   onOpenChange?: (open: boolean) => void;
   emptyState?: React.ReactNode;
@@ -27,9 +21,7 @@ export default function ConversationHistory({ id, threads, activeId, disabled, o
       <summary><History size={16} aria-hidden="true" /><span>{label}</span><ChevronDown className="conversation-chevron" size={15} aria-hidden="true" /></summary>
       {threads.length ? <ul aria-label={label} tabIndex={id ? -1 : undefined}>
         {threads.map(thread => {
-          const first = thread.messages?.find(item => item.role === 'user');
-          const firstLine = (first?.content || first?.message || '').split(/\r?\n/u, 1)[0];
-          const title = (thread.title === firstLine.slice(0, 45) ? firstLine : thread.title) || firstLine || '对话';
+          const title = conversationTitle(thread);
           return <li className="conversation-history-row" key={thread.id}>
             <button type="button" className="conversation-history-open" title={title} disabled={disabled}
               aria-current={activeId === thread.id ? 'true' : undefined} onClick={() => onChoose(thread.id)}>

@@ -6,7 +6,8 @@ import { createApp } from '../../../server/index.mjs';
 import { seedRecords } from '../../../server/fixtures/seed.mjs';
 import { returningUserPage } from '../fixtures/returning-user.mjs';
 
-const historyUrl = '**/api/requirement-analysis';
+const analysisUrl = '**/api/requirement-analysis';
+const historyUrl = analysisUrl + '?view=summary';
 
 async function setup(t) {
   const password = randomBytes(18).toString('base64url');
@@ -27,7 +28,7 @@ async function setup(t) {
   await page.getByLabel('密码', { exact: true }).fill(password);
   await button('登录').click();
   await button('开始分析新需求').waitFor();
-  return { page, origin, previous, button, release, input: page.getByLabel('需求或追问') };
+  return { page, origin, previous, button, release, store: app.store, input: page.getByLabel('需求或追问') };
 }
 
 test('新分析可在历史返回前上传并发送，迟到的历史不覆盖新答复和待发追问', { timeout: 35000 }, async t => {
@@ -40,7 +41,7 @@ test('新分析可在历史返回前上传并发送，迟到的历史不覆盖�
     await route.fulfill({ response });
   }, { times: 1 });
   let sent;
-  await page.route(historyUrl + '/chat', route => {
+  await page.route(analysisUrl + '/chat', route => {
     sent = route.request().postDataJSON();
     const thread = { ...previous, id: randomUUID(), title: sent.message,
       messages: [{ id: randomUUID(), role: 'assistant', content: '已整理新工单。' }] };
@@ -111,4 +112,58 @@ test('历史返回权限错误时不能继续发送或上传', { timeout: 35000 
   release.resolve();
   await page.getByText(previous.title, { exact: true }).waitFor();
   assert.equal(await input.isEditable(), true);
+});
+
+test('历史仅取摘要，切换时忽略迟到正文，失败后按当前权限重读并保留追问', { timeout: 35000 }, async t => {
+  const { page, input, store, button, previous, release } = await setup(t);
+  const title = '巡检班组归档工单'.repeat(8);
+  const next = { ...previous, id: randomUUID(), title: title.slice(0, 45),
+    messages: [{ id: randomUUID(), role: 'user', content: title + '\n客户的详细说明' }] };
+  store.saveThread('manager', next);
+  const paths = [];
+  page.on('request', request => {
+    const { pathname, search } = new URL(request.url());
+    if (pathname.startsWith('/api/requirement-analysis')) paths.push(pathname + search);
+  });
+  const response = page.waitForResponse(historyUrl);
+  await button('开始分析新需求').click();
+  const { threads } = await (await response).json();
+  assert.deepEqual(threads.find(row => row.id === next.id), { id: next.id, title, updatedAt: next.updatedAt });
+  const choose = name => page.locator('.conversation-history-open[title="' + name + '"]').click();
+  const slow = analysisUrl + '/' + previous.id;
+  const received = Promise.withResolvers();
+  await page.route(slow, async route => {
+    const result = await route.fetch();
+    received.resolve();
+    await release.promise;
+    await route.fulfill({ response: result });
+  }, { times: 1 });
+  assert.deepEqual(paths, ['/api/requirement-analysis?view=summary']);
+  await choose(previous.title);
+  await received.promise;
+  assert.equal(await input.isEditable(), false);
+  await choose(previous.title);
+  await choose(title);
+  const message = page.getByRole('log').getByText('客户的详细说明');
+  await message.waitFor();
+  assert.equal(paths.filter(path => path.endsWith('/' + previous.id)).length, 1, '读取中重复点同一行不再请求');
+  await input.fill('补充归档时间');
+  const late = page.waitForResponse(slow);
+  release.resolve();
+  await (await late).finished();
+  await page.waitForFunction(() => document.activeElement?.value === '补充归档时间');
+  assert.equal(await message.isVisible(), true);
+  await button('新对话').click();
+  assert.equal(await input.inputValue(), '');
+  const url = analysisUrl + '/' + next.id;
+  await page.route(url, route => route.fulfill({ status: 503, json: { error: '正文暂时无法读取' } }), { times: 1 });
+  await choose(title);
+  await page.getByRole('alert').filter({ hasText: '正文暂时无法读取' }).waitFor();
+  assert.equal(await input.isEditable(), false);
+  assert.equal(await message.count(), 0);
+  store.saveThread('manager', { ...next, messages: [...next.messages, { id: randomUUID(), role: 'assistant', content: '原会话已有新答复' }] });
+  await button('重试读取对话').click();
+  await page.getByText('原会话已有新答复').waitFor();
+  assert.equal(await input.inputValue(), '补充归档时间');
+  assert.equal(paths.filter(path => path.includes('?')).length, 1, '切换及重试时无需重取列表');
 });
