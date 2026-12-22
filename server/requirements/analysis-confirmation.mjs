@@ -26,7 +26,7 @@ export function prepareAnalysisConfirmation(thread, input, username) {
   if (thread?.kind !== 'requirement-analysis' || thread.id !== input.threadId) {
     fail(404, '找不到这次需求分析，请重新选择会话');
   }
-  if (input.updatedAt !== thread.updatedAt && (!thread.assessmentAt || input.updatedAt !== thread.assessmentAt)) fail(409, '对话有新的分析结果，请重新核对后保存', { conflict: 'analysis' });
+  if (input.updatedAt !== thread.updatedAt) fail(409, '对话有新的分析结果，请重新核对后保存', { conflict: 'analysis' });
   const current = thread.analysis?.requirements.find(item => item.id === input.itemId);
   if (!current) fail(404, '找不到这项待确认需求，请重新选择');
   if (!input.fields || typeof input.fields !== 'object' || Array.isArray(input.fields)) fail(400, '请核对需求内容后保存');

@@ -113,12 +113,18 @@ function Assessment({ thread, busy, canSave, edit, openRecord, onExport, exporti
   </section>;
 }
 
+// 只有已知为保留评估的对话才沿用原草稿版本。服务端提交仍严格校验最新会话时间。
+function draftVersion(thread) {
+  const last = thread.messages.at(-1);
+  return last?.analysisRetained && last.createdAt === thread.updatedAt ? thread.assessmentAt || thread.updatedAt : thread.updatedAt;
+}
+
 function ReviewDialog({ item, thread, draft, saved, saving, error, onChange, onClose, onSave, onReload, openRecord }) {
   const dialog = useRef(null);
   const alert = useRef(null);
   const [reviewed, setReviewed] = useState(false);
   const values = { ...item, ...draft?.fields };
-  const changed = draft && draft.updatedAt !== (thread.assessmentAt || thread.updatedAt) && Object.keys(draft.fields).length > 0;
+  const changed = draft && draft.updatedAt !== draftVersion(thread) && Object.keys(draft.fields).length > 0;
   const details = error?.details;
   const latest = details?.latest ?? (changed ? Object.fromEntries(Object.keys(draft.fields).map(field => [field, item[field]])) : null);
   const reload = details?.conflict === 'analysis';
@@ -368,7 +374,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     }
     if (!reviews.has(activeId)) reviews.set(activeId, new Map());
     reviews.get(activeId).set(editingId, {
-      updatedAt: conflict ? (thread.assessmentAt || thread.updatedAt) : draft?.updatedAt ?? thread.assessmentAt ?? thread.updatedAt,
+      updatedAt: conflict ? draftVersion(thread) : draft?.updatedAt ?? draftVersion(thread),
       fields, conflict: conflict ?? draft?.conflict,
     });
     refreshComposer();
@@ -379,7 +385,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     setSaving(true);
     try {
       const { thread: updated } = await api('/requirement-analysis/confirm', {
-        threadId: thread.id, updatedAt: thread.assessmentAt || thread.updatedAt, itemId: editingId, fields: draft?.fields || {}, reviewedVersion,
+        threadId: thread.id, updatedAt: thread.updatedAt, itemId: editingId, fields: draft?.fields || {}, reviewedVersion,
       });
       updateThread(updated);
       reviews.get(activeId)?.delete(editingId);
@@ -590,7 +596,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     </div>
     {thread && <AnalysisLearning thread={thread} user={user} openRecord={openRecord} canMaintainSkills={canMaintainSkills} />}
     {editing && !loading && <ReviewDialog item={editing} thread={thread} draft={draft} saved={thread.savedItems?.[editingId]} saving={saving}
-      error={reviewError || (draft?.updatedAt === (thread.assessmentAt || thread.updatedAt) ? draft?.conflict : null)} openRecord={openLatestRequirement}
+      error={reviewError || (draft?.updatedAt === draftVersion(thread) ? draft?.conflict : null)} openRecord={openLatestRequirement}
       onChange={updateDraft} onClose={closeReview} onSave={saveReview} onReload={reloadReview} />}
     </>}
   </>;
