@@ -3,6 +3,7 @@ import { isLaborBudget } from '../../shared/finance/labor-budget.ts';
 import { isA, shanghaiDate } from '../api/api.js';
 
 export { assistantRecordTabs, businessModules } from '../../shared/management/modules.mjs';
+export { homeRouteFor } from '../../shared/management/home.mjs';
 
 function periodProject(record, state, catalog) {
   if (isA(catalog, record.type, 'Project')) return record.id;
@@ -199,17 +200,3 @@ formProfiles.POCProject = { ...formProfiles.Project, label: '概念验证项目'
 formProfiles.Platform = { ...formProfiles.Product, label: '技术平台' };
 formProfiles.Defect = { ...formProfiles.Issue, label: '缺陷', fields: [...formProfiles.Issue.fields, 'severityCode', 'blocks'], sections: [...formProfiles.Issue.sections, section('severity', '缺陷等级与阻断', ['severityCode', 'blocks'])], labels: { ...formProfiles.Issue.labels, nameZh: '缺陷标题', severityCode: '严重程度', blocks: '阻断的版本或工作' } };
 formProfiles.DeploymentActivity = { ...formProfiles.Task, label: '部署任务', fields: [...formProfiles.Task.fields, 'deploysVersion', 'deploysTo'], sections: [...formProfiles.Task.sections, section('deployment', '部署范围', ['deploysVersion', 'deploysTo'])], labels: { ...formProfiles.Task.labels, deploysVersion: '部署版本', deploysTo: '目标环境' } };
-
-export function homeRouteFor(type, catalog) {
-  const seen = new Set();
-  while (type && !seen.has(type)) {
-    const group = catalog.groups.find(item => item.members.includes(type));
-    if (group) return group.id;
-    seen.add(type);
-    const definition = catalog.classes[type];
-    const named = definition && catalog.groups.find(item => item.id === definition.group || item.name === definition.group);
-    if (named) return named.id;
-    type = definition?.parent;
-  }
-  return 'D11';
-}

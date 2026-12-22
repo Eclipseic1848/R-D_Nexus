@@ -20,7 +20,20 @@ test('模块刷新只复用服务器确认未变的记录，切页、岗位变�
   assert.deepEqual((await readWorkspace(catalog, 'D02', previous)).state.records, []);
   assert.deepEqual((await readWorkspace(catalog, 'D04', previous)).state.records, [{ id: 'PROJECT-1' }]);
   assert.match(mock.mock.calls[0].arguments[0], /module=D02&known=v1$/);
-  assert.match(mock.mock.calls[2].arguments[0], /module=D04$/);
+  assert.match(mock.mock.calls[2].arguments[0], /module=D04&known=v1&from=D02$/);
+});
+
+test('切换模块只替换服务器确认的记录，退出的详情恢复为摘要，原快照不被改写', async t => {
+  const previous = { workspaceModule: 'D02', recordVersion: 'a', records: [
+    { id: 'req', data: { nameZh: '需求', detail: '原始说明' } }, { id: 'org' }, { id: 'prj' },
+  ] };
+  const recordChanges = [{ id: 'req', data: { nameZh: '需求' } }, { id: 'prj', canEdit: true }];
+  const next = { workspaceModule: 'D04', recordVersion: 'b', notifications: [{ id: 'prj' }] };
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ ...next, recordChanges }));
+  const { state } = await readWorkspace({}, 'D04', previous);
+  assert.deepEqual(state, { ...next, records: [recordChanges[0], { id: 'org' }, recordChanges[1]] });
+  assert.equal(state.records[1], previous.records[1]);
+  assert.equal(previous.records[0].data.detail, '原始说明');
 });
 
 test('工作区首次加载业务字典，后续聚焦只读取状态，字典版本变化时重新加载', async t => {

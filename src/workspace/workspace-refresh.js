@@ -7,7 +7,7 @@ const readCatalog = signal => getApi('/catalog', signal).then(response => respon
 /** @param {string} route @param {string} [loaded] */
 export function workspaceModule(route, loaded = '') {
   const [root, source] = route.split('/');
-  if (/^(D0[1-9]|D1[01]|work)$/.test(root)) return root;
+  if (/^(D0[1-9]|D1[01]|work|home)$/.test(root)) return root;
   if (['analysis', 'project-planning', 'product-version-planning'].includes(root)) return loaded || 'D02';
   // 从已有日报补写时要先读取原日期、状态和工作事项。
   if (root === 'work-report' && source === 'log') return '';
@@ -19,7 +19,7 @@ export function workspaceModule(route, loaded = '') {
 /**
  * @param {{ version: string } | null} catalog
  * @param {string} [module]
- * @param {{workspaceModule?: string, recordVersion?: string, records: unknown[]}|null} [previous]
+ * @param {{workspaceModule?: string, recordVersion?: string, records: {id: string}[]}|null} [previous]
  * @param {AbortSignal} [signal]
  */
 export async function readWorkspace(catalog, module = '', previous = null, signal) {
@@ -29,9 +29,18 @@ export async function readWorkspace(catalog, module = '', previous = null, signa
       const { catalog: firstCatalog, ...state } = await getApi('/state?includeCatalog=1&includeAudit=0&compactKnowledge=1' + scope, signal);
       return { state, catalog: firstCatalog };
     }
-    const version = module && previous?.workspaceModule === module && previous.recordVersion;
-    const state = await getApi('/state?includeAudit=0&compactKnowledge=1' + scope + (version ? '&known=' + version : ''), signal);
-    if (version && previous && !state.records && state.recordVersion === version) state.records = previous.records;
+    const from = module && previous?.workspaceModule;
+    const version = from && previous?.recordVersion;
+    const known = version ? '&known=' + encodeURIComponent(version) + (from !== module ? '&from=' + encodeURIComponent(from) : '') : '';
+    const state = await getApi('/state?includeAudit=0&compactKnowledge=1' + scope + known, signal);
+    if (version && previous && !state.records) {
+      if (state.recordChanges) {
+        const changes = new Map();
+        for (const record of state.recordChanges) changes.set(record.id, record);
+        state.records = previous.records.map(record => changes.get(record.id) ?? record);
+        delete state.recordChanges;
+      } else if (state.recordVersion === version) state.records = previous.records;
+    }
     if (state.catalogVersion && state.catalogVersion !== catalog.version) catalog = await readCatalog(signal);
     return { state, catalog };
   } catch (error) {

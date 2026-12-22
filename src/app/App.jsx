@@ -12,6 +12,7 @@ import { auditActionName } from '../../shared/audit/audit-action.js';
 import { Badge } from '../components/Badge';
 import { readWorkspace, workspaceModule } from '../workspace/workspace-refresh.js';
 import { SidebarNavigation } from '../workspace/SidebarNavigation.tsx';
+import { loadPage } from '../workspace/load-page.tsx';
 import { RecordForm, ActionForm } from '../records/RecordForm';
 import { RecordAttachments } from '../records/RecordAttachments';
 import { WorkspaceErrorBoundary } from '../workspace/WorkspaceErrorBoundary';
@@ -31,22 +32,23 @@ import StaffingMatch from '../organization/StaffingMatch';
 import { DepartmentWeeklyReview, ProjectWeeklyReview } from '../operations/WeeklyReview';
 import ResourceScheduling from '../organization/ResourceScheduling';
 import { assistantRecordTabs, assistantWorkspaces, businessModules, currentPositionTitle, formProfiles, homeRouteFor, recordAssistantEntries } from '../management/management';
+import { recentlyUpdatedRecords } from '../../shared/management/home.mjs';
 import { globalSearchRank, listState, matchesRecordSearch, parseWorkspaceRoute, readWorkspaceHash, workspaceRoute } from '../workspace/workspace-route.js';
 
 const TourGuide = lazy(() => import('../onboarding/TourGuide'));
 const ProcurementPreparation = lazy(() => import('../procurement/ProcurementPreparation'));
 const ApplicationPreparation = lazy(() => import('../applications/ApplicationPreparation'));
 const QuotePreparation = lazy(() => import('../sales/QuotePreparation'));
-const IndicatorInquiry = lazy(() => import('../operations/IndicatorInquiry'));
+const IndicatorInquiry = loadPage(() => import('../operations/IndicatorInquiry'));
 const GovernanceReview = lazy(() => import('../governance/GovernanceReview'));
-const WorkReport = lazy(() => import('../work-reports/WorkReport'));
-const WorkBench = lazy(() => import('../workbench/WorkBench'));
-const AssistantFeedbackAdmin = lazy(() => import('../assistants/AssistantFeedbackAdmin'));
-const Wence = lazy(() => import('../wence/Wence'));
-const KnowledgeLibrary = lazy(() => import('../knowledge/KnowledgeLibrary'));
-const SkillCenter = lazy(() => import('../skills/SkillCenter'));
-const PersonalMemory = lazy(() => import('../memory/PersonalMemory').then(module => ({ default: module.PersonalMemory })));
-const PlatformPages = lazy(() => import('../platform/PlatformPages').then(module => ({ default: module.PlatformPages })));
+const WorkReport = loadPage(() => import('../work-reports/WorkReport'));
+const WorkBench = loadPage(() => import('../workbench/WorkBench'));
+const AssistantFeedbackAdmin = loadPage(() => import('../assistants/AssistantFeedbackAdmin'));
+const Wence = loadPage(() => import('../wence/Wence'));
+const KnowledgeLibrary = loadPage(() => import('../knowledge/KnowledgeLibrary'));
+const SkillCenter = loadPage(() => import('../skills/SkillCenter'));
+const PersonalMemory = loadPage(() => import('../memory/PersonalMemory').then(module => ({ default: module.PersonalMemory })));
+const PlatformPages = loadPage(() => import('../platform/PlatformPages').then(module => ({ default: module.PlatformPages })));
 const AssistantWorkspace = lazy(() => import('../assistants/AssistantWorkspace').then(module => ({ default: module.AssistantWorkspace })));
 const workspaceSections = new Set([
   'home', 'workbench', 'wence', 'knowledge-library', 'skill-center', 'personal-memory', 'feedback-admin', 'inbox', 'search', 'work', 'work-report', 'recycle', 'ontology', 'data', 'accounts', 'audit', 'assistant',
@@ -910,8 +912,7 @@ export function App() {
     navigate(returnRoute);
   };
   const related = record ? edges.filter(e => e.source === record.id || e.target === record.id) : [];
-  const recentlyUpdated = route === 'home' ? visible.filter(item => ['D02', 'D03', 'D04'].includes(homeRouteFor(item.type, catalog)))
-    .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).slice(0, 4) : [];
+  const recentlyUpdated = route === 'home' ? state.recentlyUpdated ?? recentlyUpdatedRecords(visible, catalog) : [];
   const tour = !needsRecords && pageTourContext({ route, title, state, catalog, byId, record, tab, modal, focusedCapability });
   return <AssistantReplyFeedbackScope key={state.user.id}><ConversationDraftContext.Provider value={conversationDrafts}><div className="app-shell"><WorkspaceTitle title={title} /><a className="skip-link" href="#workspace-main" onClick={event => { event.preventDefault(); main.current?.focus(); }}>跳到正文</a><aside id="navigation-drawer" ref={drawer} onKeyDown={drawerKeys} className={`sidebar ${navOpen ? 'mobile-open' : ''}`}><a className="brand" href="#D02"><img src="/rd-center-mark.png" alt="" /><div><strong>研发管理</strong><small>HOWSO WORKSPACE</small></div></a><SidebarNavigation
     route={route} activeDomain={activeDomain} domainNames={names} domainIcons={icons} state={state}
@@ -932,8 +933,7 @@ export function App() {
     }}><History size={15} aria-hidden="true" />历史对话</button>}{record && !record.archived ? <>{record.canEdit && !record.frozen && <button onClick={() => edit(record)}><Settings2 size={16} />编辑{businessName(record.type)}</button>}{record.canDelete && <button onClick={() => remove(record)}><Trash2 size={16} />删除</button>}{recordAssistantEntries(record, state, catalog).map(entry => <button {...assistantPurposeProps(entry.purpose)} type="button" className="detail-agent-button" key={entry.route} onClick={() => navigate(entry.route)}><Sparkles size={16} />{entry.label}</button>)}{actions.filter(a => a.enabled !== false && !(record.type === 'ValueCalculation' && a.id.startsWith('value.'))).slice(0, 1).map(a => <button className="primary record-primary-action" key={a.id} data-action={a.id} disabled={busy} onClick={() => runAction(a)}>{a.label}<ArrowRight size={16} /></button>)}</> : route === 'home' ? <button {...assistantPurposeProps('indicator-inquiry')} type="button" onClick={() => navigate('indicator-inquiry/home')}><Sparkles size={16} />经营问数</button> : ['search', 'inbox'].includes(route) ? <button onClick={exportList}><ArrowDownToLine size={16} />导出</button> : null}</div></div>}
 
   {feedbackSource?.type === 'Feedback' && <FeedbackAnalysis key={route} record={feedbackSource} records={records} catalog={catalog} navigate={navigate} refresh={refresh} />}
-  {routeRoot === 'workbench' && (deskId && !deskRecord ? <Empty text="当前账号无法查看这条业务记录" /> : <Suspense fallback={<p role="status">正在打开工作台…</p>}>
-    <WorkBench key={JSON.stringify([route, params.get('conversation')])} initialThreadId={params.get('conversation') || ''} incomingQuestion={workbenchQuestion} drafts={conversationDrafts}
+  {routeRoot === 'workbench' && (deskId && !deskRecord ? <Empty text="当前账号无法查看这条业务记录" /> : <WorkBench fallback={<p role="status">正在打开工作台…</p>} key={JSON.stringify([route, params.get('conversation')])} initialThreadId={params.get('conversation') || ''} incomingQuestion={workbenchQuestion} drafts={conversationDrafts}
       context={deskRecord ? { id: deskId, title: titleOf(deskRecord), kind: deskKind === 'resource' ? 'resource' : state.staffingTaskIds?.includes(deskId) ? 'staffing' : 'own' } : undefined}
       backToRecord={() => open(deskId)} openLink={(link, threadId) => {
       workbenchReport.current = link.reportDraft || null;
@@ -948,18 +948,14 @@ export function App() {
       openItem={async item => {
         if (!byId[item.id]) await refresh();
         if (sameSession() && readWorkspaceHash(location.hash).route === route) open(item.id, undefined, item.actionId);
-      }} />
-  </Suspense>)}
+      }} />)}
 
-  {route === 'wence' && (state.canUseWence ? <Suspense fallback={<p role="status">正在打开问策Agent…</p>}>
-    <Wence key={state.user.id} drafts={conversationDrafts} open={open} navigate={navigate} threadId={params.get('conversation')} evidenceId={params.get('evidence')}
+  {route === 'wence' && (state.canUseWence ? <Wence fallback={<p role="status">正在打开问策Agent…</p>} key={state.user.id} drafts={conversationDrafts} open={open} navigate={navigate} threadId={params.get('conversation')} evidenceId={params.get('evidence')}
       selectConversation={id => {
         const current = readWorkspaceHash(location.hash);
         if (sameSession() && current.route === 'wence' && current.params.get('conversation') === params.get('conversation')) updateParams({ conversation: id, evidence: null });
-      }} />
-  </Suspense> : <Empty text="当前账号无法打开此页面" />)}
-  {route === 'knowledge-library' && <Suspense fallback={<p role="status">正在打开知识库…</p>}>
-    <KnowledgeLibrary key={state.user.id} params={params} navigate={navigate} updateParams={updateParams} open={open} drafts={conversationDrafts}
+      }} /> : <Empty text="当前账号无法打开此页面" />)}
+  {route === 'knowledge-library' && <KnowledgeLibrary fallback={<p role="status">正在打开知识库…</p>} key={state.user.id} params={params} navigate={navigate} updateParams={updateParams} open={open} drafts={conversationDrafts}
       sourceChoices={visible.filter(item => !item.knowledgeLibrary && !item.managedKnowledge && !item.archived && !item.deleted && item.data.nameZh)
         .map(item => ({ id: item.id, title: titleOf(item) }))}
       search={async id => {
@@ -967,13 +963,9 @@ export function App() {
         if (sameSession()) navigate(id ? workspaceRoute('assistant/knowledge/' + id, {
           source: 'entry', from: workspaceRoute('knowledge-library', params),
         }) : 'assistant/knowledge/');
-      }} />
-  </Suspense>}
-  {route === 'feedback-admin' && (state.canManageAssistantFeedback ? <Suspense fallback={<p role="status">正在读取反馈…</p>}>
-    <AssistantFeedbackAdmin key={state.user.id} />
-  </Suspense> : <Empty text="当前账号无法打开此页面" />)}
-  {route === 'skill-center' && (state.canUseSkills ? <Suspense fallback={<p role="status">正在打开 Skill 中心…</p>}>
-    <SkillCenter key={JSON.stringify([state.user.id, params.get('source')])} sourceRecordId={params.get('source') || ''} query={params.get('q') || ''}
+      }} />}
+  {route === 'feedback-admin' && (state.canManageAssistantFeedback ? <AssistantFeedbackAdmin fallback={<p role="status">正在读取反馈…</p>} key={state.user.id} /> : <Empty text="当前账号无法打开此页面" />)}
+  {route === 'skill-center' && (state.canUseSkills ? <SkillCenter fallback={<p role="status">正在打开 Skill 中心…</p>} key={JSON.stringify([state.user.id, params.get('source')])} sourceRecordId={params.get('source') || ''} query={params.get('q') || ''}
       search={q => updateParams({ q, page: '' })} page={Math.max(0, Number.parseInt(params.get('page'), 10) || 0)}
       changePage={nextPage => updateParams({ page: nextPage ? String(nextPage) : '' })}
       favorites={params.get('favorite') === '1'} showFavorites={active => updateParams({ favorite: active ? '1' : '', manage: '', q: '', page: '' })}
@@ -984,14 +976,11 @@ export function App() {
         if (finder?.assistant === assistant) returnFromSkills(skill);
         else if (assistant === 'analysis') navigate(workspaceRoute('analysis', { skill, draft: newRequestId() }));
         else if (assistant === 'knowledge-search') navigate(workspaceRoute('assistant/knowledge/', { skill }));
-      }} />
-  </Suspense> : <Empty text="当前账号无法打开此页面" />)}
-  {route === 'personal-memory' && <Suspense fallback={<p role="status">正在打开我的记忆…</p>}>
-    <PersonalMemory key={state.user.id} notify={setToast} startPreference={() => {
+      }} /> : <Empty text="当前账号无法打开此页面" />)}
+  {route === 'personal-memory' && <PersonalMemory fallback={<p role="status">正在打开我的记忆…</p>} key={state.user.id} notify={setToast} startPreference={() => {
       workbenchQuestion.current = '以后汇报项目先讲风险。';
       navigate('workbench');
-    }} />
-  </Suspense>}
+    }} />}
   {isAnalysis && <RequirementAnalysis key={JSON.stringify([state.user.id, route, params.get('draft')])} user={state.user} threadId={analysisThreadId} incoming={analysisFromDraft}
     initialSkill={state.canUseSkills ? params.get('skill') || '' : ''} initialTurn={params.get('turn')} canUseSkills={Boolean(state.canUseSkills)}
     browseSkills={() => browseSkills('analysis')} skillReturned={params.get('skillBack') === '1'} clearSkillLink={() => updateParams({ skill: '', skillBack: '' })}
@@ -1008,14 +997,12 @@ export function App() {
     onSaved={() => refresh().catch(failure => setToast(failure.message))} openRecord={open} />}
 
   {valueRecordId && <ValueMeasurement key={valueRecordId} recordId={valueRecordId} open={open} refresh={refresh} />}
-  {isWorkReport && (canFillWorkReport ? <Suspense fallback={<p role="status">正在打开工作填报…</p>}>
-    <WorkReport key={JSON.stringify([route, reportDate])} accountId={state.user.id} initialDate={reportDate}
+  {isWorkReport && (canFillWorkReport ? <WorkReport fallback={<p role="status">正在打开工作填报…</p>} key={JSON.stringify([route, reportDate])} accountId={state.user.id} initialDate={reportDate}
       incoming={fromWorkbench ? workbenchReport : undefined}
       preferredWorkId={workReportSource === 'task' ? workReportContextId : workReportLog && !['草稿', '已退回'].includes(status(workReportLog)) ? workReportLog.data.workFor : undefined}
       initialLogId={workReportLog?.id} backLabel={fromWorkbench ? '返回我的工作台' : workReportContextId ? '返回原记录' : '返回日报列表'}
       back={() => workReportContextId ? open(workReportContextId) : navigate(fromWorkbench ? workspaceRoute(reportReturn, { conversation: params.get('conversation') || '' }) : workReportSource === 'organization' ? 'D01/worklogs' : 'work')}
-      open={open} refresh={refresh} />
-  </Suspense> : <Empty text="当前账号可查看授权范围内的日报" />)}
+      open={open} refresh={refresh} /> : <Empty text="当前账号可查看授权范围内的日报" />)}
   {weeklyProjectId && <ProjectWeeklyReview key={weeklyProjectId} accountId={state.user.id} projectId={weeklyProjectId} open={open} refresh={refresh} back={() => open(weeklyProjectId)}
     canUseSkills={state.canUseSkills} initialDate={params.get('date') || ''} initialRunId={params.get('conversation') || ''} />}
   {isDepartmentWeekly && <DepartmentWeeklyReview open={open} fromAllocations={weeklyOrigin === 'allocations'} back={() => navigate(weeklyOrigin === 'allocations' ? 'D01/allocations' : 'D01/worklogs')} />}
@@ -1041,10 +1028,8 @@ export function App() {
       quoteId={quotePreparationKind === 'quote' ? quotePreparationId : undefined}
       back={() => quotePreparationId ? open(quotePreparationId) : navigate('D08/quotes')} />
   </Suspense>}
-  {isIndicatorInquiry && <Suspense fallback={<p role="status">正在打开经营问数…</p>}>
-    <IndicatorInquiry key={route} contextId={inquiryRecordId} backLabel={inquiryRecordId ? '返回业务详情' : inquirySource === 'home' ? '返回管理统计' : '返回目标指标'}
-      back={() => inquiryRecordId ? open(inquiryRecordId) : navigate(inquirySource === 'home' ? 'home' : `D10/${inquirySource || 'objectives'}`)} />
-  </Suspense>}
+  {isIndicatorInquiry && <IndicatorInquiry fallback={<p role="status">正在打开经营问数…</p>} key={route} contextId={inquiryRecordId} backLabel={inquiryRecordId ? '返回业务详情' : inquirySource === 'home' ? '返回管理统计' : '返回目标指标'}
+      back={() => inquiryRecordId ? open(inquiryRecordId) : navigate(inquirySource === 'home' ? 'home' : `D10/${inquirySource || 'objectives'}`)} />}
   {isGovernanceReview && <Suspense fallback={<p role="status">正在打开治理核对…</p>}>
     <GovernanceReview key={route}
       contextId={governanceEntry === 'record' ? governanceTarget : undefined}
@@ -1104,7 +1089,7 @@ export function App() {
     addDeliveryReceipt={focusedCapability === 'delivery.check' && state.createTypes.includes('Document')
       ? () => openModal({ kind: 'edit', initialType: 'Document', initialData: { aboutEntity: [assistantContextId] }, lockType: true }) : undefined}
     open={open} refresh={refresh} notify={setToast} /></Suspense>}
-  {['ontology', 'accounts', 'data', 'audit'].includes(routeRoot) && <Suspense fallback={<p role="status" className="panel content-panel">正在打开页面…</p>}><PlatformPages route={route} catalog={catalog} state={state} params={params} updateParams={updateParams} records={route === 'audit' ? records : visible} navigate={navigate} open={open} create={create} refresh={refresh} notify={setToast} sameSession={sameSession} status={status} resetPassword={account => openModal({ kind: 'password', account })} /></Suspense>}
+  {['ontology', 'accounts', 'data', 'audit'].includes(routeRoot) && <PlatformPages fallback={<p role="status" className="panel content-panel">正在打开页面…</p>} route={route} catalog={catalog} state={state} params={params} updateParams={updateParams} records={route === 'audit' ? records : visible} navigate={navigate} open={open} create={create} refresh={refresh} notify={setToast} sameSession={sameSession} status={status} resetPassword={account => openModal({ kind: 'password', account })} />}
   {route.split('/')[0] === 'feedback-analysis' && !feedbackSource && <section className="panel content-panel">
     <h2>暂时无法打开反馈</h2>
     <p>反馈可能已移除，或不在当前账号的访问范围内。</p>
