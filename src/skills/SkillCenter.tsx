@@ -13,7 +13,7 @@ import { shanghaiDateTime } from '../../shared/time/time.mjs';
 import './skill-center.css';
 
 type Lifecycle = { status: 'paused' | 'archived'; versionId: number; reason: string } | null;
-type Method = SkillHubSkill & { sourceRecordId?: string; lifecycle?: Lifecycle; starred?: boolean;
+type Method = SkillHubSkill & { sourceRecordId?: string; lifecycle?: Lifecycle; starred?: boolean; analysisDefault?: boolean;
   assistantScopes?: string[]; assistantScenarios?: Record<string, string> };
 type Detail = { skill: Method; body: string; starred: boolean; canManage: boolean; lifecycle: Lifecycle; canAssociate?: boolean };
 type Catalog = {
@@ -138,7 +138,7 @@ function SkillDetail({ skillKey, changed, onStar, starred: listStar, sourceRecor
         <button type="button" disabled={busy} onClick={close}>取消关联</button>
       </div>}
       {!sourceRecordId && (!detail.lifecycle || (listStar ?? detail.starred)) && <button type="button" disabled={busy} aria-pressed={listStar ?? detail.starred} onClick={() => void update('star')}>
-        {(listStar ?? detail.starred) ? '取消收藏' : '收藏并启用'}
+        {(listStar ?? detail.starred) ? '取消收藏' : detail.skill.analysisDefault ? '收藏' : '收藏并启用'}
       </button>}
       {detail.canManage && activatingNewVersion && <p>此前停用的是旧版本。核对 {detail.skill.version} 的内容后，可以启用新版。</p>}
       {detail.canManage && detail.lifecycle?.status !== 'archived' && <form className="skill-lifecycle" onSubmit={event => {
@@ -363,7 +363,7 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
   }
 
   function favoriteChanged(skill: Method, starred: boolean) {
-    setListFeedback(starred ? '已收藏并启用办理方法。' : '已取消收藏。');
+    setListFeedback(starred ? (skill.analysisDefault ? '已收藏办理方法。' : '已收藏并启用办理方法。') : '已取消收藏。');
     // 切换名单后，按当前检索条件重读，不再沿用提交时的收藏范围和焦点。
     if (displayedCatalog.current !== catalog) {
       setRevision(value => value + 1);
@@ -444,19 +444,22 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
           const scopes = skill.assistantScopes || [];
           const destination = assistant || returnAssistant || (scopes.includes('analysis') ? 'analysis' : 'knowledge-search');
           const fromConversation = destination === returnAssistant;
-          const useHere = showCards && !skill.lifecycle && (skill.starred ?? favorites) && scopes.includes(destination)
+          const canSelect = (skill.starred ?? favorites) || (destination === 'analysis' && skill.analysisDefault);
+          const saveLabel = skill.analysisDefault ? '收藏' : '收藏并启用';
+          const useHere = showCards && !skill.lifecycle && canSelect && scopes.includes(destination)
             && (fromConversation || Boolean(openRecord) && ['analysis', 'knowledge-search'].includes(destination));
           const scenario = skill.assistantScenarios?.[destination];
           return <li key={skill.id} className={expanded === skill.id ? 'skill-expanded' : undefined}>
           <div className="skill-result-heading"><h3>{skill.displayName || skill.slug}</h3>
             <div className="skill-method-meta"><span className="muted">版本 {skill.version}</span>
+              {skill.analysisDefault && !skill.lifecycle && <span>需求分析默认可用</span>}
               {skill.lifecycle && <span>{lifecycleLabel(skill.lifecycle)}</span>}</div>
             {!sourceRecordId && !managingPublished && (!skill.lifecycle || skill.starred || favorites) &&
               <button type="button" className="skill-list-star" data-tour="skill-center-star" aria-pressed={skill.starred ?? favorites}
-                aria-label={((skill.starred ?? favorites) ? '取消收藏：' : '收藏并启用：') + (skill.displayName || skill.slug)}
+                aria-label={((skill.starred ?? favorites) ? '取消收藏' : saveLabel) + '：' + (skill.displayName || skill.slug)}
                 aria-disabled={savingFavorite !== undefined} onClick={() => { if (savingFavorite === undefined) void toggleFavorite(skill); }}>
                 <Star size={16} aria-hidden="true" fill={(skill.starred ?? favorites) ? 'currentColor' : 'none'} />
-                {(skill.starred ?? favorites) ? '已收藏' : '收藏并启用'}
+                {(skill.starred ?? favorites) ? '已收藏' : saveLabel}
               </button>}
           </div>
           {showCards && scopes.length > 0 && <p className="skill-card-scopes">适用助手　{scopes.map(id => assistantNames.get(id)).filter(Boolean).join('、')}</p>}

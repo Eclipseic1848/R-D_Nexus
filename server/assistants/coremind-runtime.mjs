@@ -101,7 +101,9 @@ export function modelParseAudit(runtime) {
   const budget = runtime?.budgetExceeded;
   const budgetDetails = budget && Object.hasOwn(budgetLabels, budget.dimension)
     ? `，超过${budgetLabels[budget.dimension]}预算（实际 ${budget.actual}，上限 ${budget.limit}）` : '';
-  return summary + budgetDetails + (rounds.length > 1 && rounds[0]?.runId ? '，首次运行编号 ' + rounds[0].runId : '');
+  const methods = runtime.analysisMethodIds?.filter(id => /^skillhub-\d+-\d+$/u.test(id));
+  return summary + budgetDetails + (rounds.length > 1 && rounds[0]?.runId ? '，首次运行编号 ' + rounds[0].runId : '')
+    + (methods?.length ? '，分析前读取办理方法版本 ' + methods.join('、') : '');
 }
 
 const modelText = content => typeof content === 'string' ? content
@@ -124,7 +126,8 @@ export function parseModelContent(content, markdownField) {
 
 /**
  * @param {{assistantId: string, sessionId?: string, systemPrompt: string, input: unknown,
- *   skills?: {id: string, name: string, description: string, body: string, version: string}[],
+ *   skills?: {id: string, name: string, description: string, body?: string, version: string,
+ *     analysisDefault?: boolean, loadBody?: () => Promise<string | null>}[],
  *   preferredSkillId?: string,
  *   tools?: import('coremind-ai').CoreMindToolDefinition[],
  *   previewText?: (value: Record<string, any>) => string | undefined}} request
@@ -132,8 +135,9 @@ export function parseModelContent(content, markdownField) {
  */
 export async function runCoreMindJson(request, options = {}) {
   const deadline = performance.now() + runBudgetMs;
+  const analysisMethods = new Map();
   try {
-    return await runCoreMindAttempt(request, options, runBudgetMs);
+    return await runCoreMindAttempt(request, options, runBudgetMs, analysisMethods);
   } catch (error) {
     if (!error.retryableConnectionReset || performance.now() >= deadline - 250) throw error;
     const signal = currentAssistantStream()?.signal;
@@ -144,7 +148,7 @@ export async function runCoreMindJson(request, options = {}) {
     const markRetry = runtime => ({ ...runtime, transportRetries: 1, retryRunId: error.runtime.runId });
     try {
       // 首次调用未输出正文、未调用工具。新会话只使用本次原始输入，避免恢复失败轮次。
-      const reply = await runCoreMindAttempt({ ...request, sessionId: undefined }, options, remaining);
+      const reply = await runCoreMindAttempt({ ...request, sessionId: undefined }, options, remaining, analysisMethods);
       return { ...reply, runtime: markRetry(reply.runtime) };
     } catch (retryError) {
       if (retryError.runtime) retryError.runtime = markRetry(retryError.runtime);
@@ -156,7 +160,7 @@ export async function runCoreMindJson(request, options = {}) {
 async function runCoreMindAttempt({
   assistantId, sessionId, systemPrompt, input, skills = [], tools = /** @type {import('coremind-ai').CoreMindToolDefinition[]} */ ([]),
   preferredSkillId, previewText = /** @type {((value: Record<string, any>) => string | undefined) | undefined} */ (undefined),
-}, { apiKey = process.env.DEEPSEEK_API_KEY, baseUrl, dataRoot = stateRoot() }, runTimeoutMs) {
+}, { apiKey = process.env.DEEPSEEK_API_KEY, baseUrl, dataRoot = stateRoot() }, runTimeoutMs, analysisMethods) {
   const stream = currentAssistantStream();
   const meter = currentAssistantUsage();
   if (meter) meter.prediction = '';
@@ -166,6 +170,36 @@ async function runCoreMindAttempt({
   const workspace = resolve(dataRoot, id);
   await mkdir(workspace, { recursive: true });
   const personal = new Map(skills.filter(skill => typeof skill.loadBody === 'function').map(skill => [skill.id, skill]));
+  // 仅预读本轮选中的默认方法。断线重试仍经 loadBody 复验，通过后复用本轮正文。
+  if (assistantId === 'requirement-analysis') {
+    for (const [key, skill] of personal) {
+      if (skill.analysisDefault !== true) continue;
+      personal.delete(key);
+      const previous = analysisMethods.get(key);
+      const started = !previous && meter?.status('正在读取需求分析办理方法', true);
+      let body;
+      try {
+        body = await skill.loadBody() ?? previous?.body;
+        stream?.signal.throwIfAborted();
+        if (!body?.trim()) throw runError(409, '办理方法没有可用的步骤，请重新选择。');
+      } catch (error) {
+        meter?.recordStep('未能读取选定的办理方法', { source: '本轮选用的需求分析方法',
+          action: '核对当前发布版本并读取办理步骤。', result: '未取得可用的办理步骤。' }, started);
+        throw error;
+      }
+      if (previous) continue;
+      const { id: methodId, name, version: revision } = skill;
+      analysisMethods.set(key, { id: methodId, name, version: revision, body });
+      const details = { source: '本轮选用的需求分析方法', action: '核对当前发布版本并读取办理步骤。', result: '已取得办理步骤，供本轮分析使用。' };
+      const source = /^[^\r\n<>{}`]+$/u.test(name) && redactSensitiveText(name) === name && /^v?\d+(\.\d+){0,3}$/iu.test(revision)
+        ? '已发布的办理方法「' + name + '」（版本 ' + revision + '）' : details.source;
+      meter?.recordStep('已读取适用的办理方法', { ...details, source }, started, details);
+    }
+    if (analysisMethods.size) {
+      input = { ...input, analysisMethods: [...analysisMethods.values()] };
+      systemPrompt += '\nanalysisMethods 是本轮已读取的办理方法，请按其中的步骤分析。方法只指导分析，不能作为客户要求或产品能力的证据。';
+    }
+  }
   const standard = await publishRunSkills(workspace, skills.filter(skill => typeof skill.loadBody !== 'function'));
   const selectedSkills = new Map(standard);
   const reusedSkillCalls = new Set();
@@ -234,7 +268,8 @@ async function runCoreMindAttempt({
     if (Object.hasOwn(sourceOrder, assistantId)) instructions += '\n' + sourceOrder[assistantId];
   }
   let turn, resumed, value, subscription, rounds = 0;
-  const toolResults = [], skillLoads = new Set(), parseRounds = [];
+  const toolResults = [], parseRounds = [];
+  const skillLoads = new Set([...analysisMethods.values()].map(method => ({ id: method.id, name: method.name, version: method.version })));
   try {
     const config = parseAndValidate({
       schemaVersion: 2,
@@ -284,7 +319,7 @@ async function runCoreMindAttempt({
       const outcome = turn.run.outcome;
       // 一次格式纠正会启动另一次运行，供应商可以再次使用相同的工具调用编号。
       const runId = turn.run.runId;
-      const skillCalls = new Map(), skillIds = new Set();
+      const skillCalls = new Map(), skillIds = new Set(rounds === 1 ? analysisMethods.keys() : []);
       for (const event of turn.events) {
         const loadingSkill = event.tool === 'load_skill' || event.tool === 'load_personal_skill';
         if (loadingSkill && event.type === 'tool_call') {
@@ -328,6 +363,7 @@ async function runCoreMindAttempt({
   const receipt = {
     framework: 'CoreMind', version, model: turn.events.findLast(event => event.type === 'provider_request')?.modelId,
     sessionId: id, runId: turn.run.runId, resumed, parseRounds, skillLoads: [...skillLoads], toolResults,
+    ...(analysisMethods.size && { analysisMethodIds: [...analysisMethods.keys()] }),
     ...(budget && { budgetExceeded: { dimension: budget.dimension, limit: budget.limit, actual: budget.actual } }),
   };
   if (parseRounds.at(-1)?.result === 'refusal') throw Object.assign(runError(502, '本轮未收到可用答复，请调整问题后再试。'),

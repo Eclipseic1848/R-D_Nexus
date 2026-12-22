@@ -9,6 +9,7 @@ import { deliveryBlock, locateDeliveries, verifiedDeliveries, withDeliveries } f
 import { quoteLocation, whitespace } from './evidence-location.ts';
 import { completeAttachedCriteria, groupAttachedDeliverables } from './attached-deliverables.ts';
 import { preserveQuantityTerms } from './quantity-fidelity.ts';
+import { analysisText } from './analysis-delivery.mjs';
 import { validCalendarDate } from '../../shared/time/time.mjs';
 
 const estimateFields = ['people', 'hours', 'cost'];
@@ -210,8 +211,8 @@ export async function analyzeRequirement({
   if (!userTurn) throw analysisError(400, '请先输入客户需求。');
 
   const allSources = [...sources.values()];
-  const matching = skills.find(s => s.slug === 'capability-matching');
-  const splitting = skills.find(s => s.slug === 'requirement-decomposition');
+  const matching = skills.find(s => s.analysisDefault !== false && s.slug === 'capability-matching');
+  const splitting = skills.find(s => s.analysisDefault !== false && s.slug === 'requirement-decomposition');
   const permitted = matching ? capabilitySources(messages, allSources) : [];
   const restricted = matching && permitted.length !== allSources.length;
   const comparing = restricted && previousAnalysis?.requirements?.length && /复核|重新核对|变化|变更|差异|对比|比较|重评/u.test(messages.at(-1)?.content);
@@ -296,12 +297,12 @@ export async function analyzeRequirement({
   const { value, runtime } = await run({
     assistantId: 'requirement-analysis', sessionId, skills, tools: [{ ...readSources, reportsProgress: true }],
     systemPrompt: [instructions(hasDraft, closeoutRequested, closeoutOnly), ...skillRules,
+      '只输出业务分析和评估，不在答复中声称文件已生成、承诺发送、虚构路径或下载链接。用户可将当前评估导出为 Word 或 Excel，实际文件由系统生成、校验并提供下载。下一句建议可请求分析、核对依据或在评估形成后导出，不能建议邮件、网盘、外部发送或其他格式。',
       '本体业务定义：' + JSON.stringify(ontology)].join('\n'),
-    ...(hasDraft && { previewText: partial => {
-      if (!closeoutReply) return partial.reply;
-      if (partial.analysis === null) return closeoutReply;
-      if (partial.analysis?.requirements?.length) return partial.reply;
-    } }),
+    previewText: partial => {
+      if (closeoutReply && partial.analysis === null) return closeoutReply;
+      if (!closeoutReply || partial.analysis?.requirements?.length) return analysisText(partial.reply);
+    },
     ...(preferredSkillId && { preferredSkillId }),
     input,
   }, runtimeOptions);
@@ -339,7 +340,11 @@ export async function analyzeRequirement({
       result.analysis.summary = locateDeliveries(result.analysis.summary, items, sources);
     }
   }
-  if (result.reply !== limitedText(value.reply, 5000) && (loaded(splitting) || loaded(matching))) {
+  const verified = analysisText(result.reply);
+  const correctedDelivery = verified !== result.reply;
+  result.reply = verified || (result.analysis.requirements.length
+    ? '可以将当前评估导出为 Word 或 Excel。' : '请补充需求原话或材料，形成评估后即可导出。');
+  if (correctedDelivery || (result.reply !== limitedText(value.reply, 5000) && (loaded(splitting) || loaded(matching)))) {
     const stream = currentAssistantStream();
     stream?.reset();
     stream?.delta(redactSensitiveText(result.reply));
