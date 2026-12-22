@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
+import { catalog } from '../../server/ontology/catalog.mjs';
+import { projectModule } from '../../server/workspace/module-records.mjs';
+import { pageTourContext } from '../../src/onboarding/page-context.js';
 import { createApp } from '../../server/index.mjs';
 
 test('登录后一次读取压缩的工作区，个人数据不缓存，业务字典可单独校验版本', async t => {
@@ -103,4 +106,19 @@ test('精简工作区快照不会随知识正文增长，详情仍按授权返�
   assert.ok(!differentUser.records.some(record => record.id === item.id));
   assert.equal((await read('/records/' + id, member)).status, 404);
   assert.ok(!(await (await read(compact, member)).json()).records.some(record => record.id === item.id));
+});
+
+test('项目计划的摘要保留教程需要的编辑与冻结状态，权限与完整记录一致', () => {
+  for (const [role, canEdit, frozen, enabled] of [
+    ['manager', true, false, true], ['manager', false, false, false],
+    ['manager', true, true, false], ['viewer', false, false, false],
+  ]) {
+    const record = { id: 'p', type: 'Project', canEdit, frozen, data: { nameZh: '试点项目', description: '项目范围' } };
+    const state = { user: { role }, records: [record], notifications: [] };
+    const tour = project => pageTourContext({ route: 'project-planning/p', state, byId: { p: project }, catalog });
+    assert.equal(Boolean(tour(record)), enabled);
+    projectModule(state, 'D02');
+    assert.deepEqual(tour(state.records[0]), tour(record));
+    assert.deepEqual(state.records[0].data, { nameZh: '试点项目' });
+  }
 });
