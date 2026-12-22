@@ -1498,18 +1498,19 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         if (action === 'chat' && req.method === 'POST') return send(200, { thread: await planning.chat(user, requirementId, await bodyOf(req), readCurrentUser) });
         if (action === 'confirm' && req.method === 'POST') return send(200, planning.confirm(user, requirementId, await bodyOf(req)));
       }
-      const analysisRoute = /^\/api\/requirement-analysis\/([a-zA-Z0-9_-]+)(?:\/materials\/([a-f0-9-]+))?$/.exec(route);
+      const analysisRoute = /^\/api\/requirement-analysis\/([a-zA-Z0-9_-]+)(?:\/(materials|artifacts)\/([a-f0-9-]+))?$/.exec(route);
       if (analysisRoute && req.method === 'GET') {
-        const [, threadId, materialId] = analysisRoute;
+        const [, threadId, collection, materialId] = analysisRoute;
         if (!materialId) {
           timing = requestTiming(res, 'requirement-analysis.detail', correlationId, elapsed);
           const thread = analysisWorkspace.thread(user, threadId);
           timing.mark('detail');
           return await send(200, { thread }, { compress: true });
         }
-        const file = analysisWorkspace.material(user, threadId, materialId);
-        store.audit(user.id, 'file.download', threadId, '成功', `下载分析附件：${file.name}`);
-        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.content.length, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
+        const artifact = collection === 'artifacts';
+        const file = artifact ? analysisWorkspace.artifact(user, threadId, materialId) : analysisWorkspace.material(user, threadId, materialId);
+        store.audit(user.id, 'file.download', threadId, '成功', (artifact ? '下载分析成果：' : '下载分析附件：') + file.name);
+        res.writeHead(200, { 'Content-Type': file.type || 'application/octet-stream', 'Content-Length': file.content.length, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
         return res.end(Buffer.from(file.content));
       }
       if (route === '/api/requirement-analysis/confirm' && req.method === 'POST') {

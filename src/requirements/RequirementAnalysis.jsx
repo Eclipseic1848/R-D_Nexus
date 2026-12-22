@@ -1,9 +1,9 @@
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
-import { ArrowUpRight, ChevronRight, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, SendHorizontal, Sparkles, X } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, Download, FileSpreadsheet, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, SendHorizontal, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
-import { api } from '../api/api';
+import { api, download } from '../api/api';
 import { AnalysisLearning } from './AnalysisLearning';
 import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from '../conversations/OlderConversations.tsx';
@@ -15,6 +15,7 @@ import { conversationSummary } from '../../shared/conversations/conversation-sum
 import './requirement-analysis.css';
 
 const maxMaterialBytes = 5 * 1024 * 1024;
+const exportMessages = { docx: '导出 Word 评估报告', xlsx: '导出 Excel 需求清单' };
 const estimates = ['people', 'hours', 'cost'];
 const reviewFields = ['title', 'description', 'scope', 'acceptanceCriteria', ...estimates, 'estimateBasis', 'capability', 'feasibility', 'missingInformation'];
 const fileKey = file => `${file.name}:${file.size}:${file.lastModified}`;
@@ -57,12 +58,21 @@ function Evidence({ evidence, thread, inline = false }) {
   </div>;
 }
 
-function Assessment({ analysis, thread, busy, savedItems, lastReplyAt, canSave, edit, openRecord }) {
+function Assessment({ analysis, thread, busy, savedItems, canSave, edit, openRecord, onExport, exporting }) {
   const requirements = analysis?.requirements || [];
+  const lastAnalysisAt = thread?.messages.findLast(item => item.role === 'assistant' && !item.analysisRetained)?.createdAt;
   return <section className="rna-panel rna-assessment" aria-label="当前评估" aria-busy={busy}>
     <header className="rna-panel-header">
       <h2><ListChecks size={17} />当前评估</h2>
-      {busy && <span className="rna-updating">正在更新</span>}
+      {busy && <span className="rna-updating" role="status">{exporting ? '正在导出' : '正在更新'}</span>}
+      {requirements.length > 0 && <div className="rna-exports" role="group" aria-label="导出当前评估">
+        <button type="button" title={exportMessages.docx} disabled={busy} onClick={() => onExport('docx')}>
+          <FileText size={15} aria-hidden="true" />导出 Word
+        </button>
+        <button type="button" title={exportMessages.xlsx} disabled={busy} onClick={() => onExport('xlsx')}>
+          <FileSpreadsheet size={15} aria-hidden="true" />导出 Excel
+        </button>
+      </div>}
     </header>
     <div className="rna-assessment-body">
       {!analysis && <div className="rna-empty-assessment">
@@ -76,7 +86,7 @@ function Assessment({ analysis, thread, busy, savedItems, lastReplyAt, canSave, 
           {canSave && <button type="button" className="text-button" disabled={busy} onClick={() => edit(requirement.id)}><Pencil size={14} />修改并确认</button>}
         </div>
         {savedItems?.[requirement.id] && <div className="rna-saved">
-          <span>{lastReplyAt > savedItems[requirement.id].savedAt ? '新分析待确认' : '已保存到需求池'}</span>
+          <span>{lastAnalysisAt > savedItems[requirement.id].savedAt ? '新分析待确认' : '已保存到需求池'}</span>
           <button type="button" className="text-button" onClick={() => openRecord(savedItems[requirement.id].recordId)}>查看需求<ArrowUpRight size={14} /></button>
         </div>}
         {requirement.description && <p className="rna-requirement-description">{requirement.description}</p>}
@@ -237,7 +247,8 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
   const draft = reviews.get(activeId)?.get(editingId);
   const messages = thread?.messages || [];
   const materialNames = new Map(thread?.materials?.map(item => [item.id, item.name]));
-  const canSend = !loading && !submitting && !saving && !loadError && (!canUseSkills || !skillChoices.unavailable)
+  const canSubmit = !loading && !submitting && !saving && !loadError;
+  const canSend = canSubmit && (!canUseSkills || !skillChoices.unavailable)
     && (message.trim() || materials.length);
 
   const load = useCallback(async (requestedId, { blocking = Boolean(requestedId), detailOnly = false } = {}) => {
@@ -396,32 +407,59 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     setInputError('');
   }
 
-  async function send(event) {
-    event.preventDefault();
-    if (!canSend) return;
-    const content = message.trim();
+  async function downloadArtifact(file) {
+    setInputError('');
+    try {
+      const response = await fetch(file.downloadUrl, { credentials: 'same-origin' });
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        setInputError(error.error || '暂时无法下载，请重新打开这次分析再试。');
+        return;
+      }
+      const content = await response.blob();
+      if (content.size !== file.size) {
+        setInputError('文件没有下载完整，请重新下载。');
+        return;
+      }
+      download(file.name, content, content.type);
+    } catch {
+      setInputError('下载中断，请检查网络后重新下载。');
+    }
+  }
+
+  async function send(exportFormat) {
+    if (exportFormat ? !canSubmit : !canSend) return;
+    // 导出仅使用已完成的评估，输入框的文字、资料和技能留给下一次追问。
+    const content = exportFormat ? exportMessages[exportFormat] : message.trim();
+    const files = exportFormat ? [] : materials;
     const sentDraft = composers.get(composerKey);
     const generation = loadGeneration.current;
     setSubmitting(true);
     setInputError('');
-    setPending({ content, names: materials.map(file => file.name) });
+    setPending({ content, names: files.map(file => file.name), exportFormat });
     try {
-      const attached = await Promise.all(materials.map(encodeMaterial));
+      const attached = await Promise.all(files.map(encodeMaterial));
       if (generation !== loadGeneration.current) return;
       const { thread: updated } = await stream.request('/requirement-analysis/chat', {
         ...(activeId && { threadId: activeId }), message: content, materials: attached,
-        ...(canUseSkills && { skillMode: skillChoices.mode, skill: skillChoices.mode === 'manual' ? skill : '' }),
+        ...(exportFormat ? { exportFormats: [exportFormat], skillMode: 'none' }
+          : canUseSkills && { skillMode: skillChoices.mode, skill: skillChoices.mode === 'manual' ? skill : '' }),
       });
       updateThread(updated);
       if (!threadId) analysisDrafts.threads.set(entryId, updated.id);
       setActiveId(updated.id);
+      if (exportFormat) {
+        const file = updated.messages.at(-1)?.artifacts?.find(item => item.format === exportFormat);
+        if (file) await downloadArtifact(file);
+        return;
+      }
       if (composers.get(composerKey) === sentDraft) composers.delete(composerKey);
       refreshComposer();
       if (canUseSkills) skillChoices.refresh();
     } catch (error) {
       if (!isAssistantStreamAbort(error)) {
         setInputError(error.message);
-        if (skillChoices.mode === 'manual' && [403, 404, 409].includes(error.status)) skillChoices.refresh();
+        if (!exportFormat && skillChoices.mode === 'manual' && [403, 404, 409].includes(error.status)) skillChoices.refresh();
       }
     } finally {
       setPending(null);
@@ -462,6 +500,12 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
             <strong>{item.role === 'user' ? '你' : '需求助手'}</strong>
             {item.role === 'assistant' && <AssistantProcessTrace trace={item.replyMeta?.trace} />}
             {item.content && (item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>)}
+            {item.role === 'assistant' && item.artifacts?.map(file =>
+              <a key={file.id} className="rna-artifact" href={file.downloadUrl} download={file.name}
+                onClick={event => { event.preventDefault(); void downloadArtifact(file); }}>
+                <Download size={16} aria-hidden="true" />
+                <span>下载 {file.name}<small>第 {file.version} 版 · {Math.ceil(file.size / 1024)} KB</small></span>
+              </a>)}
             {item.role === 'assistant' && item.skillLoads?.length > 0 &&
               <ul className="rna-turn-skills" aria-label="本轮采用的办理方法">
                 {item.skillLoads.map(methodUsed => <li key={methodUsed.id}>{methodUsed.name} · {methodUsed.version}</li>)}
@@ -488,7 +532,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
           </li>;
         })}</ul>
       </details>}
-      <form className="rna-composer" ref={form} onSubmit={send}>
+      <form className="rna-composer" ref={form} onSubmit={event => { event.preventDefault(); send(); }}>
         {canUseSkills && <TurnSkillPicker choice={skill} skills={skillChoices} disabled={loading || submitting}
           browse={browseSkills} browseRef={skillBrowse} setChoice={value => { updateComposer({ skill: value }); setInputError(''); }} />}
         {materials.length > 0 && <div className="rna-attachments" aria-label="待发送资料">
@@ -509,7 +553,8 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
       </form>
     </section>
     <div className="rna-sidebar">
-      <Assessment analysis={thread?.analysis} thread={thread} savedItems={thread?.savedItems} lastReplyAt={messages.at(-1)?.createdAt} busy={submitting || loading || saving}
+      <Assessment analysis={thread?.analysis} thread={thread} savedItems={thread?.savedItems} busy={!canSubmit}
+        onExport={send} exporting={pending?.exportFormat}
         canSave={user?.role !== 'viewer'} edit={setEditingId} openRecord={openLatestRequirement} />
       {(threads.length > 0 || nextCursor || historyStatus) && <div className="rna-panel rna-history">
         <ConversationHistory threads={threads} activeId={activeId} emptyState={historyStatus}

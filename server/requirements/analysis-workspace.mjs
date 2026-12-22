@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { analyzeRequirement } from './requirement-analysis.mjs';
 import { parseAnalysisMaterial } from './analysis-materials.mjs';
+import { artifactHistory, artifactType, planDelivery, prepareDelivery, deliveryPrediction } from './analysis-delivery.mjs';
 import { quoteLocation } from './evidence-location.ts';
 import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { conversationPage, conversationPageSize } from '../conversations/conversation-page.mjs';
@@ -86,6 +87,13 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
       if (!content) fail(404, '附件不存在');
       return { name: material.name, content };
     },
+    artifact(user, threadId, fileId) {
+      const thread = readableThread(user, threadId);
+      const file = artifactHistory(thread).find(item => item.id === fileId);
+      const content = file && store.analysisMaterial(thread.id, file.id);
+      if (!content) fail(404, '找不到这份成果文件');
+      return { name: file.name, type: artifactType(file.format), content };
+    },
     forConfirmation(username, id, user) {
       if (busyUsers.has(username)) fail(409, '等本轮分析完成后再确认结果');
       const thread = findThread(username, id);
@@ -113,6 +121,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
       };
 
       if (!canReadSources(user, thread)) fail(403, '当前账号已无权读取本次分析使用的来源，请重新分析');
+      const plan = planDelivery(thread, message, input.exportFormats);
       busyUsers.add(username);
       try {
         const materials = [...thread.materials];
@@ -137,6 +146,49 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           createdAt: new Date().toISOString(),
         };
         const messages = [...thread.messages, userMessage];
+        async function finish(fields, reply, analysisRetained, authorize) {
+          const updatedAt = new Date().toISOString();
+          const updated = {
+            ...thread, ...fields, materials, updatedAt, selectedSkill: '',
+            title: thread.title || (message ? message.split(/\r?\n/)[0].slice(0, 46) : addedMaterials[0].name),
+          };
+          const delivery = plan ? await prepareDelivery(thread.id, plan, visibleAnalysis(updated)) : undefined;
+          const content = [reply, delivery?.text].filter(Boolean).join('\n\n');
+          const meter = currentAssistantUsage();
+          if (meter) meter.prediction = deliveryPrediction(meter.prediction, updated.analysis, delivery?.files);
+          updated.messages = [...messages, {
+            id: randomUUID(), role: 'assistant', content, createdAt: updatedAt,
+            copyText: analysisRetained ? content : requirementReplyText(content, updated.analysis),
+            ...(analysisRetained && { analysisRetained: true }),
+            ...(fields.reuse?.skills?.length && { skillLoads: fields.reuse.skills }),
+            ...(delivery?.files.length && { artifacts: delivery.files.map(file => file.info) }),
+          }];
+          currentAssistantStream()?.signal.throwIfAborted();
+          const actor = authorize();
+          if (!canReadSources(actor, updated)) fail(403, '来源权限已更新，请重新分析');
+          // 文件和回复同一事务写入，沿用会话删除时的附件回收。成果不会进入下轮资料目录。
+          store.transaction(() => {
+            store.saveThread(username, updated);
+            addedMaterials.forEach((material, index) => store.saveAnalysisMaterial(
+              updated.id, material.id, Buffer.from(files[index].content, 'base64'),
+            ));
+            for (const file of delivery?.files || []) store.saveAnalysisMaterial(updated.id, file.info.id, file.content);
+          });
+          if (delivery) currentAssistantStream()?.delta((reply ? '\n\n' : '') + delivery.text);
+          return view(store, updated);
+        }
+        // 仅改变文件格式或版式时直接使用已核对的评估，不再检索或请求模型。
+        const analyzeFirst = /(?:重新|重做|先|请|帮我)(?:分析|评估|拆分|拆解)|(?:分析|评估|拆分|拆解)(?:后|并|完)|(?:更新|补充|修改)(?:需求|评估)|客户原话[：:]/u.test(message);
+        if (plan && !files.length && !analyzeFirst) {
+          return await finish({ analysis: thread.analysis || { summary: '', requirements: [] } }, '', true, () => {
+            const actor = currentUser();
+            if (actor?.id !== username) fail(401, '请重新登录后导出');
+            if (input.threadId && findThread(username, thread.id).updatedAt !== thread.updatedAt) {
+              fail(409, '需求评估已更新，请重新打开会话再导出');
+            }
+            return actor;
+          });
+        }
         const sources = materialSources(materials);
         let confirmedRecords;
         for (const { recordId } of Object.values(thread.savedItems || {})) {
@@ -161,6 +213,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
         let clarification;
         const skills = platformSkills ? await platformSkills(user, {
           assistantKey: 'analysis', skillMode, skill: selectedSkill, query: message || topics, history: thread.messages,
+          attachmentOnly: !message && !thread.messages.length && addedMaterials.length > 0,
           materials: addedMaterials.length ? addedMaterials : materials.slice(-2), runtimeOptions, currentUser,
           onQuestion: (question, runtime) => { clarification = { question, runtime }; },
         }) : [];
@@ -216,18 +269,6 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
         const loaded = new Set(reuse.skills.map(skill => skill.id));
         const knowledgeDependencies = [...new Set([...priorDependencies, ...skills
           .filter(skill => loaded.has(skill.id)).map(skill => skill.recordId)].filter(Boolean))];
-        const updatedAt = new Date().toISOString();
-        const updated = {
-          ...thread,
-          title: thread.title || (message ? message.split(/\r?\n/)[0].slice(0, 46) : addedMaterials[0].name),
-          messages: [...messages, { id: randomUUID(), role: 'assistant', content: reply,
-            copyText: analysisRetained ? reply : requirementReplyText(reply, analysis), createdAt: updatedAt,
-            ...(reuse.skills.length && { skillLoads: reuse.skills }) }],
-          materials, analysis, model, runtime, reuse, knowledgeDependencies, updatedAt,
-          selectedSkill: '',
-        };
-        const actor = checkSources();
-        if (!canReadSources(actor, updated)) fail(403, '来源权限已更新，请重新分析');
         if (analysisRetained) currentAssistantUsage()?.recordStep('已保留原需求评估', {
           source: '本轮核对用到的资料和原评估', action: '核对相关资料的访问权限与版本', result: '新答复随原会话保存，继续沿用原评估。',
         });
@@ -235,13 +276,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
           source: '本轮分析结果和仍可查看的原始依据', action: '按每项需求核对引用，并确认来源权限及版本',
           result: `整理了 ${analysis.requirements.length} 项需求，引用了 ${cited.size} 处不同来源，其中有 ${reuse.knowledge.length} 条已发布知识。`,
         });
-        store.transaction(() => {
-          store.saveThread(username, updated);
-          addedMaterials.forEach((material, index) => store.saveAnalysisMaterial(
-            updated.id, material.id, Buffer.from(files[index].content, 'base64'),
-          ));
-        });
-        return view(store, updated);
+        return await finish({ analysis, model, runtime, reuse, knowledgeDependencies }, reply, analysisRetained, checkSources);
       } finally {
         busyUsers.delete(username);
       }

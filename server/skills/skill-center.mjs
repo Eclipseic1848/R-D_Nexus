@@ -9,6 +9,9 @@ import { createSkillUseLifecycle } from './skill-use-lifecycle.ts';
 import { chooseTurnSkills } from './skill-selection.mjs';
 import { createSkillScopes, readSkillScopes, skillAssistantOptions, skillSupportsAssistant, withSkillScopes } from './skill-scopes.mjs';
 
+const decomposition = 'requirement-decomposition';
+const analysisMethods = [decomposition, 'capability-matching'];
+
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
@@ -48,6 +51,34 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
   const submitting = new Set();
   const favorites = createSkillFavorites(store, { registry, namespace, tokenKey, hub });
   const pendingPickers = new Map();
+
+  // 仅主目录中经研枢送审的指定条目可作为默认方法，不能按同名来源或旧版缺省范围放行。
+  function analysisMethodId(slug) {
+    const binding = reviewSource.get(registry, namespace, slug);
+    return binding?.recordId === null ? binding.skillId : null;
+  }
+  function analysisDefault(skill) {
+    return skill.namespace === namespace && analysisMethods.includes(skill.slug) && !skill.lifecycle
+      && !!skill.assistantScenarios?.analysis && skillSupportsAssistant(skill, 'analysis')
+      && skill.id === analysisMethodId(skill.slug);
+  }
+
+  async function withAnalysisDefaults(rows, assistant, query = '') {
+    if (assistant !== 'analysis') return rows;
+    const extra = await Promise.all(analysisMethods.map(async slug => {
+      const id = analysisMethodId(slug);
+      if (!id || rows.some(row => row.id === id) || lifecycle.get(registry, id)) return;
+      try {
+        const skill = await hub.get(namespace, slug, readToken, id);
+        if (skill?.namespace === namespace && skill.slug === slug
+          && [skill.displayName, skill.summary, slug].join(' ').toLowerCase().includes(query.toLowerCase())) return skill;
+      } catch (error) {
+        // 默认方法暂不可见时，其余方法和普通需求分析仍可用。
+        if (!(error instanceof SkillHubError)) throw error;
+      }
+    }));
+    return [...rows, ...extra.filter(Boolean)];
+  }
 
   // 只在一段同步筛选内共用可读来源，外部请求返回后重新核对。纯公共目录不读取需求。
   function sourceBatch(user) {
@@ -94,7 +125,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
     const batch = sourceBatch(user);
     return skills.map(skill => visible(user, skill, includePaused, batch))
       .filter(skill => skill && (includeArchived || skill.lifecycle?.status !== 'archived'))
-      .map(skill => ({ ...skill, starred: favorites.favorite(user, skill.id) }));
+      .map(skill => ({ ...skill, starred: favorites.favorite(user, skill.id), ...(analysisDefault(skill) && { analysisDefault: true }) }));
   }
 
   async function linkedSkills(user, scoped, ignoredStatuses) {
@@ -141,13 +172,15 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
 
   function eligible(user, row, assistantKey, batch) {
     const skill = row && visible(user, row, false, batch);
-    return skill && favorites.favorite(user, skill.id) && skillSupportsAssistant(skill, assistantKey) ? skill : null;
+    if (!skill || !skillSupportsAssistant(skill, assistantKey)) return null;
+    return favorites.favorite(user, skill.id) || (assistantKey === 'analysis' && analysisDefault(skill)) ? skill : null;
   }
 
   async function selectable(user, assistantKey = 'analysis', query = '') {
-    const rows = await fromHub(() => favoritesOf(user, query));
+    const rows = await withAnalysisDefaults(await fromHub(() => favoritesOf(user, query)), assistantKey, query);
     const batch = sourceBatch(user);
-    return rows.map(row => eligible(user, row, assistantKey, batch)).filter(Boolean).map(skill => ({ ...skill, starred: true }));
+    return rows.map(row => eligible(user, row, assistantKey, batch)).filter(Boolean)
+      .map(skill => ({ ...skill, starred: favorites.favorite(user, skill.id) }));
   }
 
   async function selectedForAssistant(user, value, assistantKey = 'analysis') {
@@ -157,15 +190,19 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       if (error instanceof SkillHubError && error.status === 403) return null;
       throw error;
     }));
-    if (!found) fail(404, '此办理方法已不可用或来源权限已变更，请重新选择。');
+    if (!found || found.skill.slug !== target.slug || found.skill.namespace !== target.namespace) {
+      fail(404, '此办理方法已不可用或来源权限已变更，请重新选择。');
+    }
     if (found.skill.lifecycle) fail(404, '此办理方法已停用或归档，请重新选择。');
-    if (!favorites.favorite(user, target.id)) fail(409, '请先在技能广场收藏并启用此办理方法。');
+    if (!favorites.favorite(user, target.id) && !(assistantKey === 'analysis' && analysisDefault(found.skill))) {
+      fail(409, '请先在技能广场收藏并启用此办理方法。');
+    }
     if (!skillSupportsAssistant(found.skill, assistantKey)) fail(409, '此办理方法不适用当前助手，请重新选择。');
     return found.skill;
   }
 
   async function selectForTurn(user, { assistantKey = 'analysis', skill = '', skillMode = skill ? 'manual' : 'auto',
-    query = '', choose, history = [], materials = [], runtimeOptions, currentUser = () => user, onQuestion } = {}) {
+    query = '', choose, history = [], materials = [], attachmentOnly, runtimeOptions, currentUser = () => user, onQuestion } = {}) {
     if (skillMode === 'none') return [];
     if (!['auto', 'manual'].includes(skillMode)) fail(400, '请选择本轮使用办理方法的方式。');
     const manual = skillMode === 'manual';
@@ -179,8 +216,11 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
     if (!rows.length) return [];
     const metadata = rows.map(item => ({ id: item.id, name: item.displayName,
       description: item.assistantScenarios?.[assistantKey] || item.summary, selected: manual }));
-    let decision = { ids: [rows[0].id] };
-    if (!manual) {
+    // 首轮只交材料时先拆分。另有个人方法仍按场景判断，不能仅因上传了文件就做能力匹配。
+    const split = !manual && assistantKey === 'analysis' && attachmentOnly && !history.length && materials.length
+      && rows.find(item => item.slug === decomposition && analysisDefault(item));
+    let decision = { ids: [split ? split.id : rows[0].id] };
+    if (!manual && !(split && rows.every(analysisDefault))) {
       const words = [...new Intl.Segmenter('zh', { granularity: 'word' }).segment(query.slice(0, 1000).toLowerCase())];
       const terms = new Set(words.filter(word => word.isWordLike && word.segment.length >= 2).map(word => word.segment));
       const ranked = metadata.map(item => {
@@ -194,13 +234,18 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
     if (manual && !eligible(actor, rows[0], assistantKey)) {
       fail(409, '此办理方法的收藏或来源权限已变化，请重新选择。');
     }
-    const ids = new Set(Array.isArray(decision) ? decision : decision.ids);
+    const picked = Array.isArray(decision) ? decision : decision.ids;
+    const ids = new Set(split ? [split.id, ...picked] : picked);
     if (decision.question && !ids.size) onQuestion?.(decision.question, decision.runtime);
     const candidates = new Map(rows.map(item => [item.id, item]));
     return [...ids].map(id => candidates.get(id)).filter(item => item && eligible(actor, item, assistantKey)).map(item => {
+      const useDefault = assistantKey === 'analysis' && analysisDefault(item);
       function mayRead(row) {
         const reader = currentUser();
-        return reader?.id === user.id && row.versionId === item.versionId && !!eligible(reader, row, assistantKey);
+        if (reader?.id !== user.id || row.namespace !== item.namespace || row.slug !== item.slug
+          || row.id !== item.id || row.versionId !== item.versionId) return false;
+        const current = eligible(reader, row, assistantKey);
+        return !!current && (!useDefault || analysisDefault(current));
       }
       const reader = item.namespace === sourceNamespace ? sourceToken : readToken;
       function unavailable() {
@@ -214,6 +259,7 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       // 每轮选用时新建闭包。并发调用和格式纠正共用首次读取，失败后允许重新读取。
       let reading;
       return { id: 'skillhub-' + item.id + '-' + item.versionId, slug: item.slug, name: item.displayName, description: item.summary,
+        ...(assistantKey === 'analysis' && { analysisDefault: useDefault }),
         version: item.version, ...(item.sourceRecordId && { recordId: item.sourceRecordId }),
         async loadBody() {
           if (!mayRead(item)) unavailable();
@@ -293,14 +339,13 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
     async picker(user, assistant, currentUser = () => user) {
       if (!skillAssistantOptions.some(option => option.id === assistant)) fail(400, '请选择研枢中的助手');
       // 只共用同一账号尚未完成的目录读取，返回前逐项重验当前来源权限、收藏和适用助手。
-      let pending = pendingPickers.get(user.id);
-      if (!pending) {
-        pending = fromHub(() => favoritesOf(user, '')).finally(() => {
-          if (pendingPickers.get(user.id) === pending) pendingPickers.delete(user.id);
-        });
-        pendingPickers.set(user.id, pending);
-      }
-      const rows = await pending;
+      const pending = pendingPickers.get(user.id) ?? { saved: fromHub(() => favoritesOf(user, '')) };
+      pendingPickers.set(user.id, pending);
+      if (assistant === 'analysis') pending.analysis ??= pending.saved.then(rows => withAnalysisDefaults(rows, assistant));
+      const request = assistant === 'analysis' ? pending.analysis : pending.saved;
+      const rows = await request.finally(() => {
+        if (pendingPickers.get(user.id) === pending && (!pending.analysis || pending.analysis === request)) pendingPickers.delete(user.id);
+      });
       const actor = currentUser();
       if (actor?.id !== user.id) fail(401, '请重新登录');
       const batch = sourceBatch(actor);
@@ -577,7 +622,8 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       if (!latest || (latest.lifecycle?.status === 'archived' && !canManage && !starred)) fail(404, '当前账号无法查看此办理方法');
       const { markdown, ...detail } = latest;
       const body = markdown ? skillBody(markdown) : '';
-      return { skill: detail, body, starred, canManage, lifecycle: latest.lifecycle || null };
+      return { skill: analysisDefault(detail) ? { ...detail, analysisDefault: true } : detail,
+        body, starred, canManage, lifecycle: latest.lifecycle || null };
     },
     async star(user, value, method) {
       const target = selection(value);
