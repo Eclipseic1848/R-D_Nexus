@@ -122,24 +122,50 @@ def read_word():
                 yield f"表格 {table} 第 {number} 行", " ｜ ".join(cell.text for cell in row.cells)
 
 def read_slides():
-    from pptx import Presentation
-    from pptx.enum.shapes import MSO_SHAPE_TYPE
+    from docx.opc.constants import CONTENT_TYPE, RELATIONSHIP_TYPE
+    from docx.opc.package import OpcPackage
+    from lxml import etree
     validate_archive()
+    presentation = OpcPackage.open(io.BytesIO(data)).main_document_part
+    if presentation.content_type != CONTENT_TYPE.PML_PRESENTATION_MAIN:
+        raise ValueError()
+    parser = etree.XMLParser(resolve_entities=False, no_network=True)
+    ns = {"p": "http://schemas.openxmlformats.org/presentationml/2006/main",
+          "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+          "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships"}
+
+    def text_frame(body):
+        if body is None:
+            return ""
+        # 段落之间用换行，段内保留软换行，样式不同的连续文字仍属于同一段。
+        def paragraph_text(paragraph):
+            for run in paragraph:
+                if run.tag == "{%s}br" % ns["a"]:
+                    yield "\v"
+                elif run.tag in ("{%s}r" % ns["a"], "{%s}fld" % ns["a"]):
+                    yield run.findtext("a:t", "", ns)
+        return "\n".join("".join(paragraph_text(p)) for p in body.findall("a:p", ns))
 
     def shape_text(shapes):
         for shape in shapes:
-            if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
-                yield from shape_text(shape.shapes)
-            elif shape.has_text_frame:
-                yield shape.text_frame.text
-            elif shape.has_table:
-                for row in shape.table.rows:
-                    yield " ｜ ".join(cell.text for cell in row.cells)
+            if shape.tag == "{%s}grpSp" % ns["p"]:
+                yield from shape_text(shape)
+            elif shape.tag == "{%s}sp" % ns["p"]:
+                yield text_frame(shape.find("p:txBody", ns))
+            elif shape.tag == "{%s}graphicFrame" % ns["p"]:
+                for row in shape.findall("a:graphic/a:graphicData/a:tbl/a:tr", ns):
+                    yield " ｜ ".join(text_frame(cell.find("a:txBody", ns)) for cell in row.findall("a:tc", ns))
 
-    for number, slide in enumerate(Presentation(io.BytesIO(data)).slides, 1):
-        if slide._element.get("show") in {"0", "false"}:
+    # 以文稿中的关系顺序定位原始页码，跳过隐藏页，不读取备注和图片。
+    root = etree.fromstring(presentation.blob, parser)
+    for number, ref in enumerate(root.findall("p:sldIdLst/p:sldId", ns), 1):
+        rel = presentation.rels[ref.attrib["{%s}id" % ns["r"]]]
+        if rel.is_external or rel.reltype != RELATIONSHIP_TYPE.SLIDE:
+            raise ValueError()
+        slide = etree.fromstring(rel.target_part.blob, parser)
+        if slide.get("show") in {"0", "false"}:
             continue
-        yield f"第 {number} 张幻灯片", "\n".join(shape_text(slide.shapes))
+        yield f"第 {number} 张幻灯片", "\n".join(shape_text(slide.find("p:cSld/p:spTree", ns)))
 
 def open_excel():
     from openpyxl import load_workbook

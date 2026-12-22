@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { chromium } from 'playwright';
+import { createApp } from '../../../server/index.mjs';
+import { seedRecords } from '../../../server/fixtures/seed.mjs';
+import { returningUserPage } from '../fixtures/returning-user.mjs';
+
+const historyUrl = '**/api/requirement-analysis';
+
+async function setup(t) {
+  const password = randomBytes(18).toString('base64url');
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password });
+  const previous = { id: randomUUID(), kind: 'requirement-analysis', title: '旧巡检需求',
+    updatedAt: new Date().toISOString(), messages: [], materials: [] };
+  app.store.saveThread('manager', previous);
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });
+  const release = Promise.withResolvers();
+  t.after(async () => { release.resolve(); await browser.close(); await app.close(); });
+  const page = await returningUserPage(browser, app);
+  page.setDefaultTimeout(7000);
+  const button = name => page.getByRole('button', { name, exact: true });
+  const origin = 'http://127.0.0.1:' + app.server.address().port;
+  await page.goto(origin);
+  await page.getByLabel('账号', { exact: true }).fill('manager');
+  await page.getByLabel('密码', { exact: true }).fill(password);
+  await button('登录').click();
+  await button('开始分析新需求').waitFor();
+  return { page, origin, previous, button, release, input: page.getByLabel('需求或追问') };
+}
+
+test('新分析可在历史返回前上传并发送，迟到的历史不覆盖新答复和待发追问', { timeout: 35000 }, async t => {
+  const { page, input, button, release, previous } = await setup(t);
+  const received = Promise.withResolvers();
+  await page.route(historyUrl, async route => {
+    const response = await route.fetch();
+    received.resolve();
+    await release.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  let sent;
+  await page.route(historyUrl + '/chat', route => {
+    sent = route.request().postDataJSON();
+    const thread = { ...previous, id: randomUUID(), title: sent.message,
+      messages: [{ id: randomUUID(), role: 'assistant', content: '已整理新工单。' }] };
+    return route.fulfill({ contentType: 'text/event-stream', body: 'event: result\ndata: ' + JSON.stringify({ value: { thread } }) + '\n\n' });
+  });
+  await button('开始分析新需求').click();
+  await received.promise;
+  assert.equal(await input.isEditable(), true);
+  await input.fill('新工单需求');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button('上传资料').click()]);
+  await chooser.setFiles({ name: '工单.txt', mimeType: 'text/plain', buffer: Buffer.from('核对签收条件') });
+  await button('发送').click();
+  await page.getByText('已整理新工单。', { exact: true }).waitFor();
+  assert.deepEqual([sent.threadId, sent.message, sent.materials[0].name], [undefined, '新工单需求', '工单.txt']);
+  await input.fill('还有哪些验收条件？');
+  release.resolve();
+  await page.getByText(previous.title, { exact: true }).waitFor();
+  assert.equal(await page.locator('.rna-history [aria-current=true]').getAttribute('title'), '新工单需求');
+  assert.equal(await input.inputValue(), '还有哪些验收条件？');
+  assert.equal(await page.getByText('已整理新工单。', { exact: true }).isVisible(), true);
+});
+
+test('新分析的历史读取失败可单独重试，指定原会话在完成读取前不能误发', { timeout: 35000 }, async t => {
+  const { page, origin, input, button, release, previous } = await setup(t);
+  await page.route(historyUrl, route => route.fulfill({ status: 503, json: { error: '历史服务暂时不可用' } }), { times: 1 });
+  await button('开始分析新需求').click();
+  await page.getByRole('alert').filter({ hasText: '历史服务暂时不可用' }).waitFor();
+  assert.equal(await input.isEditable(), true);
+  await input.fill('请核对以下工单');
+  await page.locator('.rna-composer input[type=file]').setInputFiles({
+    name: '签收记录.txt', mimeType: 'text/plain', buffer: Buffer.from('验收签字'),
+  });
+  await button('重试读取对话').click();
+  await page.getByText(previous.title, { exact: true }).waitFor();
+  assert.equal(await input.inputValue(), '请核对以下工单');
+  await button('移除 签收记录.txt').waitFor();
+  assert.equal(await button('发送').isEnabled(), true);
+
+  await page.route(historyUrl, async route => {
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  await page.goto(origin + '/#analysis/' + previous.id);
+  await page.getByText('正在读取对话', { exact: true }).waitFor();
+  assert.equal(await input.isEditable(), false);
+  assert.equal(await button('上传资料').isDisabled(), true);
+  release.resolve();
+  await page.locator('.rna-history [aria-current=true]').waitFor();
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await input.isEditable(), true);
+});
+
+test('历史返回权限错误时不能继续发送或上传', { timeout: 35000 }, async t => {
+  const { page, input, button, release, previous } = await setup(t);
+  await page.route(historyUrl, route => route.fulfill({ status: 403, json: { error: '当前岗位无权分析需求' } }), { times: 1 });
+  await button('开始分析新需求').click();
+  await page.getByRole('alert').filter({ hasText: '当前岗位无权分析需求' }).waitFor();
+  assert.equal(await input.isEditable(), false);
+  assert.equal(await button('上传资料').isDisabled(), true);
+  assert.equal(await button('发送').isDisabled(), true);
+  await page.route(historyUrl, async route => {
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  await button('重试读取对话').click();
+  await page.getByText('正在读取对话', { exact: true }).waitFor();
+  assert.equal(await input.isEditable(), false);
+  release.resolve();
+  await page.getByText(previous.title, { exact: true }).waitFor();
+  assert.equal(await input.isEditable(), true);
+});

@@ -68,10 +68,12 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
     return thread;
   }
   return {
-    threads: (username, user, before) => conversationPage(
-      store.threads(username, kind, null, null, { before, limit: conversationPageSize + 1 }),
-      thread => canReadSources(user, thread) && view(store, thread),
-    ),
+    threads(username, user, before) {
+      const rows = store.threads(username, kind, null, null, { before, limit: conversationPageSize + 1 });
+      // 只在本页复用业务记录，来源权限仍逐条核对，下一次请求重新读取。
+      const records = rows.length ? store.records() : [];
+      return conversationPage(rows, thread => canReadSources(user, thread, records) && view(store, thread));
+    },
     thread: (user, id) => view(store, readableThread(user, id)),
     material(user, threadId, materialId) {
       const thread = readableThread(user, threadId);

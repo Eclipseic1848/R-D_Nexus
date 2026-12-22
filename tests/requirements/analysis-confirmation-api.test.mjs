@@ -391,6 +391,15 @@ test('分析引文沿用知识所属需求的实时授权，兼容原有知识�
   orphan.analysis.requirements[0].evidence[0].sourceId = 'knowledge-' + randomUUID();
   app.store.saveThread('manager', orphan);
   assert.equal((await manager('/api/requirement-analysis/' + orphan.id)).status, 404);
+  const readRecords = t.mock.method(app.store, 'records');
+  async function historyIds() {
+    readRecords.mock.resetCalls();
+    const page = await manager('/api/requirement-analysis');
+    assert.equal(page.status, 200);
+    assert.equal(readRecords.mock.callCount(), 1, '同一页的来源验权只读取一次业务记录');
+    return page.data.threads.map(thread => thread.id).sort();
+  }
+  assert.deepEqual(await historyIds(), [...saved.map(row => row.thread.id), manuallyRevised.id].sort());
   const unresolvedOrigin = app.store.analysisOrigin(saved[1].target.slice('/api/records/'.length));
   unresolvedOrigin.assessment.evidence[0].sourceId = 'knowledge-' + randomUUID();
   app.store.saveAnalysisOrigin(saved[1].target.slice('/api/records/'.length), unresolvedOrigin);
@@ -398,6 +407,7 @@ test('分析引文沿用知识所属需求的实时授权，兼容原有知识�
 
   const updated = await admin('/api/records/' + source.id, 'PUT', { version: source.version, changes: { ownedBy: 'PERSON-ADMIN' } });
   assert.equal(updated.status, 200, JSON.stringify(updated.data));
+  assert.deepEqual(await historyIds(), [], '新的请求必须按变更后的权限逐条检查来源');
   assert.equal((await manager('/api/requirement-analysis/' + manuallyRevised.id)).status, 404);
   for (const { originPath, thread } of saved) {
     assert.equal((await manager(originPath)).data.origin.assessment, null);

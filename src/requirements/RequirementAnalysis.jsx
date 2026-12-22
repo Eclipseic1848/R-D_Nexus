@@ -190,10 +190,11 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     composers.set(newComposerKey(entryId), { message });
     refreshComposer();
   }, [composers, entryId, incoming, threadId]);
-  const [loadError, setLoadError] = useState('');
+  const [historyRequest, setHistoryRequest] = useState({ loading: true, blocking: Boolean(activeId) });
+  const loading = historyRequest.blocking && historyRequest.loading;
+  const loadError = historyRequest.blocking && historyRequest.error;
   const [missingThread, setMissingThread] = useState(false);
   const [inputError, setInputError] = useState('');
-  const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [pending, setPending] = useState(null);
   const stream = useAssistantStream(activeId);
@@ -236,11 +237,10 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
   const canSend = !loading && !submitting && !saving && !loadError && (!canUseSkills || !skillChoices.unavailable)
     && (message.trim() || materials.length);
 
-  const load = useCallback(async (requestedId) => {
+  const load = useCallback(async (requestedId, blocking = Boolean(requestedId)) => {
     const generation = Symbol();
     loadGeneration.current = generation;
-    setLoading(true);
-    setLoadError('');
+    setHistoryRequest({ loading: true, blocking });
     try {
       const { threads: recent, nextCursor: next } = await api('/requirement-analysis');
       const requested = requestedId && (recent.find(item => item.id === requestedId)
@@ -249,7 +249,13 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
           return {};
         })).thread);
       if (generation !== loadGeneration.current) return;
+      setHistoryRequest({});
       setNextCursor(next);
+      if (!requestedId) {
+        // 新建时只补入历史。首轮或追问可能先完成，保留本地的最新对话和选择。
+        setThreads(current => mergeConversations(current, recent));
+        return;
+      }
       setThreads(requested && !recent.some(item => item.id === requested.id) ? [requested, ...recent] : recent);
       if (requested?.feedbackIds?.length && !requested.analysis) {
         const key = threadComposerKey(requested.id);
@@ -258,9 +264,9 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
       setActiveId(requested?.id || '');
       setMissingThread(Boolean(requestedId && !requested));
     } catch (error) {
-      if (generation === loadGeneration.current) setLoadError(error.message);
-    } finally {
-      if (generation === loadGeneration.current) setLoading(false);
+      if (generation === loadGeneration.current) {
+        setHistoryRequest({ error: error.message, blocking: blocking || [401, 403].includes(error.status) });
+      }
     }
   }, [composers]);
 
@@ -388,6 +394,12 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     }
   }
 
+  const historyStatus = !historyRequest.blocking && (historyRequest.loading
+    ? <p className="rna-progress" role="status"><LoaderCircle size={16} />正在读取历史对话</p>
+    : historyRequest.error && <div className="rna-load-error"><p role="alert">{historyRequest.error}</p>
+      <button type="button" disabled={submitting || saving} onClick={() => load()}>重试读取对话</button>
+    </div>);
+
   return <>
     <header className="page-heading"><div className="heading-line"><h1>分析需求</h1></div></header>
     {missingThread ? <section className="panel content-panel">
@@ -402,7 +414,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
       </header>
       <div className="rna-messages" role="log" aria-label="对话消息" ref={messageList}>
         {loading && <p className="rna-progress" role="status"><LoaderCircle size={16} />正在读取对话</p>}
-        {loadError && <div className="rna-load-error"><p role="alert">{loadError}</p><button type="button" onClick={() => load(activeId || threadId)}>重试读取对话</button></div>}
+        {loadError && <div className="rna-load-error"><p role="alert">{loadError}</p><button type="button" onClick={() => load(activeId || threadId, true)}>重试读取对话</button></div>}
         {!loading && !loadError && !messages.length && !pending && <div className="rna-welcome">
           <h3>客户想做什么？</h3>
           <p>粘贴客户原话，或上传需求文档。助手会帮你拆分需求、找出要确认的问题，再评估能否承接和需要多少投入。</p>
@@ -462,9 +474,9 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     <div className="rna-sidebar">
       <Assessment analysis={thread?.analysis} thread={thread} savedItems={thread?.savedItems} lastReplyAt={messages.at(-1)?.createdAt} busy={submitting || loading || saving}
         canSave={user?.role !== 'viewer'} edit={setEditingId} openRecord={openLatestRequirement} />
-      {(threads.length > 0 || nextCursor) && <div className="rna-panel rna-history">
-        <ConversationHistory threads={threads} activeId={activeId}
-          disabled={loading || submitting || saving || !!loadError} onChoose={chooseThread} onDeleted={id => {
+      {(threads.length > 0 || nextCursor || historyStatus) && <div className="rna-panel rna-history">
+        <ConversationHistory threads={threads} activeId={activeId} emptyState={historyStatus}
+          disabled={historyRequest.loading || submitting || saving || !!loadError} onChoose={chooseThread} onDeleted={id => {
             setThreads(current => current.filter(item => item.id !== id));
             composers.delete(threadComposerKey(id));
             reviews.delete(id);
@@ -474,6 +486,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
             }
             if (id === threadId) onThreadDeleted?.();
           }}>
+          {threads.length > 0 && historyStatus}
           <OlderConversations cursor={nextCursor} disabled={loading || submitting || saving} load={async cursor => {
             const { threads: older, nextCursor: next } = await api('/requirement-analysis?' + new URLSearchParams(conversationQuery(cursor)));
             setThreads(current => mergeConversations(current, older));
