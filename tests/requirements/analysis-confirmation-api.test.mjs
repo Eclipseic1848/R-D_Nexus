@@ -150,6 +150,24 @@ test('有适用技能但零收藏时，员工确认需求和送审，经理审�
   assert.equal(reads, 0);
 });
 
+test('重开需求分析历史详情可回看本人评价和原因，改评及撤回后按最新结果显示', async t => {
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: fixturePassword, memoryBackend: null, weknoraClient: null });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const base = 'http://127.0.0.1:' + app.server.address().port;
+  const [manager, viewer] = await Promise.all(['manager', 'viewer'].map(username => login(base, username)));
+  const thread = seedThread(app.store, 'manager');
+  const path = '/api/requirement-analysis/' + thread.id;
+  const { id } = (await manager(path)).data.thread.messages[1].replyMeta;
+  for (const [rating, reason] of [['down', '缺少验收口径'], ['up', ''], [null, '']]) {
+    const saved = await manager('/api/assistant/reply-feedback', 'PUT', { id, rating, reason });
+    assert.deepEqual(saved, { status: 200, data: { rating, reason } });
+    const meta = (await manager(path)).data.thread.messages[1].replyMeta;
+    assert.deepEqual([meta.id, meta.rating, meta.reason], [id, rating, reason]);
+    if (reason) assert.equal((await viewer(path)).status, 404);
+  }
+});
+
 test('HTTP确认需求、重试、回看依据和原对话，并保护权限与版本', async t => {
   const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: fixturePassword });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
@@ -332,6 +350,32 @@ test('客户反馈能带原件确认新需求，多条反馈也能幂等归入�
   assert.equal((await admin(requirementUrl + '/analysis-origin')).data.origin.materials[0].excerpts[0].text, rawFile.toString('utf8'));
 });
 
+
+test('核对多条已发布需求及其来源只读一次业务记录，再次请求按最新权限判断', async t => {
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: fixturePassword });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const base = 'http://127.0.0.1:' + app.server.address().port;
+  const admin = await login(base, 'admin');
+  const rows = app.store.records().filter(record => record.type === 'Requirement' && !record.archived && !record.deleted).slice(0, 2);
+  assert.equal(rows.length, 2);
+  const add = app.store.db.prepare('INSERT INTO analysis_learning VALUES(?,?,?,?,?,?,?,?)');
+  for (const { id } of rows) {
+    add.run(randomUUID(), 'admin', 'review', id, 'published', 1, '2026-11-18T08:00:00.000Z', JSON.stringify({ recordId: id }));
+  }
+  const reads = t.mock.method(app.store, 'records');
+  const published = async () => {
+    const result = await admin('/api/requirement-analysis/learning?threadId=review');
+    assert.equal(result.status, 200);
+    return result.data.published.map(entry => entry.recordId).sort();
+  };
+  assert.deepEqual(await published(), rows.map(row => row.id).sort());
+  assert.equal(reads.mock.callCount(), 1);
+  app.store.save([{ ...rows[0], archived: true }]);
+  reads.mock.resetCalls();
+  assert.deepEqual(await published(), [rows[1].id]);
+  assert.equal(reads.mock.callCount(), 1);
+});
 
 test('分析引文沿用知识所属需求的实时授权，兼容原有知识标识', async t => {
   const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: fixturePassword });

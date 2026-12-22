@@ -29,7 +29,7 @@ function missingSkillResources(markdown) {
 }
 
 export function createSkillCenter(store, { url, namespace, readToken, tokenKey, sourceNamespace, sourceToken, serviceAccounts },
-  { canReadSource, canManageSource = canReadSource, canClaim, canImport, canReview, sourceSkillName, maintainerName }, sources = createSkillHubSources(store)) {
+  { canReadSource, canManageSource = canReadSource, canClaim, canImport, canReview, sourceSkillName, publishedSources, maintainerName }, sources = createSkillHubSources(store)) {
   const hub = createSkillHubClient(url);
   const registry = new URL(url).href.replace(/\/$/u, '');
   if (!readToken?.trim() || typeof namespace !== 'string' || !/^[a-z0-9-]{1,64}$/u.test(namespace)) fail(500, '请配置办理方法目录及只读令牌');
@@ -49,23 +49,34 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
   const favorites = createSkillFavorites(store, { registry, namespace, tokenKey, hub });
   const pendingPickers = new Map();
 
-  function scopedSource(user, target) {
+  // 只在一段同步筛选内共用可读来源，外部请求返回后重新核对。纯公共目录不读取需求。
+  function sourceBatch(user) {
+    let entries;
+    const published = () => entries ??= publishedSources(user);
+    return {
+      canRead: id => publishedSources ? published().has(id) : canReadSource(user, id),
+      name: id => publishedSources ? published().get(id) : sourceSkillName?.(user, id),
+    };
+  }
+
+  function scopedSource(user, target, batch = sourceBatch(user)) {
     const source = sources.bySkillHubId(String(target.id));
     if (target.namespace === namespace) return source ? null : undefined;
     if (!source || !sourceNamespace || target.namespace !== sourceNamespace || !sourceToken
       || source.registry !== registry || source.namespace !== target.namespace || source.slug !== target.slug
-      || !canReadSource(user, source.recordId)) return null;
+      || !batch.canRead(source.recordId)) return null;
     return source;
   }
 
-  function visible(user, skill, includePaused = false) {
-    if (!skill || scopedSource(user, skill) === null) return null;
-    const source = sources.bySkillHubId(String(skill.id));
+  function visible(user, skill, includePaused = false, batch = sourceBatch(user)) {
+    if (!skill) return null;
+    const source = scopedSource(user, skill, batch);
+    if (source === null) return null;
     if (source && skill.visibility !== 'NAMESPACE_ONLY') return null;
     const use = lifecycle.get(registry, skill.id);
     if (use && !includePaused) return null;
     const displayName = source && (!skill.displayName || skill.displayName === skill.slug)
-      ? sourceSkillName?.(user, source.recordId) || skill.displayName || skill.slug : skill.displayName || skill.slug;
+      ? batch.name(source.recordId) || skill.displayName || skill.slug : skill.displayName || skill.slug;
     const { assistantScopes, assistantScenarios } = scopes.get(skill.id, skill.versionId);
     return { ...skill, displayName, assistantScopes, assistantScenarios, ownerDisplayName: maintainerName || '系统管理员',
       ...(source && { sourceRecordId: source.recordId }), ...(use && { lifecycle: use }) };
@@ -80,9 +91,23 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
   }
 
   function catalogRows(user, skills, includePaused, includeArchived) {
-    return skills.map(skill => visible(user, skill, includePaused))
+    const batch = sourceBatch(user);
+    return skills.map(skill => visible(user, skill, includePaused, batch))
       .filter(skill => skill && (includeArchived || skill.lifecycle?.status !== 'archived'))
       .map(skill => ({ ...skill, starred: favorites.favorite(user, skill.id) }));
+  }
+
+  async function linkedSkills(user, scoped, ignoredStatuses) {
+    const before = sourceBatch(user);
+    const targets = scoped.map(source => ({ id: Number(source.skillHubId), namespace: source.namespace, slug: source.slug }))
+      .filter(target => scopedSource(user, target, before));
+    const rows = await Promise.all(targets.map(target => hub.get(target.namespace, target.slug, sourceToken, target.id)
+      .catch(error => {
+        if (error instanceof SkillHubError && ignoredStatuses.includes(error.status)) return null;
+        throw error;
+      })));
+    const current = sourceBatch(user);
+    return rows.map(row => visible(user, row, true, current)).filter(Boolean);
   }
 
   async function favoritesOf(user, query) {
@@ -97,14 +122,9 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       native.push(...skills.filter(skill => saved.delete(String(skill.id))));
       if (!more) break;
     }
-    const linked = await Promise.all(scoped.filter(source => canReadSource(user, source.recordId))
-      .map(source => targetOf(user, { id: Number(source.skillHubId), namespace: source.namespace, slug: source.slug }, readToken, true)
-        .catch(error => {
-          if (error instanceof SkillHubError && error.status === 403) return null;
-          throw error;
-        })));
-    return [...native, ...linked.flatMap(item => item?.skill && (item.skill.displayName + ' ' + item.skill.summary + ' ' + item.skill.slug)
-      .toLowerCase().includes(query.toLowerCase()) ? [item.skill] : [])];
+    const linked = await linkedSkills(user, scoped, [403]);
+    return [...native, ...linked.filter(skill => (skill.displayName + ' ' + skill.summary + ' ' + skill.slug)
+      .toLowerCase().includes(query.toLowerCase()))];
   }
 
   async function fromHub(operation) {
@@ -119,14 +139,15 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
     }
   }
 
-  function eligible(user, row, assistantKey) {
-    const skill = row && visible(user, row);
+  function eligible(user, row, assistantKey, batch) {
+    const skill = row && visible(user, row, false, batch);
     return skill && favorites.favorite(user, skill.id) && skillSupportsAssistant(skill, assistantKey) ? skill : null;
   }
 
   async function selectable(user, assistantKey = 'analysis', query = '') {
     const rows = await fromHub(() => favoritesOf(user, query));
-    return rows.map(row => eligible(user, row, assistantKey)).filter(Boolean).map(skill => ({ ...skill, starred: true }));
+    const batch = sourceBatch(user);
+    return rows.map(row => eligible(user, row, assistantKey, batch)).filter(Boolean).map(skill => ({ ...skill, starred: true }));
   }
 
   async function selectedForAssistant(user, value, assistantKey = 'analysis') {
@@ -282,7 +303,8 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
       const rows = await pending;
       const actor = currentUser();
       if (actor?.id !== user.id) fail(401, '请重新登录');
-      const skills = rows.map(row => eligible(actor, row, assistant)).filter(Boolean)
+      const batch = sourceBatch(actor);
+      const skills = rows.map(row => eligible(actor, row, assistant, batch)).filter(Boolean)
         .map(({ id, namespace: space, slug, displayName, version }) => ({ id, namespace: space, slug, displayName, version }));
       return { skills };
     },
@@ -298,14 +320,9 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
           }
           if (!more || visibleIds.size === ids.size) break;
         }
-        const linked = await Promise.all(sources.list(registry, sourceNamespace || '')
-          .filter(source => ids.has(source.skillHubId) && canReadSource(user, source.recordId))
-          .map(source => targetOf(user, { id: Number(source.skillHubId), namespace: source.namespace, slug: source.slug }, readToken, true)
-            .catch(error => {
-              if (error instanceof SkillHubError && [401, 403].includes(error.status)) return null;
-              throw error;
-            })));
-        for (const item of linked) if (item) visibleIds.add(String(item.skill.id));
+        const scoped = sources.list(registry, sourceNamespace || '').filter(source => ids.has(source.skillHubId));
+        const linked = await linkedSkills(user, scoped, [401, 403]);
+        for (const skill of linked) visibleIds.add(String(skill.id));
         return visibleIds;
       } catch (error) {
         if (error instanceof SkillHubError) fail(502, '暂时无法读取近期使用');
@@ -335,8 +352,9 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
           return { ...permissions, hasFavorites: favorites.ids(user).size > 0, skills: catalogRows(user, skills, true, true).filter(matching) };
         }
         await favorites.importLegacy(user);
+        const before = sourceBatch(user);
         const readableSources = sourceNamespace ? sources.list(registry, sourceNamespace)
-          .filter(source => canReadSource(user, source.recordId)) : [];
+          .filter(source => before.canRead(source.recordId)) : [];
         const pages = await fromHub(() => Promise.all([
           hub.searchPage(query, readToken, namespace, 20, page),
           ...(readableSources.length
@@ -344,8 +362,9 @@ export function createSkillCenter(store, { url, namespace, readToken, tokenKey, 
         ]));
         const listed = new Map(pages.flatMap(result => result.skills).map(skill => [skill.id, skill]));
         if (query && !page && !pages[1]?.more) {
+          const current = sourceBatch(user);
           const matches = readableSources.filter(source => !listed.has(Number(source.skillHubId))
-            && sourceSkillName?.(user, source.recordId)?.toLowerCase().includes(query.toLowerCase()));
+            && current.name(source.recordId)?.toLowerCase().includes(query.toLowerCase()));
           const rows = await fromHub(() => Promise.all(matches.map(source =>
             hub.get(source.namespace, source.slug, sourceToken, Number(source.skillHubId)).catch(error => {
               if (error instanceof SkillHubError && [403, 404].includes(error.status)) return null;
