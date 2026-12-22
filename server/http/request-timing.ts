@@ -1,6 +1,7 @@
 import type { Server, ServerResponse } from 'node:http';
 
-type Operation = 'state' | 'requirement-analysis' | 'requirement-analysis.detail' | 'skill-center';
+type Operation = 'state' | 'requirement-analysis' | 'requirement-analysis.detail' | 'skill-center'
+  | 'project-planning' | 'product-version-planning';
 type Stage = 'auth' | 'records' | 'scope' | 'workspace' | 'projection' | 'history' | 'detail'
   | 'skills' | 'recent' | 'feedback' | 'json' | 'gzip' | 'encode';
 
@@ -15,10 +16,11 @@ export function requestTiming(res: ServerResponse, operation: Operation, request
   }
   // 起点沿用 handle 入口，首段含路由和会话校验，不含进入 Node 前的排队。
   mark('auth');
+  const enteredAt = Math.round(performance.timeOrigin + performance.now() - last);
   function header(stage: Stage) {
     mark(stage);
     const parts = Object.entries(phasesMs).map(([name, ms]) => `${name};dur=${ms}`);
-    return [`app;dur=${last}`, ...parts, `rid;desc="${requestId}"`].join(', ');
+    return [`app;dur=${last}`, ...parts, `entered;desc="${enteredAt}"`, `rid;desc="${requestId}"`].join(', ');
   }
   function finish() {
     res.off('close', close);

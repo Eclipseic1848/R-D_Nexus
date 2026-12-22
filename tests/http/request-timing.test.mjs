@@ -68,7 +68,7 @@ test('事件循环延迟独立计时，服务关闭后停止观察', t => {
   assert.equal(warnings.length, 1);
 });
 
-test('工作区、需求历史及办理方法成功读取时可逐段核对，未登录和缺失记录沿用原错误协议', async t => {
+test('工作区、需求历史、规划及办理方法成功读取时可逐段核对，未登录和缺失记录沿用原错误协议', async t => {
   const password = randomUUID();
   const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password,
     skillHub: { url: 'http://127.0.0.1:1', namespace: 'delivery', readToken: 'local' } });
@@ -83,6 +83,7 @@ test('工作区、需求历史及办理方法成功读取时可逐段核对，�
     body: JSON.stringify({ username: 'manager', password }) });
   assert.equal(session.status, 200);
   const cookie = session.headers.get('set-cookie').split(';')[0];
+  const started = Math.floor(performance.timeOrigin + performance.now());
   const read = (path, encoding = 'gzip') => fetch(base + path, { headers: { Cookie: cookie, 'Accept-Encoding': encoding } });
   const marker = randomUUID();
   app.store.saveThread('manager', { id: marker, kind: 'requirement-analysis', title: marker,
@@ -94,6 +95,8 @@ test('工作区、需求历史及办理方法成功读取时可逐段核对，�
     assert.ok(!timing.includes(marker));
     const metrics = timing.split(/, */u);
     assert.equal(metrics.pop(), 'rid;desc="' + response.headers.get('x-request-id') + '"');
+    const entered = Number(/^entered;desc="(\d+)"$/u.exec(metrics.pop())?.[1]);
+    assert.ok(entered >= started && entered <= Math.ceil(performance.timeOrigin + performance.now()));
     const [total, ...stages] = metrics.map(value => {
       const [name, ms] = value.split(';dur=');
       assert.ok(Number.isFinite(Number(ms)) && Number(ms) >= 0);
@@ -108,6 +111,9 @@ test('工作区、需求历史及办理方法成功读取时可逐段核对，�
   await check(await read('requirement-analysis?view=summary', 'identity'), ['history', 'feedback', 'json', 'encode']);
   await check(await read('requirement-analysis/' + marker, 'identity'), ['detail', 'feedback', 'json', 'encode']);
   await check(await read('skill-center?favorite=1&assistant=analysis&view=picker&q=' + marker), ['skills', 'json']);
+  for (const path of ['project-planning', 'product-version-planning']) {
+    await check(await read(path + '/REQ-017'), ['records', 'detail', 'feedback', 'json']);
+  }
   const missing = await read('requirement-analysis/' + randomUUID());
   assert.equal(missing.status, 404);
   assert.match(missing.headers.get('server-timing'), /^app;dur=[\d.]+$/u);
