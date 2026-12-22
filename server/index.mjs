@@ -6,6 +6,7 @@ import { queryOutcome, scopedQueryPreview } from './assistants/query-evidence.mj
 import { workbenchQueryEvidence } from './workbench/query-evidence.mjs';
 import { createFeedback, feedbackAdmin } from './assistants/assistant-feedback.mjs';
 import { randomUUID, createHash } from 'node:crypto';
+import { projectModule } from './workspace/module-records.mjs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
@@ -2687,6 +2688,13 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
             audit: store.auditPage({ user, workDatabase, visibleIds: [...ids], size: 300 }).items,
           }),
           notifications, workflowCatalog };
+        const module = requestUrl.searchParams.get('module');
+        if (module) {
+          projectModule(state, module);
+          // 比较本次实际可见的记录。账号、授权或记录变化后必须重新下发，其他状态始终返回。
+          state.recordVersion = digest(JSON.stringify([user.id, module, state.records]));
+          if (requestUrl.searchParams.get('known') === state.recordVersion) delete state.records;
+        }
         if (requestUrl.searchParams.get('includeCatalog') === '1') state.catalog = catalog;
         return await sendWorkspaceJson(req, res, JSON.stringify(state), elapsed);
       }
