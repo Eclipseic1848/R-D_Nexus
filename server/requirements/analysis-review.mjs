@@ -19,16 +19,20 @@ export function originalQuote(text, value) {
   return '';
 }
 
-const budget = /预算|经费上限|费用上限|最高限价|控制价|资金上限/u;
+const budget = /预算|经费上限|费用上限|最高限价|控制价|资金上限|建设费|建设专项|专项(?:经费|资金)|投入上限/u;
+const intention = /意向(?:合作|签约|采购)?(?:规模|金额|合同额)|(?:合作|签约|采购)意向(?:规模|金额)?/u;
+const money = /(?:[0-9一二三四五六七八九十百千万]+(?:\.[0-9]+)?\s*(?:万|亿|元|美元|人民币)|[￥¥]\s*\d)/u;
 const fee = /单价|时薪|日薪|费率|确认报价|实际成本|成本为|元\s*[/／每]\s*人/u;
 const clauses = text => text.split(/[，,；;。！？\n]/u).map(s => s.trim()).filter(Boolean);
 
-export function budgetOnly(quote, source) {
-  if (fee.test(quote)) return false;
-  if (budget.test(quote)) return true;
-  // 只摘金额时也要看同一分句的口径。
-  const contexts = clauses(source).filter(s => s.includes(quote));
-  return contexts.some(s => budget.test(s) && !fee.test(s));
+export function excludedFunding(quote, source) {
+  // 摘录仅有金额时仍回看同一分句，不能以同额的合作意向或整体资金证明单项成本。
+  const contexts = [quote, ...clauses(source).filter(s => s.includes(quote))];
+  for (const text of contexts) {
+    if (fee.test(text)) continue;
+    if (intention.test(text)) return '意向规模';
+    if (budget.test(text)) return '预算或专项资金';
+  }
 }
 
 function materialBudgets(sources) {
@@ -36,7 +40,7 @@ function materialBudgets(sources) {
   for (const source of sources.values()) {
     if (source.sourceType) continue;
     for (const quote of clauses(source.text)) {
-      if (!budget.test(quote) || !/[0-9一二三四五六七八九十百千万]/u.test(quote)) continue;
+      if (!budget.test(quote) || intention.test(quote) || !money.test(quote) || fee.test(quote)) continue;
       rows.push(source.sourceName + ' · ' + quoteLocation(source, quote) + '　' + quote);
     }
   }

@@ -93,8 +93,11 @@ export async function prepareDelivery(threadId, plan, analysis, analysisTurn, re
   for (const entry of plan.targets) {
     const { format, title, version, options } = entry;
     currentAssistantUsage()?.status('正在生成并检查 ' + formats[format].label + ' 文件');
+    // 版式排除投入或出处时，不通过核对说明重新带出原文和金额。
+    const checks = options.includeEvidence !== false && options.includeEstimates !== false
+      ? reviewText(review, analysis.requirements) : '';
     const content = await renderOffice({ format, title, options,
-      summary: [analysis.summary, reviewText(review, analysis.requirements)].filter(Boolean).join('\n\n'), requirements: analysis.requirements });
+      summary: [analysis.summary, checks].filter(Boolean).join('\n\n'), requirements: analysis.requirements });
     const id = randomUUID();
     const safeTitle = title.replace(/[<>:"/\\|?*\p{Cc}]/gu, '_');
     const info = { ...entry, id, analysisTurn, name: safeTitle + '-V' + version + '.' + format, size: content.length,

@@ -178,4 +178,20 @@ test('澄清空评估不会覆盖条目，数量单位冲突标注到字段，�
   const content = space.artifact(user, threadId, file.id).content;
   const data = await parseAnalysisMaterial({ name: file.name, content: Buffer.from(content) });
   assert.match(data.excerpts.map(x => x.text).join(), /材料预算.*20 万元/u);
+  const trimmed = (await space.chat(user, { threadId, message: 'Excel 去掉估算字段' })).messages.at(-1).artifacts[0];
+  const revised = await parseAnalysisMaterial({ name: trimmed.name, content: Buffer.from(space.artifact(user, threadId, trimmed.id).content) });
+  assert.doesNotMatch(revised.excerpts.map(x => x.text).join(), /20 万元/u);
+});
+
+test('建设专项、意向规模与已确认报价即使同额也按各自上下文核对，不把年度资金分摊到单项成本', async () => {
+  const passages = ['区域意向合作规模 90 万元','部门建设费用 · 90 万元','生产系统确认报价 90 万元','年度计划 90 万建设费出成果'];
+  const materials = passages.map((text, i) => ({ id: 'p' + i, text, sourceName: '项目计划', locator: '第 ' + (i+1) + ' 页' }));
+  const result = await analyzeRequirement({ messages: [{ id: 'u', role: 'user', content: '评估各项' }], materials },
+    { run: async () => ({ value: { reply: '已核对。', analysis: { requirements: materials.map(({ id, text }, i) => ({
+      title: '工作' + i, cost: '90 万元', evidence: [{ sourceId: id, quote: i === 1 ? '90 万元' : text, fields: ['cost'] }],
+    })) } } }) });
+  assert.deepEqual(result.analysis.requirements.map(i => i.cost), [null, null, '90 万元', null]);
+  assert.equal(result.review.budgets.length, 2);
+  assert.ok(result.review.budgets.every(s => s.includes('建设费')));
+  assert.match(result.review.notes.join(), /意向规模/u);
 });
