@@ -48,6 +48,7 @@ import { prepareProjectFollowUp, projectExecutionCandidates, projectExecutionCap
 import { changeImpactCapability, prepareChangeFollowUp, reviewRequirementChange } from './requirements/requirement-change-impact.mjs';
 import { generateTestDesign, prepareTestDesign, testDesignCapability, testDesignRevisionIds } from './quality/test-design.mjs';
 import { inspectionRectificationCapability, inspectionRectificationFindingIds, prepareInspectionRectification, reviewInspectionRectification } from './quality/inspection-rectification.mjs';
+import { previewOffice } from './artifacts/office.mjs';
 import { deliveryCheckCapability, deliveryCheckCandidates, reviewDelivery } from './quality/delivery-check.ts';
 import { costCheckCapability, costCheckCandidates, reviewCost } from './finance/cost-check.ts';
 import { valueMeasurement, previewValueMeasurement } from './finance/value-measurement.ts';
@@ -1516,6 +1517,11 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         }
         const artifact = collection === 'artifacts';
         const file = artifact ? analysisWorkspace.artifact(user, threadId, materialId) : analysisWorkspace.material(user, threadId, materialId);
+        if (artifact && requestUrl.searchParams.get('preview') === '1') {
+          const preview = await previewOffice(file.format, file.content);
+          store.audit(user.id, 'file.preview', threadId, '成功', '预览分析成果：' + file.name);
+          return send(200, preview, { compress: true });
+        }
         store.audit(user.id, 'file.download', threadId, '成功', (artifact ? '下载分析成果：' : '下载分析附件：') + file.name);
         res.writeHead(200, { 'Content-Type': file.type || 'application/octet-stream', 'Content-Length': file.content.length, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
         return res.end(Buffer.from(file.content));

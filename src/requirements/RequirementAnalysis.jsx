@@ -1,9 +1,12 @@
+import { flushSync } from 'react-dom';
+import { DetailDialog } from '../components/DetailDialog.tsx';
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
-import { ArrowUpRight, ChevronRight, Download, FileSpreadsheet, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, SendHorizontal, Sparkles, X } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, FileSpreadsheet, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, SendHorizontal, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api, download } from '../api/api';
+import { AnalysisArtifact, MoreFormats, templates } from './AnalysisArtifacts.tsx';
 import { AnalysisVersions } from './AnalysisVersions';
 import AnalysisDivider from './AnalysisDivider.tsx';
 import { AnalysisLearning } from './AnalysisLearning';
@@ -17,7 +20,7 @@ import { conversationSummary } from '../../shared/conversations/conversation-sum
 import './requirement-analysis.css';
 
 const maxMaterialBytes = 5 * 1024 * 1024;
-const exportMessages = { docx: '导出 Word 评估报告', xlsx: '导出 Excel 需求清单' };
+const exportMessages = { docx: '导出 Word 评估报告', xlsx: '导出 Excel 需求清单', pdf: '导出 PDF 评估报告', pptx: '导出 PPT 评估汇报' };
 const estimates = ['people', 'hours', 'cost'];
 const reviewFields = ['title', 'description', 'scope', 'acceptanceCriteria', ...estimates, 'estimateBasis', 'capability', 'feasibility', 'missingInformation'];
 const fileKey = file => `${file.name}:${file.size}:${file.lastModified}`;
@@ -38,11 +41,18 @@ function AssessmentField({ label, value }) {
 }
 
 function Evidence({ evidence, thread, inline = false }) {
+  const [open, setOpen] = useState(false);
   if (!evidence?.length) return null;
+  function locate(id) {
+    flushSync(() => setOpen(false));
+    document.getElementById('rna-message-' + id)?.focus();
+  }
   return <div className="rna-evidence" aria-label="判断依据">
-    <details>
-      <summary><FileText size={14} />查看依据 <span>{evidence.length} 条</span><ChevronRight size={14} /></summary>
-      <ul>{evidence.map((item, index) => {
+    <button type="button" className="text-button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <FileText size={14} />查看依据 <span>{evidence.length} 条</span><ChevronRight size={14} />
+    </button>
+    {open && <DetailDialog title="判断依据" onDismiss={() => setOpen(false)}>
+      <ul className="rna-citations">{evidence.map((item, index) => {
         const message = thread?.messages?.find(row => row.role === 'user' && row.id === item.sourceId);
         const material = thread?.materials?.find(file => file.excerpts?.some(part => part.id === item.sourceId));
         const href = material && materialUrl(material);
@@ -51,12 +61,12 @@ function Evidence({ evidence, thread, inline = false }) {
           <small>{[item.locator, ...(item.fields || []).map(field => assessmentLabels[field])].filter(Boolean).join(' · ')}</small>
           <blockquote>{item.quote}</blockquote>
           {message && (inline ? <details><summary>查看对话原文</summary><blockquote>{message.content}</blockquote></details>
-            : <button className="text-button" type="button" onClick={() => document.getElementById('rna-message-' + message.id)?.focus()}>
+            : <button className="text-button" type="button" onClick={() => locate(message.id)}>
               定位对话原文<ArrowUpRight size={14} /></button>)}
           {href && <a className="text-button" href={href} download>打开原件<ArrowUpRight size={14} /></a>}
         </li>;
       })}</ul>
-    </details>
+    </DetailDialog>}
   </div>;
 }
 
@@ -78,6 +88,7 @@ function Assessment({ thread, busy, canSave, edit, openRecord, onExport, exporti
         <button type="button" title={exportMessages.xlsx} disabled={busy} onClick={() => onExport('xlsx', selected?.turn)}>
           <FileSpreadsheet size={15} aria-hidden="true" />导出 Excel
         </button>
+        <MoreFormats busy={busy} turn={selected?.turn} onExport={onExport} />
       </div>}
     </header>
     <div className="rna-assessment-body">
@@ -445,11 +456,12 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
     }
   }
 
-  async function send(exportFormat, analysisTurn) {
+  async function send(exportFormat, analysisTurn, exportTemplate) {
     if (exportFormat ? !canSubmit : !canSend) return;
     // 导出仅使用已完成的评估，输入框的文字、资料和技能留给下一次追问。
     const prefix = analysisTurn === 0 ? '旧会话留存版 · ' : analysisTurn ? '第 ' + analysisTurn + ' 轮 · ' : '';
-    const content = exportFormat ? prefix + exportMessages[exportFormat] : message.trim();
+    const template = exportTemplate ? '按' + templates[exportTemplate] + '模板' : '';
+    const content = exportFormat ? prefix + template + exportMessages[exportFormat] : message.trim();
     const files = exportFormat ? [] : materials;
     const sentDraft = composers.get(composerKey);
     const generation = loadGeneration.current;
@@ -462,7 +474,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
       const { thread: updated } = await stream.request('/requirement-analysis/chat', {
         ...(activeId && { threadId: activeId }), message: content, materials: attached,
         ...(analysisTurn != null && { analysisTurn }),
-        ...(exportFormat ? { exportFormats: [exportFormat], skillMode: 'none' }
+        ...(exportFormat ? { exportFormats: [exportFormat], exportTemplate, skillMode: 'none' }
           : canUseSkills && { skillMode: skillChoices.mode, skill: skillChoices.mode === 'manual' ? skill : '' }),
       });
       updateThread(updated);
@@ -521,12 +533,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
             {item.role === 'assistant' && <AssistantProcessTrace trace={item.replyMeta?.trace} />}
             {item.content && (item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>)}
             {item.role === 'assistant' && item.artifacts?.map(file =>
-              <a key={file.id} className="rna-artifact" href={file.downloadUrl} download={file.name}
-                onClick={event => { event.preventDefault(); void downloadArtifact(file); }}>
-                {file.name.endsWith('.xlsx') ? <FileSpreadsheet size={20} aria-hidden="true" /> : <FileText size={20} aria-hidden="true" />}
-                <span>下载 {file.name}<small>第 {file.version} 版{file.analysisTurn != null && (file.analysisTurn ? ' · 第 ' + file.analysisTurn + ' 轮评估' : ' · 旧会话留存版')} · {Math.ceil(file.size / 1024)} KB</small></span>
-                <Download size={16} aria-hidden="true" />
-              </a>)}
+              <AnalysisArtifact key={file.id} file={file} onDownload={downloadArtifact} />)}
             {item.skillDescription && <details className="rna-method"><summary>技能选用说明</summary>{item.skillDescription}</details>}
             {item.role === 'assistant' && item.skillLoads?.length > 0 &&
               <ul className="rna-turn-skills" aria-label="本轮采用的办理方法">

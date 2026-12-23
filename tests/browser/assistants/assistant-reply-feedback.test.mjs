@@ -113,7 +113,8 @@ test('工作助手生成中及历史均保留答复层级，评价仍可回查�
   await ratingFilter.selectOption('down');
   await statusFilter.selectOption('pending');
   await panel.getByRole('list', { name: '反馈记录' }).getByRole('button').click();
-  for (const text of [question, opening, reason]) await panel.getByText(text, { exact: true }).waitFor();
+  const info = admin.getByRole('dialog', { name: '反馈详情' });
+  for (const text of [question, opening, reason]) await info.getByText(text, { exact: true }).waitFor();
   const replay = admin.getByRole('button', { name: '新手教程', exact: true });
   const guide = admin.locator('[data-onboarding-overlay]:modal');
   await replay.click();
@@ -126,10 +127,10 @@ test('工作助手生成中及历史均保留答复层级，评价仍可回查�
   await actions.getByLabel('评价原因（选填）').fill(amended);
   await actions.getByRole('button', { name: '保存原因' }).click();
   await actions.getByLabel('评价原因（选填）').waitFor({ state: 'detached' });
-  await panel.getByRole('button', { name: '标为已处理' }).click();
-  await panel.getByText('反馈内容或处理状态已变化，请核对最新反馈。').waitFor();
-  await panel.getByText(amended, { exact: true }).waitFor();
-  await panel.getByRole('button', { name: '标为已处理' }).click();
+  await info.getByRole('button', { name: '标为已处理' }).click();
+  await info.getByText('反馈内容或处理状态已变化，请核对最新反馈。').waitFor();
+  await info.getByText(amended, { exact: true }).waitFor();
+  await info.getByRole('button', { name: '标为已处理' }).click();
   await panel.getByText('没有符合条件的反馈。').waitFor();
   await replay.click();
   await guide.getByRole('heading', { name: '筛选回复评价' }).waitFor();
@@ -138,8 +139,8 @@ test('工作助手生成中及历史均保留答复层级，评价仍可回查�
   await panel.getByRole('list', { name: '反馈记录' }).getByRole('button').waitFor();
   await admin.reload();
   await panel.getByRole('list', { name: '反馈记录' }).getByRole('button').click();
-  await panel.getByText(question, { exact: true }).waitFor();
-  assert.equal(await panel.getByRole('button', { name: '标为已处理' }).count(), 0);
+  await info.getByText(question, { exact: true }).waitFor();
+  assert.equal(await info.getByRole('button', { name: '标为已处理' }).count(), 0);
   await replay.click();
   await guide.getByRole('heading', { name: '对照原问和原答' }).waitFor();
   await guide.getByRole('button', { name: '完成' }).click();

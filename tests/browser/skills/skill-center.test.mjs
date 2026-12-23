@@ -233,8 +233,9 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   const approver = await signedIn(reviewer, 'reviewer');
   const center = page => page.locator('.skill-center');
   const card = (page, skill = basic) => center(page).getByRole('listitem').filter({ has: page.getByText(skill.summary, { exact: true }) });
-  const detail = page => page.getByRole('region', { name: '技能详情' });
+  const detail = page => page.getByRole('dialog', { name: '技能详情' });
   const openDetails = (page, skill) => card(page, skill).getByRole('button', { name: '查看技能详情' }).click();
+  const closeDetails = page => detail(page).getByRole('button', { name: '关闭技能详情' }).click();
   const openMaintenance = page => page.getByRole('button', { name: '维护管理', exact: true }).click();
 
   await member.page.getByRole('heading', { name: basic.displayName }).waitFor();
@@ -252,12 +253,16 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   assert.equal(await detail(member.page).getByRole('button', { name: '停用方法' }).count(), 0);
   assert.equal(await card(member.page).getByRole('button', { name: '在需求分析中使用' }).count(), 0);
   await detail(member.page).getByRole('button', { name: '收藏并启用' }).click();
+  await detail(member.page).getByRole('button', { name: '取消收藏' }).waitFor();
+  await closeDetails(member.page);
   await center(member.page).getByRole('status').filter({ hasText: '已收藏并启用办理方法。' }).waitFor();
   await card(approver.page).getByRole('button', { name: '收藏并启用：' + basic.displayName, exact: true }).waitFor();
   await member.page.getByRole('button', { name: '我的技能', exact: true }).click();
   await openDetails(member.page);
   await detail(member.page).getByRole('button', { name: '取消收藏' }).click();
   await member.page.getByText('还没有收藏办理方法。').waitFor();
+  assert.equal(await detail(member.page).count(), 0);
+  assert.equal(await member.page.evaluate(() => document.activeElement.id), 'skill-list-title');
   const pickerQueries = [];
   member.page.on('request', request => {
     const { pathname, searchParams } = new URL(request.url());
@@ -314,7 +319,8 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
 
   await openMaintenance(approver.page);
   const queue = approver.page.getByRole('region', { name: '审核与发布' });
-  const reviewFile = approver.page.getByRole('region', { name: '审核稿件' });
+  const reviewFile = approver.page.getByRole('dialog', { name: '审核稿件' });
+  const closeReview = () => reviewFile.getByRole('button', { name: '关闭审核稿件' }).click();
   const originalReview = queue.getByRole('listitem').filter({ has: approver.page.getByText('版本 1.0.0', { exact: true }) });
   await originalReview.getByRole('button', { name: '审阅技能' }).click();
   await reviewFile.getByText('核对该需求附件中的验收清单。').waitFor();
@@ -326,6 +332,7 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   await originalReview.getByRole('button', { name: '查看审核记录' }).click();
   await reviewFile.getByText('核对该需求附件中的验收清单。').waitFor();
   assert.equal(await reviewFile.getByRole('button', { name: '完成来源关联' }).count(), 0);
+  await closeReview();
   assert.equal(fixture.sourceLinked(), false);
   await queue.getByRole('button', { name: '待我审核' }).click();
 
@@ -383,13 +390,15 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   const firstReview = queue.getByRole('listitem').filter({ has: approver.page.getByText('版本 2.1.0', { exact: true }) });
   await firstReview.getByRole('button', { name: '审阅技能' }).click();
   await reviewFile.getByText('核对交付物与出处。').waitFor();
+  await closeReview();
   const otherReview = queue.getByRole('listitem').filter({ hasText: '并行待审稿' });
   await otherReview.getByRole('button', { name: '审阅技能' }).click();
-  await otherReview.getByRole('alert').waitFor();
-  assert.match(await otherReview.getByRole('alert').textContent(), /并行稿件暂时无法读取/u);
-  assert.equal(await queue.getByRole('button', { name: '通过并发布' }).count(), 0);
-  await otherReview.getByRole('button', { name: '重新读取稿件' }).click();
-  await otherReview.getByText('办理「并行待审稿」版本 3.0.0').waitFor();
+  await reviewFile.getByRole('alert').waitFor();
+  assert.match(await reviewFile.getByRole('alert').textContent(), /并行稿件暂时无法读取/u);
+  assert.equal(await reviewFile.getByRole('button', { name: '通过并发布' }).count(), 0);
+  await reviewFile.getByRole('button', { name: '重新读取稿件' }).click();
+  await reviewFile.getByText('办理「并行待审稿」版本 3.0.0').waitFor();
+  await closeReview();
   await firstReview.getByRole('button', { name: '审阅技能' }).click();
   await reviewFile.getByText('核对交付物与出处。').waitFor();
   assert.equal(await reviewFile.getByRole('button', { name: '退回修改' }).isDisabled(), true);
@@ -433,6 +442,7 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   assert.equal(await card(approver.page).getByRole('button', { name: '在需求分析中使用' }).count(), 0);
   await detail(approver.page).getByRole('button', { name: '恢复使用' }).click();
   await detail(approver.page).getByText('已恢复办理方法。').waitFor();
+  await closeDetails(approver.page);
 
   await openDetails(approver.page, source);
   await detail(approver.page).getByText('2.1.1', { exact: true }).waitFor();
@@ -451,7 +461,7 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   await detail(approver.page).getByRole('button', { name: '重新读取详情' }).click();
   await detail(approver.page).getByRole('button', { name: '启用新版' }).click();
   await detail(approver.page).getByText('已启用新版办理方法。').waitFor();
-  await card(approver.page, source).getByRole('button', { name: '收起技能详情' }).click();
+  await closeDetails(approver.page);
 
   await openSidebarItem(member.page, '平台能力', 'Skill 中心');
   await card(member.page, source).getByRole('button', { name: '查看技能详情' }).waitFor();
@@ -460,6 +470,19 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   const firstDesktop = await firstCard.boundingBox(), nextDesktop = await nextCard.boundingBox();
   assert.equal(firstDesktop.y, nextDesktop.y, '桌面端的两张技能卡片应并排');
   assert.ok(nextDesktop.x >= firstDesktop.x + firstDesktop.width);
+  const detailTrigger = firstCard.getByRole('button', { name: '查看技能详情' });
+  await detailTrigger.focus();
+  const positions = () => center(member.page).locator('.skill-cards > li').evaluateAll(items =>
+    items.map(item => item.getBoundingClientRect().toJSON()));
+  const initial = await positions();
+  await detailTrigger.press('Enter');
+  await detail(member.page).getByText('逐项核对验收条件和签字人。').waitFor();
+  assert.ok(await detail(member.page).evaluate(dialog => dialog.matches(':modal')));
+  assert.deepEqual(await positions(), initial, '显示详情时所有技能卡片都应保留原位');
+  await member.page.keyboard.press('Escape');
+  await detail(member.page).waitFor({ state: 'detached' });
+  assert.ok(await detailTrigger.evaluate(node => node === document.activeElement));
+  assert.deepEqual(await positions(), initial);
   await member.page.setViewportSize({ width: 390, height: 844 });
   const firstMobile = await firstCard.boundingBox(), nextMobile = await nextCard.boundingBox();
   assert.equal(firstMobile.x, nextMobile.x, '手机端的两张技能卡片应纵排');
@@ -469,6 +492,7 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   await openDetails(member.page, source);
   await detail(member.page).getByText('当前账号无法查看此办理方法').waitFor();
   assert.equal(await detail(member.page).getByText('核对该需求附件中的验收清单。').count(), 0);
+  await closeDetails(member.page);
   await member.page.getByRole('button', { name: '新手教程', exact: true }).click();
   const guide = member.page.getByRole('dialog').filter({ has: member.page.getByRole('button', { name: '跳过全部引导' }) });
   await guide.getByText('打开你的收藏和办理记录', { exact: true }).waitFor();
@@ -482,6 +506,7 @@ test('从研枢完成技能选用、草稿送审、退回重审与发布管理',
   await detail(approver.page).getByRole('button', { name: '确认归档' }).click();
   await detail(approver.page).getByText('已归档办理方法。').waitFor();
   assert.equal(await detail(approver.page).getByRole('button', { name: '恢复使用' }).count(), 0);
+  await closeDetails(approver.page);
   await approver.page.getByRole('button', { name: '技能广场', exact: true }).click();
   await card(approver.page).getByRole('button', { name: '收藏并启用：' + basic.displayName, exact: true }).waitFor();
   assert.equal(await card(approver.page, source).count(), 0);

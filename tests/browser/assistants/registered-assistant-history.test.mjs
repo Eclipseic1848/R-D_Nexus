@@ -98,7 +98,18 @@ test('采购申请与价值测算表单从原业务档案跨浏览器续问和�
     }
     const question = title + '用到了哪一份资料？';
     const source = await open(page);
-    await source.getByLabel(title, { exact: true }).fill(question);
+    const input = source.getByLabel(title, { exact: true });
+    await input.fill(question);
+    const history = source.locator('.history-rail');
+    const rail = await history.boundingBox();
+    const expanded = await input.boundingBox();
+    assert.ok(rail.x + rail.width <= expanded.x, title + '的历史对话应位于输入区左侧');
+    await history.locator('summary').click();
+    const folded = await input.boundingBox();
+    assert.ok(folded.width > expanded.width + 100, title + '收起历史后输入框应加宽');
+    await history.locator('summary').click();
+    assert.equal((await input.boundingBox()).width, expanded.width);
+    assert.equal(await input.inputValue(), question);
     await page.getByRole('button', { name: '工作填报', exact: true }).click();
     await open(page);
     await source.getByLabel(title, { exact: true }).waitFor();
@@ -122,6 +133,9 @@ test('采购申请与价值测算表单从原业务档案跨浏览器续问和�
     await trace.locator('li').filter({ hasText: '正在核对本次办理依据' }).waitFor();
     const compose = reader.getByLabel('继续追问');
     assert.equal(await compose.getAttribute('placeholder'), prediction);
+    const accept = await reader.getByRole('button', { name: '采用追问建议' }).boundingBox();
+    const predicted = await compose.boundingBox();
+    assert.ok(accept.x + accept.width <= predicted.x + predicted.width, '采纳按钮应位于输入框内');
     await compose.press('Tab');
     assert.equal(await compose.inputValue(), prediction);
     assert.equal(app.store.threads(account, 'workflow', null, capability)[0].messages.length, 2);

@@ -6,6 +6,7 @@ import type { SkillScope } from './SkillAuthoring.js';
 import { skillAssistantOptions } from '../../shared/skills/skill-assistants.mjs';
 import { api } from '../api/api.js';
 import { Badge } from '../components/Badge.jsx';
+import { DetailDialog } from '../components/DetailDialog.js';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import SkillMarkdown from './SkillMarkdown.js';
 import { workspaceRoute } from '../workspace/workspace-route.js';
@@ -50,16 +51,17 @@ function lifecycleLabel(lifecycle?: Lifecycle) {
   return '使用中';
 }
 
-function SkillDetail({ skillKey, changed, onStar, starred: listStar, sourceRecordId, sourceTitle, onAssociated, close }: {
-  skillKey: string;
+function SkillDetail({ skill, changed, onStar, sourceRecordId, sourceTitle, onAssociated, close }: {
+  skill: Method;
   changed: (lifecycle: Lifecycle, skill: Method) => void;
   onStar: (starred: boolean) => void;
-  starred?: boolean;
   sourceRecordId?: string;
   sourceTitle?: string;
   onAssociated?: (skill: Method) => void;
   close: () => void;
 }) {
+  const skillKey = selection(skill);
+  const listStar = skill.starred;
   const [detail, setDetail] = useState<Detail>();
   const [attempt, setAttempt] = useState(0);
   const [versionChanged, setVersionChanged] = useState(false);
@@ -120,7 +122,7 @@ function SkillDetail({ skillKey, changed, onStar, starred: listStar, sourceRecor
   }
 
   const activatingNewVersion = detail?.lifecycle?.status === 'paused' && detail.lifecycle.versionId !== detail.skill.versionId;
-  return <section className="skill-detail" aria-label="技能详情">
+  return <DetailDialog label="技能详情" title={skill.displayName || skill.slug} onDismiss={close} busy={busy}>
     {error && <div role="alert" className="error">{error} {(!detail || versionChanged) && <button type="button" onClick={reload}>重新读取详情</button>}</div>}
     {!detail && !error && <p role="status">正在读取技能详情…</p>}
     {detail && <>
@@ -160,7 +162,7 @@ function SkillDetail({ skillKey, changed, onStar, starred: listStar, sourceRecor
       </form>}
       {notice && <p role="status">{notice}</p>}
     </>}
-  </section>;
+  </DetailDialog>;
 }
 
 function SkillReviews({ active, onPublished }: { active: boolean; onPublished: () => void }) {
@@ -217,7 +219,7 @@ function SkillReviews({ active, onPublished }: { active: boolean; onPublished: (
         ...current, reviews: current.reviews?.map(review => review.id === selected.id ? { ...review, status } : review),
       });
       setOpened(undefined);
-      heading.current?.focus();
+      requestAnimationFrame(() => heading.current?.focus());
       setNotice(action === 'reject' ? '已退回修改。'
         : status === 'PENDING_SOURCE_LINK' ? '已通过审核，等待维护人关联来源。' : '已通过审核并发布。');
       if (status === 'PUBLISHED') onPublished();
@@ -251,11 +253,11 @@ function SkillReviews({ active, onPublished }: { active: boolean; onPublished: (
         <span className="muted">版本 {review.version}</span><Badge>{reviewStatusLabel(review.status)}</Badge>
       </div>
       {review.submittedAt && <p className="muted">{shanghaiDateTime(review.submittedAt)}{review.submitter && ' · ' + review.submitter}</p>}
-      <button type="button" aria-expanded={opened?.id === review.id} className="text-button" disabled={busy}
-        onClick={() => opened?.id === review.id ? setOpened(undefined) : void openReview(review.id)}>
-        {opened?.id === review.id ? '收起稿件' : processed ? '查看审核记录' : '审阅技能'}
+      <button type="button" aria-haspopup="dialog" className="text-button" disabled={busy} onClick={() => void openReview(review.id)}>
+        {processed ? '查看审核记录' : '审阅技能'}
       </button>
-      {opened?.id === review.id && <section className="skill-detail" aria-label="审核稿件">
+      {active && opened?.id === review.id && <DetailDialog label="审核稿件"
+        title={review.displayName || review.skillName} busy={busy} onDismiss={() => setOpened(undefined)}>
         {opened.error && <p role="alert" className="error">{opened.error} <button type="button" onClick={() => void openReview(review.id)}>重新读取稿件</button></p>}
         {!opened.error && !selected && <p role="status">正在读取审核稿件…</p>}
         {selected && <>
@@ -291,7 +293,7 @@ function SkillReviews({ active, onPublished }: { active: boolean; onPublished: (
             </form>
           </>}
         </>}
-      </section>}
+      </DetailDialog>}
     </li>)}</ul> : <p role="status">{processed ? '当前没有已处理记录。' : '当前没有待审核稿件。'}</p>)}
   </section>;
 }
@@ -319,7 +321,7 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
   const [revision, setRevision] = useState(0);
   const [readError, setReadError] = useState('');
   const [claimed, setClaimed] = useState('');
-  const [expanded, setExpanded] = useState<number>();
+  const [detailId, setDetailId] = useState<number>();
   const [searchInput, setSearchInput] = useState(query);
   const [listFeedback, setListFeedback] = useState('');
   const [favoriteError, setFavoriteError] = useState('');
@@ -327,6 +329,7 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
   const [showPublished, setShowPublished] = useState(false);
   const searchBox = useRef<HTMLInputElement>(null);
   const listTitle = useRef<HTMLHeadingElement>(null);
+  const restoreListFocus = useRef(false);
   const returnButton = useRef<HTMLButtonElement>(null);
   const catalog = result?.catalog;
   const canManage = (catalog?.canImport || catalog?.canMaintain) && Boolean(openRecord);
@@ -337,13 +340,19 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
     && result.page === page && result.revision === revision;
   const displayedCatalog = useRef<Catalog | undefined>(undefined);
   useLayoutEffect(() => { displayedCatalog.current = current ? catalog : undefined; }, [current, catalog]);
+  // 移除当前卡片时，触发按钮也会消失。等弹窗退出、列表提交后再将焦点移回标题。
+  useLayoutEffect(() => {
+    if (!restoreListFocus.current) return;
+    restoreListFocus.current = false;
+    listTitle.current?.focus();
+  }, [catalog, revision]);
   useEffect(() => setSearchInput(query), [query]);
   useEffect(() => { if (returnAssistant) returnButton.current?.focus(); }, [returnAssistant]);
 
   useEffect(() => {
     let active = true;
     setReadError('');
-    setExpanded(undefined);
+    setDetailId(undefined);
     const params = new URLSearchParams({ q: query });
     if (assistant && !managingPublished && !sourceRecordId) params.set('assistant', assistant);
     if (sourceRecordId) params.set('source', sourceRecordId);
@@ -370,8 +379,8 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
       return;
     }
     if (!starred && favorites) {
-      listTitle.current?.focus();
-      if (expanded === skill.id) setExpanded(undefined);
+      restoreListFocus.current = true;
+      setDetailId(undefined);
     }
     setResult(previous => previous && { ...previous, catalog: { ...previous.catalog, ...(starred && { hasFavorites: true }),
       skills: previous.catalog.skills.flatMap(item => item.id !== skill.id ? [item]
@@ -449,7 +458,7 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
           const useHere = showCards && !skill.lifecycle && canSelect && scopes.includes(destination)
             && (fromConversation || Boolean(openRecord) && ['analysis', 'knowledge-search'].includes(destination));
           const scenario = skill.assistantScenarios?.[destination];
-          return <li key={skill.id} className={expanded === skill.id ? 'skill-expanded' : undefined}>
+          return <li key={skill.id}>
           <div className="skill-result-heading"><h3>{skill.displayName || skill.slug}</h3>
             <div className="skill-method-meta"><span className="muted">版本 {skill.version}</span>
               {skill.analysisDefault && !skill.lifecycle && <span>需求分析默认可用</span>}
@@ -469,19 +478,17 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
               onClick={() => useSkill(selection(skill), destination)}>
               <Sparkles size={15} aria-hidden="true" />{fromConversation ? '返回原对话并选用' : `在${assistantNames.get(destination) || '需求分析'}中使用`}
             </button>}
-            <button type="button" id={'skill-detail-trigger-' + skill.id} className="text-button" aria-expanded={expanded === skill.id}
-              onClick={() => setExpanded(expanded === skill.id ? undefined : skill.id)}>{expanded === skill.id ? '收起技能详情' : '查看技能详情'}</button>
+            <button type="button" className="text-button" aria-haspopup="dialog"
+              onClick={() => setDetailId(skill.id)}>查看技能详情</button>
             {openRecord && skill.sourceRecordId && !sourceRecordId && <button type="button" className="text-button" onClick={() => openRecord(skill.sourceRecordId!)}>查看来源需求</button>}
             {skill.sourceRecordId && sourceRecordId && <span>已关联来源</span>}
           </div>
-          {expanded === skill.id && <SkillDetail skillKey={selection(skill)} sourceRecordId={sourceRecordId} starred={skill.starred}
-            sourceTitle={catalog.sourceTitle} onAssociated={associated} close={() => {
-              setExpanded(undefined);
-              document.getElementById('skill-detail-trigger-' + skill.id)?.focus();
-            }} changed={(lifecycle, detailSkill) => {
+          {detailId === skill.id && <SkillDetail skill={skill} sourceRecordId={sourceRecordId}
+            sourceTitle={catalog.sourceTitle} onAssociated={associated} close={() => setDetailId(undefined)} changed={(lifecycle, detailSkill) => {
               if (lifecycle?.status === 'archived' && !managingPublished) {
                 setListFeedback('已归档办理方法。');
-                listTitle.current?.focus();
+                restoreListFocus.current = true;
+                setDetailId(undefined);
                 setRevision(value => value + 1);
                 return;
               }

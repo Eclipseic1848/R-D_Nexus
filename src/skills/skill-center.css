@@ -18,12 +18,16 @@
 .skill-result-heading h3 { margin: 0; }
 .skill-result-heading span { font-size: 12px; }
 .skill-results .skill-actions { margin-top: 10px; }
-.skill-detail { margin-top: 14px; padding: 14px 18px; border-left: 3px solid var(--border); }
+.detail-dialog .skill-detail-meta { background: var(--surface-soft); border-radius: 8px; padding: 12px 16px; }
+.detail-dialog .skill-lifecycle .field { min-width: 0; width: min(100%, 340px); margin: 0; }
+.detail-dialog .skill-markdown { line-height: 1.8; }
+.detail-dialog .skill-markdown :is(h4, h5, h6) { margin: 1.2em 0 .4em; font-size: 1em; }
+.detail-dialog .skill-markdown h4 { font-size: 1.1em; }
+.detail-dialog .skill-markdown p { margin: .5em 0; }
 .skill-detail-meta, .skill-lifecycle { display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: end; }
 .skill-detail-meta { margin: 0 0 12px; }
 .skill-detail-meta dt { font-size: 12px; color: var(--muted); }
 .skill-detail-meta dd { margin: 3px 0 0; }
-.skill-detail .assistant-reply-body { margin-bottom: 12px; }
 .skill-lifecycle { margin-top: 12px; gap: 8px; }
 .skill-list-feedback:empty { margin: 0; }
 .skill-result-heading .skill-list-star { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; }
@@ -35,7 +39,6 @@
 .skill-catalog > [role="status"]:not(:empty), .skill-catalog > [role="alert"] { margin: 10px 0; }
 .skill-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: 16px; list-style: none; margin: 0; padding: 0; }
 .skill-cards > li { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 18px; background: white; border: 1px solid var(--border); border-radius: 9px; overflow-wrap: anywhere; }
-.skill-cards > .skill-expanded { grid-column: 1 / -1; }
 .skill-cards .skill-result-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 12px; }
 .skill-cards h3 { font-size: 16px; line-height: 1.5; }
 .skill-cards .skill-method-meta { grid-column: 1; }
@@ -45,7 +48,6 @@
 .skill-cards .skill-card-scopes { font-size: 12px; color: var(--muted); }
 .skill-cards > li > .skill-actions { gap: 6px 12px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border-soft); }
 .skill-cards [data-tour="skill-center-use"] { color: var(--primary); border-color: var(--primary-border); background: var(--primary-tint); }
-.skill-cards .skill-detail { margin-top: 0; }
 @media (max-width: 700px) {
   .skill-cards .skill-list-star, .skill-cards > li > .skill-actions button { min-height: 44px; }
 }

@@ -148,11 +148,12 @@ test('需求可打开本人原会话并下载原件，删除对话后正式采�
   assert.ok(await previous.isVisible());
   const assessment = page.getByRole('region', { name: '当前评估' });
   await assessment.getByText(/查看依据/u).click();
-  await assessment.getByRole('button', { name: '定位对话原文' }).click();
-  assert.equal(await page.evaluate(() => document.activeElement?.querySelector('p')?.textContent), '请核对巡检需求定稿');
-  const cited = assessment.getByRole('link', { name: '打开原件' });
+  const citations = page.getByRole('dialog', { name: '判断依据' });
+  const cited = citations.getByRole('link', { name: '打开原件' });
   const [citedFile] = await Promise.all([page.waitForEvent('download'), cited.click()]);
   assert.deepEqual(await readFile(await citedFile.path()), bytes);
+  await citations.getByRole('button', { name: '定位对话原文' }).click();
+  assert.equal(await page.evaluate(() => document.activeElement?.querySelector('p')?.textContent), '请核对巡检需求定稿');
   await page.getByText('本次资料', { exact: false }).click();
   const original = page.getByRole('link', { name: '客户需求原件.txt' });
   const chatAttachment = await original.getAttribute('href');
@@ -279,7 +280,11 @@ test('需求可打开本人原会话并下载原件，删除对话后正式采�
   await basis.getByText('请核对巡检需求定稿', { exact: true }).waitFor();
   assert.equal(await resume.count(), 0);
   await basis.getByText('查看预计工时依据', { exact: true }).click();
-  await basis.getByText('原始需求定稿', { exact: true }).filter({ visible: true }).waitFor();
+  await page.getByRole('dialog', { name: '预计工时依据' }).getByText('原始需求定稿', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await basis.getByRole('button', { name: /查看提取内容/u }).first().click();
+  await page.getByRole('dialog', { name: '提取内容' }).getByText('原始需求定稿', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
   const [savedFile] = await Promise.all([page.waitForEvent('download'), basis.getByRole('link', { name: '打开附件 客户需求原件.txt' }).click()]);
   assert.deepEqual(await readFile(await savedFile.path()), bytes);
   assert.equal((await page.request.get(new URL(chatAttachment, origin).href)).status(), 404);

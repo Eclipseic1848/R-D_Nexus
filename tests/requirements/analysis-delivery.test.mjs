@@ -58,8 +58,28 @@ test('成果文件按账号、会话和回复隔离，纯导出不调用模型�
   assert.equal((await get(word.downloadUrl.replace('/artifacts/', '/materials/'))).status, 404);
   const other = await login('admin');
   assert.equal((await other(word.downloadUrl)).status, 404);
+  const [pdf, slides] = await send('按汇报摘要模板导出 PDF 和 PPT');
+  const [updated] = await send('PPT 标题改为《用电统计例会》');
+  assert.equal(updated.version, 2);
+  assert.equal(updated.options.template, 'brief');
+  assert.equal(updated.title, '用电统计例会');
+  for (const file of [word, excel, pdf, slides, updated]) {
+    const preview = file.downloadUrl + '?preview=1';
+    assert.equal((await other(preview)).status, 404);
+    const response = await get(preview);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const pages = (await response.json()).pages;
+    assert.ok(pages.length > 0);
+    assert.match(JSON.stringify(pages), /每月汇总/u);
+    assert.equal(JSON.stringify(pages).includes('用电统计例会'), file === updated);
+  }
+  assert.equal((await get(pdf.downloadUrl)).headers.get('content-type'), 'application/pdf');
+  assert.match((await get(slides.downloadUrl)).headers.get('content-type'), /presentationml.presentation/);
+  assert.equal((await get('/api/requirement-analysis/chat', { threadId, message: '导出', exportFormats: ['pptx'], exportTemplate: 'xyz' })).status, 400);
   assert.equal((await get('/api/requirement-analysis/chat', { threadId, message: '导出', exportFormats: ['exe'] })).status, 400);
   store.deleteThread(user.id, threadId);
+  assert.equal((await get(pdf.downloadUrl + '?preview=1')).status, 404);
   assert.equal((await get(second.downloadUrl)).status, 404);
   assert.ok(!store.analysisMaterial(threadId, second.id));
 });

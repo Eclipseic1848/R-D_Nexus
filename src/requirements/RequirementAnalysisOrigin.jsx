@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowDownToLine, ArrowRight, FileText, Link2, Paperclip, Sparkles } from 'lucide-react';
+import { DetailButton } from '../components/DetailDialog.tsx';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api, dateText } from '../api/api';
 import { workspaceRoute } from '../workspace/workspace-route.js';
@@ -22,13 +23,13 @@ function Attachment({ material }) {
       <span><Paperclip size={15} aria-hidden="true" />{material.name}</span>
       {material.downloadUrl && <a href={material.downloadUrl} download aria-label={`打开附件 ${material.name}`}><ArrowDownToLine size={14} aria-hidden="true" />打开附件</a>}
     </div>
-    {material.excerpts?.length > 0 && <details>
-      <summary>查看提取内容{material.truncated && <small> · 部分内容</small>}</summary>
+    {material.excerpts?.length > 0 && <DetailButton title={material.name} label="提取内容"
+      trigger={material.truncated ? '查看提取内容 · 部分内容' : '查看提取内容'}>
       <ul className="rao-quotes">{material.excerpts.map(excerpt => <li key={excerpt.id}>
         <small>{excerpt.location}</small>
         <blockquote>{excerpt.text}</blockquote>
       </li>)}</ul>
-    </details>}
+    </DetailButton>}
   </li>;
 }
 
@@ -39,13 +40,12 @@ function Estimate({ assessment, field, label }) {
     <dt>{label}{edited && <small>人工确认</small>}</dt>
     <dd>
       <p>{assessment[field] || '待补充'}</p>
-      {evidence.length > 0 && <details>
-        <summary>{`查看${label}依据`}</summary>
+      {evidence.length > 0 && <DetailButton title={`${label}依据`} trigger={`查看${label}依据`}>
         <ul className="rao-quotes">{evidence.map((item, index) => <li key={`${item.sourceId}-${index}`}>
           <small>{[item.sourceName, item.locator].filter(Boolean).join(' · ')}</small>
           <blockquote>{item.quote}</blockquote>
         </li>)}</ul>
-      </details>}
+      </DetailButton>}
     </dd>
   </div>;
 }

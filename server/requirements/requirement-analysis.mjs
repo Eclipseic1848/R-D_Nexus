@@ -320,7 +320,7 @@ export async function analyzeRequirement({
   const { value, runtime } = await runWithBatches(run, {
     assistantId: 'requirement-analysis', sessionId, skills, tools: preloaded ? [] : [{ ...readSources, reportsProgress: true }],
     systemPrompt: [instructions(hasDraft, closeoutRequested, closeoutOnly, preloaded), ...skillRules,
-      '只输出业务分析和评估，不在答复中声称文件已生成、承诺发送、虚构路径或下载链接。用户可将当前评估导出为 Word 或 Excel，实际文件由系统生成、校验并提供下载。下一句建议可请求分析、核对依据或在评估形成后导出，不能建议邮件、网盘、外部发送或其他格式。',
+      '只输出业务分析和评估，不在答复中声称文件已生成、承诺发送、虚构路径或下载链接。用户可将当前评估导出为 Word、Excel、PDF 或 PPT，实际文件由系统生成、校验并提供下载。下一句建议可请求分析、核对依据或在评估形成后导出，不能建议邮件、网盘、外部发送或其他格式。',
       '本体业务定义：' + JSON.stringify(ontology)].join('\n'),
     previewText: partial => {
       if (closeoutReply && partial.analysis === null) return closeoutReply;
@@ -371,7 +371,7 @@ export async function analyzeRequirement({
   const verified = analysisText(result.reply);
   const correctedDelivery = verified !== result.reply;
   result.reply = verified || (result.analysis.requirements.length
-    ? '可以将当前评估导出为 Word 或 Excel。' : '请补充需求原话或材料，形成评估后即可导出。');
+    ? '可以将当前评估导出为 Word、Excel、PDF 或 PPT。' : '请补充需求原话或材料，形成评估后即可导出。');
   if (groups.length > 1 || correctedDelivery || result.reply !== limitedText(value.reply)) {
     const stream = currentAssistantStream();
     stream?.reset();

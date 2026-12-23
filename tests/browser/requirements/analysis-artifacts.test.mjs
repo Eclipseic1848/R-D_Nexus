@@ -104,11 +104,58 @@ test('从当前评估导出 Word 和 Excel，不发送待发资料，重开原�
   await page.getByRole('alert').filter({ hasText: '找不到这份成果文件' }).waitFor();
   for (const { name, content } of files) {
     const link = chat.getByRole('link').filter({ hasText: name });
+    const previewButton = chat.getByRole('button', { name: '预览 ' + name });
+    await previewButton.click();
+    const preview = page.getByRole('dialog', { name: '成果预览' });
+    await preview.getByRole('region', { name: '文件内容' }).waitFor();
+    if (name.endsWith('.docx')) await button('下一节').click();
+    await preview.getByText(/保留设备编号/u).first().waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await previewButton.evaluate(node => node === document.activeElement), true);
     const [download] = await Promise.all([page.waitForEvent('download'), link.click()]);
     assert.deepEqual(await readFile(await download.path()), content);
   }
   assert.ok(await page.locator('.rna-workspace').evaluate(node => node.scrollWidth <= node.clientWidth));
   assert.equal(await chat.evaluate(node => node.scrollWidth > node.clientWidth), false);
+  assert.equal(model.mock.callCount(), 0);
+});
+
+test('更多格式保留草稿和评估，历史里可以翻看中文成果，下载与预览对应同一版', { timeout: 60_000 }, async t => {
+  const { page, button, input, chat, model, openHistory } = await setup(t);
+  await input.fill('继续核对未确认事项');
+  const files = [];
+  for (const format of ['pdf', 'pptx']) {
+    await button('更多格式').click();
+    const options = page.getByRole('dialog', { name: '导出当前评估' });
+    await options.getByLabel('文件格式').selectOption(format);
+    await options.getByLabel('内容模板').selectOption(format === 'pptx' ? 'brief' : 'full');
+    const [request, download] = await Promise.all([page.waitForRequest('**/api/requirement-analysis/chat'),
+      page.waitForEvent('download'), options.getByRole('button', { name: /生成并下载/u }).click()]);
+    const body = request.postDataJSON();
+    assert.deepEqual(body.exportFormats, [format]);
+    assert.equal(body.exportTemplate, format === 'pptx' ? 'brief' : 'full');
+    assert.deepEqual(body.materials, []);
+    assert.equal(body.skillMode, 'none');
+    assert.equal(await input.inputValue(), '继续核对未确认事项');
+    const name = download.suggestedFilename();
+    assert.ok(name.endsWith('-V1.' + format));
+    files.push({ name, bytes: await readFile(await download.path()) });
+  }
+  await page.reload();
+  await openHistory();
+  await page.setViewportSize({ width: 360, height: 790 });
+  for (const { name, bytes } of files) {
+    await chat.getByRole('button', { name: '预览 ' + name }).click();
+    const preview = page.getByRole('dialog', { name: '成果预览' });
+    const content = preview.getByRole('region', { name: '文件内容' });
+    await content.getByText(/整理巡检结果/u).waitFor();
+    if (name.endsWith('.pptx')) await button('下一页').click();
+    assert.match(await content.innerText(), /保留设备编号/u);
+    assert.ok(await preview.evaluate(node => node.scrollWidth <= node.clientWidth));
+    const [copy] = await Promise.all([page.waitForEvent('download'), button('下载文件').click()]);
+    assert.deepEqual(await readFile(await copy.path()), bytes);
+    await preview.waitFor({ state: 'detached' });
+  }
   assert.equal(model.mock.callCount(), 0);
 });
 

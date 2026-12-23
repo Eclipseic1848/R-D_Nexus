@@ -11,6 +11,10 @@ const history = { messages: [{ role: 'assistant', artifacts: [
 
 test('只响应本轮明确的文件请求，识别格式并排除作为输入的附件', () => {
   for (const [message, formats] of [
+    ['请生成 PDF 和 PPT 汇报材料', ['pdf', 'pptx']],
+    ['把原来的 PPT 转成 PDF', ['pdf']],
+    ['请将结果做成演示文稿', ['pptx']],
+    ['按合同.pdf 导出 Word 和 PPTX', ['pptx', 'docx']],
     ['帮我生成一个word', ['docx']],
     ['帮我直接导出excel吧', ['xlsx']],
     ['你能输出一份word给我吗？', ['docx']],
@@ -28,13 +32,14 @@ test('只响应本轮明确的文件请求，识别格式并排除作为输入�
     ['客户要求系统支持导出 Excel。请把评估生成 Word。', ['docx']],
   ]) assert.deepEqual(planDelivery(empty, message)?.targets?.map(item => item.format), formats, message);
   assert.deepEqual(planDelivery(history, '导出', ['docx']).targets.map(item => item.format), ['docx']);
-  for (const bad of [[], ['pdf'], ['docx', 'docx'], 'xlsx']) {
+  for (const bad of [[], ['html'], ['docx', 'docx'], 'xlsx']) {
     assert.throws(() => planDelivery(empty, '导出', bad), { status: 400 });
   }
 });
 
 test('客户要做的功能、普通追问、源文件格式和禁止导出的话不触发文件生成', () => {
   for (const message of [
+    '请根据原始 PPT 分析需求', '系统应支持导出 PDF', '不要生成 PDF 和 PPT', '请把上传的 PPT 和 PDF 中的条款拆开',
     '客户希望每天自动导出 Excel 报表，请分析需求。',
     '新需求：巡检员可将结果导出到 Excel', '给浏览器增加 Excel 导出的功能',
     '业务人员每天自动生成 Word 报告。', '能否支持导出 Excel？',
@@ -55,6 +60,8 @@ test('只修改指定文件，沿用原有选项，修改和取消可以不重�
     [{ format: 'xlsx', version: 3, title: '巡检清单', options: { includeEvidence: false, department: true, separateQuestions: true } }]);
   assert.deepEqual(planDelivery(history, '把 Word 标题改为《需求评估说明（评审版）》，将待确认事项单列一节').targets,
     [{ format: 'docx', version: 2, title: '需求评估说明（评审版）', options: { owner: true, separateQuestions: true } }]);
+  assert.equal(planDelivery(empty, '按汇报摘要模板导出 PDF').targets[0].options.template, 'brief');
+  assert.throws(() => planDelivery(empty, '导出', ['pdf'], 'unknown'), { status: 400 });
   assert.equal(planDelivery(history, '再加一列负责人').targets[0].options.owner, true);
   assert.equal(planDelivery(history, '把待确认事项并回主表').targets[0].options.separateQuestions, false);
   assert.deepEqual(planDelivery(history, '把 Excel 里的负责人列删除，保留出处').targets[0].options,
@@ -74,6 +81,7 @@ test('保留普通业务文案和流式正文末尾空格，不展示模型虚�
   assert.equal(analysisText('我已生成 Word 文件，还需核对范围。'), '还需核对范围。');
   assert.equal(analysisText('我会把 Word 发到你的邮箱。'), '');
   assert.equal(analysisText('已核实两项。[点击下载](sandbox:/mnt/data/report.docx)'), '已核实两项。');
+  assert.equal(analysisText('我已生成 PPT。链接 https://example.com/draft.pdf。'), '');
   assert.equal(analysisText('链接 https://example.com/output.xlsx。'), '');
 });
 
