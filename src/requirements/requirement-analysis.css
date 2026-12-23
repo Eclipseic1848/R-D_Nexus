@@ -76,17 +76,8 @@
   background: var(--primary-tint);
 }
 
-.rna-sidebar {
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
 .rna-history {
-  flex: none;
-  padding: 6px 16px;
+  padding: 6px 12px;
 }
 
 .rna-history .conversation-history ul { max-block-size: clamp(6rem, 24dvh, 15rem); }
@@ -504,12 +495,34 @@
 }
 
 @media (min-width: 881px) {
-  .rna-assessment { flex: 1; }
-  .rna-sidebar:has(.rna-empty-assessment) .rna-assessment { flex: none; }
-  .rna-history { max-block-size: 46%; overflow-y: auto; scrollbar-width: thin; }
-  .rna-sidebar:has(.rna-empty-assessment) .rna-history { flex-shrink: 1; max-block-size: none; }
-  .rna-history .conversation-history ul { max-block-size: none; overflow: visible; }
-  .rna-history summary { position: sticky; top: -6px; z-index: 1; background: #fff; }
+  .rna-workspace:has(.rna-history) {
+    grid-template-columns: var(--rna-history-width, clamp(208px, 21%, 280px)) minmax(0, 1fr) 33%;
+    gap: 12px;
+  }
+  .rna-history { grid-column: 1; grid-row: 1; overflow-y: auto; scrollbar-width: thin; }
+  .rna-history .history-panel, .rna-history .conversation-history[open],
+  .rna-history .conversation-history[open]::details-content {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    flex-wrap: nowrap;
+    min-height: 0;
+    flex: 1;
+  }
+  .rna-history .conversation-history ul { max-block-size: none; min-height: 0; flex: 1; }
+  .rna-workspace:has(.rna-history details:not([open])) { --rna-history-width: 56px; }
+  .rna-history:has(details:not([open])) { padding-inline: 5px; }
+  .rna-history details:not([open]) .history-title { position: absolute; clip-path: inset(50%); }
+  .rna-history .history-unfold { width: 100%; padding: 8px 0; flex-direction: column; }
+}
+
+@media (min-width: 881px) and (max-width: 1119px) {
+  .rna-workspace:has(.rna-history) {
+    height: auto;
+    grid-template-columns: var(--rna-history-width, 208px) minmax(0, 1fr);
+    grid-template-rows: max(410px, calc(100dvh - 202px)) auto;
+  }
+  .rna-workspace:has(.rna-history) .rna-assessment { grid-column: 1 / -1; }
 }
 
 @media (max-width: 880px) {

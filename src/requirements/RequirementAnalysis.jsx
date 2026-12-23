@@ -334,6 +334,10 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
   }, [activeId, loading, loadError]);
 
   function chooseThread(id) {
+    if (!id && !activeId) {
+      input.current?.focus();
+      return;
+    }
     if (id && id === activeId && loading) return;
     stream.cancel();
     if (!threadId) analysisDrafts.threads.set(entryId, id);
@@ -556,7 +560,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
             <button type="button" aria-label={`移除 ${file.name}`} disabled={submitting} onClick={() => { updateComposer({ materials: materials.filter(item => item !== file) }); setInputError(''); }}><X size={13} /></button>
           </span>)}
         </div>}
-        <FollowUpInput followUp={inputError || loadError || materials.length ? undefined : messages.at(-1)?.replyMeta}
+        <FollowUpInput followUp={inputError || loadError ? undefined : messages.at(-1)?.replyMeta}
           onAccept={prediction => updateComposer({ message: prediction })} ref={input} aria-label="需求或追问" value={message} onChange={event => updateComposer({ message: event.target.value })} disabled={loading || submitting || !!loadError} rows={3} placeholder={thread ? '回答助手的问题，或继续追问人数、工期和成本…' : '粘贴客户原话，或说明要分析的需求…'} onKeyDown={event => {
           if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); form.current.requestSubmit(); }
         }} />
@@ -568,12 +572,11 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
         </div>
       </form>
     </section>
-    <div className="rna-sidebar">
       <Assessment key={thread?.id} thread={thread} busy={!canSubmit}
         onExport={send} exporting={pending?.exportFormat}
         canSave={user?.role !== 'viewer'} edit={setEditingId} openRecord={openLatestRequirement} />
       {(threads.length > 0 || nextCursor || historyStatus) && <div className="rna-panel rna-history">
-        <ConversationHistory threads={threads} activeId={activeId} emptyState={historyStatus}
+        <ConversationHistory layout="left" threads={threads} activeId={activeId} emptyState={historyStatus}
           disabled={submitting || saving || (!historyRequest.detailOnly && (historyRequest.loading || !!loadError))} onChoose={chooseThread} onDeleted={id => {
             setThreads(current => current.filter(item => item.id !== id));
             composers.delete(threadComposerKey(id));
@@ -592,7 +595,6 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
           }} />
         </ConversationHistory>
       </div>}
-    </div>
     </div>
     {thread && <AnalysisLearning thread={thread} user={user} openRecord={openRecord} canMaintainSkills={canMaintainSkills} />}
     {editing && !loading && <ReviewDialog item={editing} thread={thread} draft={draft} saved={thread.savedItems?.[editingId]} saving={saving}

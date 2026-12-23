@@ -69,6 +69,53 @@ test('退出、同账号重登和切换账号后不下载旧会话的业务导�
   }
 }));
 
+test('桌面主导航独立收展，保留岗位入口和草稿，手机仍使用完整抽屉', { timeout: 45000 }, () => workspace(async ({ page, url, login }) => {
+  await page.goto(url);
+  await login('member');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const nav = page.getByRole('navigation', { name: '主导航' });
+  const item = name => nav.getByRole('button', { name, exact: true });
+  const main = page.getByRole('main');
+  await button('开始分析新需求').click();
+  const draft = page.getByLabel('需求或追问');
+  await draft.fill('保留巡检设备编号');
+  const width = (await main.boundingBox()).width;
+  await button('收起主导航').press('Enter');
+  const expand = button('展开主导航');
+  assert.equal(await expand.getAttribute('aria-expanded'), 'false');
+  assert.ok((await main.boundingBox()).width >= width + 150);
+  assert.equal(await draft.inputValue(), '保留巡检设备编号');
+  assert.equal(await item('需求管理').getAttribute('aria-current'), 'page');
+  await item('工作填报').hover();
+  const label = item('工作填报').getByText('工作填报', { exact: true });
+  assert.ok((await label.boundingBox()).x >= (await nav.boundingBox()).width);
+  assert.equal(await label.evaluate(node => getComputedStyle(node).clipPath), 'none');
+  await item('工作填报').press('Tab');
+  assert.equal(await item('研发交付').locator('.sidebar-label').evaluate(node => getComputedStyle(node).clipPath), 'none');
+  await item('数据与治理').press('Enter');
+  assert.equal(await item('账户管理').count(), 0);
+  await item('我的账户').click();
+  await item('修改密码').waitFor();
+  await item('修改密码').press('Escape');
+  assert.ok(await item('我的账户').evaluate(node => document.activeElement === node));
+  await item('研发交付').click();
+  await item('项目管理').click();
+  await item('项目管理').and(page.locator('[aria-current=page]')).waitFor();
+  await page.reload();
+  await expand.waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await expand.isVisible(), false);
+  await button('打开导航').click();
+  assert.ok((await nav.boundingBox()).width >= 200);
+  await item('项目管理').press('Escape');
+  await button('打开导航').waitFor();
+  await page.setViewportSize({ width: 1366, height: 840 });
+  await expand.press('Space');
+  assert.equal((await main.boundingBox()).width, width);
+  await page.reload();
+  await button('收起主导航').waitFor();
+}));
+
 test('工作填报固定在顶部，分组可用键盘折叠，详情、刷新和后退跟随业务位置', { timeout: 40_000 }, () => workspace(async ({ page, url, login }) => {
   await page.setViewportSize({ width: 1280, height: 480 });
   await page.goto(url);

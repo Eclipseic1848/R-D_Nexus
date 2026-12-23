@@ -100,9 +100,8 @@ def validate_archive():
             raise MaterialError("办公文档展开后体积过大，请拆成较小的文档。")
 
 def read_pdf():
-    from pypdf import PdfReader
-    from pypdf import filters
-    filters.ZLIB_MAX_OUTPUT_LENGTH = 16 * 1024**2
+    from pypdf import PdfReader, overwrite_configuration
+    overwrite_configuration(zlib_maximum_output_length=16 * 1024**2)
     file = PdfReader(io.BytesIO(data))
     if file.is_encrypted:
         raise MaterialError("PDF 已加密，请上传已解除密码的副本。")

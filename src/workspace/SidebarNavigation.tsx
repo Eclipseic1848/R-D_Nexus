@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Activity, BookOpen, BriefcaseBusiness, ChevronDown, ChevronRight, ClipboardCheck, Clock3, Database, History, KeyRound, Layers, LayoutGrid, LogOut, MessageSquare, Network, Settings2, Sparkles, Trash2, Users } from 'lucide-react';
+import { Activity, BookOpen, Boxes, BriefcaseBusiness, ChevronDown, ChevronRight, ClipboardCheck, Clock3, Database, History, KeyRound, Layers, LayoutGrid, LogOut, MessageSquare, Network, PanelLeftClose, PanelLeftOpen, Settings2, Sparkles, Trash2, Users } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import './sidebar-navigation.css';
@@ -8,7 +8,7 @@ const sections = [
   { id: 'delivery', name: '研发交付', icon: Layers, pages: ['D02', 'D04', 'D03', 'D05', 'D07'] },
   { id: 'resources', name: '组织与资源', icon: Users, pages: ['D01', 'D06'] },
   { id: 'business', name: '经营管理', icon: BriefcaseBusiness, pages: ['D08', 'D09', 'D10'] },
-  { id: 'platform', name: '平台能力', icon: Layers, pages: ['wence', 'knowledge-library', 'skill-center', 'home', 'ontology'] },
+  { id: 'platform', name: '平台能力', icon: Boxes, pages: ['wence', 'knowledge-library', 'skill-center', 'home', 'ontology'] },
   { id: 'governance', name: '数据与治理', icon: Settings2, pages: ['D11', 'data', 'audit', 'recycle', 'accounts', 'feedback-admin'] },
 ];
 
@@ -18,6 +18,26 @@ const pages: Record<string, [string, LucideIcon]> = {
   data: ['数据管理', Database], audit: ['操作审计', History], recycle: ['回收站', Trash2], accounts: ['账户管理', Users],
   'feedback-admin': ['反馈管理', MessageSquare], 'personal-memory': ['我的记忆', BookOpen],
 };
+
+export function SidebarToggle({ userId }: { userId: string }) {
+  const key = 'rd-nexus:compact-navigation:' + userId;
+  const [compact, setCompact] = useState(() => {
+    try { return localStorage.getItem(key) === '1'; }
+    catch { return false; }
+  });
+  const label = compact ? '展开主导航' : '收起主导航';
+  const Icon = compact ? PanelLeftOpen : PanelLeftClose;
+  return <button type="button" className="icon-button sidebar-toggle" aria-controls="navigation-drawer"
+    aria-expanded={!compact} aria-label={label} title={label} onClick={() => {
+      setCompact(!compact);
+      try {
+        if (compact) localStorage.removeItem(key);
+        else localStorage.setItem(key, '1');
+      } catch { /* 浏览器禁止保存时仍可在本页收展 */ }
+    }}>
+    <Icon size={19} aria-hidden="true" />
+  </button>;
+}
 
 type Props = {
   route: string;
@@ -74,7 +94,7 @@ export function SidebarNavigation({ route, activeDomain, domainNames, domainIcon
     const purpose = id === 'workbench' || id === 'wence' ? assistantPurposeProps(id) : {};
     return <button key={id} type="button" className="sidebar-link" aria-current={selected ? 'page' : undefined}
       {...purpose} onClick={() => navigate(id)}>
-      <Icon size={20} aria-hidden="true" />{name}
+      <Icon size={20} aria-hidden="true" /><span className="sidebar-label">{name}</span>
       {id === 'inbox' && <span className="nav-count">{pendingCount}</span>}
     </button>;
   }
@@ -92,7 +112,7 @@ export function SidebarNavigation({ route, activeDomain, domainNames, domainIcon
           <button type="button" className="sidebar-group-toggle" aria-expanded={expanded} aria-controls={'sidebar-' + id}
             data-tour={id === 'delivery' ? 'sidebar-delivery' : undefined}
             onClick={() => { setAccountOpen(false); setOpenGroup(expanded ? undefined : id); }}>
-            <Icon size={20} aria-hidden="true" />{name}<Arrow className="sidebar-chevron" size={16} aria-hidden="true" />
+            <Icon size={20} aria-hidden="true" /><span className="sidebar-label">{name}</span><Arrow className="sidebar-chevron" size={16} aria-hidden="true" />
           </button>
           <div id={'sidebar-' + id} className="sidebar-children" hidden={!expanded}>
             {children.filter(canOpen).map(pageButton)}
@@ -110,13 +130,13 @@ export function SidebarNavigation({ route, activeDomain, domainNames, domainIcon
         aria-label="我的账户" aria-describedby="sidebar-account-identity" aria-expanded={accountOpen} aria-controls="sidebar-account-actions"
         onClick={() => setAccountOpen(!accountOpen)}>
         <span className="avatar" aria-hidden="true">{state.user.name?.slice(0, 1)}</span>
-        <span className="sidebar-account-label"><strong>我的账户</strong><small id="sidebar-account-identity" title={state.user.name + ' · ' + position}>{state.user.name} · {position}</small></span>
+        <span className="sidebar-account-label sidebar-label"><strong>我的账户</strong><small id="sidebar-account-identity" title={state.user.name + ' · ' + position}>{state.user.name} · {position}</small></span>
         <ChevronDown className="sidebar-chevron" size={16} aria-hidden="true" />
       </button>
       <div id="sidebar-account-actions" className="sidebar-account-actions" hidden={!accountOpen}>
         {pageButton('personal-memory')}
-        <button type="button" className="sidebar-link" onClick={openPassword}><KeyRound size={17} aria-hidden="true" />修改密码</button>
-        <button type="button" className="sidebar-link" disabled={logoutState === 'pending'} onClick={logout}><LogOut size={17} aria-hidden="true" />退出登录</button>
+        <button type="button" className="sidebar-link" onClick={openPassword}><KeyRound size={17} aria-hidden="true" /><span className="sidebar-label">修改密码</span></button>
+        <button type="button" className="sidebar-link" disabled={logoutState === 'pending'} onClick={logout}><LogOut size={17} aria-hidden="true" /><span className="sidebar-label">退出登录</span></button>
       </div>
     </div>
     {['active', 'unknown'].includes(logoutState) && <p role="alert" className="logout-error">{logoutState === 'active' ? '当前仍已登录。请重试退出。' : '暂时无法确认退出结果。连接恢复后请重试。'}</p>}

@@ -22,18 +22,18 @@ export function HistoryHeading({ label, side }: { label: string; side?: 'left' |
 
 export default function ConversationHistory({ id, threads, activeId, disabled, onChoose, onDeleted, label = '历史对话', onOpenChange, emptyState, children, layout = 'inline' }: {
   id?: string; threads: HistoryThread[]; activeId?: string | null; disabled?: boolean; label?: string; children?: React.ReactNode;
-  layout?: 'inline' | 'right' | 'record';
+  layout?: 'inline' | 'left' | 'right' | 'record';
   onChoose: (threadId: string) => void; onDeleted: (threadId: string) => void;
   onOpenChange?: (open: boolean) => void;
   emptyState?: React.ReactNode;
 }) {
   const record = layout === 'record';
-  const start = activeId && <button type="button" className={record ? 'text-button' : 'history-new'} disabled={disabled}
+  const start = (activeId || layout === 'left') && <button type="button" className={record ? 'text-button' : 'history-new'} disabled={disabled}
     onClick={() => onChoose('')}><Plus size={16} aria-hidden="true" />新对话</button>;
   return <div className={record ? 'conversation-actions' : 'conversation-actions history-panel'}>
     <details id={id} className="conversation-history" open onToggle={event => onOpenChange?.(event.currentTarget.open)}>
       {record ? <summary><History size={16} aria-hidden="true" /><span>{label}</span><ChevronDown className="conversation-chevron" size={15} aria-hidden="true" /></summary>
-        : <summary className="history-heading"><HistoryHeading label={label} side={layout === 'right' ? 'right' : undefined} /></summary>}
+        : <summary className="history-heading"><HistoryHeading label={label} side={layout === 'left' || layout === 'right' ? layout : undefined} /></summary>}
       {!record && start}
       {threads.length ? <ul aria-label={label} tabIndex={id ? -1 : undefined}>
         {threads.map(thread => {
