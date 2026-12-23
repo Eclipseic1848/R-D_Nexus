@@ -10,6 +10,20 @@ import { seedRecords } from '../../../server/fixtures/seed.mjs';
 import { assistantWorkspaces } from '../../../src/management/management.js';
 import { currentAssistantStream } from '../../../server/assistants/assistant-stream.mjs';
 
+async function checkPageHistory(page, first, label) {
+  const rail = page.locator('.history-rail');
+  await rail.locator('summary').waitFor();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const side = await rail.boundingBox();
+  const heading = await rail.locator('summary').boundingBox();
+  const top = await first.boundingBox();
+  const body = await page.locator('.history-split > .conversation-content').boundingBox();
+  assert.ok(Math.abs(side.y - top.y) < 3 && side.x + side.width <= top.x, label + '的历史栏与首块业务资料应在顶部并排');
+  assert.ok(heading.y >= side.y && heading.y - side.y < 18, label + '的标题应靠近栏顶');
+  assert.ok(Math.abs(side.height - body.height) < 3, label + '的左栏应贯穿办理区');
+  assert.equal(await rail.locator('xpath=ancestor::form | ancestor::fieldset').count(), 0);
+}
+
 async function workspace(t, options = {}) {
   const password = randomBytes(18).toString('base64url');
   const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password, ...options });
@@ -100,9 +114,12 @@ test('采购申请与价值测算表单从原业务档案跨浏览器续问和�
     const source = await open(page);
     const input = source.getByLabel(title, { exact: true });
     await input.fill(question);
-    const history = source.locator('.history-rail');
+    const history = page.locator('.history-rail');
+    await checkPageHistory(page, page.locator('.procurement-preparation form, .vm-section').first(), title);
     const rail = await history.boundingBox();
     const expanded = await input.boundingBox();
+    await input.scrollIntoViewIfNeeded();
+    assert.ok((await history.locator('summary').boundingBox()).y >= 64, '下滚时仍能操作历史栏');
     assert.ok(rail.x + rail.width <= expanded.x, title + '的历史对话应位于输入区左侧');
     await history.locator('summary').click();
     const folded = await input.boundingBox();
@@ -122,10 +139,10 @@ test('采购申请与价值测算表单从原业务档案跨浏览器续问和�
     }
     await source.getByText('已核对这次业务的依据。', { exact: true }).waitFor();
     assert.equal(await source.getByLabel('继续追问', { exact: true }).inputValue(), '');
-    await source.getByRole('button', { name: '新对话', exact: true }).click();
+    await history.getByRole('button', { name: '新对话', exact: true }).click();
     assert.equal(await source.getByLabel(title, { exact: true }).inputValue(), '');
     const reader = await open(second);
-    await reader.getByTitle(question, { exact: true }).click();
+    await second.locator('.history-rail').getByTitle(question, { exact: true }).click();
     await reader.getByText('已核对这次业务的依据。', { exact: true }).waitFor();
     const trace = reader.locator('details.assistant-process-trace');
     assert.equal(await trace.getAttribute('open'), null);
@@ -158,10 +175,23 @@ test('采购申请与价值测算表单从原业务档案跨浏览器续问和�
     const [stored] = app.store.threads(account, 'workflow', null, capability);
     assert.equal(stored.messages.length, 4);
     if (capability === 'procurement.prepare') assert.equal(stored.formOrderId, id);
-    await reader.getByRole('button', { name: '删除对话 · ' + question }).click();
+    await second.locator('.history-rail').getByRole('button', { name: '删除对话 · ' + question }).click();
     await reader.getByText('已沿用上一轮的依据。', { exact: true }).waitFor({ state: 'detached' });
-    const again = await open(page);
-    await again.getByText('暂无历史对话', { exact: true }).waitFor();
+    await open(page);
+    await history.getByText('暂无历史对话', { exact: true }).waitFor();
+    if (capability === 'procurement.prepare') {
+      await page.getByRole('button', { name: '添加采购明细' }).click();
+      await page.getByLabel('采购标的', { exact: true }).last().selectOption('REC-MATERIAL-SPEC-001');
+      await history.getByRole('heading', { name: /^明细 2 ·/u }).waitFor();
+      assert.equal(await history.count(), 1, '多项采购标的共用一个左栏');
+      await page.getByRole('button', { name: '移除明细 2' }).click();
+      assert.equal(await history.getByRole('heading').count(), 1);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobileRail = await history.boundingBox();
+    const mobileBody = await page.locator('.history-business').boundingBox();
+    assert.ok(mobileRail.y + mobileRail.height <= mobileBody.y && mobileBody.width > 320);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     assert.equal(app.store.thread(account, stored.id), null);
   }
 });
@@ -338,6 +368,7 @@ test('需求计划、项目目标拆解和产品版本规划各自恢复与删�
       await choice.waitFor();
       const panel = client.locator('.pplan .history-rail');
       const contentArea = client.locator('.pplan .conversation-content');
+      await checkPageHistory(client, client.locator('.pplan-source').first(), action);
       const side = await panel.boundingBox();
       const body = await contentArea.boundingBox();
       assert.ok(side.x + side.width <= body.x, action + '的历史列表位于对话左侧');
@@ -483,7 +514,10 @@ test('单次整理可从原日报、周报、申报、报价和治理记录阅�
       await client.goto(origin + '/#' + encodeURIComponent(entry));
       await client.getByRole('button', { name: action, exact: true }).first().click();
       const record = client.getByRole('region', { name: '办理记录', exact: true });
-      await client.getByRole('list', { name: '助手办理历史' }).getByTitle(title, { exact: true }).click();
+      const item = client.getByRole('list', { name: '助手办理历史' }).getByTitle(title, { exact: true });
+      await item.waitFor();
+      await checkPageHistory(client, client.locator('.history-business .panel').first(), action);
+      await item.click();
       await record.getByText(original, { exact: true }).waitFor();
       await record.getByText(output, { exact: true }).waitFor();
     }

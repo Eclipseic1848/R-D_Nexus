@@ -1,3 +1,4 @@
+import { HistoryWorkspace } from '../conversations/ConversationHistory.tsx';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight, Plus, X } from 'lucide-react';
@@ -311,82 +312,85 @@ export default function ProcurementPreparation({ orderId, back, open, refresh, d
       <button className="back-link" type="button" onClick={back}><ArrowLeft size={15} aria-hidden="true" />{orderId ? '返回采购详情' : '返回采购申请与订单'}</button>
       <h1>准备采购申请</h1>
     </div></header>
-    {error && (!options || savedId) && <div><p className="error" role="alert">{error}</p>
-      {!options && <button type="button" onClick={() => { setError(''); setLoadAttempt(attempt => attempt + 1); }}>重新读取</button>}
-    </div>}
-    {!options && !error && <section className="panel content-panel"><p role="status">正在读取采购资料…</p></section>}
-    {savedId && <section className="panel content-panel"><h2>采购申请已保存</h2><button type="button" onClick={() => open(savedId)}>查看采购申请</button></section>}
-    {options && !savedId && <form className="panel content-panel" noValidate onSubmit={save} onChange={() => setDirty(true)}>
-      {review && <section className="business-form-section" aria-labelledby="procurement-conflict-title">
-        <h2 id="procurement-conflict-title" ref={conflictHeading} tabIndex={-1}>核对同事的更新</h2>
-        {review.conflicts.length ? review.conflicts.map(conflict => <fieldset key={conflict.key}>
-          <legend>{conflict.label}</legend>
-          <label><input type="radio" name={`procurement-${conflict.key}`} checked={choices[conflict.key] === 'latest'}
-            onChange={() => setChoices(current => ({ ...current, [conflict.key]: 'latest' }))} />最新内容 · {conflict.latest}</label>
-          <label><input type="radio" name={`procurement-${conflict.key}`} checked={choices[conflict.key] === 'mine'}
-            onChange={() => setChoices(current => ({ ...current, [conflict.key]: 'mine' }))} />我的填写 · {conflict.mine}</label>
-        </fieldset>) : <p>两次修改涉及不同字段，可以合并并继续保存。</p>}
-        <button type="button" disabled={review.conflicts.some(conflict => !choices[conflict.key])} onClick={() => {
-          fillForm(review.form);
-          setOptions(latest);
-          setLatest(null);
-          reloadSources();
-        }}>合并并继续填写</button>
-      </section>}
-      <fieldset className="form-grid pp-fields" disabled={busy || !!review}>
-        <legend>申请信息</legend>
-        <label className="field"><span>申请标题</span><input value={title} required onChange={event => setTitle(event.target.value)} /></label>
-        <label className="field"><span>关联项目</span><select aria-label="关联项目" value={projectId} onChange={event => setProjectId(event.target.value)}>
-          <option value="">选择关联项目</option>{options.projects.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
-        </select></label>
-        <label className="field wide-field"><span>采购用途</span><textarea value={purpose} required onChange={event => setPurpose(event.target.value)} /></label>
-      </fieldset>
-      <h2>采购明细</h2>
-      {!options.items.length && <p>请在「物料与库存」登记采购规格。</p>}
-      {lines.map((line, index) => {
-        const source = sources[line.itemId];
-        const subtotal = Math.round(Number(line.quantity) * Number(line.unitPrice) * 100) / 100;
-        return <fieldset className="pp-line" key={line.key} disabled={busy || !!review}>
-          <legend>明细 {index + 1}</legend>
-          {lines.length > 1 && <button type="button" className="text-button pp-remove" onClick={() => { setDirty(true); setLines(current => current.filter(item => item.key !== line.key)); }}>
-            <X size={14} aria-hidden="true" />移除明细 {index + 1}
-          </button>}
-          <label className="field"><span>采购标的</span><select aria-label="采购标的" value={line.itemId} required onChange={event => {
-            const itemId = event.target.value;
-            const selected = options.items.find(item => item.id === itemId);
-            const previousTitle = options.items.find(item => item.id === line.itemId)?.title;
-            updateLine(line.key, {
-              itemId,
-              title: !line.title.trim() || line.title === previousTitle ? selected?.title ?? '' : line.title,
-              ...(line.priceId && { priceId: '', unitPrice: '', unitCode: '', currency: '' }),
-            });
-          }}>
-            <option value="">选择采购标的</option>{options.items.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+    <HistoryWorkspace label="历史对话">
+      {error && (!options || savedId) && <div><p className="error" role="alert">{error}</p>
+        {!options && <button type="button" onClick={() => { setError(''); setLoadAttempt(attempt => attempt + 1); }}>重新读取</button>}
+      </div>}
+      {!options && !error && <section className="panel content-panel"><p role="status">正在读取采购资料…</p></section>}
+      {savedId && <section className="panel content-panel"><h2>采购申请已保存</h2><button type="button" onClick={() => open(savedId)}>查看采购申请</button></section>}
+      {options && !savedId && <form className="panel content-panel" noValidate onSubmit={save} onChange={() => setDirty(true)}>
+        {review && <section className="business-form-section" aria-labelledby="procurement-conflict-title">
+          <h2 id="procurement-conflict-title" ref={conflictHeading} tabIndex={-1}>核对同事的更新</h2>
+          {review.conflicts.length ? review.conflicts.map(conflict => <fieldset key={conflict.key}>
+            <legend>{conflict.label}</legend>
+            <label><input type="radio" name={`procurement-${conflict.key}`} checked={choices[conflict.key] === 'latest'}
+              onChange={() => setChoices(current => ({ ...current, [conflict.key]: 'latest' }))} />最新内容 · {conflict.latest}</label>
+            <label><input type="radio" name={`procurement-${conflict.key}`} checked={choices[conflict.key] === 'mine'}
+              onChange={() => setChoices(current => ({ ...current, [conflict.key]: 'mine' }))} />我的填写 · {conflict.mine}</label>
+          </fieldset>) : <p>两次修改涉及不同字段，可以合并并继续保存。</p>}
+          <button type="button" disabled={review.conflicts.some(conflict => !choices[conflict.key])} onClick={() => {
+            fillForm(review.form);
+            setOptions(latest);
+            setLatest(null);
+            reloadSources();
+          }}>合并并继续填写</button>
+        </section>}
+        <fieldset className="form-grid pp-fields" disabled={busy || !!review}>
+          <legend>申请信息</legend>
+          <label className="field"><span>申请标题</span><input value={title} required onChange={event => setTitle(event.target.value)} /></label>
+          <label className="field"><span>关联项目</span><select aria-label="关联项目" value={projectId} onChange={event => setProjectId(event.target.value)}>
+            <option value="">选择关联项目</option>{options.projects.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
           </select></label>
-          {line.itemId && !source && <p role="status">正在读取规格、库存及询价…</p>}
-          {source?.error && <div><p role="alert">{source.error}</p><button type="button" onClick={() => reloadSources(line.itemId)}>重新读取采购资料</button></div>}
-          {source?.evidence && <Sources evidence={source.evidence} priceId={line.priceId} choose={price => updateLine(line.key, {
-            priceId: price.id, unitCode: price.unitCode, currency: price.currency, unitPrice: String(price.unitPrice),
-          })} />}
-          {source?.evidence && <FormDiscussion key={line.itemId} title="询问库存与报价" capabilityId="procurement.prepare" contextId={line.itemId} fields={{ orderId }} />}
-          <div className="form-grid">
-            <label className="field"><span>明细名称</span><input value={line.title} required onChange={event => updateLine(line.key, { title: event.target.value })} /></label>
-            <label className="field"><span>采购数量</span><input type="number" min="0" step="any" value={line.quantity} required onChange={event => updateLine(line.key, { quantity: event.target.value })} /></label>
-            <label className="field"><span>计量单位</span><input value={line.unitCode} required onChange={event => updateLine(line.key, { unitCode: event.target.value, priceId: '' })} /></label>
-            <label className="field"><span>币种</span><input value={line.currency} required onChange={event => updateLine(line.key, { currency: event.target.value, priceId: '' })} /></label>
-            <label className="field"><span>预算单价</span><input type="number" min="0" step="any" value={line.unitPrice} required onChange={event => updateLine(line.key, { unitPrice: event.target.value })} /></label>
-            <label className="field"><span>金额依据说明</span><input value={line.note} onChange={event => updateLine(line.key, { note: event.target.value })} /></label>
-          </div>
-          {line.priceId && <button className="text-button" type="button" onClick={() => updateLine(line.key, { priceId: '' })}>取消采用询价</button>}
-          {Number(line.quantity) > 0 && line.unitPrice && line.currency && Number.isFinite(subtotal) && subtotal >= 0
-            && <p className="pp-subtotal">预计小计 <strong>{moneyText.format(subtotal)} {line.currency.toUpperCase()}</strong></p>}
-        </fieldset>;
-      })}
-      {error && <p className="error" role="alert">{error}</p>}
-      <div className="pp-actions">
-        <button type="button" disabled={busy || !!review} onClick={() => { setDirty(true); setLines(current => [...current, blankLine()]); }}><Plus size={14} aria-hidden="true" />添加采购明细</button>
-        <button type="submit" className="primary" disabled={busy || !!review || !options.items.length}>{busy ? '正在保存申请…' : '确认并保存申请'}</button>
-      </div>
-    </form>}
+          <label className="field wide-field"><span>采购用途</span><textarea value={purpose} required onChange={event => setPurpose(event.target.value)} /></label>
+        </fieldset>
+        <h2>采购明细</h2>
+        {!options.items.length && <p>请在「物料与库存」登记采购规格。</p>}
+        {lines.map((line, index) => {
+          const source = sources[line.itemId];
+          const subtotal = Math.round(Number(line.quantity) * Number(line.unitPrice) * 100) / 100;
+          return <fieldset className="pp-line" key={line.key} disabled={busy || !!review}>
+            <legend>明细 {index + 1}</legend>
+            {lines.length > 1 && <button type="button" className="text-button pp-remove" onClick={() => { setDirty(true); setLines(current => current.filter(item => item.key !== line.key)); }}>
+              <X size={14} aria-hidden="true" />移除明细 {index + 1}
+            </button>}
+            <label className="field"><span>采购标的</span><select aria-label="采购标的" value={line.itemId} required onChange={event => {
+              const itemId = event.target.value;
+              const selected = options.items.find(item => item.id === itemId);
+              const previousTitle = options.items.find(item => item.id === line.itemId)?.title;
+              updateLine(line.key, {
+                itemId,
+                title: !line.title.trim() || line.title === previousTitle ? selected?.title ?? '' : line.title,
+                ...(line.priceId && { priceId: '', unitPrice: '', unitCode: '', currency: '' }),
+              });
+            }}>
+              <option value="">选择采购标的</option>{options.items.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+            </select></label>
+            {line.itemId && !source && <p role="status">正在读取规格、库存及询价…</p>}
+            {source?.error && <div><p role="alert">{source.error}</p><button type="button" onClick={() => reloadSources(line.itemId)}>重新读取采购资料</button></div>}
+            {source?.evidence && <Sources evidence={source.evidence} priceId={line.priceId} choose={price => updateLine(line.key, {
+              priceId: price.id, unitCode: price.unitCode, currency: price.currency, unitPrice: String(price.unitPrice),
+            })} />}
+            {source?.evidence && <FormDiscussion key={line.itemId} groupTitle={`明细 ${index + 1} · ${options.items.find(item => item.id === line.itemId)?.title ?? line.title}`}
+              title="询问库存与报价" capabilityId="procurement.prepare" contextId={line.itemId} fields={{ orderId }} />}
+            <div className="form-grid">
+              <label className="field"><span>明细名称</span><input value={line.title} required onChange={event => updateLine(line.key, { title: event.target.value })} /></label>
+              <label className="field"><span>采购数量</span><input type="number" min="0" step="any" value={line.quantity} required onChange={event => updateLine(line.key, { quantity: event.target.value })} /></label>
+              <label className="field"><span>计量单位</span><input value={line.unitCode} required onChange={event => updateLine(line.key, { unitCode: event.target.value, priceId: '' })} /></label>
+              <label className="field"><span>币种</span><input value={line.currency} required onChange={event => updateLine(line.key, { currency: event.target.value, priceId: '' })} /></label>
+              <label className="field"><span>预算单价</span><input type="number" min="0" step="any" value={line.unitPrice} required onChange={event => updateLine(line.key, { unitPrice: event.target.value })} /></label>
+              <label className="field"><span>金额依据说明</span><input value={line.note} onChange={event => updateLine(line.key, { note: event.target.value })} /></label>
+            </div>
+            {line.priceId && <button className="text-button" type="button" onClick={() => updateLine(line.key, { priceId: '' })}>取消采用询价</button>}
+            {Number(line.quantity) > 0 && line.unitPrice && line.currency && Number.isFinite(subtotal) && subtotal >= 0
+              && <p className="pp-subtotal">预计小计 <strong>{moneyText.format(subtotal)} {line.currency.toUpperCase()}</strong></p>}
+          </fieldset>;
+        })}
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="pp-actions">
+          <button type="button" disabled={busy || !!review} onClick={() => { setDirty(true); setLines(current => [...current, blankLine()]); }}><Plus size={14} aria-hidden="true" />添加采购明细</button>
+          <button type="submit" className="primary" disabled={busy || !!review || !options.items.length}>{busy ? '正在保存申请…' : '确认并保存申请'}</button>
+        </div>
+      </form>}
+    </HistoryWorkspace>
   </div>;
 }

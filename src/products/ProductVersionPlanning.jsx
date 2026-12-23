@@ -153,27 +153,6 @@ export default function ProductVersionPlanning({ requirementId, openRecord, proj
   </ol>;
   return <section className="pplan" aria-label="产品能力与版本规划助手">
     <h1>产品能力与版本规划助手</h1>
-    <section className="pplan-source" aria-label="已确认需求">
-      <div className="pplan-source-title">
-        <button type="button" className="text-button" onClick={() => openRecord(requirementId)}><ArrowLeft size={15} />返回需求详情</button>
-        <strong>{source.requirement.title}</strong>
-        {source.revision && <button type="button" className="text-button" onClick={() => openRecord(source.revision.id)}>修订 {source.revision.versionLabel || source.revision.title}<ArrowUpRight size={14} /></button>}
-      </div>
-      <dl className="pplan-source-fields">
-        {source.scope && <div><dt>确认范围</dt><dd>{source.scope}</dd></div>}
-        {source.acceptanceCriteria && <div><dt>验收条件</dt><dd>{source.acceptanceCriteria}</dd></div>}
-      </dl>
-    </section>
-    {error && <p className="pplan-error" role="alert">{error}</p>}
-    {savedPlan && <section className="pplan-card" aria-label="已保存的版本范围规划">
-      <h2><ClipboardList size={18} />已保存的版本范围规划</h2>
-      {savedVersion && <p>拟纳入版本 · {savedVersion.title}</p>}
-      <div className="pplan-source-title">
-        <button type="button" className="primary" onClick={() => openRecord(savedPlan.id)}>查看版本范围规划<ArrowUpRight size={15} /></button>
-        {savedVersion && <button type="button" className="text-button" onClick={() => openRecord(savedVersion.id)}>查看拟纳入版本<ArrowUpRight size={14} /></button>}
-        {projectPlanningEntry && <button type="button" className="text-button" {...assistantPurposeProps(projectPlanningEntry.purpose)} onClick={() => navigate(projectPlanningEntry.route)}><Sparkles size={14} aria-hidden="true" />{projectPlanningEntry.label}</button>}
-      </div>
-    </section>}
     <ConversationLayout history={
       <ConversationHistory threads={threads} activeId={thread?.id} disabled={Boolean(busy)}
         onChoose={chooseConversation} onDeleted={id => {
@@ -188,6 +167,27 @@ export default function ProductVersionPlanning({ requirementId, openRecord, proj
         }} />
       </ConversationHistory>
     }>
+      <section className="pplan-source" aria-label="已确认需求">
+        <div className="pplan-source-title">
+          <button type="button" className="text-button" onClick={() => openRecord(requirementId)}><ArrowLeft size={15} />返回需求详情</button>
+          <strong>{source.requirement.title}</strong>
+          {source.revision && <button type="button" className="text-button" onClick={() => openRecord(source.revision.id)}>修订 {source.revision.versionLabel || source.revision.title}<ArrowUpRight size={14} /></button>}
+        </div>
+        <dl className="pplan-source-fields">
+          {source.scope && <div><dt>确认范围</dt><dd>{source.scope}</dd></div>}
+          {source.acceptanceCriteria && <div><dt>验收条件</dt><dd>{source.acceptanceCriteria}</dd></div>}
+        </dl>
+      </section>
+      {error && <p className="pplan-error" role="alert">{error}</p>}
+      {savedPlan && <section className="pplan-card" aria-label="已保存的版本范围规划">
+        <h2><ClipboardList size={18} />已保存的版本范围规划</h2>
+        {savedVersion && <p>拟纳入版本 · {savedVersion.title}</p>}
+        <div className="pplan-source-title">
+          <button type="button" className="primary" onClick={() => openRecord(savedPlan.id)}>查看版本范围规划<ArrowUpRight size={15} /></button>
+          {savedVersion && <button type="button" className="text-button" onClick={() => openRecord(savedVersion.id)}>查看拟纳入版本<ArrowUpRight size={14} /></button>}
+          {projectPlanningEntry && <button type="button" className="text-button" {...assistantPurposeProps(projectPlanningEntry.purpose)} onClick={() => navigate(projectPlanningEntry.route)}><Sparkles size={14} aria-hidden="true" />{projectPlanningEntry.label}</button>}
+        </div>
+      </section>}
       {(receipt || (!context.canConfirm && conversation)) && <section className="pplan-card" aria-label="版本核对对话">
         <h2><Sparkles size={18} />版本核对对话</h2>
         {conversation}

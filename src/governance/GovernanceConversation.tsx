@@ -7,7 +7,7 @@ import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api } from '../api/api.js';
 import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import AssistantReplyActions, { type ReplyMeta } from '../assistants/AssistantReplyActions.tsx';
-import ConversationHistory, { ConversationLayout } from '../conversations/ConversationHistory.tsx';
+import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from '../conversations/OlderConversations.tsx';
 import type { ConversationCursor } from '../conversations/OlderConversations.tsx';
 import type { GovernanceCandidate, GovernanceFinding } from '../../server/governance/governance-review.ts';
@@ -63,21 +63,20 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
 
   return <section className="panel content-panel governance-conversation" aria-label="治理问答">
     <div className="panel-title"><h2>治理问答</h2></div>
-    <ConversationLayout history={(history.length > 0 || nextCursor) &&
-      <ConversationHistory label="选择治理对话" threads={history}
-        activeId={thread?.id} disabled={busy} onChoose={id => void choose(id)} onDeleted={id => {
-          setHistory(prior => prior.filter(item => item.id !== id));
-          if (id === thread?.id) void choose('');
-        }}>
-        <OlderConversations cursor={nextCursor} disabled={busy} load={async cursor => {
-          const page: { history: Saved[]; nextCursor: ConversationCursor | null } = await api('/governance-review/inspect', {
-            ...scope, ...conversationQuery(cursor),
-          });
-          setHistory(current => mergeConversations(current, page.history));
-          setNextCursor(page.nextCursor);
-        }} />
-      </ConversationHistory>
-    }>
+    <ConversationHistory label="选择治理对话" threads={history} emptyState={<p>暂无治理问答</p>}
+      activeId={thread?.id} disabled={busy} onChoose={id => void choose(id)} onDeleted={id => {
+        setHistory(prior => prior.filter(item => item.id !== id));
+        if (id === thread?.id) void choose('');
+      }}>
+      <OlderConversations cursor={nextCursor} disabled={busy} load={async cursor => {
+        const page: { history: Saved[]; nextCursor: ConversationCursor | null } = await api('/governance-review/inspect', {
+          ...scope, ...conversationQuery(cursor),
+        });
+        setHistory(current => mergeConversations(current, page.history));
+        setNextCursor(page.nextCursor);
+      }} />
+    </ConversationHistory>
+    <div className="conversation-content">
       {thread && <div className="governance-dialogue" role="log" aria-label="问答记录">{thread.messages.map(item => <article key={item.id}>
         <b>{item.role === 'user' ? '你' : '治理助手'}</b>
         {item.role === 'assistant' && <AssistantProcessTrace trace={item.replyMeta?.trace} />}
@@ -99,6 +98,6 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
         <button type="submit" {...assistantPurposeProps('governance.inquire')} disabled={!question.trim() || busy}><SendHorizontal size={15} aria-hidden="true" />{busy ? '正在核对…' : '发送问题'}</button>
         {error && <p className="error" role="alert">{error}</p>}
       </form>
-    </ConversationLayout>
+    </div>
   </section>;
 }

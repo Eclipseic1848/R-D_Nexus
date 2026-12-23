@@ -266,8 +266,6 @@ export default function ProjectPlanning({ requirementId, drafts, openRecord, onS
   const canConfirm = context.canConfirm && !busy && tasks.length > 0 && !!project && (project !== newProject || !!projectTitle.trim());
   return <section className="pplan" aria-label="项目计划助手">
     <h1>项目计划助手</h1>
-    <PlanSource source={context.source} openRecord={openRecord} />
-    {error && <p className="pplan-error" role="alert">{error}</p>}
     <ConversationLayout history={
       <ConversationHistory threads={threads} activeId={thread?.id} disabled={busy}
         onChoose={chooseConversation} onDeleted={id => {
@@ -282,6 +280,8 @@ export default function ProjectPlanning({ requirementId, drafts, openRecord, onS
         }} />
       </ConversationHistory>
     }>
+      <PlanSource source={context.source} openRecord={openRecord} />
+      {error && <p className="pplan-error" role="alert">{error}</p>}
       <div className="pplan-layout">
         <section className="pplan-card pplan-conversation" aria-label="计划对话">
           <h2><Sparkles size={18} />计划对话</h2>

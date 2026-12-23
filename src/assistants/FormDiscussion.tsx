@@ -5,16 +5,16 @@ import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from '../api/api.js';
 import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
-import ConversationHistory, { ConversationLayout } from '../conversations/ConversationHistory.tsx';
+import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from '../conversations/OlderConversations.tsx';
 import type { ConversationCursor } from '../conversations/OlderConversations.tsx';
 import { ConversationDraftContext, useConversationDraft } from '../conversations/conversation-drafts.ts';
 
 type Thread = { id: string; formOrderId?: string; title?: string; updatedAt?: string; messages: { id: string; role: string; content: string; replyMeta?: ReplyMeta; references: { id: string; name: string }[] }[] };
-type Props = { title: string; capabilityId: 'procurement.prepare' | 'value.measure'; contextId: string; fields?: { orderId?: string; previewInput?: Record<string, string | number> } };
+type Props = { title: string; groupTitle?: string; capabilityId: 'procurement.prepare' | 'value.measure'; contextId: string; fields?: { orderId?: string; previewInput?: Record<string, string | number> } };
 const recordHref = (id: string) => '#' + encodeURIComponent('record/' + id);
 
-export default function FormDiscussion({ title, capabilityId, contextId, fields }: Props) {
+export default function FormDiscussion({ title, groupTitle, capabilityId, contextId, fields }: Props) {
   const questionId = useId();
   const [thread, setThread] = useState<Thread>();
   const [history, setHistory] = useState<Thread[]>([]);
@@ -61,23 +61,23 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
   }
   return <section className="content-panel" aria-label={title}>
     <h3>{title}</h3>
-    <ConversationLayout history={
-      <ConversationHistory threads={history} activeId={thread?.id} disabled={busy} onChoose={id => {
-        stream.cancel();
-        setThread(history.find(item => item.id === id));
-        setError('');
-      }} onDeleted={id => {
-        setHistory(prior => prior.filter(item => item.id !== id));
-        if (thread?.id === id) { setQuestion(''); setThread(undefined); }
-      }}>
-        <OlderConversations cursor={nextCursor} disabled={busy} load={async cursor => {
-          const query = new URLSearchParams({ capabilityId, contextId, ...conversationQuery(cursor) });
-          const page: { threads: Thread[]; nextCursor: ConversationCursor | null } = await api('/assistant?' + query);
-          setHistory(current => mergeConversations(current, page.threads.filter(item => item.formOrderId === orderId)));
-          setNextCursor(page.nextCursor);
-        }} />
-      </ConversationHistory>
-    }>
+    <ConversationHistory groupTitle={groupTitle} threads={history} activeId={thread?.id} disabled={busy} onChoose={id => {
+      stream.cancel();
+      setThread(history.find(item => item.id === id));
+      requestAnimationFrame(() => document.getElementById(questionId)?.scrollIntoView({ block: 'center' }));
+      setError('');
+    }} onDeleted={id => {
+      setHistory(prior => prior.filter(item => item.id !== id));
+      if (thread?.id === id) { setQuestion(''); setThread(undefined); }
+    }}>
+      <OlderConversations cursor={nextCursor} disabled={busy} load={async cursor => {
+        const query = new URLSearchParams({ capabilityId, contextId, ...conversationQuery(cursor) });
+        const page: { threads: Thread[]; nextCursor: ConversationCursor | null } = await api('/assistant?' + query);
+        setHistory(current => mergeConversations(current, page.threads.filter(item => item.formOrderId === orderId)));
+        setNextCursor(page.nextCursor);
+      }} />
+    </ConversationHistory>
+    <div className="conversation-content">
       {thread?.messages.map(message => <article key={message.id}>
         <strong>{message.role === 'user' ? '我的问题' : '助手答复'}</strong>
         {message.role === 'assistant' && <AssistantProcessTrace trace={message.replyMeta?.trace} />}
@@ -93,6 +93,6 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
           rows={2} maxLength={6000} value={question} readOnly={stream.running} onChange={event => setQuestion(event.target.value)} /></div>
       {error && <p role="alert">{error}</p>}
       <button type="button" {...assistantPurposeProps(capabilityId === 'procurement.prepare' ? 'procurement.inquire' : 'value.inquire')} disabled={busy || !question.trim()} onClick={ask}>{busy ? '正在读取依据…' : '发送问题'}</button>
-    </ConversationLayout>
+    </div>
   </section>;
 }

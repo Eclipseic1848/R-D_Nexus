@@ -20,7 +20,10 @@ type View = Inquiry & { history: HistoryEntry[]; nextCursor?: ConversationCursor
 type Turn = IndicatorTurn & { replyMeta?: ReplyMeta };
 type Reply = HistoryEntry & Turn & { facts: IndicatorFacts; turns?: Turn[]; selection?: Selection };
 type Selection = Inquiry['selected'];
-type Props = { contextId?: string; backLabel: string; back: () => void; embedded?: boolean };
+type Props = { contextId?: string } & (
+  | { embedded?: false; backLabel: string; back: () => void }
+  | { embedded: true; backLabel?: never; back?: never }
+);
 
 const endpoint = '/indicator-inquiry';
 
@@ -162,8 +165,7 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
   const unavailable = loading || busy;
   const activeReply = loading || rangeError ? null : reply;
   return <div className="indicator-inquiry" data-tour-ready={view && !loading && !rangeError ? 'indicator' : undefined}>
-    {embedded ? <header className="iq-dialogue-heading"><h3>经营问数</h3><button type="button" className="text-button" onClick={back}>{backLabel}</button></header>
-    : <header className="page-heading"><div>
+    {!embedded && <header className="page-heading"><div>
       <button className="back-link" type="button" onClick={back}><ArrowLeft size={15} aria-hidden="true" />{backLabel}</button>
       <h1>经营问数</h1>
       {view?.context && <p>{view.context.title}</p>}
