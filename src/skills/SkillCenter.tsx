@@ -329,6 +329,7 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
   const [showPublished, setShowPublished] = useState(false);
   const searchBox = useRef<HTMLInputElement>(null);
   const listTitle = useRef<HTMLHeadingElement>(null);
+  const restoreListFocus = useRef(false);
   const returnButton = useRef<HTMLButtonElement>(null);
   const catalog = result?.catalog;
   const canManage = (catalog?.canImport || catalog?.canMaintain) && Boolean(openRecord);
@@ -339,6 +340,12 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
     && result.page === page && result.revision === revision;
   const displayedCatalog = useRef<Catalog | undefined>(undefined);
   useLayoutEffect(() => { displayedCatalog.current = current ? catalog : undefined; }, [current, catalog]);
+  // 移除当前卡片时，触发按钮也会消失。等弹窗退出、列表提交后再将焦点移回标题。
+  useLayoutEffect(() => {
+    if (!restoreListFocus.current) return;
+    restoreListFocus.current = false;
+    listTitle.current?.focus();
+  }, [catalog, revision]);
   useEffect(() => setSearchInput(query), [query]);
   useEffect(() => { if (returnAssistant) returnButton.current?.focus(); }, [returnAssistant]);
 
@@ -372,8 +379,8 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
       return;
     }
     if (!starred && favorites) {
+      restoreListFocus.current = true;
       setDetailId(undefined);
-      requestAnimationFrame(() => listTitle.current?.focus());
     }
     setResult(previous => previous && { ...previous, catalog: { ...previous.catalog, ...(starred && { hasFavorites: true }),
       skills: previous.catalog.skills.flatMap(item => item.id !== skill.id ? [item]
@@ -480,7 +487,8 @@ export default function SkillCenter({ query, search, useSkill, openRecord, sourc
             sourceTitle={catalog.sourceTitle} onAssociated={associated} close={() => setDetailId(undefined)} changed={(lifecycle, detailSkill) => {
               if (lifecycle?.status === 'archived' && !managingPublished) {
                 setListFeedback('已归档办理方法。');
-                requestAnimationFrame(() => listTitle.current?.focus());
+                restoreListFocus.current = true;
+                setDetailId(undefined);
                 setRevision(value => value + 1);
                 return;
               }

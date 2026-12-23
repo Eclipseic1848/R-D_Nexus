@@ -42,9 +42,18 @@ test('从预算详情的统计查看同项目、同期间的所有成本组成�
     const current = app.store.records().filter(item => !item.deleted && !item.archived);
     const links = edgesOf(current, catalog).filter(edge => edge.source === budget.id || edge.target === budget.id);
     assert.equal(await totals.getByText(`直接关联 ${links.length} 项业务记录。`).count(), 1);
-    await totals.getByText('不含税 · 权责 · 2 条组成记录', { exact: true }).click();
-    await totals.getByRole('button', { name: '需求追溯能力研发人工成本', exact: true }).waitFor();
-    await totals.getByRole('button', { name: '同期间验证成本', exact: true }).click();
+    const group = totals.getByRole('button', { name: /不含税 · 权责 · 2 条组成记录/u });
+    await group.click();
+    const dialog = page.getByRole('dialog', { name: '组成记录' });
+    await dialog.getByRole('button', { name: '需求追溯能力研发人工成本', exact: true }).waitFor();
+    assert.equal(await dialog.getByRole('listitem').count(), 2);
+    assert.equal(await dialog.getByText(/700\.00|800\.00|900\.00/).count(), 0);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(await group.evaluate(node => node === document.activeElement), true);
+    await group.click();
+    await dialog.getByRole('button', { name: '同期间验证成本', exact: true }).click();
+    await dialog.waitFor({ state: 'detached' });
     await page.getByRole('heading', { name: '同期间验证成本', exact: true }).waitFor();
   } finally {
     await browser?.close();
