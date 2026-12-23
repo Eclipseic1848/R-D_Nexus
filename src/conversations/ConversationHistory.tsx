@@ -14,7 +14,7 @@ export function HistoryHeading({ label, side }: { label: string; side?: 'left' |
   const Close = side === 'left' ? PanelLeftClose : side === 'right' ? PanelRightClose : ChevronUp;
   const Open = side === 'left' ? PanelLeftOpen : side === 'right' ? PanelRightOpen : ChevronDown;
   return <>
-    <span className="history-title">{label}</span>
+    <span className="history-title"><History size={16} aria-hidden="true" />{label}</span>
     <span className="history-fold"><Close size={16} aria-hidden="true" />收起</span>
     <span className="history-unfold"><Open size={16} aria-hidden="true" />展开</span>
   </>;
@@ -28,12 +28,11 @@ export default function ConversationHistory({ id, threads, activeId, disabled, o
   emptyState?: React.ReactNode;
 }) {
   const record = layout === 'record';
-  const start = (activeId || layout === 'left') && <button type="button" className={record ? 'text-button' : 'history-new'} disabled={disabled}
+  const start = (activeId || layout === 'left') && <button type="button" className="history-new" disabled={disabled}
     onClick={() => onChoose('')}><Plus size={16} aria-hidden="true" />新对话</button>;
-  return <div className={record ? 'conversation-actions' : 'conversation-actions history-panel'}>
+  return <div className="conversation-actions history-panel">
     <details id={id} className="conversation-history" open onToggle={event => onOpenChange?.(event.currentTarget.open)}>
-      {record ? <summary><History size={16} aria-hidden="true" /><span>{label}</span><ChevronDown className="conversation-chevron" size={15} aria-hidden="true" /></summary>
-        : <summary className="history-heading"><HistoryHeading label={label} side={layout === 'left' || layout === 'right' ? layout : undefined} /></summary>}
+      <summary className="history-heading"><HistoryHeading label={label} side={layout === 'left' || layout === 'right' ? layout : undefined} /></summary>
       {!record && start}
       {threads.length ? <ul aria-label={label} tabIndex={id ? -1 : undefined}>
         {threads.map(thread => {

@@ -24,7 +24,7 @@ async function setup(t) {
     messages: [{ id: randomUUID(), role: 'user', content: '整理巡检记录', createdAt },
       { id: randomUUID(), role: 'assistant', content: '已核对验收条件。', createdAt,
         skillLoads: [{ id: 'skillhub-14-501', name: '验收核对', version: '1.0.0' }] }],
-    materials: [], analysis: { summary: '整理巡检结果。', requirements: [item] },
+    materials: [], analysis: { summary: '**判断变化**　整理巡检结果。', requirements: [item] },
     savedItems: { [item.id]: { recordId: 'REQ-017', savedAt: createdAt } },
   });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
@@ -52,6 +52,7 @@ async function setup(t) {
 
 test('从当前评估导出 Word 和 Excel，不发送待发资料，重开原对话可再次下载', { timeout: 40_000 }, async t => {
   const { page, button, id, input, chat, picker, model, openHistory } = await setup(t);
+  assert.equal(await page.locator('.rna-summary strong').textContent(), '判断变化');
   const draft = '请补充签收人。';
   await picker.selectOption({ label: '验收核对 · 2.0.0' });
   await input.fill(draft);

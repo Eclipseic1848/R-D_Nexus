@@ -19,6 +19,33 @@ test('部署脚本拒绝短提交，校验发生在访问正式目录以前', { 
   assert.match(result.stderr, /40 位 Git 提交号/u);
 });
 
+test('发布仅对候选版本的构建及全量测试设置 CPU 范围，分配失败中止构建', { skip: !available }, t => {
+  const directory = mkdtempSync(join(tmpdir(), 'rd-deploy-cpu-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  writeFileSync(join(directory, 'test-cpus'), '0-3\n', 'utf8');
+  for (const fail of ['no', 'yes']) {
+    const result = shell(String.raw`
+      source "$1"
+      cd "$2"
+      parent=$BASHPID
+      failure=$3
+      test_cpus=test-cpus
+      taskset() {
+        [[ $1 == -pc && $2 == 0-3 && $3 == "$BASHPID" && $3 != "$parent" ]] || exit 9
+        bound=1
+        [[ $failure == no ]]
+      }
+      prepare_dependencies() { [[ $bound == 1 ]]; }
+      python3() { cat >/dev/null; }
+      npm() { echo "$bound $*"; }
+      prepare_release old .
+      [[ ! -v bound ]]
+    `, directory, fail);
+    assert.equal(result.status, fail === 'yes' ? 1 : 0, result.stderr);
+    assert.deepEqual(result.stdout.trim().split(/\r?\n/u), fail === 'yes' ? [''] : ['1 run build', '1 test', '1 run test:sites']);
+  }
+});
+
 test('部署按两份依赖清单分别复用或重装，安装失败退出构建阶段', { skip: !available }, t => {
   const directory = mkdtempSync(join(tmpdir(), 'rd-deploy-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));

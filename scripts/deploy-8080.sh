@@ -6,6 +6,7 @@ bundle=/home/opsuser/rd-main.bundle
 node_home=/opt/rd-nexus/node/bin
 work_data=/var/lib/rd-nexus/work
 release_hold=/var/lib/rd-nexus/.release-hold
+test_cpus=/etc/rd-nexus/test-cpus
 
 prepare_dependencies() (
   local old=$1 release=$2 venv
@@ -25,6 +26,10 @@ prepare_dependencies() (
 
 prepare_release() (
   local old=$1 release=$2
+  # 仅将构建子进程及其测试放入 CI 使用的 CPU 集合，切换、恢复和业务服务不继承。
+  if [[ -f "$test_cpus" ]]; then
+    taskset -pc "$(<"$test_cpus")" "$BASHPID"
+  fi
   prepare_dependencies "$old" "$release"
   cd "$release"
   export PATH="$release/.venv/bin:$PATH"

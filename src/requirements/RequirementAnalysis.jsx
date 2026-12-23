@@ -5,6 +5,7 @@ import { ArrowUpRight, ChevronRight, Download, FileSpreadsheet, FileText, ListCh
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api, download } from '../api/api';
 import { AnalysisVersions } from './AnalysisVersions';
+import AnalysisDivider from './AnalysisDivider.tsx';
 import { AnalysisLearning } from './AnalysisLearning';
 import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from '../conversations/OlderConversations.tsx';
@@ -70,7 +71,7 @@ function Assessment({ thread, busy, canSave, edit, openRecord, onExport, exporti
     <header className="rna-panel-header">
       <h2><ListChecks size={17} />{selected ? '历史评估' : '当前评估'}</h2>
       {busy && <span className="rna-updating" role="status">{exporting ? '正在导出' : '正在更新'}</span>}
-      {requirements.length > 0 && <div className="rna-exports" role="group" aria-label="导出当前评估">
+      {requirements.length > 0 && <div className="rna-exports" role="group" aria-label={selected ? '导出历史评估' : '导出当前评估'}>
         <button type="button" title={exportMessages.docx} disabled={busy} onClick={() => onExport('docx', selected?.turn)}>
           <FileText size={15} aria-hidden="true" />导出 Word
         </button>
@@ -85,9 +86,10 @@ function Assessment({ thread, busy, canSave, edit, openRecord, onExport, exporti
         <p>分析结果会在这里更新。</p>
         <small>可逐项核对需求范围、验收条件和承接依据。</small>
       </div>}
-      {analysis?.summary && <p className="rna-summary">{analysis.summary}</p>}
-      {requirements.map(requirement => <article className="rna-requirement" key={requirement.id}>
+      {analysis?.summary && <div className="rna-summary"><AssistantReplyBody text={analysis.summary} /></div>}
+      {requirements.map((requirement, index) => <article className="rna-requirement" key={requirement.id}>
         <div className="rna-requirement-heading">
+          {requirements.length > 1 && <span className="rna-index" aria-hidden="true">{index + 1}</span>}
           <h3>{requirement.title}</h3>
           {!selected && canSave && <button type="button" className="text-button" disabled={busy} onClick={() => edit(requirement.id)}><Pencil size={14} />修改并确认</button>}
         </div>
@@ -499,7 +501,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
       <div className="button-row"><a className="button" href="#D02">返回需求池</a><a className="button primary" href="#analysis">开始新分析</a></div>
     </section> : <>
     <div className="rna-workspace" data-tour-page={!loading && !loadError ? 'analysis' : undefined}>
-    <section className="rna-panel rna-conversation" aria-label="需求分析对话">
+    <section className="rna-panel rna-conversation" id="rna-chat" aria-label="需求分析对话">
       <header className="rna-panel-header">
         <h2><Sparkles size={17} />对话</h2>
       </header>
@@ -515,14 +517,15 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
         {messages.map(item => {
           const names = (item.materialIds || []).map(id => materialNames.get(id)).filter(Boolean);
           return <article key={item.id} id={'rna-message-' + item.id} tabIndex={-1} className={`rna-message rna-message-${item.role}`}>
-            <strong>{item.role === 'user' ? '你' : '需求助手'}</strong>
+            <strong>{item.role === 'user' ? '你' : <><Sparkles size={15} aria-hidden="true" />需求助手</>}</strong>
             {item.role === 'assistant' && <AssistantProcessTrace trace={item.replyMeta?.trace} />}
             {item.content && (item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>)}
             {item.role === 'assistant' && item.artifacts?.map(file =>
               <a key={file.id} className="rna-artifact" href={file.downloadUrl} download={file.name}
                 onClick={event => { event.preventDefault(); void downloadArtifact(file); }}>
-                <Download size={16} aria-hidden="true" />
+                {file.name.endsWith('.xlsx') ? <FileSpreadsheet size={20} aria-hidden="true" /> : <FileText size={20} aria-hidden="true" />}
                 <span>下载 {file.name}<small>第 {file.version} 版{file.analysisTurn != null && (file.analysisTurn ? ' · 第 ' + file.analysisTurn + ' 轮评估' : ' · 旧会话留存版')} · {Math.ceil(file.size / 1024)} KB</small></span>
+                <Download size={16} aria-hidden="true" />
               </a>)}
             {item.skillDescription && <details className="rna-method"><summary>技能选用说明</summary>{item.skillDescription}</details>}
             {item.role === 'assistant' && item.skillLoads?.length > 0 &&
@@ -572,6 +575,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
         </div>
       </form>
     </section>
+      <AnalysisDivider userId={user.id} />
       <Assessment key={thread?.id} thread={thread} busy={!canSubmit}
         onExport={send} exporting={pending?.exportFormat}
         canSave={user?.role !== 'viewer'} edit={setEditingId} openRecord={openLatestRequirement} />
