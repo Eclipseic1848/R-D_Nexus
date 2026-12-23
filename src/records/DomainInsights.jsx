@@ -46,7 +46,7 @@ export function DomainInsights({ route, record, records, status, open, catalog }
     const tasks = records.filter(task => isA(catalog, task.type, 'Task') && !task.archived && !task.deleted
       && (!record || task.data.taskInProject === record.id));
     const columns = [['待安排', ['草稿', '待处理', '待开始', '已安排']], ['进行中', ['进行中', '执行中', '处理中']], ['待处理异常', ['已阻塞', '待返工', '待验收']], ['已完成', ['已完成', '已关闭']]];
-    return <section className="panel"><div className="panel-title"><div><h2>项目执行看板</h2></div><Flag size={20} /></div><div className="kanban-board">{columns.map(([name, states]) => <div key={name}><h3>{name}<span>{tasks.filter(t => states.includes(status(t))).length}</span></h3>{tasks.filter(t => states.includes(status(t))).map(t => <button key={t.id} onClick={() => open(t.id)}><small>{t.id}</small><b>{titleOf(t)}</b><span>{t.data.plannedEnd || '期限待安排'}<ArrowRight size={12} /></span></button>)}</div>)}</div></section>;
+    return <section className="panel"><div className="panel-title"><div><h2>项目执行看板</h2></div><Flag size={20} /></div><div className="kanban-board">{columns.map(([name, states]) => <div key={name}><h3>{name}<span>{tasks.filter(t => states.includes(status(t))).length}</span></h3>{tasks.filter(t => states.includes(status(t))).map(t => <button key={t.id} title={'编号 ' + t.id} onClick={() => open(t.id)}><b>{titleOf(t)}</b><span>{t.data.plannedEnd || '期限待安排'}<ArrowRight size={12} /></span></button>)}</div>)}</div></section>;
   }
   if (route === 'D09') return <FinanceInsights record={record} records={records} open={open} catalog={catalog} />;
   if (route === 'D07') {

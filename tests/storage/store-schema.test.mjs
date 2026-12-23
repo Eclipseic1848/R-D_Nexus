@@ -24,6 +24,29 @@ async function legacyPath(t) {
   return join(directory, 'work.sqlite');
 }
 
+test('批次封存只影响选中的记录，原文、冻结状态和既有归档可独立回查', () => {
+  const rows = ['R-1', 'R-2', 'R-3'].map(id => ({
+    id, type: 'Requirement', data: { nameZh: '同名需求' }, frozen: id === 'R-1', archived: id === 'R-3',
+  }));
+  const store = openStore(':memory:', () => rows, password);
+  try {
+    const { db } = store;
+    const originals = () => db.prepare('SELECT json FROM records ORDER BY rowid').all();
+    const before = originals();
+    store.audit('maintenance', 'record.archive', 'R-1', '成功');
+    const batch = db.prepare('SELECT id FROM audit').get().id;
+    const add = db.prepare('INSERT INTO record_batch_archives(record_id,audit_id) VALUES(?,?)');
+    assert.throws(() => add.run('R-4', batch), /FOREIGN KEY/);
+    add.run('R-1', batch);
+    assert.deepEqual(store.records(), [{ ...rows[0], archived: true }, rows[1], rows[2]]);
+    assert.deepEqual(originals(), before);
+    db.prepare('DELETE FROM record_batch_archives WHERE audit_id=?').run(batch);
+    assert.deepEqual(store.records(), rows);
+  } finally {
+    store.close();
+  }
+});
+
 test('全新工作库记录迁移版本，真实附件查询和查重均可使用索引', async () => {
   const store = openStore(':memory:', undefined, password, { username: 'qa.admin', name: '验收管理员' });
   try {
