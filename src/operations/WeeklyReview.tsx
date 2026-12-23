@@ -1,3 +1,4 @@
+import ComposerAction from '../assistants/ComposerAction.tsx';
 import { HistoryWorkspace } from '../conversations/ConversationHistory.tsx';
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
@@ -210,14 +211,16 @@ function ProjectReport({ path, initial, open, refresh, draftKey, canUseSkills, i
           <AssistantProcessTrace trace={turn.result?.replyMeta?.trace} /><AssistantReplyBody text={turn.answer} />
           <RunReplyActions result={turn.result ?? { answer: turn.answer }} /></div>)}
         <div className="field"><label htmlFor="weekly-instruction">周报调整要求</label>
-          <FollowUpInput id="weekly-instruction" followUp={!stale && !error && lastResult?.description === (proposal ?? description) ? lastResult.replyMeta : undefined}
-            onAccept={setQuestion} rows={2} maxLength={1500} value={question} disabled={!!operation}
-            onChange={event => setQuestion(event.target.value)} placeholder="例如，只修改风险段，说明延期对交付的影响" /></div>
-        {selection && !proposal && <p>选中原文：{selection}</p>}
-        <button type="submit" value="revise" {...assistantPurposeProps('weekly.revise')} disabled={!!operation || stale || !question.trim() || skills.blocked}><Sparkles size={15} />
-          {operation === 'revise' ? '正在调整…' : '发送调整要求'}</button>
+          {selection && !proposal && <p>选中原文：{selection}</p>}
+          <div className="message-composer">
+            <FollowUpInput id="weekly-instruction" followUp={!stale && !error && lastResult?.description === (proposal ?? description) ? lastResult.replyMeta : undefined}
+              onAccept={setQuestion} rows={2} maxLength={1500} value={question} disabled={!!operation}
+              onChange={event => setQuestion(event.target.value)} placeholder="例如，只修改风险段，说明延期对交付的影响" />
+            <ComposerAction value="revise" label="发送调整要求" stream={stream} pending={operation === 'revise'} {...assistantPurposeProps('weekly.revise')} disabled={!!operation || stale || !question.trim() || skills.blocked} />
+          </div>
+        </div>
       </>}
-      <AssistantStreamFeedback stream={stream} />
+      <AssistantStreamFeedback stream={stream} inComposer={!!(description.trim() || proposal)} />
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert" className="error">{error}</p>}
       {needsReload && <button type="button" disabled={!!operation} onClick={reloadBasis}>

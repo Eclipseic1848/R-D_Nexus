@@ -1,7 +1,8 @@
+import ComposerAction from '../assistants/ComposerAction.tsx';
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, CalendarDays, ClipboardList, LoaderCircle, Plus, SendHorizontal, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, CalendarDays, ClipboardList, LoaderCircle, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api, newRequestId } from '../api/api';
 import ConversationHistory, { ConversationLayout } from '../conversations/ConversationHistory.tsx';
@@ -299,7 +300,7 @@ export default function ProjectPlanning({ requirementId, drafts, openRecord, onS
                 text={item.copyText ?? projectPlanReplyText(item.content, item === thread.messages.at(-1) && !thread.receipt ? thread.plan : undefined, context.people || [])} />}
             </li>)}
           </ol>
-          <AssistantStreamFeedback stream={stream} />
+          <AssistantStreamFeedback stream={stream} inComposer={!receipt} />
           {operation === 'confirm' && <p className="pplan-status" role="status"><LoaderCircle size={15} />正在保存项目计划</p>}
           {!receipt && <form className="pplan-prompt" onSubmit={event => { event.preventDefault(); chat(message); }}>
             {skills.controls(busy)}
@@ -307,10 +308,12 @@ export default function ProjectPlanning({ requirementId, drafts, openRecord, onS
               <option value="">{editable ? '按对话要求调整' : '查看整份建议'}</option>
               {[...thread.plan.tasks, ...thread.plan.milestones].map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
             </select></label>}
-            <FollowUpInput followUp={error ? undefined : thread?.messages.at(-1)?.replyMeta} onAccept={setMessage}
-              aria-label="给项目计划助手的消息" placeholder={editable ? '补充交期、人员可用性或任务依赖' : '想了解哪项任务、交期或依赖？'} rows={3}
-              value={message} maxLength={12000} onChange={event => setMessage(event.target.value)} disabled={busy} />
-            <button type="submit" className="primary" {...assistantPurposeProps(purpose)} disabled={!message.trim() || !!busy || skills.blocked}><SendHorizontal size={15} />发送</button>
+            <div className="message-composer">
+              <FollowUpInput followUp={error ? undefined : thread?.messages.at(-1)?.replyMeta} onAccept={setMessage}
+                aria-label="给项目计划助手的消息" placeholder={editable ? '补充交期、人员可用性或任务依赖' : '想了解哪项任务、交期或依赖？'} rows={3}
+                value={message} maxLength={12000} onChange={event => setMessage(event.target.value)} disabled={busy} />
+              <ComposerAction stream={stream} pending={operation === 'chat'} {...assistantPurposeProps(purpose)} disabled={!message.trim() || busy || skills.blocked} />
+            </div>
           </form>}
           {receipt && <p>计划已保存。交期或依赖变更请在承接项目办理。</p>}
         </section>

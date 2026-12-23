@@ -120,7 +120,7 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   await page.getByRole('button', { name: reportQuestion, exact: true }).click();
   await conversation.getByText(firstPart, { exact: true }).waitFor();
   assert.equal(await conversation.getByRole('button', { name: /日报/u }).count(), 0);
-  await conversation.getByRole('button', { name: '停止接收' }).click();
+  await page.locator('.workbench-composer form').getByRole('button', { name: '停止接收' }).click();
   await stopped.promise;
   await conversation.getByText('已停止接收', { exact: true }).waitFor();
   assert.equal(await question.inputValue(), reportQuestion);
@@ -130,7 +130,7 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   await history.getByText('正在读取历史对话…', { exact: true }).waitFor();
   assert.equal(await question.inputValue(), reportQuestion);
   await question.press('Enter');
-  await conversation.getByRole('button', { name: '停止接收' }).waitFor();
+  await page.locator('.workbench-composer form').getByRole('button', { name: '停止接收' }).waitFor();
   await conversation.getByText(firstPart, { exact: true }).waitFor();
   finishAnswer.resolve();
   await conversation.getByText(reportAnswer, { exact: true }).waitFor();

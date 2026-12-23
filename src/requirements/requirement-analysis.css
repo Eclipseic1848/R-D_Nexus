@@ -265,43 +265,14 @@
   overflow-wrap: anywhere;
 }
 
-.rna-composer {
-  margin: 0 13px 13px;
-  padding: 10px;
-  border: 1px solid var(--primary-border);
-  border-radius: 14px;
-  box-shadow: 0 3px 12px rgb(24 45 73 / 5%);
+.rna-composer.message-composer { width: auto; margin: 0 13px 13px; }
+.rna-composer-actions .turn-skill-picker { flex: 1; min-width: 0; margin: 0; }
+.rna-composer-actions .turn-skill-controls { gap: 4px 8px; }
+.rna-composer-actions .composer-attach {
+  display: grid; place-items: center; width: 44px; height: 44px; padding: 0;
+  flex: none; border-color: transparent; border-radius: 50%; color: var(--ink-soft);
 }
-
-.rna-composer:focus-within {
-  border-color: var(--focus);
-  box-shadow: 0 0 0 3px var(--primary-tint);
-}
-
-.rna-composer textarea {
-  display: block;
-  width: 100%;
-  min-height: 58px;
-  max-height: 22vh;
-  padding: 6px;
-  resize: vertical;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  line-height: 1.65;
-}
-
-.rna-composer textarea:focus {
-  outline: none;
-}
-
-.rna-composer-actions {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 7px;
-}
-.rna-composer-actions button[type=button] { color: var(--ink-soft); border-color: transparent; }
+.rna-composer-actions .composer-attach:hover:enabled { background: var(--primary-tint); color: var(--primary); }
 
 .rna-input-error {
   padding: 4px 6px;
@@ -640,7 +611,7 @@
     padding: 11px;
   }
 
-  .rna-composer {
+  .rna-composer.message-composer {
     margin: 0 9px 9px;
   }
 

@@ -1,3 +1,4 @@
+import ComposerAction from '../assistants/ComposerAction.tsx';
 import { HistoryWorkspace } from '../conversations/ConversationHistory.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
@@ -291,12 +292,14 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
   const basis = view?.opportunity && {
     opportunityId: view.opportunity.id, ...(quoteId && { quoteId }), basisToken: view.basisToken,
   };
+  const hasRevision = Boolean(fields?.description.trim() && instruction.trim());
+
   async function suggest() {
     if (!basis || !fields) return;
     setBusy('suggest');
     setError('');
     try {
-      const revision = fields.description.trim() && instruction.trim() ? { current: fields.description, instruction } : undefined;
+      const revision = hasRevision ? { current: fields.description, instruction } : undefined;
       const result: { description: string } = await stream.request(`${endpoint}/suggest`, { ...basis, revision });
       setSuggestion(result);
       update({ description: result.description });
@@ -386,13 +389,18 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
               <label className="field"><span>生效日期</span><input required type="date" value={fields.start} onChange={event => update({ start: event.target.value })} /></label>
               <label className="field"><span>有效截止日</span><input required type="date" min={fields.start} value={fields.end} onChange={event => update({ end: event.target.value })} /></label>
               <label className="field wide-field"><span>报价说明</span><textarea rows={4} maxLength={6000} value={fields.description} onChange={event => update({ description: event.target.value })} /></label>
-              {fields.description.trim() && <div className="field wide-field"><label htmlFor="quote-instruction">修改意见</label>
-                <FollowUpInput id="quote-instruction" followUp={!busy && !stale && !error && suggestion?.description === fields.description ? suggestion.replyMeta : undefined}
-                  onAccept={setInstruction} rows={2} maxLength={6000} value={instruction} placeholder="例如，只改第二段的维保范围" onChange={event => setInstruction(event.target.value)} /></div>}
             </div>
-            <button type="button" {...assistantPurposeProps('quote.note')} onClick={suggest}><Sparkles size={16} aria-hidden="true" />{busy === 'suggest' ? '正在整理报价说明…' : fields.description.trim() && instruction.trim() ? '按意见修改报价说明' : '拟订报价说明'}</button>
+            {!hasRevision && <button type="button" {...assistantPurposeProps('quote.note')} onClick={suggest}><Sparkles size={16} aria-hidden="true" />{busy === 'suggest' ? '正在整理报价说明…' : '拟订报价说明'}</button>}
           </fieldset>
-          <AssistantStreamFeedback stream={stream} />
+          {!!fields.description.trim() && <div className="field wide-field"><label htmlFor="quote-instruction">修改意见</label>
+            <div className="message-composer">
+              <FollowUpInput disabled={!!busy || stale} id="quote-instruction" followUp={!busy && !stale && !error && suggestion?.description === fields.description ? suggestion.replyMeta : undefined}
+                onAccept={setInstruction} rows={2} maxLength={6000} value={instruction} placeholder="例如，只改第二段的维保范围" onChange={event => setInstruction(event.target.value)} />
+              <ComposerAction type="button" stream={stream} label="按意见修改报价说明" {...assistantPurposeProps('quote.note')}
+                disabled={!!busy || stale || !hasRevision} onClick={suggest} />
+            </div>
+          </div>}
+          <AssistantStreamFeedback stream={stream} inComposer={!!fields.description.trim()} />
           {!stream.status && suggestion?.description === fields.description && <AssistantProcessTrace trace={suggestion.replyMeta?.trace} />}
           {suggestion?.description === fields.description && <RunReplyActions result={suggestion} />}
           <h2>报价明细</h2>

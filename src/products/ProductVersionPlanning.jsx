@@ -1,7 +1,8 @@
+import ComposerAction from '../assistants/ComposerAction.tsx';
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, ClipboardList, LoaderCircle, SendHorizontal, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, ClipboardList, LoaderCircle, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api } from '../api/api';
 import ConversationHistory, { ConversationLayout } from '../conversations/ConversationHistory.tsx';
@@ -215,17 +216,21 @@ export default function ProductVersionPlanning({ requirementId, openRecord, proj
           <section className="pplan-card" aria-label="能力核对对话">
             <h2><Sparkles size={18} />能力核对</h2>
             {conversation}
-            <AssistantStreamFeedback stream={stream} />
+            <AssistantStreamFeedback stream={stream} inComposer />
             {busy === 'save' && <p className="pplan-status" role="status"><LoaderCircle size={15} />正在保存版本范围规划</p>}
             <form className="pplan-prompt" noValidate onSubmit={event => {
               event.preventDefault();
               chat(message.trim() || '请根据已确认需求核对对照版本的能力和缺口，拟订目标版本范围。');
             }}>
               {skills.controls(Boolean(busy))}
-              <FollowUpInput followUp={matchesReview && thread.selection.targetVersionId === selection.targetVersionId && !error && canCheck ? thread.messages.at(-1)?.replyMeta : undefined} onAccept={setMessage}
-                aria-label="补充核对资料" placeholder="可补充版本说明、测试记录或已核实的差异" rows={3} maxLength={12000}
-                value={message} onChange={event => setMessage(event.target.value)} disabled={!!busy} />
-              <button type="submit" className="primary" {...assistantPurposeProps('product-version-planning')} disabled={!canCheck || !!busy || skills.blocked || (matchesReview && !message.trim())}>{matchesReview ? <SendHorizontal size={15} aria-hidden="true" /> : <Sparkles size={15} aria-hidden="true" />}{matchesReview ? '发送补充' : '核对已有能力'}</button>
+              <div className="message-composer">
+                <FollowUpInput followUp={matchesReview && thread.selection.targetVersionId === selection.targetVersionId && !error && canCheck ? thread.messages.at(-1)?.replyMeta : undefined} onAccept={setMessage}
+                  aria-label="补充核对资料" placeholder="可补充版本说明、测试记录或已核实的差异" rows={3} maxLength={12000}
+                  value={message} onChange={event => setMessage(event.target.value)} disabled={!!busy} />
+                {matchesReview || busy === 'check'
+                  ? <ComposerAction stream={stream} label="发送补充" {...assistantPurposeProps('product-version-planning')} pending={busy === 'check'} disabled={!canCheck || !!busy || skills.blocked || !message.trim()} />
+                  : <button type="submit" className="primary" {...assistantPurposeProps('product-version-planning')} disabled={!canCheck || !!busy || skills.blocked}><Sparkles size={15} aria-hidden="true" />核对已有能力</button>}
+              </div>
             </form>
           </section>
           <section className="pplan-card" aria-label="核对版本范围">

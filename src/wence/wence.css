@@ -1,9 +1,9 @@
 .wence-dialogue { display: flex; flex-direction: column; min-width: 0; padding: clamp(16px, 2vw, 26px); }
 .wence-description { margin: 0 0 12px; }
-.wence-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px; margin-block-start: auto; padding-block-start: 16px; }
+.wence-form { margin-block-start: auto; }
 .wence-input-label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
 .wence-form textarea { width: 100%; min-height: 62px; max-height: min(144px, 24dvh); field-sizing: content; resize: none; }
-.wence-form button { min-height: 44px; }
+
 .wence-examples, .wence-turn > ul { list-style: none; padding: 0; }
 .wence-examples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; margin: 0; }
 .wence-examples li { border-bottom: 1px solid var(--border); }

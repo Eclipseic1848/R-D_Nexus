@@ -1,7 +1,8 @@
+import ComposerAction from '../assistants/ComposerAction.tsx';
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { MutableRefObject, RefObject } from 'react';
-import { ArrowRight, Bell, ChevronRight, ClipboardList, LoaderCircle, SendHorizontal, Sparkles } from 'lucide-react';
+import { ArrowRight, Bell, ChevronRight, ClipboardList, LoaderCircle, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api, dateText, newRequestId, shanghaiDate } from '../api/api.js';
 import { workbenchDueText, workbenchMessageLimit } from '../../shared/workbench/workbench.ts';
@@ -251,7 +252,7 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
             ...(entry.links?.map(link => link.reportDraft ? link.label : link.label + ' · ' + new URL('#' + encodeURIComponent(link.route), location.href).href) ?? [])].filter(Boolean).join('\n')} />}
         </article>)}
         {pending && <article className="workbench-message workbench-user"><span className="workbench-speaker">你</span><p>{pending}</p></article>}
-        <AssistantStreamFeedback stream={stream} />
+        <AssistantStreamFeedback stream={stream} inComposer />
       </div>
       <div className="workbench-composer">
         {chatError && <div className="workbench-chat-error">
@@ -261,7 +262,7 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
         {!messages.length && !pending && <div className="workbench-questions" role="group" aria-label="常用问法">
           {prompts.map(question => <button key={question} type="button" {...assistantPurposeProps(purpose)} disabled={busy || restoring} onClick={event => { void ask(question, event.detail === 0); }}>{question}</button>)}
         </div>}
-        <form noValidate onSubmit={event => { event.preventDefault(); void ask(draft); }}>
+        <form className="message-composer" noValidate onSubmit={event => { event.preventDefault(); void ask(draft); }}>
           <label className="workbench-label" htmlFor={promptId}>向工作助手提问</label>
           <FollowUpInput id={promptId} ref={editor} className="resize-none" rows={2} placeholder="说说你想处理的工作…" value={draft} maxLength={workbenchMessageLimit}
             followUp={!pending && lastTurn?.role === 'assistant' ? lastTurn.replyMeta : undefined} onAccept={setDraft}
@@ -272,9 +273,9 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
                 void ask(draft);
               }
             }} />
-          <button type="submit" className="primary" {...assistantPurposeProps(purpose)} disabled={busy || restoring || !draft.trim()}><SendHorizontal size={16} aria-hidden="true" />发送</button>
+          <ComposerAction stream={stream} pending={busy} {...assistantPurposeProps(purpose)} disabled={busy || restoring || !draft.trim()} />
         </form>
-        <p className="workbench-key-hint" id={hintId}>Enter 发送 · Shift + Enter 换行</p>
+        <p className="workbench-label" id={hintId}>Enter 发送 · Shift + Enter 换行</p>
       </div>
     </section>
     <section className="workbench-history history-rail personal-history" aria-label="工作助手历史对话">

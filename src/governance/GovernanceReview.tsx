@@ -1,3 +1,4 @@
+import ComposerAction from '../assistants/ComposerAction.tsx';
 import { HistoryWorkspace } from '../conversations/ConversationHistory.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
@@ -79,6 +80,8 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
   const mapping = view?.context?.type === 'EntityReference';
   const canPrepare = view?.canSuggest && (!mapping || targetId) && modification.trim();
 
+  const hasRevision = Boolean(note.trim() && instruction.trim());
+
   async function suggest() {
     if (!view || !canPrepare || busy) return;
     setBusy('suggest');
@@ -86,7 +89,7 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
     try {
       const result: { note: string } = await stream.request(`${endpoint}/suggest`, {
         contextId, catalogKind, catalogId, candidate, targetId: targetId || undefined,
-        ...(note.trim() && instruction.trim() && { revision: { current: note, instruction } }),
+        ...(hasRevision && { revision: { current: note, instruction } }),
         modification: modification.trim(), reviewToken: view.reviewToken,
       });
       setSuggestion(result);
@@ -164,15 +167,20 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
             <label className="field wide-field"><span>核对说明</span>
               <textarea aria-label="核对说明" rows={5} maxLength={6000} value={note} disabled={!!busy} required onChange={event => setNote(event.target.value)} />
             </label>
-            {note.trim() && <div className="field wide-field"><label htmlFor="governance-instruction">说明修改意见</label>
-              <FollowUpInput id="governance-instruction" followUp={!error && suggestion?.note === note ? suggestion.replyMeta : undefined}
-                onAccept={setInstruction} rows={2} maxLength={6000} value={instruction}
-                disabled={!!busy} placeholder="例如，只修改关于来源编号的结论" onChange={event => setInstruction(event.target.value)} /></div>}
-            <div className="wide-field"><button type="button" {...assistantPurposeProps('governance.note')} disabled={!canPrepare || !!busy} onClick={suggest}>
-              <Sparkles size={15} aria-hidden="true" />{busy === 'suggest' ? '正在整理核对说明…' : note.trim() && instruction.trim() ? '按意见修改核对说明' : '拟订核对说明'}
-            </button></div>
+            {!!note.trim() && <div className="field wide-field"><label htmlFor="governance-instruction">说明修改意见</label>
+              <div className="message-composer">
+                <FollowUpInput disabled={!!busy} id="governance-instruction" followUp={!error && suggestion?.note === note ? suggestion.replyMeta : undefined}
+                  onAccept={setInstruction} rows={2} maxLength={6000} value={instruction}
+                  placeholder="例如，只修改关于来源编号的结论" onChange={event => setInstruction(event.target.value)} />
+                <ComposerAction type="button" stream={stream} label="按意见修改核对说明" {...assistantPurposeProps('governance.note')}
+                  disabled={!canPrepare || !!busy || !hasRevision} onClick={suggest} />
+              </div>
+            </div>}
+            {!hasRevision && <div className="wide-field"><button type="button" {...assistantPurposeProps('governance.note')} disabled={!canPrepare || !!busy} onClick={suggest}>
+              <Sparkles size={15} aria-hidden="true" />{busy === 'suggest' ? '正在整理核对说明…' : '拟订核对说明'}
+            </button></div>}
           </div>
-          <AssistantStreamFeedback stream={stream} />
+          <AssistantStreamFeedback stream={stream} inComposer={!!note.trim()} />
           {!stream.status && suggestion?.note === note && <AssistantProcessTrace trace={suggestion.replyMeta?.trace} />}
           {suggestion?.note === note && <RunReplyActions result={suggestion} />}
           {view.canSave && <div className="button-row"><button className="primary" type="submit" disabled={!canPrepare || !note.trim() || !!busy}>

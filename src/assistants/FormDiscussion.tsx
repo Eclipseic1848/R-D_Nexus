@@ -1,3 +1,4 @@
+import ComposerAction from './ComposerAction.tsx';
 import AssistantReplyBody from './AssistantReplyBody.tsx';
 import { useContext, useEffect, useId, useState } from 'react';
 import { FollowUpInput } from './FollowUpInput.tsx';
@@ -87,12 +88,15 @@ export default function FormDiscussion({ title, groupTitle, capabilityId, contex
           ? [message.content, '出处\n' + message.references.map(item => `- ${item.name} · ${new URL(recordHref(item.id), window.location.href).href}`).join('\n')].join('\n\n')
           : message.content} />}
       </article>)}
-      <AssistantStreamFeedback stream={stream} />
+      <AssistantStreamFeedback stream={stream} inComposer />
       <div className="field"><label htmlFor={questionId}>{thread ? '继续追问' : title}</label>
-        <FollowUpInput id={questionId} followUp={busy || error ? undefined : thread?.messages.at(-1)?.replyMeta} onAccept={setQuestion}
-          rows={2} maxLength={6000} value={question} readOnly={stream.running} onChange={event => setQuestion(event.target.value)} /></div>
+        <div className="message-composer">
+          <FollowUpInput id={questionId} followUp={busy || error ? undefined : thread?.messages.at(-1)?.replyMeta} onAccept={setQuestion}
+            rows={2} maxLength={6000} value={question} readOnly={stream.running} onChange={event => setQuestion(event.target.value)} />
+          <ComposerAction type="button" label="发送问题" stream={stream} pending={busy} {...assistantPurposeProps(capabilityId === 'procurement.prepare' ? 'procurement.inquire' : 'value.inquire')} disabled={busy || !question.trim()} onClick={ask} />
+        </div>
+      </div>
       {error && <p role="alert">{error}</p>}
-      <button type="button" {...assistantPurposeProps(capabilityId === 'procurement.prepare' ? 'procurement.inquire' : 'value.inquire')} disabled={busy || !question.trim()} onClick={ask}>{busy ? '正在读取依据…' : '发送问题'}</button>
     </div>
   </section>;
 }
