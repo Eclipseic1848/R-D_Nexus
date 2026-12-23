@@ -24,7 +24,7 @@ const purposeText = (key: string) => Object.hasOwn(assistantPurposes, key)
 const exportList = step('[data-tour="list-export"]', '导出筛选结果', '点「导出」下载 CSV，包含当前分类下符合筛选条件、你有权查看的全部记录。');
 
 const sidebarSteps = [
-  step('[data-tour="sidebar-shortcuts"]', '进入日常工作', '我的工作台、我的待办和工作填报固定在顶部。从工作填报可以查看工作日报和工作安排。'),
+  step('[data-tour="sidebar-shortcuts"]', '进入日常工作', '我的工作台、我的待办和工作填报固定在顶部。电脑上点「工作空间」旁的按钮可以收起主导航，指向图标可查看名称。'),
   step('[data-tour="sidebar-delivery"]', '按业务分组找功能', '点分组名称展开或收起菜单。需求、项目和测试都在「研发交付」里；打开业务页面后，所在分组会自动展开。'),
   step('[data-tour="sidebar-account"]', '打开我的账户', '点底部的账户入口，查看我的记忆、修改密码或退出登录。'),
   step('.mobile-menu', '从导航进入业务', '点这里打开菜单。顶部可直接进入工作台、待办和工作填报；点分组名称查找业务，底部账户里可以查看我的记忆或修改密码。'),

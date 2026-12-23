@@ -49,3 +49,37 @@
   .sidebar .brand strong { font-size: 18px; }
   .sidebar-navigation button { gap: 10px; padding-inline: 10px; }
 }
+
+.topbar .sidebar-toggle { display: none; }
+@media (min-width: 701px) {
+  .topbar .sidebar-toggle {
+    display: inline-flex; flex: none; margin-inline: -8px 10px;
+    color: var(--muted); width: 36px; height: 36px;
+  }
+  .topbar .sidebar-toggle:hover { color: var(--primary); background: var(--primary-soft); }
+  .topbar .breadcrumb { margin-inline-end: auto; }
+  .app-shell:has(.sidebar-toggle[aria-expanded=false]) {
+    --rail: 64px;
+    & > .workspace { margin-left: var(--rail); }
+    & > .sidebar { width: var(--rail); }
+    & .brand { justify-content: center; padding-inline: 0; }
+    & .brand img { width: 36px; height: 36px; }
+    & .brand div { position: absolute; clip-path: inset(50%); }
+    & :is(.sidebar-shortcuts, .sidebar-account) { margin-inline: 8px; }
+    & .sidebar-groups { padding-inline: 8px; }
+    & .sidebar-children {
+      margin-inline: 0; padding: 3px 0; border: 0; border-radius: 8px;
+      background: rgb(0 0 0 / 12%);
+    }
+    & .sidebar-navigation button { position: relative; justify-content: center; padding-inline: 0; min-height: 42px; }
+    & .sidebar-children svg { width: 17px; height: 17px; }
+    & .sidebar-chevron { position: absolute; right: 0; width: 12px; }
+    & .nav-count { position: absolute; top: 0; right: -3px; padding-inline: 3px; }
+    & .sidebar-label {
+      position: fixed; left: calc(var(--rail) + 6px); z-index: 1; clip-path: inset(50%);
+      width: max-content; max-width: 16rem; padding: 7px 11px; border-radius: 6px;
+      background: var(--sidebar); color: white; pointer-events: none;
+    }
+    & button:is(:hover, :focus-visible) .sidebar-label { clip-path: none; }
+  }
+}
