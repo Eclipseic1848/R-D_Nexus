@@ -193,6 +193,11 @@ function confirmedFeedbackLinks(records) {
   });
 }
 const workspaceRecordIndexes = new WeakMap();
+// 已归档项目和任务保留历史关联，不再参与共享需求的反向归属判断。
+function requirementProjectId(item) {
+  if (item.archived) return null;
+  return item.type === 'Task' ? item.data.taskInProject : isA(item.type, 'Project') ? item.id : null;
+}
 function indexWorkspaceRecords(records) {
   const byId = new Map();
   const projectsByRequirement = new Map();
@@ -201,7 +206,7 @@ function indexWorkspaceRecords(records) {
     byId.set(record.id, record);
     const requirements = values(record.data.addressesRequirement);
     if (!requirements.length) continue;
-    const projectId = record.type === 'Task' ? record.data.taskInProject : isA(record.type, 'Project') ? record.id : null;
+    const projectId = requirementProjectId(record);
     if (!projectId) continue;
     for (const id of requirements) {
       if (!projectsByRequirement.has(id)) projectsByRequirement.set(id, new Set());
@@ -312,8 +317,9 @@ function projectScope(record, records, visited = new Set()) {
     for (const id of identities) for (const projectId of index.projectsByRequirement.get(id) || []) ids.add(projectId);
   } else {
     for (const related of records) {
-      if (!(isA(related.type, 'Project') || related.type === 'Task')) continue;
-      if (values(related.data.addressesRequirement).some(id => identities.includes(id))) ids.add(related.type === 'Task' ? related.data.taskInProject : related.id);
+      if (!related.data.addressesRequirement) continue;
+      const projectId = requirementProjectId(related);
+      if (projectId && values(related.data.addressesRequirement).some(id => identities.includes(id))) ids.add(projectId);
     }
   }
   return [...ids].filter(Boolean);

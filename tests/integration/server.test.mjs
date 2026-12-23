@@ -1641,6 +1641,35 @@ test('HTTP权限、持久化、版本冲突、幂等、失败回滚及附件同�
   } finally { if (running) await running.app.close(); assert.equal(dirname(resolve(directory)), resolve(tmpdir())); assert.ok(directory.includes('rd-platform-')); await rm(directory, { recursive: true, force: true }); }
 });
 
+test('归档项目及任务不影响共享需求的在用测试用例，其他在用项目仍受权限约束', async t => {
+  const manager = { role: 'manager', personId: 'PERSON-MANAGER', managementOrgId: null };
+  const requirement = row('Requirement', 'SHARED');
+  const testCase = row('TestCase', 'CASE', { tracesRequirement: [requirement.id] });
+  const records = [...fixture(), requirement, testCase];
+  records.find(item => item.id === 'PRJ-A').data.addressesRequirement = [requirement.id];
+  const otherProject = records.find(item => item.id === 'PRJ-B');
+  const otherTask = records.find(item => item.id === 'TASK-B');
+  const running = await start(':memory:', () => records);
+  t.after(() => running.app.close());
+  const client = running.client();
+  await login(client, 'manager');
+  // 同时核对直接办理检查和使用项目索引的详情入口。
+  async function checkScope(items, expected) {
+    assert.equal(canWrite(manager, testCase, items), expected);
+    running.app.store.save(items);
+    const detail = await client('/api/records/CASE');
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.record.canEdit, expected);
+  }
+  for (const source of [otherProject, otherTask]) {
+    source.data.addressesRequirement = [requirement.id];
+    await checkScope(records, false);
+    const archived = records.map(item => item === otherProject || item === otherTask ? { ...item, archived: true } : item);
+    await checkScope(archived, true);
+    delete source.data.addressesRequirement;
+  }
+});
+
 test('真实账号经理可完成主需求发布链，共用产品的其他项目保持只读', async () => {
   const records = seedRecords();
   const managerIdentity = { role: 'manager', personId: 'PERSON-MANAGER' };
