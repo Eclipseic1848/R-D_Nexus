@@ -22,14 +22,15 @@ test('部署脚本拒绝短提交，校验发生在访问正式目录以前', { 
 test('发布仅对候选版本的构建及全量测试设置 CPU 范围，分配失败中止构建', { skip: !available }, t => {
   const directory = mkdtempSync(join(tmpdir(), 'rd-deploy-cpu-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  writeFileSync(join(directory, 'test-cpus'), '0-3\n', 'utf8');
+  writeFileSync(join(directory, 'rd-nexus-test-cpus'), '0-3\n', 'utf8');
   for (const fail of ['no', 'yes']) {
     const result = shell(String.raw`
       source "$1"
       cd "$2"
       parent=$BASHPID
       failure=$3
-      test_cpus=test-cpus
+      [[ $test_cpus == /etc/rd-nexus-test-cpus ]] || exit 8
+      test_cpus=./rd-nexus-test-cpus
       taskset() {
         [[ $1 == -pc && $2 == 0-3 && $3 == "$BASHPID" && $3 != "$parent" ]] || exit 9
         bound=1
