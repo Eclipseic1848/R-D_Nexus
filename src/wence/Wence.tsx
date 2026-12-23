@@ -163,7 +163,7 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
     }
   }
   const lastTurn = thread?.messages.at(-1);
-  return <div className="wence-shell" data-tour-page={!evidenceId && profile && !reading && !error ? 'wence' : undefined} data-tour-tab={profile?.role}>
+  return <div className="wence-shell history-split" data-tour-page={!evidenceId && profile && !reading && !error ? 'wence' : undefined} data-tour-tab={profile?.role}>
     {evidenceId ? <WenceEvidence key={evidenceId} id={evidenceId} back={() => navigate(dialogueRoute())} />
     : <section className="panel wence-dialogue" aria-label="问策对话">
       {threadId || stream.status ? <div className="wence-messages" role="log" aria-label="对话消息">
@@ -224,8 +224,8 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
         <button className="primary" type="submit" disabled={busy || reading || !draft.trim()}><Send size={16} aria-hidden="true" />发送</button>
       </form>
     </section>}
-    <aside className="panel wence-history" aria-label="历史对话">
-      <ConversationHistory id="personal-chat-history" layout="right" threads={history.threads} activeId={threadId} disabled={busy}
+    <aside className="panel wence-history history-rail personal-history" aria-label="历史对话">
+      <ConversationHistory id="personal-chat-history" layout="left" threads={history.threads} activeId={threadId} disabled={busy}
         emptyState={historyError ? false : undefined}
         onChoose={choose}
         onDeleted={id => {

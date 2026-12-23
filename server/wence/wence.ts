@@ -84,6 +84,18 @@ function requestsExcludedContracts(message: string) {
   });
 }
 
+// 按类型盘点时，模型有时会把类型名称也当作全文检索词，漏掉名称里没写类型的记录。
+function repeatsTypeFilter(question: string, type: unknown, query: unknown) {
+  const key = normalized(query);
+  if (!key || !/(?:全部|所有|全量|总数|总共|一共)/u.test(question)) return false;
+  if (/(?:关键词|关键字|[“「《"'‘]|(?:名称|名字|标题|描述|编号|内容)(?:里|中|要|需|必须|不)*(?:为|有|叫|带|含|包含|包括|是)|名为|带有|含有|含字|字样)/u.test(question)) return false;
+  const kind = normalized(type);
+  return Object.keys(catalog.classes).some(id => {
+    const names = [normalized(id), normalized(catalog.classes[id].name)];
+    return names.includes(kind) && names.includes(key);
+  });
+}
+
 const taskType = (value: unknown) => ['Task', catalog.classes.Task.name].some(type => normalized(type) === normalized(value));
 const offset = (v: unknown) => Number.isSafeInteger(v) && Number(v) >= 0 ? Number(v) : 0;
 const date = (v: unknown, fallback: string) => v === undefined ? fallback : validCalendarDate(v) ? v as string : fail(400, '请选择有效的业务日期');
@@ -234,7 +246,7 @@ function toolsFor(context: Context, sources?: Pick<Custody, 'attachments' | 'kno
     tool('read_customer_evidence', '按客户核实合同是否已签约、原始反馈及相关需求。合同办理状态见 status；没有状态时说明当前无法核实。询价、报价、草稿或待签约合同不能作为签约依据。问已签范围必须使用本工具。', {
       signedOnly: { type: 'boolean' },
     }, ({ signedOnly }) => ({ customers: customerEvidence(signedOnlyRequest || signedOnly === true) })),
-    tool('find_center_records', '按业务类型、名称、描述或编号查当前职责范围内的档案。query 支持短关键词。用 nextOffset 分页。', {
+    tool('find_center_records', '按业务类型、名称、描述或编号查当前职责范围内的档案。按类型盘点时只传 type，勿把类型名称重复填入 query。仅按名称、描述或编号检索时才传 query，用 nextOffset 分页。', {
       query: field, type: field, offset: { type: 'integer', minimum: 0 },
       ...(profile.role === 'project' && { projectDuty: { type: 'string', enum: ['本人负责', '本部协作'], description: '仅查询对应项目职责' } }),
       ...(['algorithm', 'project'].includes(profile.role) && { project: { ...field, description: '限制任务或里程碑所属的项目名称或 ID' }, dueOn: dateField }),
@@ -480,6 +492,10 @@ export function createWence(context: Custody) {
           if (!authorized) {
             currentAssistantUsage()?.recordStep('本次查询未办理', { source: '当前账号的岗位授权', action: '查询前重新核对岗位范围。', result: '岗位范围已变化，未读取业务资料。' });
             fail(409, '当前职责已有变化，请重新打开问策Agent');
+          }
+          if (item.name === 'find_center_records' && repeatsTypeFilter(message, args[0].type, args[0].query)) {
+            args[0] = { ...args[0] };
+            delete args[0].query;
           }
           const meter = currentAssistantUsage();
           const title = toolProgress(item.name, args[0]);

@@ -17,7 +17,7 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
     case 'workbench/resource':
     case 'workbench/staffing': {
       const intro = {
-        workbench: '可以问“我今天先办什么”，也可以点右侧待办直接办理。',
+        workbench: '可以问“我今天先办什么”，也可以点待办事项直接办理。',
         'workbench/own': '围绕当前任务核对计划、实际投入和待填日报。',
         'workbench/resource': '查看这台设备的预约、校准和可用时段。',
         'workbench/staffing': '查看这项任务适合安排给谁，再追问排期和已有占用。',

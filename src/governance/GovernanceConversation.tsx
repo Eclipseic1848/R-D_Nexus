@@ -7,7 +7,7 @@ import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api } from '../api/api.js';
 import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
 import AssistantReplyActions, { type ReplyMeta } from '../assistants/AssistantReplyActions.tsx';
-import ConversationHistory from '../conversations/ConversationHistory.tsx';
+import ConversationHistory, { ConversationLayout } from '../conversations/ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from '../conversations/OlderConversations.tsx';
 import type { ConversationCursor } from '../conversations/OlderConversations.tsx';
 import type { GovernanceCandidate, GovernanceFinding } from '../../server/governance/governance-review.ts';
@@ -62,8 +62,9 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
   }
 
   return <section className="panel content-panel governance-conversation" aria-label="治理问答">
-    <div className="panel-title"><h2>治理问答</h2>
-      {(history.length > 0 || nextCursor) && <ConversationHistory label="选择治理对话" threads={history}
+    <div className="panel-title"><h2>治理问答</h2></div>
+    <ConversationLayout history={(history.length > 0 || nextCursor) &&
+      <ConversationHistory label="选择治理对话" threads={history}
         activeId={thread?.id} disabled={busy} onChoose={id => void choose(id)} onDeleted={id => {
           setHistory(prior => prior.filter(item => item.id !== id));
           if (id === thread?.id) void choose('');
@@ -75,28 +76,29 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
           setHistory(current => mergeConversations(current, page.history));
           setNextCursor(page.nextCursor);
         }} />
-      </ConversationHistory>}
-    </div>
-    {thread && <div className="governance-dialogue" role="log" aria-label="问答记录">{thread.messages.map(item => <article key={item.id}>
-      <b>{item.role === 'user' ? '你' : '治理助手'}</b>
-      {item.role === 'assistant' && <AssistantProcessTrace trace={item.replyMeta?.trace} />}
-      {item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>}
-      {!!item.references?.length && <div className="governance-pages" aria-label="回答出处">{item.references.map(ref => <a key={ref.id}
-        className="text-button governance-link" href={recordHref(ref.id)} target="_blank" rel="noreferrer">
-        {ref.name}<ArrowUpRight size={13} aria-hidden="true" /></a>)}</div>}
-      {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta} text={[item.content,
-        ...(item.references?.map(ref => ref.name + ' · ' + new URL(recordHref(ref.id), location.href).href) ?? [])].filter(Boolean).join('\n')} />}
-    </article>)}</div>}
-    <AssistantStreamFeedback stream={stream} />
-    <form className="governance-composer" onSubmit={ask}>
-      {findings.length > 0 && <label className="field"><span>提问范围</span><select disabled={busy} value={selected} onChange={event => setSelected(event.target.value)}>
-        <option value="">本次核对</option>{findings.map(item => <option key={item.id} value={item.id}>{item.title} · {item.detail}</option>)}
-      </select></label>}
-      <div className="field"><label htmlFor="governance-question">{thread ? '继续追问' : '治理问题'}</label>
-        <FollowUpInput id="governance-question" followUp={!error && selected === answerFinding ? thread?.messages.at(-1)?.replyMeta : undefined} onAccept={setQuestion}
-          value={question} rows={2} maxLength={6000} disabled={busy} placeholder="例如，哪两个来源字段发生冲突？" onChange={event => setQuestion(event.target.value)} /></div>
-      <button type="submit" {...assistantPurposeProps('governance.inquire')} disabled={!question.trim() || busy}><SendHorizontal size={15} aria-hidden="true" />{busy ? '正在核对…' : '发送问题'}</button>
-      {error && <p className="error" role="alert">{error}</p>}
-    </form>
+      </ConversationHistory>
+    }>
+      {thread && <div className="governance-dialogue" role="log" aria-label="问答记录">{thread.messages.map(item => <article key={item.id}>
+        <b>{item.role === 'user' ? '你' : '治理助手'}</b>
+        {item.role === 'assistant' && <AssistantProcessTrace trace={item.replyMeta?.trace} />}
+        {item.role === 'assistant' ? <AssistantReplyBody text={item.content} /> : <p>{item.content}</p>}
+        {!!item.references?.length && <div className="governance-pages" aria-label="回答出处">{item.references.map(ref => <a key={ref.id}
+          className="text-button governance-link" href={recordHref(ref.id)} target="_blank" rel="noreferrer">
+          {ref.name}<ArrowUpRight size={13} aria-hidden="true" /></a>)}</div>}
+        {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta} text={[item.content,
+          ...(item.references?.map(ref => ref.name + ' · ' + new URL(recordHref(ref.id), location.href).href) ?? [])].filter(Boolean).join('\n')} />}
+      </article>)}</div>}
+      <AssistantStreamFeedback stream={stream} />
+      <form className="governance-composer" onSubmit={ask}>
+        {findings.length > 0 && <label className="field"><span>提问范围</span><select disabled={busy} value={selected} onChange={event => setSelected(event.target.value)}>
+          <option value="">本次核对</option>{findings.map(item => <option key={item.id} value={item.id}>{item.title} · {item.detail}</option>)}
+        </select></label>}
+        <div className="field"><label htmlFor="governance-question">{thread ? '继续追问' : '治理问题'}</label>
+          <FollowUpInput id="governance-question" followUp={!error && selected === answerFinding ? thread?.messages.at(-1)?.replyMeta : undefined} onAccept={setQuestion}
+            value={question} rows={2} maxLength={6000} disabled={busy} placeholder="例如，哪两个来源字段发生冲突？" onChange={event => setQuestion(event.target.value)} /></div>
+        <button type="submit" {...assistantPurposeProps('governance.inquire')} disabled={!question.trim() || busy}><SendHorizontal size={15} aria-hidden="true" />{busy ? '正在核对…' : '发送问题'}</button>
+        {error && <p className="error" role="alert">{error}</p>}
+      </form>
+    </ConversationLayout>
   </section>;
 }

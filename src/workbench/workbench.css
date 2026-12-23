@@ -1,6 +1,5 @@
-.workbench {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+.workbench.history-split {
+  gap: 0;
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: 9px;
@@ -76,7 +75,8 @@
 .workbench-key-hint { margin: 7px 0 0; color: var(--muted); font-size: 12px; }
 
 .workbench-agenda { border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; background: var(--surface-soft); }
-.workbench-history .conversation-history ul { max-block-size: 10rem; }
+.workbench-history { border-top: 1px solid var(--border); }
+.workbench-history [role="alert"] { overflow-wrap: anywhere; }
 .workbench-agenda section + section { margin-top: 15px; padding-top: 16px; border-top: 1px solid var(--border); }
 .workbench-agenda header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; }
 .workbench-agenda header small, .workbench-agenda p { color: var(--muted); }
@@ -106,14 +106,21 @@
 
 .workbench-chat-error, .workbench-agenda-error { margin-bottom: 7px; }
 .workbench-chat-error p, .workbench-agenda-error p, .workbench-open-error { margin: 0; color: #9f2f28; overflow-wrap: anywhere; }
-.workbench-open-error { grid-column: 1 / -1; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.workbench-open-error { order: -2; grid-column: 1 / -1; padding: 12px 16px; border-bottom: 1px solid var(--border); }
 .workbench-spinner { animation: workbench-spin 900ms linear infinite; }
 @keyframes workbench-spin { to { transform: rotate(360deg); } }
 
+@media (min-width: 800px) {
+  .workbench-history { border-top: 0; border-right: 1px solid var(--border); }
+  .workbench .workbench-history { align-self: stretch; }
+}
+@media (min-width: 800px) and (max-width: 1099px) {
+  .workbench-agenda { grid-column: 1 / -1; }
+}
 @media (min-width: 1100px) {
-  .workbench { grid-template-columns: minmax(0, 1fr) clamp(270px, 28%, 390px); }
+  .workbench { --agenda-width: clamp(218px, 24%, 320px); }
   .workbench-dialogue { align-self: start; padding: 22px; }
-  .workbench-agenda { padding: 22px; border-top: 0; border-left: 1px solid var(--border); border-radius: 0 8px 8px 0; }
+  .workbench-agenda { padding: 16px; border-top: 0; border-left: 1px solid var(--border); border-radius: 0 8px 8px 0; }
 }
 
 @media (min-width: 1100px) and (min-height: 600px) {
@@ -122,7 +129,7 @@
     min-block-size: 0;
     grid-template-rows: auto minmax(0, 1fr);
   }
-  .workbench-dialogue, .workbench-agenda {
+  .workbench-history, .workbench-dialogue, .workbench-agenda {
     grid-row: 2;
     min-block-size: 0;
   }

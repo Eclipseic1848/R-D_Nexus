@@ -5,7 +5,7 @@ import { assistantPurposeProps } from './assistant-purpose.js';
 import { api } from '../api/api.js';
 import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from './AssistantStream.jsx';
 import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
-import ConversationHistory from '../conversations/ConversationHistory.tsx';
+import ConversationHistory, { ConversationLayout } from '../conversations/ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from '../conversations/OlderConversations.tsx';
 import type { ConversationCursor } from '../conversations/OlderConversations.tsx';
 import { ConversationDraftContext, useConversationDraft } from '../conversations/conversation-drafts.ts';
@@ -61,35 +61,38 @@ export default function FormDiscussion({ title, capabilityId, contextId, fields 
   }
   return <section className="content-panel" aria-label={title}>
     <h3>{title}</h3>
-    <ConversationHistory threads={history} activeId={thread?.id} disabled={busy} onChoose={id => {
-      stream.cancel();
-      setThread(history.find(item => item.id === id));
-      setError('');
-    }} onDeleted={id => {
-      setHistory(prior => prior.filter(item => item.id !== id));
-      if (thread?.id === id) { setQuestion(''); setThread(undefined); }
-    }}>
-      <OlderConversations cursor={nextCursor} disabled={busy} load={async cursor => {
-        const query = new URLSearchParams({ capabilityId, contextId, ...conversationQuery(cursor) });
-        const page: { threads: Thread[]; nextCursor: ConversationCursor | null } = await api('/assistant?' + query);
-        setHistory(current => mergeConversations(current, page.threads.filter(item => item.formOrderId === orderId)));
-        setNextCursor(page.nextCursor);
-      }} />
-    </ConversationHistory>
-    {thread?.messages.map(message => <article key={message.id}>
-      <strong>{message.role === 'user' ? '我的问题' : '助手答复'}</strong>
-      {message.role === 'assistant' && <AssistantProcessTrace trace={message.replyMeta?.trace} />}
-      {message.role === 'assistant' ? <AssistantReplyBody text={message.content} /> : <p className="aw-message-content">{message.content}</p>}
-      {message.references.map(item => <a key={item.id} className="text-button" href={recordHref(item.id)} target="_blank" rel="noreferrer">{item.name}</a>)}
-      {message.role === 'assistant' && <AssistantReplyActions meta={message.replyMeta} text={message.references.length
-        ? [message.content, '出处\n' + message.references.map(item => `- ${item.name} · ${new URL(recordHref(item.id), window.location.href).href}`).join('\n')].join('\n\n')
-        : message.content} />}
-    </article>)}
-    <AssistantStreamFeedback stream={stream} />
-    <div className="field"><label htmlFor={questionId}>{thread ? '继续追问' : title}</label>
-      <FollowUpInput id={questionId} followUp={busy || error ? undefined : thread?.messages.at(-1)?.replyMeta} onAccept={setQuestion}
-        rows={2} maxLength={6000} value={question} readOnly={stream.running} onChange={event => setQuestion(event.target.value)} /></div>
-    {error && <p role="alert">{error}</p>}
-    <button type="button" {...assistantPurposeProps(capabilityId === 'procurement.prepare' ? 'procurement.inquire' : 'value.inquire')} disabled={busy || !question.trim()} onClick={ask}>{busy ? '正在读取依据…' : '发送问题'}</button>
+    <ConversationLayout history={
+      <ConversationHistory threads={history} activeId={thread?.id} disabled={busy} onChoose={id => {
+        stream.cancel();
+        setThread(history.find(item => item.id === id));
+        setError('');
+      }} onDeleted={id => {
+        setHistory(prior => prior.filter(item => item.id !== id));
+        if (thread?.id === id) { setQuestion(''); setThread(undefined); }
+      }}>
+        <OlderConversations cursor={nextCursor} disabled={busy} load={async cursor => {
+          const query = new URLSearchParams({ capabilityId, contextId, ...conversationQuery(cursor) });
+          const page: { threads: Thread[]; nextCursor: ConversationCursor | null } = await api('/assistant?' + query);
+          setHistory(current => mergeConversations(current, page.threads.filter(item => item.formOrderId === orderId)));
+          setNextCursor(page.nextCursor);
+        }} />
+      </ConversationHistory>
+    }>
+      {thread?.messages.map(message => <article key={message.id}>
+        <strong>{message.role === 'user' ? '我的问题' : '助手答复'}</strong>
+        {message.role === 'assistant' && <AssistantProcessTrace trace={message.replyMeta?.trace} />}
+        {message.role === 'assistant' ? <AssistantReplyBody text={message.content} /> : <p className="aw-message-content">{message.content}</p>}
+        {message.references.map(item => <a key={item.id} className="text-button" href={recordHref(item.id)} target="_blank" rel="noreferrer">{item.name}</a>)}
+        {message.role === 'assistant' && <AssistantReplyActions meta={message.replyMeta} text={message.references.length
+          ? [message.content, '出处\n' + message.references.map(item => `- ${item.name} · ${new URL(recordHref(item.id), window.location.href).href}`).join('\n')].join('\n\n')
+          : message.content} />}
+      </article>)}
+      <AssistantStreamFeedback stream={stream} />
+      <div className="field"><label htmlFor={questionId}>{thread ? '继续追问' : title}</label>
+        <FollowUpInput id={questionId} followUp={busy || error ? undefined : thread?.messages.at(-1)?.replyMeta} onAccept={setQuestion}
+          rows={2} maxLength={6000} value={question} readOnly={stream.running} onChange={event => setQuestion(event.target.value)} /></div>
+      {error && <p role="alert">{error}</p>}
+      <button type="button" {...assistantPurposeProps(capabilityId === 'procurement.prepare' ? 'procurement.inquire' : 'value.inquire')} disabled={busy || !question.trim()} onClick={ask}>{busy ? '正在读取依据…' : '发送问题'}</button>
+    </ConversationLayout>
   </section>;
 }
