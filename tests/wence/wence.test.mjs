@@ -5,10 +5,44 @@ import { createApp } from '../../server/index.mjs';
 import { passwordCredentials } from '../../server/storage/store.mjs';
 import { financeView, personnelView } from '../../server/wence/wence-metrics.ts';
 import { scopedRecordFields, wenceScope } from '../../server/wence/wence-scope.ts';
-import { canViewWenceTurn, wenceRecords } from '../../server/wence/wence.ts';
+import { canViewWenceTurn, createWence, wenceRecords } from '../../server/wence/wence.ts';
 import { staffingWeek } from '../fixtures/wence-staffing.mjs';
 
 const row = (id, type, data) => ({ id, type, version: 1, frozen: data.currentStatus === 'confirmed', data: { nameZh: id, ...data } });
+test('问策按类型查全量时不重复过滤类型名，明确的名称检索、岗位范围和翻页继续生效', async () => {
+  const records = [
+    row('center', 'OrganizationalUnit', { nameZh: '研发中心' }),
+    ...Array.from({ length: 17 }, (_, i) => row('p-' + i, 'Project', {
+      belongsToOrg: ['center'], nameZh: i ? '运维支持' + i : '年度专项项目',
+    })),
+    row('external', 'Project', { belongsToOrg: ['branch'], nameZh: '外部项目' }),
+    { ...row('archived', 'Project', { belongsToOrg: ['center'], nameZh: '已封存项目' }), archived: true },
+  ];
+  const user = { id: 'admin', role: 'admin' };
+  for (const [message, query, count, size, offset = 0] of [
+    ['列出所有项目，包含所有状态，按项目类型查总数。', '项目', 17, 15],
+    ['统计项目总数，名称包含项目两个字的有几项？', '项目', 1, 1],
+    ['查全部项目的下一页', 'Project', 17, 2, 15],
+    ['全部项目中名称含“项目”的有哪些？', '项目', 1, 1],
+    ['在所有项目中找运维支持', '运维支持', 16, 15],
+    ['搜索项目', '项目', 1, 1],
+  ]) {
+    let item;
+    const service = createWence({
+      user: () => ({ user, records, profile: { role: 'center' }, canRead: () => true }),
+      store: { thread: () => item, saveThread: (_, value) => { item = value; } },
+      run: async ({ tools }) => {
+        const result = await tools.find(tool => tool.name === 'find_center_records').execute({ type: 'Project', query, offset }, { callId: randomUUID() });
+        assert.equal(result.count, count, message);
+        assert.equal(result.records.length, size);
+        assert.ok(result.records.every(record => record.id.startsWith('p-')));
+        return { value: { message: '查到 ' + result.count + ' 个', referenceIds: result.records.map(record => record.id) } };
+      },
+    });
+    await service.chat({ requestId: randomUUID(), message });
+  }
+});
+
 test('问策不复用引用归档知识的旧答复，同组织现行知识仍能查询', () => {
   const records = [
     row('center', 'OrganizationalUnit', { nameZh: '研发中心' }),
