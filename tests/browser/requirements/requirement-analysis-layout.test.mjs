@@ -101,30 +101,38 @@ test('需求池进入空白分析，长历史独立于对话，电脑与手机�
   assert.equal(await questionBox.inputValue(), '');
   assert.equal(await chat.getByRole('list', { name: /历史对话/ }).count(), 0);
 
-  for (const [width, height] of [[1366, 768], [1280, 650]]) {
+  for (const [width, height] of [[1366, 768], [1280, 650], [881, 660]]) {
     await page.setViewportSize({ width, height });
     const panel = await chat.boundingBox(), messages = await log.boundingBox();
     const list = await history.boundingBox(), review = await assessment.boundingBox();
     const submit = await send.boundingBox(), input = await questionBox.boundingBox();
-    assert.ok(list.x >= panel.x + panel.width - 1 && review.x >= panel.x + panel.width - 1);
+    assert.ok(list.x + list.width <= panel.x, '历史在对话左侧');
+    assert.ok(list.y + list.height <= panel.y + panel.height, '长历史在左栏内滚动');
+    assert.ok(width === 881 ? review.y >= panel.y + panel.height : review.x >= panel.x + panel.width - 1);
+    assert.ok(await chat.locator('form').evaluate(node => node.scrollWidth <= node.clientWidth));
     assert.ok(messages.height >= panel.height * 0.4, '长历史展开后，对话正文仍占据主要空间');
     assert.ok(input.y >= 0 && submit.y + submit.height <= height, '输入和发送应完整位于桌面首屏');
     await toggle.click();
     const collapsed = await log.boundingBox();
+    assert.ok(collapsed.width > messages.width + 120, '收起左栏后对话变宽');
+    assert.ok(Math.abs((await assessment.boundingBox()).width - review.width) <= 1, '评估区不随历史收起而跳动');
     assert.ok(Math.abs(collapsed.height - messages.height) <= 1, '收起辅助区不会改变消息区高度');
     await toggle.click();
   }
+  await page.setViewportSize({ width: 1280, height: 650 });
   await questionBox.fill('新需求草稿：保留巡检设备编号');
+  await page.getByRole('button', { name: '新对话', exact: true }).click();
+  assert.equal(await questionBox.inputValue(), '新需求草稿：保留巡检设备编号');
   const openThread = n => history.getByRole('button', { name: new RegExp('^' + title(n) + '\\s') });
   await openThread(36).click();
   await log.getByText(question(36), { exact: true }).waitFor();
   await assessment.getByText(summary(36), { exact: true }).waitFor();
   assert.equal(await questionBox.inputValue(), '');
   await questionBox.fill('历史会话草稿：补充责任人');
-  const before = await assessment.boundingBox();
-  assert.ok(before.height >= (await chat.boundingBox()).height * 0.45);
+  const before = await chat.boundingBox();
+  assert.ok((await assessment.boundingBox()).height >= before.height - 1);
   await toggle.press('Enter');
-  assert.ok((await assessment.boundingBox()).height > before.height + 60);
+  assert.ok((await chat.boundingBox()).width > before.width + 120);
   assert.equal(await questionBox.inputValue(), '历史会话草稿：补充责任人');
   await toggle.press('Space');
   await page.setViewportSize({ width: 390, height: 844 });

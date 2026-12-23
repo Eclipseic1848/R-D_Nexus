@@ -659,7 +659,7 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
   const sendingQuestion = discussing || (reviewEntry && Boolean(message.trim())) || knowledgeOnly;
   const SubmitIcon = sendingQuestion || previewReceipt ? SendHorizontal : Sparkles;
   const followUp = thread?.capabilityId === capabilityId && (thread?.contextId || '') === selectedContext
-    && !inputError && !loadError && !adjustingProposalId && !previewReceipt
+    && !inputError && !loadError && !adjustingProposalId
     && (!delivery || !checkedDelivery || (checkedDelivery.obligation?.id || '') === obligationId)
     && (!execution || reviewedTask?.id === taskId) && (!cost || !checkedBudget || checkedBudget.id === budgetId)
     && (!period || !priorPeriod || (priorPeriod.periodStart === costDates.periodStart && priorPeriod.periodEnd === costDates.periodEnd))

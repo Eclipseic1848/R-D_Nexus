@@ -39,6 +39,38 @@ function businessReply({ input }) {
     sourceIds: (facts.references || []).slice(0, 1).map(item => item.id), hasConflict: facts.冲突判定?.存在冲突 } };
 }
 
+test('交付验收上传原件后可采用追问建议，空问题仍须确认选用', { timeout: 35000 }, async t => {
+  const { app, origin, browser, login } = await workspace(t);
+  const contextId = 'REC-DELIVERY-BATCH-001', prediction = '还有哪些签收条件需要核实？';
+  const title = '核对本批签收条件';
+  app.store.saveThread('manager', { id: randomUUID(), contextId, capabilityId: 'delivery.check', title,
+    updatedAt: new Date().toISOString(), messages: [{ id: randomUUID(), role: 'assistant', content: '已核对本批交付。',
+      references: [], steps: [], replyMeta: { id: randomUUID(), prediction } }] });
+  const page = await login('manager', browser);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.goto(origin + '/#' + encodeURIComponent('record/' + contextId));
+  await button('核对交付验收').first().click();
+  await button(title).click();
+  const input = page.getByLabel('业务问题', { exact: true });
+  await button('采用追问建议').waitFor();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button('上传本批签收原件').click()]);
+  await chooser.setFiles({ name: '签收单.txt', mimeType: 'text/plain', buffer: Buffer.from('客户已签收。') });
+  const confirm = button('确认选用签收原件');
+  await confirm.waitFor();
+  const receipt = page.getByLabel('签收原件', { exact: true });
+  const selected = await receipt.inputValue();
+  assert.ok(selected);
+  assert.equal(await input.getAttribute('placeholder'), prediction);
+  await input.press('Tab');
+  assert.equal(await input.inputValue(), prediction);
+  assert.equal(await receipt.inputValue(), selected);
+  await button('发送').waitFor();
+  await input.clear();
+  await input.press('Escape');
+  assert.equal(await button('采用追问建议').count(), 0);
+  assert.equal(await confirm.isEnabled(), true);
+});
+
 test('采购申请与价值测算表单从原业务档案跨浏览器续问和删除', { timeout: 45_000 }, async t => {
   const releasePreview = Promise.withResolvers(), prediction = '可以打开哪份原始依据核对？';
   t.after(() => releasePreview.resolve());

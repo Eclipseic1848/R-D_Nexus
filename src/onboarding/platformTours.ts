@@ -211,7 +211,7 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
         step('.rna-assessment h2', '核对当前评估', '这里随对话更新需求范围、投入和验收条件，遇到疑点可以继续追问。'),
         step('.rna-requirement-heading button', '修改并确认需求', '先核对原文和估算依据，确认后才保存到需求池。'),
         step('.aln-open', '提炼可复用的做法', '从已确认的需求和客户原文生成知识草稿，再核对适用范围。'),
-        step('.rna-history summary', '继续以前的分析', '选择历史对话，接着补充材料或追问。收起列表可以看到更多评估内容。'),
+        step('.rna-history summary', '继续以前的分析', '选择历史对话，接着补充材料或追问。收起列表可以给对话腾出空间。'),
       ];
     case 'analysis/learning/start':
       return [

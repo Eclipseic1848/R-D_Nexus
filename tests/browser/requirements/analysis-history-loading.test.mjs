@@ -31,6 +31,54 @@ async function setup(t) {
   return { page, origin, previous, button, release, store: app.store, input: page.getByLabel('需求或追问') };
 }
 
+test('历史分析追加资料后仍可采用追问建议，草稿和附件随会话保留', { timeout: 35000 }, async t => {
+  const { page, input, button, previous, store } = await setup(t);
+  const prediction = '请按新版逐条核对验收条件。';
+  store.saveThread('manager', { ...previous, messages: [
+    { id: randomUUID(), role: 'assistant', content: '已整理第一版。', replyMeta: { id: randomUUID(), prediction } },
+  ] });
+  const sent = [];
+  await page.route(analysisUrl + '/chat', route => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ contentType: 'text/event-stream', body: 'event: result\ndata: ' + JSON.stringify({ value: { thread: previous } }) + '\n\n' });
+  });
+  await button('开始分析新需求').click();
+  const entry = page.getByRole('button', { name: /^旧巡检需求/ });
+  await entry.click();
+  const accept = button('采用追问建议');
+  await accept.waitFor();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button('上传资料').click()]);
+  const file = { name: '巡检手册V2.txt', mimeType: 'text/plain', buffer: Buffer.from('新增复核条件') };
+  await chooser.setFiles(file);
+  const remove = button('移除 ' + file.name);
+  await remove.waitFor();
+  assert.equal(await input.getAttribute('placeholder'), prediction);
+  assert.equal(await input.inputValue(), '');
+  await input.press('Tab');
+  assert.equal(await input.inputValue(), prediction);
+  assert.equal(await remove.isVisible(), true);
+  await input.fill('只核对新增条件');
+  assert.equal(await accept.count(), 0);
+  await button('新对话').click();
+  assert.equal(await remove.count(), 0);
+  assert.equal(await accept.count(), 0);
+  await entry.click();
+  await remove.waitFor();
+  assert.equal(await input.inputValue(), '只核对新增条件');
+  await input.clear();
+  await remove.click();
+  assert.equal(await input.getAttribute('placeholder'), prediction);
+  await page.locator('.rna-composer input[type=file]').setInputFiles(file);
+  await accept.click();
+  assert.equal(await input.inputValue(), prediction);
+  assert.equal(sent.length, 0);
+  await button('发送').click();
+  await remove.waitFor({ state: 'detached' });
+  assert.equal(sent.length, 1);
+  assert.deepEqual([sent[0].threadId, sent[0].message, sent[0].materials.map(item => item.name)],
+    [previous.id, prediction, [file.name]]);
+});
+
 test('新分析可在历史返回前上传并发送，迟到的历史不覆盖新答复和待发追问', { timeout: 35000 }, async t => {
   const { page, input, button, release, previous } = await setup(t);
   const received = Promise.withResolvers();
