@@ -6,7 +6,8 @@ bundle=/home/opsuser/rd-main.bundle
 node_home=/opt/rd-nexus/node/bin
 work_data=/var/lib/rd-nexus/work
 release_hold=/var/lib/rd-nexus/.release-hold
-test_cpus=/etc/rd-nexus/test-cpus
+# 运维账号可以读取 CPU 列表，无需进入存放业务凭据的受限目录。
+test_cpus=/etc/rd-nexus-test-cpus
 
 prepare_dependencies() (
   local old=$1 release=$2 venv
