@@ -54,9 +54,8 @@
   border-radius: 8px;
 }
 .workbench-label { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.workbench-composer .follow-up-input { flex: 1; }
 .workbench-composer textarea {
-  flex: 1;
-  width: 0;
   min-height: 60px;
   max-height: 160px;
   padding: 8px 6px;

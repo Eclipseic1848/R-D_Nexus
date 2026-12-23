@@ -1,6 +1,5 @@
 .follow-up-input { position: relative; width: 100%; min-width: 0; }
 .field:has(> .follow-up-input) > label { font-weight: 500; color: var(--ink-soft); }
-.workbench-composer .follow-up-input { flex: 1; }
 .follow-up-input > textarea { display: block; width: 100%; }
 .follow-up-input[data-prediction] textarea { padding-inline-end: 52px; field-sizing: content; }
 .follow-up-input[data-prediction] textarea::placeholder { color: #68717d; font-size: inherit; opacity: 1; }
