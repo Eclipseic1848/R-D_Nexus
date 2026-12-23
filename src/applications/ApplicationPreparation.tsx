@@ -1,3 +1,4 @@
+import ComposerAction from '../assistants/ComposerAction.tsx';
 import { HistoryWorkspace } from '../conversations/ConversationHistory.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
@@ -76,11 +77,13 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
     setRevision(previous => previous + 1);
   }
 
+  const hasRevision = Boolean(instruction.trim());
+
   async function suggest() {
     setBusy('suggest');
     setError('');
     try {
-      const revision = instruction.trim() && { title, description, instruction: instruction.trim() };
+      const revision = hasRevision && { title, description, instruction: instruction.trim() };
       const result: { title: string; description: string } = await stream.request(`${path}/suggest`, { ...basis, ...(revision && { revision }) });
       setSuggestion(result);
       setTitle(result.title);
@@ -219,17 +222,22 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
               <label className="field"><span>待办标题</span><input required maxLength={240} value={title} onChange={event => setTitle(event.target.value)} /></label>
               <label className="field"><span>内部期限</span><input type="date" value={internalDate} onChange={event => setDueOn(event.target.value)} /></label>
               <label className="field wide-field"><span>办理说明</span><textarea required maxLength={6000} value={description} onChange={event => setDescription(event.target.value)} /></label>
-              {(title || description || instruction) && <div className="field wide-field"><label htmlFor="application-instruction">修改意见</label>
-                <FollowUpInput id="application-instruction" followUp={!busy && !refreshing && !error && suggestion?.title === title && suggestion.description === description ? suggestion.replyMeta : undefined}
-                  onAccept={setInstruction} rows={2} maxLength={6000} value={instruction} placeholder="例如，只调整办理说明，写清本次要补交的材料"
-                  onChange={event => setInstruction(event.target.value)} /></div>}
             </fieldset>
+            {!!(title || description || instruction) && <div className="field wide-field"><label htmlFor="application-instruction">修改意见</label>
+              <div className="message-composer">
+                <FollowUpInput disabled={!!busy} id="application-instruction" followUp={!busy && !refreshing && !error && suggestion?.title === title && suggestion.description === description ? suggestion.replyMeta : undefined}
+                  onAccept={setInstruction} rows={2} maxLength={6000} value={instruction} placeholder="例如，只调整办理说明，写清本次要补交的材料"
+                  onChange={event => setInstruction(event.target.value)} />
+                <ComposerAction type="button" stream={stream} label="按意见修改待办" {...assistantPurposeProps('application.note')}
+                  disabled={!!busy || refreshing || !hasRevision} onClick={suggest} />
+              </div>
+            </div>}
             {error && <p className="error" role="alert">{error}</p>}
-            <AssistantStreamFeedback stream={stream} />
+            <AssistantStreamFeedback stream={stream} inComposer={!!(title || description || instruction)} />
             {!stream.status && suggestion?.title === title && suggestion.description === description && <AssistantProcessTrace trace={suggestion.replyMeta?.trace} />}
             {suggestion?.title === title && suggestion.description === description && <RunReplyActions result={suggestion} />}
             <div className="ap-actions">
-              <button type="button" {...assistantPurposeProps('application.note')} disabled={!!busy || refreshing} onClick={suggest}><Sparkles size={15} aria-hidden="true" />{busy === 'suggest' ? '正在整理待办…' : instruction.trim() ? '按意见修改待办' : '拟订待办'}</button>
+              {!hasRevision && <button type="button" {...assistantPurposeProps('application.note')} disabled={!!busy || refreshing} onClick={suggest}><Sparkles size={15} aria-hidden="true" />{busy === 'suggest' ? '正在整理待办…' : '拟订待办'}</button>}
               <button type="submit" className="primary" disabled={!!busy || refreshing}>{busy === 'save' ? '正在保存待办…' : '保存申报待办'}</button>
             </div>
           </form>

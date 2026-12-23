@@ -1,6 +1,7 @@
+import ComposerAction from '../assistants/ComposerAction.tsx';
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Send } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight } from 'lucide-react';
 import { api, newRequestId } from '../api/api.js';
 import ConversationHistory from '../conversations/ConversationHistory.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
@@ -192,7 +193,7 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
           ].filter(Boolean).join('\n\n')} />}
         </article>)}
         {stream.status && <article className="wence-turn user"><h2>你</h2><p>{outgoing.current?.text}</p></article>}
-        <AssistantStreamFeedback stream={stream} />
+        <AssistantStreamFeedback stream={stream} inComposer />
         <div ref={end} />
       </div> : profile ? <div className="wence-welcome">
         <p className="wence-description">{profile.role === 'center' ? '从研发中心的业务记录找依据，追问原因，比较下一步怎么做。' : profile.label}</p>
@@ -209,7 +210,7 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
       {reading && !error && <p role="status">正在读取对话…</p>}
       {error && <p role="alert">{error} {reading && <button type="button" className="text-button" onClick={() => setReadAttempt(n => n + 1)}>重新读取</button>}</p>}
       {beforeExample && <button type="button" className="text-button" disabled={busy} onClick={restoreQuestion}>恢复原问题</button>}
-      <form className="wence-form" onSubmit={event => { event.preventDefault(); void send(); }}>
+      <form className="wence-form message-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
         <label className="wence-input-label" htmlFor="wence-question">向问策Agent 提问</label>
         <FollowUpInput id="wence-question" ref={input} rows={3} maxLength={6000} value={draft} readOnly={busy}
           followUp={!busy && !reading && !error && lastTurn?.role === 'assistant' ? lastTurn.replyMeta : undefined} onAccept={setDraft}
@@ -221,7 +222,7 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
               event.preventDefault(); restoreQuestion();
             }
           }} />
-        <button className="primary" type="submit" disabled={busy || reading || !draft.trim()}><Send size={16} aria-hidden="true" />发送</button>
+        <ComposerAction stream={stream} pending={busy} disabled={busy || reading || !draft.trim()} />
       </form>
     </section>}
     <aside className="panel wence-history history-rail personal-history" aria-label="历史对话">

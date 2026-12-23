@@ -1,9 +1,10 @@
+import ComposerAction from '../assistants/ComposerAction.tsx';
 import { flushSync } from 'react-dom';
 import { DetailDialog } from '../components/DetailDialog.tsx';
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
-import { ArrowUpRight, ChevronRight, FileSpreadsheet, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, SendHorizontal, Sparkles, X } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, FileSpreadsheet, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, Plus, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api, download } from '../api/api';
 import { AnalysisArtifact, MoreFormats, templates } from './AnalysisArtifacts.tsx';
@@ -549,7 +550,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
           {pending.content && <p>{pending.content}</p>}
           {pending.names.length > 0 && <small>{pending.names.join('、')}</small>}
         </article>}
-        <AssistantStreamFeedback stream={stream} />
+        <AssistantStreamFeedback stream={stream} inComposer />
       </div>
       {thread?.materials?.length > 0 && <details className="rna-material-history">
         <summary><Paperclip size={14} />本次资料 <span>{thread.materials.length} 份</span></summary>
@@ -562,9 +563,7 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
           </li>;
         })}</ul>
       </details>}
-      <form className="rna-composer" ref={form} onSubmit={event => { event.preventDefault(); send(); }}>
-        {canUseSkills && <TurnSkillPicker choice={skill} skills={skillChoices} disabled={loading || submitting}
-          browse={browseSkills} browseRef={skillBrowse} setChoice={value => { updateComposer({ skill: value }); setInputError(''); }} />}
+      <form className="rna-composer message-composer" ref={form} onSubmit={event => { event.preventDefault(); send(); }}>
         {materials.length > 0 && <div className="rna-attachments" aria-label="待发送资料">
           {materials.map(file => <span key={fileKey(file)}><FileText size={14} />{file.name}
             <button type="button" aria-label={`移除 ${file.name}`} disabled={submitting} onClick={() => { updateComposer({ materials: materials.filter(item => item !== file) }); setInputError(''); }}><X size={13} /></button>
@@ -575,10 +574,12 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
           if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); form.current.requestSubmit(); }
         }} />
         {inputError && <p className="rna-input-error" role="alert">{inputError}</p>}
-        <div className="rna-composer-actions">
+        <div className="rna-composer-actions message-tools">
           <input type="file" ref={fileInput} hidden multiple accept=".txt,.md,.csv,.pdf,.docx,.xlsx,.pptx" onChange={addMaterials} />
-          <button type="button" disabled={loading || submitting || !!loadError} onClick={() => fileInput.current.click()}><Paperclip size={16} />上传资料</button>
-          <button type="submit" className="primary" {...assistantPurposeProps('analysis')} disabled={!canSend}><SendHorizontal size={16} />发送</button>
+          <button type="button" className="composer-attach" aria-label="上传资料" title="上传资料" disabled={loading || submitting || !!loadError} onClick={() => fileInput.current.click()}><Plus size={21} aria-hidden="true" /></button>
+          {canUseSkills && <TurnSkillPicker choice={skill} skills={skillChoices} disabled={loading || submitting}
+            browse={browseSkills} browseRef={skillBrowse} setChoice={value => { updateComposer({ skill: value }); setInputError(''); }} />}
+          <ComposerAction stream={stream} pending={submitting} {...assistantPurposeProps('analysis')} disabled={!canSend} />
         </div>
       </form>
     </section>

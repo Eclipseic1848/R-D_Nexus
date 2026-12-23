@@ -213,6 +213,9 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
     const exampleBox = await choices.boundingBox();
     const questionBox = await question.boundingBox();
     const sendBox = await send.boundingBox();
+    assert.equal(await send.innerText(), '', '发送按钮仅显示图标');
+    assert.ok(sendBox.width === sendBox.height && sendBox.width >= 44);
+    assert.ok(sendBox.y >= questionBox.y + questionBox.height - 1, '发送位于输入区下方');
     assert.ok(exampleBox.y + exampleBox.height <= questionBox.y, '提问示例应在输入框之前');
     for (const { y, height } of [questionBox, sendBox]) {
       assert.ok(y >= 0 && y + height <= admin.viewportSize().height, '输入框和发送按钮应完整显示在首屏');
@@ -227,7 +230,9 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   const dialogue = admin.getByRole('log', { name: '对话消息' });
   await dialogue.getByText('巡检项目', { exact: true }).waitFor();
   assert.equal(await dialogue.getByRole('button', { name: '巡检项目' }).count(), 0);
-  assert.equal(await dialogue.getByRole('button', { name: '停止接收' }).isVisible(), true);
+  assert.equal(await admin.locator('.wence-form').getByRole('button', { name: '停止接收' }).isVisible(), true);
+  assert.equal(await admin.getByRole('button', { name: '停止接收' }).count(), 1);
+  assert.equal(await admin.locator('.wence-form .lucide-square').count(), 1);
   const traces = dialogue.locator('details.assistant-process-trace');
   const firstTrace = traces.first();
   assert.equal(await firstTrace.getAttribute('open'), null);
@@ -288,7 +293,7 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   await question.fill(pendingQuestion);
   await question.press('Enter');
   await dialogue.getByText(partial, { exact: true }).waitFor();
-  const stop = dialogue.getByRole('button', { name: '停止接收' });
+  const stop = admin.locator('.wence-form').getByRole('button', { name: '停止接收' });
   await stop.focus();
   await stop.press('Enter');
   await stopReceived.promise;

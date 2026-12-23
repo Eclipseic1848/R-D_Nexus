@@ -1,3 +1,4 @@
+import ComposerAction from '../assistants/ComposerAction.tsx';
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import { useEffect, useRef, useState } from 'react';
@@ -205,10 +206,11 @@ function LearningDialog({ thread, onClose, canMaintainSkills }) {
           <button type="button" {...assistantPurposeProps('analysis.learn')} disabled={!recordId || !!busy} onClick={() => generate()}><Sparkles size={15} aria-hidden="true" />{draft ? '重新提炼' : '生成草稿'}</button>
           {!draft && savedDraft && <button type="button" disabled={!!busy} onClick={() => editDraft(savedDraft)}>继续已有草稿</button>}
         </div>
-        <AssistantStreamFeedback stream={stream} />
+        <AssistantStreamFeedback stream={stream} inComposer={!!edits} />
         {busy && !stream.running && <p className="muted" role="status">{busy}…</p>}
         {error && <p className="rna-input-error" role="alert">{error}</p>}
-        {edits && <fieldset className="aln-review" disabled={!!busy}>
+        {edits && <>
+        <fieldset className="aln-review" disabled={!!busy}>
           <AssistantProcessTrace trace={draft.replyMeta?.trace} />
           <div className="aln-fields">
             <section aria-label="知识">
@@ -235,10 +237,15 @@ function LearningDialog({ thread, onClose, canMaintainSkills }) {
             draft.skill.name, draft.skill.description, draft.skill.body, draft.keywords.length && `复用关键词：${draft.keywords.join('、')}`,
             draft.knowledge.evidence.length && ['原文依据', ...draft.knowledge.evidence.map(item =>
               [item.sourceName, item.locator, item.quote].filter(Boolean).join(' · '))].join('\n')].filter(Boolean).join('\n\n')} />
-          <div className="field"><label htmlFor="learning-instruction">修改意见或问题</label>
-            <FollowUpInput id="learning-instruction" followUp={busy || error ? undefined : (draft.reviewTurns?.at(-1) || draft).replyMeta}
-              onAccept={setInstruction} value={instruction} rows={2} onChange={event => setInstruction(event.target.value)} maxLength={6000} /></div>
-          <div><button type="button" {...assistantPurposeProps('analysis.learn.revise')} disabled={!instruction.trim()} onClick={revise}>发送意见</button></div>
+        </fieldset>
+        <div className="field"><label htmlFor="learning-instruction">修改意见或问题</label>
+          <div className="message-composer">
+            <FollowUpInput disabled={!!busy} id="learning-instruction" followUp={busy || error ? undefined : (draft.reviewTurns?.at(-1) || draft).replyMeta}
+              onAccept={setInstruction} value={instruction} rows={2} onChange={event => setInstruction(event.target.value)} maxLength={6000} />
+            <ComposerAction type="button" label="发送意见" stream={stream} {...assistantPurposeProps('analysis.learn.revise')} disabled={!!busy || !instruction.trim()} onClick={revise} />
+          </div>
+        </div>
+        {(review || draft.reviewTurns?.length > 0) && <fieldset className="aln-review" disabled={!!busy}>
           {review && <AssistantProcessTrace trace={review.replyMeta?.trace} />}
           {review && <div role="status"><AssistantReplyBody text={review.answer} />{review.before && <button type="button" onClick={() => {
             setEdits(review.before); setReview(null);
@@ -250,6 +257,7 @@ function LearningDialog({ thread, onClose, canMaintainSkills }) {
               {turn.id !== review?.id && <AssistantReplyActions meta={turn.replyMeta} text={turn.copyText || turn.answer} />}</blockquote>)}
           </details>}
         </fieldset>}
+        </>}
         {published.length > 0 && <section className="aln-published" aria-label="已发布">
           <h3>已发布</h3>
           {published.map(entry => <article key={entry.id}>

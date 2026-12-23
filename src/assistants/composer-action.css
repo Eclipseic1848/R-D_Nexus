@@ -1,0 +1,48 @@
+.message-composer {
+  display: flex; flex-direction: column; align-items: stretch; gap: 6px;
+  width: 100%; min-width: 0; padding: 10px 12px 9px;
+  border: 1px solid var(--primary-border); border-radius: 18px;
+  background: #fff; box-shadow: 0 2px 8px rgb(22 49 82 / 5%);
+}
+.message-composer:focus-within {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px var(--primary-tint);
+}
+.message-composer .follow-up-input > textarea {
+  display: block; width: 100%; min-width: 0; min-height: 54px;
+  max-height: min(26dvh, 192px); field-sizing: content;
+  padding: 6px 5px; border: 0; border-radius: 8px; resize: none;
+  background: transparent; color: var(--ink); box-shadow: none;
+  font: inherit; font-size: 14px; line-height: 1.6;
+}
+.message-composer .follow-up-input[data-prediction] > textarea { padding-inline-end: 56px; }
+.message-composer .follow-up-input > textarea:focus { outline: none; box-shadow: none; }
+.message-composer .follow-up-input > textarea::placeholder { color: var(--muted); }
+.message-composer .follow-up-input[data-prediction] > textarea::placeholder { color: #68717d; }
+.message-tools {
+  display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap;
+}
+.message-composer > button, .message-composer > .composer-action { align-self: flex-end; }
+.message-composer .aw-composer-footer { margin-block-start: 0; }
+.message-tools > .composer-action { margin-inline-start: auto; }
+.app-shell button.composer-action, .dialog button.composer-action {
+  display: inline-grid; place-items: center; flex: none; align-self: flex-end;
+  width: 44px; height: 44px; min-width: 44px; min-height: 44px;
+  border: 0; border-radius: 50%; color: #fff; background: var(--primary);
+  padding: 0; line-height: 1; cursor: pointer;
+}
+.app-shell button.composer-action:enabled:hover, .dialog button.composer-action:enabled:hover {
+  background: var(--primary-hover); color: #fff;
+}
+.app-shell button.composer-action:disabled, .dialog button.composer-action:disabled {
+  background: var(--primary-soft); color: var(--muted); opacity: 1; cursor: not-allowed;
+}
+.composer-action:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .composer-spinner { animation: composer-spin .9s linear infinite; }
+}
+@keyframes composer-spin { to { transform: rotate(1turn); } }
+@media (max-width: 700px) {
+  .message-composer { padding: 7px; border-radius: 15px; }
+  .message-composer .follow-up-input > textarea { font-size: 16px; }
+}

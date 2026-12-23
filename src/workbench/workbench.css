@@ -45,34 +45,7 @@
   text-align: left;
 }
 .workbench-questions button:hover:not(:disabled) { color: var(--primary-hover); background: var(--primary-tint); }
-.workbench-composer form {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
 .workbench-label { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.workbench-composer .follow-up-input { flex: 1; }
-.workbench-composer textarea {
-  min-height: 60px;
-  max-height: 160px;
-  padding: 8px 6px;
-  border: 0;
-  border-radius: 4px;
-  background: #fff;
-  color: var(--ink);
-  font-size: 14px;
-  line-height: 1.55;
-  field-sizing: content;
-}
-.workbench-composer .resize-none { resize: none; }
-.workbench-composer textarea:focus { outline: 2px solid var(--focus); outline-offset: -2px; }
-.workbench-composer textarea::placeholder { color: var(--muted); }
-.workbench-composer .primary { flex: none; min-height: 42px; }
-.workbench-key-hint { margin: 7px 0 0; color: var(--muted); font-size: 12px; }
-
 .workbench-agenda { border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; background: var(--surface-soft); }
 .workbench-history { border-top: 1px solid var(--border); }
 .workbench-history [role="alert"] { overflow-wrap: anywhere; }
@@ -139,9 +112,8 @@
 }
 
 @media (pointer: coarse) {
-  .workbench-questions button, .workbench-composer .primary, .workbench .text-button { min-height: 44px; }
+  .workbench-questions button, .workbench .text-button { min-height: 44px; }
   .workbench-composer textarea { font-size: 16px; }
-  .workbench-key-hint { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

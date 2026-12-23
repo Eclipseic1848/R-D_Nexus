@@ -1,7 +1,9 @@
 .weekly-fact.text-button{display:block;text-align:left;white-space:normal;overflow-wrap:anywhere;margin:4px 0;line-height:1.6}
 .weekly-proposal{margin-top:16px;padding:16px;border:1px solid var(--border);border-radius:7px;background:var(--surface-soft)}
 .weekly-proposal h3{margin-top:0}
-#weekly-instruction{display:block;width:100%}
+.message-composer.weekly-adjustment{padding-inline:0}
+#weekly-instruction{display:block;width:100%;padding-inline:12px}
+.weekly-adjustment>.composer-action{margin-inline-end:10px}
 .weekly-intake-table tbody th{background:none;color:var(--ink-soft);font-weight:500}
 .weekly-intake-people{display:none}
 @media(max-width:700px){

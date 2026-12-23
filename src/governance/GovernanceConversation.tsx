@@ -1,8 +1,9 @@
+import ComposerAction from '../assistants/ComposerAction.tsx';
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import { useContext, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowUpRight, SendHorizontal } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api } from '../api/api.js';
 import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
@@ -87,15 +88,18 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
         {item.role === 'assistant' && <AssistantReplyActions meta={item.replyMeta} text={[item.content,
           ...(item.references?.map(ref => ref.name + ' · ' + new URL(recordHref(ref.id), location.href).href) ?? [])].filter(Boolean).join('\n')} />}
       </article>)}</div>}
-      <AssistantStreamFeedback stream={stream} />
+      <AssistantStreamFeedback stream={stream} inComposer />
       <form className="governance-composer" onSubmit={ask}>
         {findings.length > 0 && <label className="field"><span>提问范围</span><select disabled={busy} value={selected} onChange={event => setSelected(event.target.value)}>
           <option value="">本次核对</option>{findings.map(item => <option key={item.id} value={item.id}>{item.title} · {item.detail}</option>)}
         </select></label>}
         <div className="field"><label htmlFor="governance-question">{thread ? '继续追问' : '治理问题'}</label>
-          <FollowUpInput id="governance-question" followUp={!error && selected === answerFinding ? thread?.messages.at(-1)?.replyMeta : undefined} onAccept={setQuestion}
-            value={question} rows={2} maxLength={6000} disabled={busy} placeholder="例如，哪两个来源字段发生冲突？" onChange={event => setQuestion(event.target.value)} /></div>
-        <button type="submit" {...assistantPurposeProps('governance.inquire')} disabled={!question.trim() || busy}><SendHorizontal size={15} aria-hidden="true" />{busy ? '正在核对…' : '发送问题'}</button>
+          <div className="message-composer">
+            <FollowUpInput id="governance-question" followUp={!error && selected === answerFinding ? thread?.messages.at(-1)?.replyMeta : undefined} onAccept={setQuestion}
+              value={question} rows={2} maxLength={6000} disabled={busy} placeholder="例如，哪两个来源字段发生冲突？" onChange={event => setQuestion(event.target.value)} />
+            <ComposerAction stream={stream} label="发送问题" pending={busy} {...assistantPurposeProps('governance.inquire')} disabled={!question.trim() || busy} />
+          </div>
+        </div>
         {error && <p className="error" role="alert">{error}</p>}
       </form>
     </div>

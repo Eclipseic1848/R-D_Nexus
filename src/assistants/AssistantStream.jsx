@@ -1,3 +1,4 @@
+import ComposerAction from './ComposerAction.tsx';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { streamApi } from '../api/api.js';
 import AssistantReplyBody from './AssistantReplyBody.tsx';
@@ -37,7 +38,7 @@ export function useAssistantStream(scopeKey = '', finishOnLeave = false) {
     const controller = new AbortController();
     current.current = controller;
     const update = next => { if (current.current === controller) setView(next); };
-    setView({ ...idle, running: true, status: '正在发送…' });
+    setView({ ...idle, running: true, status: '正在处理…' });
     try {
       const result = await streamApi(path, body, {
         signal: controller.signal,
@@ -70,7 +71,7 @@ export function useAssistantStream(scopeKey = '', finishOnLeave = false) {
   return { ...feedback, request, stop, cancel };
 }
 
-export function AssistantStreamFeedback({ stream }) {
+export function AssistantStreamFeedback({ stream, inComposer = false }) {
   const panel = useRef(null);
   useLayoutEffect(() => {
     if (!stream.running) return;
@@ -90,7 +91,7 @@ export function AssistantStreamFeedback({ stream }) {
   return <div ref={panel} className="assistant-stream-feedback">
     <div className="assistant-stream-line">
       <AssistantProcessTrace trace={stream.trace} status={stream.status} running={stream.running} />
-      {stream.running && <button type="button" onClick={stream.stop}>停止接收</button>}
+      {stream.running && !inComposer && <ComposerAction stream={stream} />}
     </div>
     {stream.text && <div className="assistant-stream-text" aria-live="off"><AssistantReplyBody text={stream.text} /></div>}
   </div>;

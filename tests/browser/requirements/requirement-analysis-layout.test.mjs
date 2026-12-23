@@ -90,6 +90,11 @@ test('需求池进入空白分析，长历史独立于对话，电脑与手机�
   const log = chat.getByRole('log', { name: '对话消息' });
   const questionBox = chat.getByRole('textbox', { name: '需求或追问' });
   const send = chat.getByRole('button', { name: '发送', exact: true });
+  const upload = chat.getByRole('button', { name: '上传资料' });
+  assert.equal(await send.innerText(), '');
+  assert.equal(await upload.innerText(), '');
+  assert.equal(await send.isDisabled(), true);
+  assert.equal(await upload.getAttribute('type'), 'button');
   const assessment = page.getByRole('region', { name: '当前评估' });
   const history = page.getByRole('list', { name: /历史对话/ });
   const toggle = page.locator('summary').filter({ hasText: /历史对话/ });

@@ -1,8 +1,9 @@
+import ComposerAction from '../assistants/ComposerAction.tsx';
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import type { IndicatorFacts, IndicatorInquiry as Inquiry, IndicatorPeriod, IndicatorReference } from '../../server/operations/indicator-inquiry.ts';
 import type { IndicatorTurn } from '../../server/operations/indicator-answer.ts';
@@ -242,15 +243,15 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
             <AssistantReplyActions meta={turn.replyMeta} text={copyableAnswer(turn)} />
           </article>)}
         </section>}
-        <AssistantStreamFeedback stream={stream} />
+        <AssistantStreamFeedback stream={stream} inComposer />
         <div className="field wide-field"><label htmlFor="indicator-question">{activeReply ? '继续追问' : '经营问题'}</label>
-          <FollowUpInput id="indicator-question" followUp={activeReply && !error ? turns.at(-1)?.replyMeta : undefined} onAccept={setQuestion}
-            rows={3} maxLength={400} required value={question} disabled={unavailable} onChange={event => { setQuestion(event.target.value); setError(''); }}
-            placeholder={activeReply ? '例如，哪几条原始记录能说明原因？' : '例如，本期进度离目标还有多少差距？'} />
+          <div className="message-composer">
+            <FollowUpInput id="indicator-question" followUp={activeReply && !error ? turns.at(-1)?.replyMeta : undefined} onAccept={setQuestion}
+              rows={3} maxLength={400} required value={question} disabled={unavailable} onChange={event => { setQuestion(event.target.value); setError(''); }}
+              placeholder={activeReply ? '例如，哪几条原始记录能说明原因？' : '例如，本期进度离目标还有多少差距？'} />
+            <ComposerAction stream={stream} label={activeReply ? '发送追问' : '查看回答'} pending={busy} {...assistantPurposeProps('indicator-inquiry')} disabled={unavailable || !!rangeError || !view.facts || !question.trim()} />
+          </div>
         </div>
-        <button className="primary" type="submit" {...assistantPurposeProps('indicator-inquiry')} disabled={unavailable || !!rangeError || !view.facts || !question.trim()}>
-          <Sparkles size={16} aria-hidden="true" />{busy ? '正在核对指标…' : activeReply ? '发送追问' : '查看回答'}
-        </button>
       </form> : <section className="panel content-panel">暂无关联指标</section>}
       {error && <p className="error" role="alert">{error}</p>}
       {!loading && !rangeError && facts && <InquiryFacts facts={facts} />}
