@@ -918,6 +918,7 @@ export function App() {
     navigate(returnRoute);
   };
   const related = record ? edges.filter(e => e.source === record.id || e.target === record.id) : [];
+  const currentLinks = related.filter(edge => !byId[edge.source].archived && !byId[edge.target].archived);
   const recentlyUpdated = route === 'home' ? state.recentlyUpdated ?? recentlyUpdatedRecords(visible, catalog) : [];
   const tour = !needsRecords && pageTourContext({ route, title, state, catalog, byId, record, tab, modal, focusedCapability });
   return <AssistantReplyFeedbackScope key={state.user.id}><ConversationDraftContext.Provider value={conversationDrafts}><div className="app-shell"><WorkspaceTitle title={title} /><a className="skip-link" href="#workspace-main" onClick={event => { event.preventDefault(); main.current?.focus(); }}>跳到正文</a><aside id="navigation-drawer" ref={drawer} onKeyDown={drawerKeys} className={`sidebar ${navOpen ? 'mobile-open' : ''}`}><div className="sidebar-brand"><a className="brand" href="#D02"><img src="/rd-center-mark.png" alt="" /><div><strong>研发管理</strong><small>HOWSO WORKSPACE</small></div></a><SidebarToggle userId={state.user.id} /></div><SidebarNavigation
@@ -1070,7 +1071,7 @@ export function App() {
     setTab('关联对象');
     requestAnimationFrame(() => main.current?.querySelector('.detail-tabs [aria-selected="true"]')?.focus());
   }} /></section>}
-  {tab === '统计分析' && <><DomainInsights route={insightRoute} record={record} records={visible} status={status} open={open} catalog={catalog} /><section className="panel content-panel"><h2>当前记录</h2><p>直接关联 {related.length} 项业务记录。</p><button onClick={() => setTab('历史记录')}>查看办理历史</button></section></>}
+  {tab === '统计分析' && <><DomainInsights route={insightRoute} record={record} records={visible} status={status} open={open} catalog={catalog} /><section className="panel content-panel"><h2>当前记录</h2><p>直接关联 {currentLinks.length} 项业务记录。</p><button onClick={() => setTab('历史记录')}>查看办理历史</button></section></>}
   {tab === '全部字段' && <section className="panel content-panel"><h2>{catalog.classes[record.type]?.name}档案</h2><div className="property-grid">{catalog.effectiveSlots[record.type].filter(key => !['entityId', 'isSynthetic'].includes(key) && (key !== 'currentStatus' || showsWorkflowStatus(record.type))).map(key => <div key={key}><span>{catalog.attributes[key]?.name || catalog.relations[key]?.name || key}{catalog.schema.$defs[record.type].required?.includes(key) && ' *'}</span><div>{valueView(key, record.data[key])}</div></div>)}</div></section>}
   {tab === '关联对象' && <section className="panel"><div className="panel-title"><div><h2>直接关联</h2></div></div><div className="relationship-list">{related.map((e, i) => <div key={i}><span>{recordLink(e.source)}</span><span className="relation-label">{e.label}<ArrowRight size={16} /></span><span>{recordLink(e.target)}</span></div>)}</div>{!related.length && <Empty text="尚无关联对象" />}</section>}
   {tab === '证据附件' && <section className="panel content-panel"><RecordAttachments key={record.id} record={record} />

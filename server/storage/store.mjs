@@ -8,6 +8,7 @@ import { replyMetadata } from '../assistants/assistant-feedback.mjs';
 import { shanghaiDateTime } from '../../shared/time/time.mjs';
 import { workDatabaseBootstrap } from './work-database.ts';
 import { readReleaseDecision } from '../workflows/release-signature.mjs';
+import { applyBatchArchives } from '../records/provenance.ts';
 
 export const accounts = [
   ['admin', '系统管理员', 'admin', 'PERSON-ADMIN'],
@@ -116,12 +117,17 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
   return {
     db, transaction,
     // 批次封存单独保留审计依据，不改写原始业务版本、冻结标记和签批内容。
-    records: () => db.prepare(`SELECT r.json, a.audit_id FROM records r
-      LEFT JOIN record_batch_archives a ON a.record_id=r.id ORDER BY r.rowid`).all().map(row => {
-      const record = readReleaseDecision(JSON.parse(row.json));
-      if (row.audit_id != null) record.archived = true;
-      return record;
-    }),
+    records() {
+      const batch = new Set();
+      const records = db.prepare(`SELECT r.json, a.audit_id FROM records r
+        LEFT JOIN record_batch_archives a ON a.record_id=r.id ORDER BY r.rowid`).all().map(row => {
+        const record = readReleaseDecision(JSON.parse(row.json));
+        if (row.audit_id != null) batch.add(record.id);
+        return record;
+      });
+      applyBatchArchives(records, batch);
+      return records;
+    },
     save: records => records.forEach(record => write.run(record.id, JSON.stringify(record))),
     async authenticate(username, password) {
       return verifiedUser(username, await verifyPassword(username, password));

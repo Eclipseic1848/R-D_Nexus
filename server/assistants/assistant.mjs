@@ -5,6 +5,7 @@ import { assistantDraftForms } from '../../shared/assistants/draft-forms.mjs';
 import { projectTaskTitles } from '../../shared/projects/project-task-titles.mjs';
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from '../ontology/catalog.mjs';
+import { archivedForBusiness } from '../knowledge/knowledge-access.ts';
 import { projectExecutionCapability } from '../projects/project-execution.mjs';
 import { changeImpactCapability } from '../requirements/requirement-change-impact.mjs';
 import { testDesignCapability } from '../quality/test-design.mjs';
@@ -157,7 +158,7 @@ function executeAssistant(capability, { records, user, contextId, message, field
   if (!capability || (!capability.readOnly && user.role === 'viewer')) error(403, '请选择当前账号可以办理的事项');
   if (!fields || typeof fields !== 'object' || Array.isArray(fields)) error(400, '办理字段格式无效');
   const messageText = text(message, '消息');
-  const visible = records.filter(item => !item.deleted && !item.archived && canRead(user, item, records));
+  const visible = records.filter(item => !item.deleted && !archivedForBusiness(item) && canRead(user, item, records));
   const context = contextId && visible.find(item => item.id === contextId);
   if (contextId && (!context || !capability.contextTypes.some(type => isA(context.type, type)))) error(404, '请从列表重新选择适用的业务对象');
   if (!context && !capability.optionalContext) error(400, '请选择业务对象');
@@ -425,7 +426,7 @@ export function visibleThread(thread, records, user, canRead, canReadSkillHistor
   byId = new Map(records.map(record => [record.id, record]))) {
   const context = byId.get(thread.contextId);
   const scoped = usesRecordHistory(thread.capabilityId);
-  const readableContext = context && !(scoped && (context.deleted || context.archived)) && canRead(user, context, records);
+  const readableContext = context && !(scoped && (context.deleted || archivedForBusiness(context))) && canRead(user, context, records);
   const hiddenSource = scoped && thread.contextId && !readableContext;
   const readableOwner = owner => {
     const person = byId.get(owner.id);
@@ -437,7 +438,7 @@ export function visibleThread(thread, records, user, canRead, canReadSkillHistor
       ...(message.knowledgeReadIds || []).map(id => ({ id })), ...(message.businessReadIds || []).map(id => ({ id }))];
     if (hiddenSource || !canReadSkillHistory(user, { reuse: { skills: message.skillLoads } }, records) || references.some(ref => {
       const record = byId.get(ref.id);
-      return !record || ((scoped || message.businessReadIds) && (record.deleted || record.archived)) || !canRead(user, record, records);
+      return !record || ((scoped || message.businessReadIds) && (record.deleted || archivedForBusiness(record))) || !canRead(user, record, records);
     })) {
       restricted = true;
       return { id: message.id, role: message.role, content: '相关对象的访问权限已变更，请选择当前有权限的对象重新查询。', references: [], steps: [] };

@@ -33,6 +33,28 @@ export function isRegisteredRecordSource(record?: RecordIdentity) {
     && typeof record.data.sourceOfRecord === 'string' && sourceIds.has(record.data.sourceOfRecord);
 }
 
+const traceSubject = new Map([
+  ['ActionExecution', 'aboutEntity'], ['AuditRecord', 'auditFor'], ['StateRecord', 'stateOf'],
+  ['Approval', 'reviews'], ['Decision', 'decisionAbout'],
+]);
+
+// 仅在本次读取中沿办理对象传播批次封存。共享办理、负责人、附件和外部来源不跟随封存。
+export function applyBatchArchives(records: RecordEntry[], batch: Set<string>) {
+  if (!batch.size) return;
+  const traces = records.filter(row => traceSubject.has(row.type) || isRegisteredRecordSource(row));
+  let previousSize;
+  do {
+    previousSize = batch.size;
+    for (const row of traces) {
+      if (batch.has(row.id)) continue;
+      const subject = row.data[traceSubject.get(row.type) ?? 'sourceKey'];
+      const ids = Array.isArray(subject) ? subject : [subject];
+      if (ids.length && ids.every(id => batch.has(id))) batch.add(row.id);
+    }
+  } while (batch.size !== previousSize);
+  for (const row of records) if (batch.has(row.id)) row.archived = true;
+}
+
 export function isBuiltInSourceChannel(record: RecordIdentity) {
   return record.type === 'DataSource' && record.frozen
     && Object.keys(channels).some(channel => record.id === sourceId(channel) && record.data.sourceNamespace === `rd-nexus/${channel}`);

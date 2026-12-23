@@ -3,6 +3,7 @@ import type { CoreMindToolDefinition } from 'coremind-ai';
 import { businessModules } from '../../src/management/management.js';
 import { catalog, isA } from '../ontology/catalog.mjs';
 import { isSensitivePersonnelRecord } from '../organization/organization-access.ts';
+import { archivedForBusiness } from '../knowledge/knowledge-access.ts';
 import { validCalendarDate } from '../../shared/time/time.mjs';
 import { schedulingTools } from './workbench-scheduling.ts';
 import type { SchedulingQueries } from './workbench-scheduling.ts';
@@ -39,7 +40,7 @@ const page = <T,>(rows: T[], offset: unknown) => {
 export function createWorkbenchTools({ desk, records, personId, readReport, scheduling }: WorkbenchToolContext) {
   const items = new Map<string, WorkBenchItem>();
   const links = new Map<string, WorkBenchLink>();
-  const active = records.filter(record => !record.deleted && !record.archived);
+  const active = records.filter(record => !record.deleted && !archivedForBusiness(record));
   const byId = new Map(active.map(record => [record.id, record]));
   const searchable = active.filter(record => !internalTypes.has(record.type) && !isSensitivePersonnelRecord(record.type));
   const searchableById = new Map(searchable.map(record => [record.id, record]));

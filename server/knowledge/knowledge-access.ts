@@ -5,6 +5,10 @@ const policyId = 'POLICY-KNOWLEDGE-READ';
 type Row = { id: string; type: string; deleted?: boolean; archived?: boolean; data: Record<string, unknown> };
 const live = (record: Row | undefined): record is Row => !!record && !record.deleted && !record.archived;
 
+// 知识库单独保存归档回执。业务查询遵循归档状态，知识库仍按原权限回查版本。
+export const archivedForBusiness = (record: { archived?: boolean; knowledgeLibrary?: { archive?: unknown } }) =>
+  Boolean(record.archived || record.knowledgeLibrary?.archive);
+
 export const knowledgeReadGrant = (record: Row) => record.type === 'AccessGrant'
   && Array.isArray(record.data.policyOfGrant) && record.data.policyOfGrant.includes(policyId);
 

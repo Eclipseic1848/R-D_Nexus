@@ -36,7 +36,7 @@ import { recordReviewChecks, recordReviewSources } from './assistants/workflow-p
 import { makeReplayReceipt, readDiscussionBasis, replayCapabilities, replayFields } from './assistants/assistant-replay.mjs';
 import { makeBusinessReplay } from './assistants/business-replay.mjs';
 import { discussionCapabilities } from '../shared/assistants/discussion-capabilities.mjs';
-import { canReadSharedKnowledge, knowledgeReadGrant } from './knowledge/knowledge-access.ts';
+import { archivedForBusiness, canReadSharedKnowledge, knowledgeReadGrant } from './knowledge/knowledge-access.ts';
 import { isSignedPrice, signedPriceOptions } from './sales/signed-price.ts';
 import { previewRoster } from './organization/roster-preview.ts';
 import { refreshCounts } from './requirements/analysis-review.mjs';
@@ -983,7 +983,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
   }
   function readWorkbench(user) {
     const all = indexedRecords();
-    const active = visibleRecords(user, all).filter(item => !item.deleted && !item.archived);
+    const active = visibleRecords(user, all).filter(item => !item.deleted && !archivedForBusiness(item));
     return { all, records: active, desk: workbenchData(active, inboxNotifications(user, active, all)) };
   }
   async function chatInWorkbench(token, input, offered, previousSources, savedId) {
@@ -1419,7 +1419,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           const actor = store.session(token);
           return id => {
             const row = recordById(records, id);
-            return Boolean(actor && row && !row.archived && canRead(actor, row, records));
+            return Boolean(actor && row && !row.deleted && !archivedForBusiness(row) && canRead(actor, row, records));
           };
         },
       });

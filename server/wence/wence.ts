@@ -11,6 +11,7 @@ import { testRequestProgress } from '../../shared/quality/test-request.ts';
 import { modelReplyExample, runCoreMindJson } from '../assistants/coremind-runtime.mjs';
 import { isSensitivePersonnelRecord } from '../organization/organization-access.ts';
 import { ordinaryKnowledgeSources } from '../knowledge/knowledge-library.ts';
+import { archivedForBusiness } from '../knowledge/knowledge-access.ts';
 import { resourceWindow } from '../organization/resource-scheduling.ts';
 import { shanghaiDate, validCalendarDate } from '../../shared/time/time.mjs';
 import { financeView, personnelView } from './wence-metrics.ts';
@@ -90,7 +91,8 @@ const isId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_
 const projectFinancialTypes = new Set(['Budget', 'CostRecord', 'CostAllocation']);
 
 export function wenceRecords(context: Context) {
-  const { user, records, profile, canRead } = context;
+  const { user, records, profile } = context;
+  const canRead = (row: WenceRecord) => !archivedForBusiness(row) && context.canRead(row);
   if (profile.role === 'center') return wenceScope(user, records, canRead);
   const active = records.filter(row => !row.deleted && !row.archived);
   const center = wenceCenter(user, active);
