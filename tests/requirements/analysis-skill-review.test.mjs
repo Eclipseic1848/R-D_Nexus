@@ -357,3 +357,74 @@ test('交付清单按已核验的连续引文定位附件行号，避开重名�
     assert.equal((await review([item],{...options,...extra})).reply,reply);
   }
 });
+
+test('含有独立条件的标题换版，主体不等于支持声明，同时保留排期和报价缺口', async () => {
+  const prior = { id: 'a', title: '图像管理工具（含批量标记）',
+    acceptanceCriteria: '1) 须为图像管理工具（图像管理范围本身为条件）；2) 须支持批量标记。', capability: '✗ 明确不支持（已证实 0/2 项）' };
+  const manual = { ...current, text: '第 1 节 图像管理工具支持批量标记。' };
+  const item = { ...prior, capability: '✓ 满足（已证实 2/2 项）', evidence: [proof(manual)],
+    feasibility: '产品能力已被手册证实，可以此产品对接；排期待确认。', missingInformation: '手册已证实能力，尚缺报价。' };
+  const options = { previous: [prior], materials: [old, manual] };
+  const { analysis, reply } = await review([item], options);
+  const [card] = analysis.requirements;
+  for (const text of [card.capability, analysis.summary, reply]) {
+    assert.match(text, /部分满足（已证实 1\/2 项）.*批量标记.*图像管理工具/u);
+  }
+  assert.match(card.feasibility, /排期待确认/u);
+  assert.match(card.missingInformation, /尚缺报价/u);
+  assert.doesNotMatch(card.feasibility + card.missingInformation, /已被手册证实|手册已证实能力|可以此产品对接/u);
+  for (const title of ['图像管理工具（含导出）', '图像管理工具（仅限企业版）', '图像管理工具（含批量标记，仅限新版）']) {
+    const other = await review([{ ...item, title, capability: '？ 待核实' }], { ...options, previous: [{ ...prior, title }] });
+    assert.equal(other.analysis.requirements[0].capability, '？ 待核实');
+  }
+});
+
+test('反方向的功能说明既不能证明支持也不能证明不支持，明确限制仍然有效', async () => {
+  for (const [wanted, other] of [['导出', '导入'], ['导入', '导出']]) {
+    const acceptanceCriteria = '须能' + wanted + ' CSV 文件（' + wanted + '方向）。';
+    const title = '数据归档工具（' + wanted + ' CSV 文件）';
+    const inspect = async (text, capability = '✗ 明确不支持（已证实 0/1 项）', quote = text) => {
+      const manual = { ...old, text };
+      const item = { title, acceptanceCriteria, capability, evidence: [{ ...proof(manual), quote }] };
+      return review([item], { previous: [], messages: [initial], materials: [manual] });
+    };
+    const opposite = '第 3 节 数据归档工具可录入文字并' + other + ' CSV 文件。';
+    for (const level of ['✗ 明确不支持（已证实 0/1 项）', '✓ 满足（已证实 1/1 项）']) {
+      const result = await inspect(opposite, level);
+      for (const text of [result.reply, result.analysis.requirements[0].capability]) {
+        assert.match(text, /待核实（已证实 0\/1 项）/u);
+        assert.ok(text.includes(wanted + ' CSV 文件'));
+      }
+    }
+    for (const prefix of ['仅支持', '只允许', '不支持' + wanted + '，可']) {
+      const claim = other + ' CSV 文件。';
+      const result = await inspect('数据归档工具' + prefix + claim, undefined, claim);
+      assert.match(result.analysis.requirements[0].capability, /明确不支持/u);
+    }
+    const both = await inspect('数据归档工具支持' + other + '和' + wanted + ' CSV 文件。', '✓ 满足（已证实 1/1 项）');
+    assert.match(both.analysis.requirements[0].capability, /^✓ 满足/u);
+  }
+});
+
+test('缺证时另一条工具的功能不作为当前项依据，保留同一引用的其他字段', async () => {
+  const manual = { ...current, text: '第 2 节 检索工具支持导出表格。' };
+  const items = [{ title: '归档工具', capability: '？ 待核实（已证实 0/2 项）。无归档章节。',
+    evidence: [proof(manual, ['description', 'capability'])] },
+  { title: '检索工具（导出表格）', capability: '✓ 满足（已证实 1/1 项）', evidence: [proof(manual)] }];
+  const result = await review(items, { materials: [old, manual] });
+  const [a, b] = result.analysis.requirements;
+  assert.deepEqual(a.evidence[0].fields, ['description']);
+  assert.deepEqual(b.evidence[0].fields, ['capability']);
+  assert.match(a.capability, /待核实.*0\/2/u);
+  assert.doesNotMatch(result.reply.split('\n').find(s => s.includes('归档工具')), /第 2 节/u);
+});
+
+test('拆分时描述中的生成编号不能错指另一项交付，保留采购文件的原有编号', async () => {
+  const source = { ...spec, text: '分别采购、独立验收。\n1. 交付一批样本。随样本交付一份质检报告。\n2. 归档原件 D-037。', locator: '第 1–3 行' };
+  const item = { title: '样本交付', description: '质检报告（列入交付清单 D-009，不单独立项）。原件列入交付清单 D-037。',
+    acceptanceCriteria: '交付样本及报告', evidence: [{ ...proof(source, ['scope']), quote: source.text.split('\n')[1] }] };
+  const result = await review([item], { previous: [], messages: [{ ...initial, content: '拆分并给出交付清单' }],
+    materials: [source], skills: [split] });
+  assert.match(result.reply, /D-002.*质检报告/u);
+  assert.equal(result.analysis.requirements[0].description, '质检报告（列入交付清单，不单独立项）。原件列入交付清单 D-037。');
+});

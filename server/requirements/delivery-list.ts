@@ -2,7 +2,7 @@ import { linesOf } from './evidence-location.ts';
 
 type Source = { id: string; materialId?: string; sourceType?: string; sourceName: string; locator?: string; text: string };
 type Reference = { sourceId: string; quote: string; fields: string[] };
-type Item = { id: string; title: string; acceptanceCriteria: string; evidence: Reference[] };
+type Item = { id: string; title: string; description?: string; acceptanceCriteria: string; evidence: Reference[] };
 
 // 兼容已有回复中的编号、Markdown 标题和行内清单。下一节的判断不属于清单。
 export const deliveryBlock = /(?:^|\n|(?<=。))[ \t]*(?:#{1,4}\s*)?(?:\*\*)?(?:[（(]?[一二三四五六七八九十\d]+[、.．)）]\s*)?(?:\*\*)?交付(?:物)?清单[\s\S]*?(?=\n[ \t]*(?:#{1,4} |\*\*|[一二三四五六七八九十]+、|(?![-*•|])[^。\n]{1,50}[：:]\s*\n)|$)/u;
@@ -79,6 +79,11 @@ export function verifiedDeliveries(items: Item[], sources: Map<string, Source>, 
       && !/取消|移除|替换|变更交付/u.test(question)) {
       const original = clauses(old, sources);
       if (original.length > entries.length) entries = original;
+    }
+    // 清单按实际交付顺序编号。描述不沿用模型草稿中的临时序号，采购原文中的编号保留。
+    if (entries.length && item.description) {
+      item.description = item.description.replace(/(列入交付(?:物)?清单)\s*(D-\d{3,})\b/gu, (match, label, number) =>
+        [...sources.values()].some(s => s.text.includes(number)) ? match : label);
     }
     for (const entry of entries) rows.push('- D-' + pad(rows.length + 1) + '（关联 R-' + pad(i + 1) + '）' + entry);
   }
