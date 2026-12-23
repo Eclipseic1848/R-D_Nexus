@@ -80,7 +80,9 @@ test('桌面主导航独立收展，保留岗位入口和草稿，手机仍使�
   const draft = page.getByLabel('需求或追问');
   await draft.fill('保留巡检设备编号');
   const width = (await main.boundingBox()).width;
-  await button('收起主导航').press('Enter');
+  const toggle = button('收起主导航');
+  assert.ok(await toggle.evaluate(el => el.closest('.sidebar-brand')?.contains(document.querySelector('.brand'))));
+  await toggle.press('Enter');
   const expand = button('展开主导航');
   assert.equal(await expand.getAttribute('aria-expanded'), 'false');
   assert.ok((await main.boundingBox()).width >= width + 150);

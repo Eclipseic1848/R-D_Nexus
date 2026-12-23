@@ -1,3 +1,4 @@
+import { Files, GitCompareArrows, ListChecks } from 'lucide-react';
 import { assessmentLabels } from '../../shared/assistants/planning-reply-text.mjs';
 
 const label = version => version.turn ? '第 ' + version.turn + ' 轮' : '旧会话留存版';
@@ -37,15 +38,19 @@ export function AnalysisVersions({ thread, selected, onSelect, busy }) {
       </select>
     </label> : <strong>{label(current)}</strong>}
     {!version.turn && <span>此前只保存了最后一次评估。</span>}
-    <span>{items.length} 项需求 · {references(items)} 条引用{review && ' · 去重后 ' + review.unique + ' 段原文'}</span>
-    {files.length > 0 && <details><summary>评估时的资料（{files.length}）</summary>
+    <div className="rna-counts">
+      <span><b>{items.length}</b> 项需求</span>
+      <span><b>{references(items)}</b> 条引用</span>
+      {review && <span>去重后 <b>{review.unique}</b> 段原文</span>}
+    </div>
+    {files.length > 0 && <details><summary><Files size={15} aria-hidden="true" />评估时的资料（{files.length}）</summary>
       {files.map(file => <p key={file.id}>{file.name}{file.coverage && ' · ' + file.coverage}</p>)}</details>}
-    {previous && <details><summary>{label(previous)}与当前评估对比</summary>
+    {previous && <details><summary><GitCompareArrows size={15} aria-hidden="true" />{label(previous)}与当前评估对比</summary>
       <p>需求从 {previous.analysis.requirements.length} 项到 {thread.analysis.requirements.length} 项，
         引用从 {references(previous.analysis.requirements)} 条到 {references(thread.analysis.requirements)} 条。</p>
       {changes.length ? changes.map((line, index) => <p key={index}>{line}</p>) : <p>条目和引用均未变化。</p>}
     </details>}
-    {review && <details><summary>查看核对结果{review.notes.length > 0 && '（初稿有 ' + review.notes.length + ' 处需核对）'}</summary>
+    {review && <details><summary><ListChecks size={15} aria-hidden="true" />查看核对结果{review.notes.length > 0 && '（初稿有 ' + review.notes.length + ' 处需核对）'}</summary>
       <p>初稿 {review.rawItems} 项需求、{review.rawEvidence} 条候选引用。相同原文支持多项需求时分别计入引用。</p>
       {review.budgets.map(text => <p key={text}>材料预算　{text}</p>)}
       <p>有人工估算依据 {items.filter(item => item.estimateBasis).length} 项，
