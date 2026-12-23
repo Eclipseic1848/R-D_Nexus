@@ -79,8 +79,8 @@
 .pplan-confirm button { justify-self: start; }
 .pplan-error { padding: 10px 12px; color: #932f37; background: #fff2f2; border-radius: 6px; }
 .pplan-loading { padding: 16px; }
-@media (max-width: 980px) {
-  .pplan-layout { grid-template-columns: 1fr; }
+@container (max-width: 730px) {
+  .pplan-layout { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 580px) {
   .pplan-edit,

@@ -222,7 +222,7 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
     : context?.kind === 'own' ? ['我这周计划和实际投入分别是多少？', '有哪些安排还没填日报？']
     : context?.kind === 'resource' ? ['这台设备本周有哪些预约和校准安排？'] : questions;
 
-  return <div className="workbench" data-tour-page={data && !loadError ? context ? `workbench/${context.kind}` : 'workbench' : undefined}>
+  return <div className="workbench history-split" data-tour-page={data && !loadError ? context ? `workbench/${context.kind}` : 'workbench' : undefined}>
     {openError && <p className="workbench-open-error" role="alert">{openError}</p>}
     <section className="workbench-dialogue" aria-labelledby="workbench-assistant-heading">
       <h2 id="workbench-assistant-heading" {...assistantPurposeProps(purpose)}><Sparkles size={18} aria-hidden="true" />工作助手</h2>
@@ -277,26 +277,26 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
         <p className="workbench-key-hint" id={hintId}>Enter 发送 · Shift + Enter 换行</p>
       </div>
     </section>
-    <aside className="workbench-agenda" aria-label="历史对话与待办">
-      <section className="workbench-history" aria-label="工作助手历史对话">
-        <ConversationHistory id="personal-chat-history" threads={threads} activeId={threadId} disabled={busy || loadingHistory} onChoose={select}
-          emptyState={loadingHistory || !!historyError ? false : undefined}
-          onDeleted={id => {
-            setThreads(current => current.filter(item => item.id !== id));
-            drafts.write(draftScope(id), '');
-            if (threadId === id) select('');
-          }}>
-          {loadingHistory && <p role="status">正在读取历史对话…</p>}
-          {historyCursor && <button type="button" className="text-button" disabled={loadingHistory || loadingOlder || busy} onClick={() => void loadOlder()}>
-            {loadingOlder ? '正在读取…' : '更早对话'}
-          </button>}
-        </ConversationHistory>
-        {historyError && <p role="alert">{historyError} <button type="button" className="text-button" onClick={() => {
-          setHistoryError('');
-          setLoadingHistory(true);
-          setHistoryRefresh(value => value + 1);
-        }}>重新读取历史</button></p>}
-      </section>
+    <section className="workbench-history history-rail personal-history" aria-label="工作助手历史对话">
+      <ConversationHistory id="personal-chat-history" layout="left" threads={threads} activeId={threadId} disabled={busy || loadingHistory} onChoose={select}
+        emptyState={loadingHistory || !!historyError ? false : undefined}
+        onDeleted={id => {
+          setThreads(current => current.filter(item => item.id !== id));
+          drafts.write(draftScope(id), '');
+          if (threadId === id) select('');
+        }}>
+        {loadingHistory && <p role="status">正在读取历史对话…</p>}
+        {historyCursor && <button type="button" className="text-button" disabled={loadingHistory || loadingOlder || busy} onClick={() => void loadOlder()}>
+          {loadingOlder ? '正在读取…' : '更早对话'}
+        </button>}
+      </ConversationHistory>
+      {historyError && <p role="alert">{historyError} <button type="button" className="text-button" onClick={() => {
+        setHistoryError('');
+        setLoadingHistory(true);
+        setHistoryRefresh(value => value + 1);
+      }}>重新读取历史</button></p>}
+    </section>
+    <aside className="workbench-agenda" aria-label="待办与提醒">
       {loadError ? <div className="workbench-agenda-error">
         <p role="alert">{loadError}</p>
         <button type="button" className="text-button" onClick={() => { setLoadError(''); setRefresh(refresh + 1); }}>重新加载</button>

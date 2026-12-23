@@ -285,8 +285,8 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
         </div>
         <div className="button-row">
           <button type="button" {...assistantPurposeProps('work-report.organize')} disabled={!!busy || !draft.sourceText.trim()} onClick={organize}><Sparkles size={15} />{busy === 'organize' ? '正在整理…' : '整理工作原文'}</button>
-          <AssistantRunHistory capabilityId="work-report.organize" contextId={date} latestResult={organized} />
         </div>
+        <AssistantRunHistory capabilityId="work-report.organize" contextId={date} latestResult={organized} />
         <AssistantStreamFeedback stream={stream} />
         {!stream.status && <AssistantProcessTrace trace={organized?.replyMeta?.trace} />}
         {organized && !proposal?.length && <RunReplyActions result={organized} />}

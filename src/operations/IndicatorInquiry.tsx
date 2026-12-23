@@ -8,7 +8,7 @@ import type { IndicatorFacts, IndicatorInquiry as Inquiry, IndicatorPeriod, Indi
 import type { IndicatorTurn } from '../../server/operations/indicator-answer.ts';
 import { api, dateText, formatIndicatorValue as valueText } from '../api/api.js';
 import ConversationDelete from '../conversations/ConversationDelete.tsx';
-import { ConversationTitle, HistoryHeading } from '../conversations/ConversationHistory.tsx';
+import { ConversationLayout, ConversationTitle, HistoryHeading } from '../conversations/ConversationHistory.tsx';
 import OlderConversations, { conversationQuery, mergeConversations } from '../conversations/OlderConversations.tsx';
 import type { ConversationCursor } from '../conversations/OlderConversations.tsx';
 import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
@@ -175,7 +175,32 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
         setReadAttempt(attempt => attempt + 1);
       }}>重新读取指标</button>
     </div>}
-    {view && <>
+    {view && <ConversationLayout history={(view.history.length > 0 || view.nextCursor) &&
+      <section className="iq-facts" aria-label="最近问数">
+        <details open className="history-panel">
+          <summary className="history-heading"><HistoryHeading label="最近问数" side="left" /></summary>
+          <ul className="iq-history">{view.history.map(item => {
+            const time = dateText(item.askedAt).slice(0, 16);
+            return <li key={item.id} className="conversation-history-row">
+              <button className="iq-history-open conversation-history-open" type="button" disabled={unavailable} title={item.question}
+                aria-label={item.question} aria-description={time} aria-pressed={reply?.id === item.id} onClick={() => readAnswer(item.id)}>
+                <ConversationTitle title={item.question} />
+                <time dateTime={item.askedAt}>{time}</time>
+              </button>
+              <ConversationDelete threadId={item.id} title={item.question} icon disabled={unavailable} onDeleted={id => {
+                setView(current => current && { ...current, history: current.history.filter(entry => entry.id !== id) });
+                setReply(current => current?.id === id ? null : current);
+              }} />
+            </li>;
+          })}</ul>
+          <OlderConversations cursor={view.nextCursor} disabled={unavailable} load={async cursor => {
+            const query = new URLSearchParams({ ...conversationQuery(cursor), ...(contextId && { contextId }) });
+            const page: View = await api(endpoint + '?' + query);
+            setView(current => current && { ...current, history: mergeConversations(current.history, page.history), nextCursor: page.nextCursor });
+          }} />
+        </details>
+      </section>
+    }>
       {view.metrics.length > 0 ? <form className="panel content-panel" onSubmit={ask}>
         <div className="form-grid iq-filters">
           <label className="field"><span>指标</span>
@@ -227,31 +252,7 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
       </form> : <section className="panel content-panel">暂无关联指标</section>}
       {error && <p className="error" role="alert">{error}</p>}
       {!loading && !rangeError && facts && <InquiryFacts facts={facts} />}
-      {(view.history.length > 0 || view.nextCursor) && <section className="panel content-panel iq-facts" aria-label="最近问数">
-        <details open className="history-panel">
-          <summary className="history-heading"><HistoryHeading label="最近问数" /></summary>
-          <ul className="iq-history">{view.history.map(item => {
-            const time = dateText(item.askedAt).slice(0, 16);
-            return <li key={item.id} className="conversation-history-row">
-              <button className="iq-history-open conversation-history-open" type="button" disabled={unavailable} title={item.question}
-                aria-label={item.question} aria-description={time} aria-pressed={reply?.id === item.id} onClick={() => readAnswer(item.id)}>
-                <ConversationTitle title={item.question} />
-                <time dateTime={item.askedAt}>{time}</time>
-              </button>
-              <ConversationDelete threadId={item.id} title={item.question} icon disabled={unavailable} onDeleted={id => {
-                setView(current => current && { ...current, history: current.history.filter(entry => entry.id !== id) });
-                setReply(current => current?.id === id ? null : current);
-              }} />
-            </li>;
-          })}</ul>
-          <OlderConversations cursor={view.nextCursor} disabled={unavailable} load={async cursor => {
-            const query = new URLSearchParams({ ...conversationQuery(cursor), ...(contextId && { contextId }) });
-            const page: View = await api(endpoint + '?' + query);
-            setView(current => current && { ...current, history: mergeConversations(current.history, page.history), nextCursor: page.nextCursor });
-          }} />
-        </details>
-      </section>}
-    </>}
+    </ConversationLayout>}
     {!view && error && <p className="error" role="alert">{error}</p>}
   </div>;
 }

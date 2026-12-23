@@ -322,6 +322,14 @@ test('需求计划、项目目标拆解和产品版本规划各自恢复与删�
       const history = client.getByRole('list', { name: '历史对话', exact: true });
       const choice = history.getByTitle(title, { exact: true });
       await choice.waitFor();
+      const panel = client.locator('.pplan .history-rail');
+      const contentArea = client.locator('.pplan .conversation-content');
+      const side = await panel.boundingBox();
+      const body = await contentArea.boundingBox();
+      assert.ok(side.x + side.width <= body.x, action + '的历史列表位于对话左侧');
+      await panel.locator('summary').click();
+      assert.ok((await contentArea.boundingBox()).width > body.width + 100);
+      await panel.locator('summary').click();
       assert.equal(await choice.getAttribute('aria-current'), null);
       await choice.click();
       await client.getByText(content, { exact: true }).waitFor();

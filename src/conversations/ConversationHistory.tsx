@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, History, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Plus } from 'lucide-react';
+import { ChevronDown, ChevronUp, History, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
 import { conversationTitle, type HistoryThread } from '../../shared/conversations/conversation-summary.ts';
 import { dateText } from '../api/api.js';
 import ConversationDelete from './ConversationDelete.tsx';
@@ -10,9 +10,9 @@ export function ConversationTitle({ title }: { title: string }) {
     : <span>{title}</span>;
 }
 
-export function HistoryHeading({ label, side }: { label: string; side?: 'left' | 'right' }) {
-  const Close = side === 'left' ? PanelLeftClose : side === 'right' ? PanelRightClose : ChevronUp;
-  const Open = side === 'left' ? PanelLeftOpen : side === 'right' ? PanelRightOpen : ChevronDown;
+export function HistoryHeading({ label, side }: { label: string; side?: 'left' }) {
+  const Close = side === 'left' ? PanelLeftClose : ChevronUp;
+  const Open = side === 'left' ? PanelLeftOpen : ChevronDown;
   return <>
     <span className="history-title"><History size={16} aria-hidden="true" />{label}</span>
     <span className="history-fold"><Close size={16} aria-hidden="true" />收起</span>
@@ -20,9 +20,19 @@ export function HistoryHeading({ label, side }: { label: string; side?: 'left' |
   </>;
 }
 
-export default function ConversationHistory({ id, threads, activeId, disabled, onChoose, onDeleted, label = '历史对话', onOpenChange, emptyState, children, layout = 'inline' }: {
+// 业务页内的对话按可用宽度布局，避免在窄表单中强行并排。
+export function ConversationLayout({ history, children }: { history: React.ReactNode; children: React.ReactNode }) {
+  return <div className="conversation-region">
+    <div className="history-split">
+      {history && <div className="panel history-rail">{history}</div>}
+      <div className="conversation-content">{children}</div>
+    </div>
+  </div>;
+}
+
+export default function ConversationHistory({ id, threads, activeId, disabled, onChoose, onDeleted, label = '历史对话', onOpenChange, emptyState, children, layout = 'left' }: {
   id?: string; threads: HistoryThread[]; activeId?: string | null; disabled?: boolean; label?: string; children?: React.ReactNode;
-  layout?: 'inline' | 'left' | 'right' | 'record';
+  layout?: 'left' | 'record';
   onChoose: (threadId: string) => void; onDeleted: (threadId: string) => void;
   onOpenChange?: (open: boolean) => void;
   emptyState?: React.ReactNode;
@@ -30,9 +40,9 @@ export default function ConversationHistory({ id, threads, activeId, disabled, o
   const record = layout === 'record';
   const start = (activeId || layout === 'left') && <button type="button" className="history-new" disabled={disabled}
     onClick={() => onChoose('')}><Plus size={16} aria-hidden="true" />新对话</button>;
-  return <div className="conversation-actions history-panel">
+  return <div className={record ? 'conversation-actions history-panel record-history' : 'conversation-actions history-panel'}>
     <details id={id} className="conversation-history" open onToggle={event => onOpenChange?.(event.currentTarget.open)}>
-      <summary className="history-heading"><HistoryHeading label={label} side={layout === 'left' || layout === 'right' ? layout : undefined} /></summary>
+      <summary className="history-heading"><HistoryHeading label={label} side={layout === 'left' ? layout : undefined} /></summary>
       {!record && start}
       {threads.length ? <ul aria-label={label} tabIndex={id ? -1 : undefined}>
         {threads.map(thread => {

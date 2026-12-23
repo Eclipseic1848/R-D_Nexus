@@ -1,15 +1,4 @@
-.wence-shell { display: grid; gap: 16px; }
-.wence-dialogue, .wence-history { min-width: 0; padding: clamp(16px, 2vw, 26px); }
-.wence-dialogue { display: flex; flex-direction: column; }
-.wence-history { align-self: start; padding: 10px 12px 12px; }
-.wence-history summary { position: sticky; top: -10px; z-index: 1; background: #fff; }
-.wence-history .conversation-history-open > span {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
+.wence-dialogue { display: flex; flex-direction: column; min-width: 0; padding: clamp(16px, 2vw, 26px); }
 .wence-description { margin: 0 0 12px; }
 .wence-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px; margin-block-start: auto; padding-block-start: 16px; }
 .wence-input-label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
@@ -37,21 +26,11 @@
 .wence-evidence .back-link { align-self: start; }
 .wence-evidence h2 { overflow-wrap: anywhere; }
 .wence-evidence .bd-fields { padding-inline: 0; }
-@media (min-width: 800px) {
-  .wence-shell { grid-template-columns: minmax(0, 1fr) minmax(225px, 26%); }
-  .wence-shell:has(.conversation-history:not([open])) { grid-template-columns: minmax(0, 1fr) 56px; }
-  .wence-history:has(.conversation-history:not([open])) { padding: 5px; }
-  .wence-history .conversation-history:not([open]) .history-title { position: absolute; clip-path: inset(50%); }
-  .wence-history .history-unfold { flex-direction: column; width: 100%; padding: 8px 0; }
-}
-
 @media (min-width: 1100px) and (min-height: 600px) {
   .wence-shell { flex: 1; min-block-size: 0; grid-template-rows: minmax(0, 1fr); }
   .wence-dialogue { min-block-size: 0; }
   .wence-welcome, .wence-messages { flex: 1; min-block-size: 0; max-block-size: none; overflow-y: auto; }
   .wence-form { flex: none; }
-  .wence-history { max-block-size: 100%; overflow-y: auto; }
-  .wence-history .conversation-history ul { max-block-size: none; overflow: visible; }
 }
 
 @media (max-width: 559px) {

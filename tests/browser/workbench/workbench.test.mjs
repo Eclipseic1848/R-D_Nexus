@@ -116,7 +116,7 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   const retryHistory = page.getByRole('button', { name: '重新读取历史', exact: true });
   await retryHistory.waitFor();
   assert.equal(await history.getByText('暂无历史对话', { exact: true }).count(), 0);
-  assert.ok((await history.boundingBox()).x > (await conversation.boundingBox()).x);
+  assert.ok((await history.boundingBox()).x < (await conversation.boundingBox()).x);
   await page.getByRole('button', { name: reportQuestion, exact: true }).click();
   await conversation.getByText(firstPart, { exact: true }).waitFor();
   assert.equal(await conversation.getByRole('button', { name: /日报/u }).count(), 0);
@@ -217,7 +217,7 @@ test('成员从工作台咨询日报、追问自己的任务并打开办理入�
   assert.deepEqual(errors, []);
 });
 
-test('工作台右栏内容增多时输入框仍在首屏', { timeout: 30_000 }, async t => {
+test('工作台历史在左，待办在右，长列表收放时输入框仍在首屏', { timeout: 30_000 }, async t => {
   const password = randomBytes(18).toString('base64url');
   const app = createApp({ filename: ':memory:', initialPassword: password, seed: seedRecords });
   let browser;
@@ -253,7 +253,7 @@ test('工作台右栏内容增多时输入框仍在首屏', { timeout: 30_000 },
   const firstThread = history.getByText(threads[0].title, { exact: true });
   const editor = page.getByRole('textbox', { name: '向工作助手提问' });
   const send = page.getByRole('button', { name: '发送', exact: true });
-  const agenda = page.getByRole('complementary', { name: '历史对话与待办' });
+  const agenda = page.getByRole('complementary', { name: '待办与提醒' });
   const assertComposerInViewport = async () => {
     for (const control of [editor, send]) {
       const { y, height } = await control.boundingBox();
@@ -262,6 +262,8 @@ test('工作台右栏内容增多时输入框仍在首屏', { timeout: 30_000 },
   };
   await firstThread.waitFor();
   await agenda.getByText('近期提醒', { exact: true }).waitFor();
+  assert.ok((await history.boundingBox()).x < (await editor.boundingBox()).x);
+  assert.ok((await editor.boundingBox()).x < (await agenda.boundingBox()).x);
   assert.equal(await history.evaluate(element => element.open), true);
   await assertComposerInViewport();
   assert.equal(await agenda.evaluate(element => element.scrollHeight > element.clientHeight), true);

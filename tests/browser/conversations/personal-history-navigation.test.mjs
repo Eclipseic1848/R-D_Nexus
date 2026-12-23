@@ -50,17 +50,27 @@ test('工作台与问策历史的长标题、移动定位、翻页和键盘删�
     }
   }
   await nav.getByRole('button', { name: '我的工作台' }).click();
+  async function checkLeftHistory(dialogue) {
+    const toggle = page.locator('#personal-chat-history summary');
+    const panel = page.locator('#personal-chat-history');
+    const before = await dialogue.boundingBox();
+    const side = await panel.boundingBox();
+    assert.ok(side.x + side.width <= before.x, '桌面端历史栏应完整位于对话左侧');
+    await toggle.press('Space');
+    assert.equal(await list.isVisible(), false);
+    const after = await dialogue.boundingBox();
+    assert.ok(after.width > before.width + 100 && after.x < before.x, '收起历史后对话向左扩展');
+    await toggle.press('Enter');
+    assert.equal(await list.isVisible(), true);
+    assert.equal((await dialogue.boundingBox()).x, before.x);
+  }
   await checkTitles();
+  await checkLeftHistory(page.locator('.workbench-dialogue'));
   await openSidebarItem(page, '平台能力', '问策Agent');
   await checkTitles();
   assert.equal(await rows.count(), 30);
   const toggle = page.locator('#personal-chat-history summary');
-  const dialogue = page.locator('.wence-dialogue');
-  const width = (await dialogue.boundingBox()).width;
-  await toggle.press('Space');
-  assert.equal(await list.isVisible(), false);
-  assert.ok((await dialogue.boundingBox()).width > width + 100);
-  await toggle.press('Enter');
+  await checkLeftHistory(page.locator('.wence-dialogue'));
   assert.equal(await rows.count(), 30);
   await toggle.click();
   await page.setViewportSize({ width: 390, height: 844 });

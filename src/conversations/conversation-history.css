@@ -44,6 +44,7 @@
 
 .history-panel { min-width: 0; }
 .history-panel .conversation-history { width: 100%; }
+.record-history { width: min(100%, 22rem); justify-self: start; margin-inline-end: auto; }
 .history-heading {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   min-width: 0; min-height: 44px; width: 100%; margin: 0; padding: 0;
@@ -68,3 +69,39 @@ details[open] > .history-heading .history-unfold, details:not([open]) > .history
   color: white; font-weight: 550; border: 1px solid var(--primary); background: var(--primary);
 }
 .history-new:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+
+/* 桌面对话的历史栏统一放在左边，折叠后把余量交给对话正文。 */
+.history-split { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 14px; }
+.history-split > * { min-width: 0; }
+.history-split > .history-rail { padding: 10px 12px 12px; min-width: 0; }
+.history-rail .history-heading { background: #fff; }
+.history-rail .conversation-history-row { margin-block: 3px; }
+.history-rail .conversation-history-open { overflow-wrap: anywhere; }
+@media (min-width: 800px) {
+  .history-split:has(> .history-rail) {
+    --history-width: clamp(224px, 23%, 280px);
+    grid-template-columns: var(--history-width) minmax(0, 1fr) var(--agenda-width, );
+  }
+  .history-split:has(> .history-rail details:not([open])) { --history-width: 56px; }
+  .history-split > .history-rail { order: -1; align-self: start; }
+  .history-rail:has(details:not([open])) { padding-inline: 5px; }
+  .history-rail details:not([open]) .history-title { position: absolute; clip-path: inset(50%); }
+  .history-rail .history-unfold { width: 100%; padding: 8px 0; flex-direction: column; }
+  .history-rail .conversation-history ul, .history-rail .iq-history { max-block-size: min(55dvh, 36rem); }
+}
+@media (min-width: 1100px) and (min-height: 600px) {
+  .history-split > .history-rail.personal-history { align-self: stretch; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+  .personal-history .history-heading { position: sticky; top: -10px; z-index: 1; }
+  .personal-history .conversation-history ul { max-block-size: none; overflow: visible; }
+}
+
+.conversation-region, .conversation-content { min-width: 0; container-type: inline-size; }
+.conversation-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; }
+.conversation-content > * { min-width: 0; }
+.conversation-content > button { justify-self: start; }
+@container (max-width: 660px) {
+  .conversation-region > .history-split:has(> .history-rail) { grid-template-columns: minmax(0, 1fr); }
+  .conversation-region .history-rail details:not([open]) .history-title { position: static; clip-path: none; }
+  .conversation-region .history-rail .history-unfold { flex-direction: row; width: auto; padding: 4px 6px; }
+  .conversation-region .history-rail .conversation-history ul { max-block-size: 12rem; }
+}
