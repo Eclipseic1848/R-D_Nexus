@@ -311,7 +311,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
     || (type === 'TestExecution' && key === 'executionRequest' && '提测单')
     || (type === 'ApplicationCase' ? applicationLabels[key] : applicationFollowUp && applicationFollowUpLabels[key]))
     || columnLabels[key] || catalog.attributes[key]?.name || catalog.relations[key]?.name || key;
-  const objectLink = item => <button type="button" className="bd-object-link" onClick={() => open(item.id)}>{titleOf(item)}<ArrowUpRight size={12} aria-hidden="true" /></button>;
+  const objectLink = item => <button type="button" className="bd-object-link" title={'编号 ' + item.id} onClick={() => open(item.id)}>{titleOf(item)}<ArrowUpRight size={12} aria-hidden="true" /></button>;
   const value = (key, item) => {
     if (key === 'requestCaseOutcome') {
       const outcome = model.testProgress?.results.get(item.id);
@@ -430,7 +430,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
           const rowId = quote ? acceptanceAnchor(item.id) : undefined;
           const focused = rowId && rowId === focusId;
           return <tr key={item.id} id={rowId} tabIndex={focused ? -1 : undefined} className={focused ? 'bd-current-coverage' : undefined}>
-            <td className="bd-name-cell">{objectLink(item)}<span className="bd-record-id">{item.id}{item.frozen && <LockKeyhole size={10} aria-label="内容已冻结" />}</span></td>
+            <td className="bd-name-cell">{objectLink(item)}{item.frozen && <span className="bd-record-id"><LockKeyhole size={10} aria-hidden="true" />已冻结</span>}</td>
             {section.columns.map(key => <td key={key}>{key === 'coveredCriterion' ? <span className="bd-long-value">{quote || '—'}</span>
               : isWorklogs && key === 'effortValue' ? effortText(item.data) || value(key, item) : value(key, item)}</td>)}
             {hasEdit && <td className="bd-row-operation">{editable(item, user) && <button type="button" className="bd-edit-row" onClick={() => edit(item)} aria-label={`编辑${titleOf(item)}`}><Pencil size={13} />编辑</button>}</td>}

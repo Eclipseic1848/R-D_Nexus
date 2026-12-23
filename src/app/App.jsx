@@ -33,7 +33,7 @@ import { DepartmentWeeklyReview, ProjectWeeklyReview } from '../operations/Weekl
 import ResourceScheduling from '../organization/ResourceScheduling';
 import { assistantRecordTabs, assistantWorkspaces, businessModules, currentPositionTitle, formProfiles, homeRouteFor, recordAssistantEntries } from '../management/management';
 import { recentlyUpdatedRecords } from '../../shared/management/home.mjs';
-import { globalSearchRank, listState, matchesRecordSearch, parseWorkspaceRoute, readWorkspaceHash, workspaceRoute } from '../workspace/workspace-route.js';
+import { globalSearchRank, listState, matchesRecordSearch, recordListNote, parseWorkspaceRoute, readWorkspaceHash, workspaceRoute } from '../workspace/workspace-route.js';
 
 const TourGuide = lazy(() => import('../onboarding/TourGuide'));
 const ProcurementPreparation = lazy(() => import('../procurement/ProcurementPreparation'));
@@ -814,12 +814,13 @@ export function App() {
   const table = (list, emptyText) => <div className="table-wrap list-results" role="region" data-page={currentPage} aria-label={`第 ${currentPage} 页，共 ${pageCount} 页，${matched.length} 条记录`} ref={pageResults} tabIndex={-1}><table className={inInbox ? 'record-table inbox-table' : 'record-table search-table'}>
     <thead><tr><th>业务对象</th><th>类型</th><th>当前状态</th><th>负责人</th><th>{inInbox ? '截止日期' : '计划完成'}</th><th>{inInbox ? '下一步' : '操作'}</th></tr></thead>
     <tbody>{list.map(r => {
+      const note = recordListNote(r, query);
       const next = inInbox ? pendingById.get(r.id) : null;
       const openPending = () => next?.route ? navigate(next.route) : open(r.id, undefined, next?.actionId);
       const dueAt = next && workbenchDueDate(r.data, next.dueAt);
       const due = dueAt && <time dateTime={dueAt} className={dueAt <= inboxToday ? 'inbox-due-urgent' : undefined}>{workbenchDueText(dueAt, inboxToday)}</time>;
       return <tr key={r.id} data-record-id={r.id}>
-        <td><button className="object-name" onClick={() => next?.route ? navigate(next.route) : open(r.id)}>{titleOf(r)}</button><small>{r.id}{r.archived ? ' · 已归档' : ''}{r.frozen ? ' · 已冻结' : ''}</small>{due && <small className="inbox-mobile-due">{due}</small>}</td>
+        <td><button className="object-name" title={'编号 ' + r.id} onClick={() => next?.route ? navigate(next.route) : open(r.id)}>{titleOf(r)}</button>{note && <small>{note}</small>}{due && <small className="inbox-mobile-due">{due}</small>}</td>
         <td>{catalog.classes[r.type]?.name}</td><td>{showsWorkflowStatus(r.type) && <Badge>{status(r)}</Badge>}</td>
         <td><span className="owner-cell"><i>{titleOf(byId[r.data.ownedBy]).slice(0, 1)}</i>{titleOf(byId[r.data.ownedBy])}</span></td><td>{inInbox ? due || '—' : r.data.plannedEnd || '—'}</td>
         <td><button className="text-button" onClick={openPending}>{next?.actionLabel || '查看'}<ChevronRight size={14} /></button>

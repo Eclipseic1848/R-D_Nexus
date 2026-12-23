@@ -35,6 +35,18 @@ test('业务列表按类显示结论、金额、预约和工时，手机保留�
       if (name) await tab(name).click();
     };
     await open('研发交付', '测试质量', /^执行与结果/);
+    const name = row('TEST-RESULT-BLOCKED').getByRole('cell').first();
+    const search = page.getByRole('textbox', { name: '搜索当前记录' });
+    assert.doesNotMatch(await name.innerText(), /TEST-RESULT-BLOCKED/);
+    assert.equal(await name.locator('.object-name').getAttribute('title'), '编号 TEST-RESULT-BLOCKED');
+    assert.match(await name.innerText(), /已冻结/);
+    await search.fill('test-result-blocked');
+    await name.getByText('编号 TEST-RESULT-BLOCKED', { exact: false }).waitFor();
+    await search.fill('执行结论核对');
+    await row('TEST-RESULT-FAIL').waitFor();
+    assert.doesNotMatch(await name.innerText(), /TEST-RESULT-BLOCKED/);
+    await search.clear();
+    await row('RESULT-017-1').waitFor();
     const headers = await table.getByRole('columnheader').allTextContents();
     assert.equal(headers[0], '名称');
     const conclusion = headers.indexOf('执行结论');
@@ -50,6 +62,7 @@ test('业务列表按类显示结论、金额、预约和工时，手机保留�
     const task = app.store.records().find(item => item.id === 'TASK-031');
     const owner = app.store.records().find(item => item.id === task.data.ownedBy);
     await row(task.id).locator('.management-mobile-fields').getByText('负责人', { exact: true }).waitFor();
+    assert.doesNotMatch(await row(task.id).getByRole('cell').first().innerText(), /TASK-031/);
     await row(task.id).locator('.management-mobile-fields').getByRole('button', { name: owner.data.nameZh, exact: true }).waitFor();
     await open('经营管理', '成本价值', /^实际成本/);
     const compact = id => row(id).locator('.management-mobile-fields');

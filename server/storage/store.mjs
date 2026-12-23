@@ -45,7 +45,11 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
     db.exec(`CREATE TABLE IF NOT EXISTS audit_subjects(audit_id INTEGER NOT NULL REFERENCES audit(id) ON DELETE CASCADE, subject TEXT NOT NULL, PRIMARY KEY(audit_id, subject));
       CREATE INDEX IF NOT EXISTS audit_subjects_by_subject ON audit_subjects(subject, audit_id);
       CREATE INDEX IF NOT EXISTS audit_by_subject ON audit(subject, id);
-      CREATE INDEX IF NOT EXISTS audit_by_actor ON audit(actor, id)`);
+      CREATE INDEX IF NOT EXISTS audit_by_actor ON audit(actor, id);
+      CREATE TABLE IF NOT EXISTS record_batch_archives(
+        record_id TEXT PRIMARY KEY REFERENCES records(id),
+        audit_id INTEGER NOT NULL REFERENCES audit(id)
+      )`);
   } catch (error) {
     db.close();
     throw error;
@@ -111,7 +115,13 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
   }
   return {
     db, transaction,
-    records: () => db.prepare('SELECT json FROM records ORDER BY rowid').all().map(r => readReleaseDecision(JSON.parse(r.json))),
+    // 批次封存单独保留审计依据，不改写原始业务版本、冻结标记和签批内容。
+    records: () => db.prepare(`SELECT r.json, a.audit_id FROM records r
+      LEFT JOIN record_batch_archives a ON a.record_id=r.id ORDER BY r.rowid`).all().map(row => {
+      const record = readReleaseDecision(JSON.parse(row.json));
+      if (row.audit_id != null) record.archived = true;
+      return record;
+    }),
     save: records => records.forEach(record => write.run(record.id, JSON.stringify(record))),
     async authenticate(username, password) {
       return verifiedUser(username, await verifyPassword(username, password));

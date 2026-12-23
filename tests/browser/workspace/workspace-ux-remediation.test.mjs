@@ -916,6 +916,8 @@ test('全局搜索翻页定位结果，详情返回原行，窄屏可清除条�
   await field.fill('REQ-017');
   await page.getByLabel('对象类型筛选').selectOption('Requirement');
   await page.getByLabel('包含已归档').check();
+  await rows.locator('[title="编号 REQ-017"]').waitFor();
+  assert.match(await rows.locator('[title="编号 REQ-017"]').locator('..').innerText(), /编号 REQ-017/);
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 760 });
     assert.ok(await page.locator('.search-filters select').evaluateAll(els => els.length === 3 && els.every(el => el.clientWidth >= 130)));

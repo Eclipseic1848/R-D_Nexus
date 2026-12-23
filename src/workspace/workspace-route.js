@@ -67,6 +67,22 @@ export function matchesRecordSearch(record, query, byId, typeName) {
   return normalized(query).split(/\s+/).every(word => text.includes(word));
 }
 
+/** 普通浏览优先看业务名称，按编号搜索时显示完整命中值。
+ * @param {SearchRecord & { frozen?: boolean }} record
+ * @param {string} query
+ * @param {boolean} [recycled]
+ */
+export function recordListNote(record, query, recycled = false) {
+  const id = normalized(record.id);
+  const name = normalized(record.data.nameZh);
+  const matched = normalized(query).split(/\s+/).some(term => term && id.includes(term) && !name.includes(term));
+  return [
+    recycled ? record.id : name && matched && '编号 ' + record.id,
+    record.archived && '已归档',
+    record.frozen && '已冻结',
+  ].filter(Boolean).join(' · ');
+}
+
 /** @param {SearchRecord} record @param {string} query */
 export function globalSearchRank(record, query) {
   const search = normalized(query), keys = identifiers(record);
