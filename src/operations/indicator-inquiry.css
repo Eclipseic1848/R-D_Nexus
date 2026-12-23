@@ -23,3 +23,6 @@
 .iq-dialogue h3{font-size:16px;scroll-margin-top:82px;overflow-wrap:anywhere}
 .iq-dialogue .iq-answer{margin-top:5px}
 .iq-citations{justify-content:flex-start;margin-top:8px;font-size:13px;color:var(--muted)}
+
+.dialog.detail-dialog:has(.indicator-inquiry) { width: min(1080px, calc(100vw - 24px)); }
+.detail-content .indicator-inquiry .history-rail > :first-child { top: 0; max-height: 65dvh; }

@@ -1,3 +1,4 @@
+import { HistoryWorkspace } from '../conversations/ConversationHistory.tsx';
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { ArrowLeft, Plus, Sparkles } from 'lucide-react';
@@ -244,127 +245,129 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
       <button className="back-link" type="button" disabled={!!busy || !!conflict} onClick={() => { void leaveDay(back); }}><ArrowLeft size={14} />{backLabel}</button>
       <h1>帮我填日报</h1>
     </div></header>
-    <section className="panel content-panel work-report-date" data-tour-page={!conflict && view && draft ? 'work-report' : undefined}>
-      <div className="field">
-        <label htmlFor="work-report-date">工作日期</label>
-        <input id="work-report-date" type="date" value={date} disabled={!!busy || !!conflict} onChange={event => {
-          const next = event.target.value;
-          if (next && next !== date) void leaveDay(() => changeDate(next));
-        }} />
-      </div>
-      {view && <p>填报人 <strong>{view.person.name}</strong></p>}
-    </section>
-    {error && <div><p className="error" role="alert">{error}</p>
-      {!view && <button type="button" onClick={() => { setError(''); setLoadAttempt(attempt => attempt + 1); }}>重新读取</button>}
-    </div>}
-    {message && <p className="work-report-message" role="status">{message}</p>}
-    {!view && !error && <p role="status">正在读取当天日报…</p>}
-    {conflict && draft && <section className="panel content-panel" aria-labelledby="work-report-conflict" data-tour-page="work-report/conflict">
-      <h2 id="work-report-conflict">核对当天草稿更新</h2>
-      <p>合并时，未改动的内容沿用已保存版本，双方都改过的内容采用我这页的填写。已提交的条目可在当天已填查看。</p>
-      <div className="work-report-layout">
-      {([{ title: '最新保存的草稿', content: conflict.draft }, { title: '我这页的草稿', content: draft }]).map(({ title, content }) => <div key={title}>
-        <h3>{title}</h3>
-        <p style={{ whiteSpace: 'pre-wrap' }}>{content.sourceText || '未填写工作原文'}</p>
-        <ul>{content.rows.map(row => <li key={row.id}>{workNames.get(row.workId || '') || '待关联'} · {row.description || '待填写工作内容'} · {row.hours == null ? '待填写人时' : `${row.hours} 人时`}</li>)}</ul>
-      </div>)}
-      </div>
-      <div className="button-row">
-        <button type="button" onClick={() => resolveConflict(false)}>采用最新保存的草稿</button>
-        <button type="button" className="primary" onClick={() => resolveConflict(true)}>合并并保留我的修改</button>
-      </div>
-    </section>}
-    {!conflict && view && draft && <div className="work-report-layout">
-      <section className="panel content-panel work-report-editor">
+    <HistoryWorkspace>
+      <section className="panel content-panel work-report-date" data-tour-page={!conflict && view && draft ? 'work-report' : undefined}>
         <div className="field">
-          <label htmlFor="work-report-original">工作原文</label>
-          <textarea id="work-report-original" rows={4} value={draft.sourceText} disabled={!!busy} onChange={event => {
-            setOrganized(null);
-            changeDraft({ sourceText: event.target.value });
+          <label htmlFor="work-report-date">工作日期</label>
+          <input id="work-report-date" type="date" value={date} disabled={!!busy || !!conflict} onChange={event => {
+            const next = event.target.value;
+            if (next && next !== date) void leaveDay(() => changeDate(next));
           }} />
         </div>
+        {view && <p>填报人 <strong>{view.person.name}</strong></p>}
+      </section>
+      {error && <div><p className="error" role="alert">{error}</p>
+        {!view && <button type="button" onClick={() => { setError(''); setLoadAttempt(attempt => attempt + 1); }}>重新读取</button>}
+      </div>}
+      {message && <p className="work-report-message" role="status">{message}</p>}
+      {!view && !error && <p role="status">正在读取当天日报…</p>}
+      {conflict && draft && <section className="panel content-panel" aria-labelledby="work-report-conflict" data-tour-page="work-report/conflict">
+        <h2 id="work-report-conflict">核对当天草稿更新</h2>
+        <p>合并时，未改动的内容沿用已保存版本，双方都改过的内容采用我这页的填写。已提交的条目可在当天已填查看。</p>
+        <div className="work-report-layout">
+        {([{ title: '最新保存的草稿', content: conflict.draft }, { title: '我这页的草稿', content: draft }]).map(({ title, content }) => <div key={title}>
+          <h3>{title}</h3>
+          <p style={{ whiteSpace: 'pre-wrap' }}>{content.sourceText || '未填写工作原文'}</p>
+          <ul>{content.rows.map(row => <li key={row.id}>{workNames.get(row.workId || '') || '待关联'} · {row.description || '待填写工作内容'} · {row.hours == null ? '待填写人时' : `${row.hours} 人时`}</li>)}</ul>
+        </div>)}
+        </div>
         <div className="button-row">
-          <button type="button" {...assistantPurposeProps('work-report.organize')} disabled={!!busy || !draft.sourceText.trim()} onClick={organize}><Sparkles size={15} />{busy === 'organize' ? '正在整理…' : '整理工作原文'}</button>
+          <button type="button" onClick={() => resolveConflict(false)}>采用最新保存的草稿</button>
+          <button type="button" className="primary" onClick={() => resolveConflict(true)}>合并并保留我的修改</button>
         </div>
-        <AssistantRunHistory capabilityId="work-report.organize" contextId={date} latestResult={organized} />
-        <AssistantStreamFeedback stream={stream} />
-        {!stream.status && <AssistantProcessTrace trace={organized?.replyMeta?.trace} />}
-        {organized && !proposal?.length && <RunReplyActions result={organized} />}
-        {proposal && proposal.length > 0 && <section className="work-report-proposal" aria-label="整理结果">
-          <h2>整理结果</h2>
-          <ul>{proposal.map(row => <li key={row.id}>
-            <strong>{row.description}</strong>
-            <span>{row.workId ? workNames.get(row.workId) || '待选择归属' : '待选择归属'} · {row.hours == null ? '待填写人时' : `${row.hours} 人时`}</span>
-          </li>)}</ul>
-          <RunReplyActions result={organized} />
-          <div className="button-row">
-            <button type="button" disabled={!!busy} onClick={useProposal}>加入填报条目</button>
-            <button type="button" disabled={!!busy} onClick={() => setOrganized(null)}>取消本次整理</button>
-          </div>
-        </section>}
-        <div className="work-report-list-heading">
-          <h2>填报条目</h2>
-          <button type="button" disabled={!!busy} onClick={() => changeDraft({ rows: [...rows, emptyRow()] })}><Plus size={15} />添加填报条目</button>
-        </div>
-        {(!candidates.length || rows.some(row => !row.workId || !workNames.has(row.workId))) && (
-          <p id="work-report-work-help" className="muted">{candidates.length
-            ? '请为待提交条目选择关联工作。暂未确定归属的条目可以保存为草稿。'
-            : '当天没有可关联的工作。可以先保存草稿，请主管在「组织人才 → 工作安排」中安排这项工作后再提交。'}</p>
-        )}
-        {rows.map((row, index) => {
-          const started = Boolean(row.workId || row.hours != null || row.description.trim());
-          const missingHours = started && row.hours == null;
-          const invalidHours = row.hours != null && !validHours(row.hours);
-          const missingDescription = started && !row.description.trim();
-          const hoursHint = missingHours ? '提交前请填写实际人时。' : invalidHours ? '请填写大于 0 且不超过 24 的实际人时。' : '';
-          return <fieldset className="work-report-row" key={row.id} disabled={!!busy}>
-          <legend>第 {index + 1} 项</legend>
-          <div className="work-report-row-fields">
-            <div className="field">
-              <label htmlFor={`work-report-work-${row.id}`}>关联工作</label>
-              <select id={`work-report-work-${row.id}`} value={row.workId || ''}
-                aria-describedby={!row.workId || !workNames.has(row.workId) ? 'work-report-work-help' : undefined}
-                onChange={event => changeRow(row.id, { workId: event.target.value || null })}>
-                <option value="">暂未确定</option>
-                {row.workId && !workNames.has(row.workId) && <option value={row.workId} disabled>请重新选择关联工作</option>}
-                {candidates.map(item => <option key={item.id} value={item.id}>{item.name} · {workType(item.type)}</option>)}
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor={`work-report-hours-${row.id}`}>实际人时</label>
-              <input id={`work-report-hours-${row.id}`} type="number" max="24" step="any" value={row.hours ?? ''}
-                aria-invalid={invalidHours || undefined} aria-describedby={hoursHint ? `work-report-hours-help-${row.id}` : undefined}
-                onChange={event => changeRow(row.id, { hours: event.target.value === '' ? null : event.target.valueAsNumber })} />
-              {hoursHint && <small id={`work-report-hours-help-${row.id}`} className={invalidHours ? 'error' : undefined}
-                role={invalidHours ? 'alert' : undefined}>{hoursHint}</small>}
-            </div>
-          </div>
+      </section>}
+      {!conflict && view && draft && <div className="work-report-layout">
+        <section className="panel content-panel work-report-editor">
           <div className="field">
-            <label htmlFor={`work-report-description-${row.id}`}>工作内容</label>
-            <textarea id={`work-report-description-${row.id}`} rows={2} value={row.description}
-              aria-describedby={missingDescription ? `work-report-description-help-${row.id}` : undefined}
-              onChange={event => changeRow(row.id, { description: event.target.value })} />
-            {missingDescription && <small id={`work-report-description-help-${row.id}`}>提交前请填写工作内容。</small>}
+            <label htmlFor="work-report-original">工作原文</label>
+            <textarea id="work-report-original" rows={4} value={draft.sourceText} disabled={!!busy} onChange={event => {
+              setOrganized(null);
+              changeDraft({ sourceText: event.target.value });
+            }} />
           </div>
-          {rowErrors[row.id] && <p className="error" role="alert">{rowErrors[row.id]}</p>}
-          <button type="button" className="text-button" aria-label={`移除第 ${index + 1} 项`} onClick={() => changeDraft({ rows: rows.filter(item => item.id !== row.id) })}>移除此项</button>
-          </fieldset>;
-        })}
-        <div className="button-row work-report-actions">
-          <button type="button" disabled={!!busy || (!draft.sourceText.trim() && !rows.length && !dirty)} onClick={save}>{busy === 'save' ? '正在保存…' : '保存草稿'}</button>
-          <button type="button" className="primary" disabled={!!busy || !ready.length} onClick={submit}>{busy === 'submit' ? '正在提交…' : '提交齐备条目'}</button>
-        </div>
-      </section>
-      <section className="panel content-panel work-report-submitted">
-        <h2>当天已填</h2>
-        {logs.length === 0 ? <p className="muted">当天暂无已填日报</p> : <ul>
-          {logs.map(item => <li key={item.id}>
-            <div><strong>{workNames.get(item.workId || '') || item.name}</strong><span className="badge">{item.status}</span></div>
-            <p>{item.description}</p>
-            <div><span>{item.hours} 人时</span><button className="text-button" type="button" onClick={() => open(item.id)}>{item.status === '已退回' ? '打开原日报修改' : '查看原日报'}</button></div>
-          </li>)}
-        </ul>}
-      </section>
-    </div>}
+          <div className="button-row">
+            <button type="button" {...assistantPurposeProps('work-report.organize')} disabled={!!busy || !draft.sourceText.trim()} onClick={organize}><Sparkles size={15} />{busy === 'organize' ? '正在整理…' : '整理工作原文'}</button>
+          </div>
+          <AssistantRunHistory capabilityId="work-report.organize" contextId={date} latestResult={organized} />
+          <AssistantStreamFeedback stream={stream} />
+          {!stream.status && <AssistantProcessTrace trace={organized?.replyMeta?.trace} />}
+          {organized && !proposal?.length && <RunReplyActions result={organized} />}
+          {proposal && proposal.length > 0 && <section className="work-report-proposal" aria-label="整理结果">
+            <h2>整理结果</h2>
+            <ul>{proposal.map(row => <li key={row.id}>
+              <strong>{row.description}</strong>
+              <span>{row.workId ? workNames.get(row.workId) || '待选择归属' : '待选择归属'} · {row.hours == null ? '待填写人时' : `${row.hours} 人时`}</span>
+            </li>)}</ul>
+            <RunReplyActions result={organized} />
+            <div className="button-row">
+              <button type="button" disabled={!!busy} onClick={useProposal}>加入填报条目</button>
+              <button type="button" disabled={!!busy} onClick={() => setOrganized(null)}>取消本次整理</button>
+            </div>
+          </section>}
+          <div className="work-report-list-heading">
+            <h2>填报条目</h2>
+            <button type="button" disabled={!!busy} onClick={() => changeDraft({ rows: [...rows, emptyRow()] })}><Plus size={15} />添加填报条目</button>
+          </div>
+          {(!candidates.length || rows.some(row => !row.workId || !workNames.has(row.workId))) && (
+            <p id="work-report-work-help" className="muted">{candidates.length
+              ? '请为待提交条目选择关联工作。暂未确定归属的条目可以保存为草稿。'
+              : '当天没有可关联的工作。可以先保存草稿，请主管在「组织人才 → 工作安排」中安排这项工作后再提交。'}</p>
+          )}
+          {rows.map((row, index) => {
+            const started = Boolean(row.workId || row.hours != null || row.description.trim());
+            const missingHours = started && row.hours == null;
+            const invalidHours = row.hours != null && !validHours(row.hours);
+            const missingDescription = started && !row.description.trim();
+            const hoursHint = missingHours ? '提交前请填写实际人时。' : invalidHours ? '请填写大于 0 且不超过 24 的实际人时。' : '';
+            return <fieldset className="work-report-row" key={row.id} disabled={!!busy}>
+            <legend>第 {index + 1} 项</legend>
+            <div className="work-report-row-fields">
+              <div className="field">
+                <label htmlFor={`work-report-work-${row.id}`}>关联工作</label>
+                <select id={`work-report-work-${row.id}`} value={row.workId || ''}
+                  aria-describedby={!row.workId || !workNames.has(row.workId) ? 'work-report-work-help' : undefined}
+                  onChange={event => changeRow(row.id, { workId: event.target.value || null })}>
+                  <option value="">暂未确定</option>
+                  {row.workId && !workNames.has(row.workId) && <option value={row.workId} disabled>请重新选择关联工作</option>}
+                  {candidates.map(item => <option key={item.id} value={item.id}>{item.name} · {workType(item.type)}</option>)}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor={`work-report-hours-${row.id}`}>实际人时</label>
+                <input id={`work-report-hours-${row.id}`} type="number" max="24" step="any" value={row.hours ?? ''}
+                  aria-invalid={invalidHours || undefined} aria-describedby={hoursHint ? `work-report-hours-help-${row.id}` : undefined}
+                  onChange={event => changeRow(row.id, { hours: event.target.value === '' ? null : event.target.valueAsNumber })} />
+                {hoursHint && <small id={`work-report-hours-help-${row.id}`} className={invalidHours ? 'error' : undefined}
+                  role={invalidHours ? 'alert' : undefined}>{hoursHint}</small>}
+              </div>
+            </div>
+            <div className="field">
+              <label htmlFor={`work-report-description-${row.id}`}>工作内容</label>
+              <textarea id={`work-report-description-${row.id}`} rows={2} value={row.description}
+                aria-describedby={missingDescription ? `work-report-description-help-${row.id}` : undefined}
+                onChange={event => changeRow(row.id, { description: event.target.value })} />
+              {missingDescription && <small id={`work-report-description-help-${row.id}`}>提交前请填写工作内容。</small>}
+            </div>
+            {rowErrors[row.id] && <p className="error" role="alert">{rowErrors[row.id]}</p>}
+            <button type="button" className="text-button" aria-label={`移除第 ${index + 1} 项`} onClick={() => changeDraft({ rows: rows.filter(item => item.id !== row.id) })}>移除此项</button>
+            </fieldset>;
+          })}
+          <div className="button-row work-report-actions">
+            <button type="button" disabled={!!busy || (!draft.sourceText.trim() && !rows.length && !dirty)} onClick={save}>{busy === 'save' ? '正在保存…' : '保存草稿'}</button>
+            <button type="button" className="primary" disabled={!!busy || !ready.length} onClick={submit}>{busy === 'submit' ? '正在提交…' : '提交齐备条目'}</button>
+          </div>
+        </section>
+        <section className="panel content-panel work-report-submitted">
+          <h2>当天已填</h2>
+          {logs.length === 0 ? <p className="muted">当天暂无已填日报</p> : <ul>
+            {logs.map(item => <li key={item.id}>
+              <div><strong>{workNames.get(item.workId || '') || item.name}</strong><span className="badge">{item.status}</span></div>
+              <p>{item.description}</p>
+              <div><span>{item.hours} 人时</span><button className="text-button" type="button" onClick={() => open(item.id)}>{item.status === '已退回' ? '打开原日报修改' : '查看原日报'}</button></div>
+            </li>)}
+          </ul>}
+        </section>
+      </div>}
+    </HistoryWorkspace>
   </>;
 }

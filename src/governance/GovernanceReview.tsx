@@ -1,3 +1,4 @@
+import { HistoryWorkspace } from '../conversations/ConversationHistory.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import type { FormEvent } from 'react';
@@ -121,63 +122,65 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
       <h1 ref={heading} tabIndex={candidate ? -1 : undefined}>核对治理影响</h1>
       {typeof title === 'string' && <p>{title}</p>}
     </div></header>
-    {!view && !error && <p role="status">正在核对治理范围…</p>}
-    {view && <>
-      <GovernanceConversation scope={{ contextId, catalogKind, catalogId, candidate }} findings={view.findings}
-        recent={view.history || []} initialCursor={view.nextCursor} />
-      <section className="panel content-panel" aria-label="核对发现">
-        <div className="panel-title"><div><h2>核对发现</h2><p>本体版本 {view.modelVersion}</p></div></div>
-        {view.findings.length ? view.findings.map(item => <article className="governance-item" key={item.id}>
-          <div className="governance-item-heading"><h3>{item.title}</h3><span className="muted">{kindLabel[item.kind]}</span></div>
-          <p>{item.detail}</p>
-          {item.fields.length > 0 && <Fields fields={item.fields} />}
-          {item.records.length > 0 && <Records records={item.records} />}
-        </article>) : <p>当前范围未发现术语或映射冲突。</p>}
-      </section>
-      {view.affected.length > 0 && <section className="panel content-panel" aria-label="影响范围">
-        <div className="panel-title"><h2>影响范围</h2></div>
-        {view.affected.map(impact => <article key={impact.type} className="governance-item">
-          <h3>{impact.label}</h3>
-          {impact.fields.length > 0 && <Fields fields={impact.fields} />}
-          {impact.pages.length > 0 && <div className="governance-pages">{impact.pages.map(page =>
-            <RouteLink key={page.route} route={page.route} label={page.label} />)}</div>}
-          {impact.records.length > 0 && <DetailButton title={impact.label} label="关联记录" trigger={`关联记录 · ${impact.records.length} 项`}>
-            <Records records={impact.records} />
-          </DetailButton>}
-        </article>)}
-      </section>}
-      {view.canSuggest && <form className="panel content-panel" aria-label="治理核对结论" onSubmit={save}>
-        <div className="panel-title"><h2>治理核对结论</h2></div>
-        <AssistantRunHistory capabilityId="governance.note" contextId={view.noteScope || contextId || (catalogKind && catalogId ? catalogKind + ':' + catalogId : 'data')} latestResult={suggestion} />
-        <div className="form-grid">
-          {mapping && <label className="field wide-field"><span>拟映射对象</span>
-            <select required value={targetId} disabled={!!busy} onChange={event => { setTargetId(event.target.value); setNote(''); setInstruction(''); }}>
-              <option value="">选择拟映射对象</option>
-              {view.targets.map(item => <option key={item.id} value={item.id}>{item.title} · {item.id}</option>)}
-            </select>
-          </label>}
-          <label className="field wide-field"><span>拟修改内容</span>
-            <textarea rows={3} value={modification} disabled={!!busy} required onChange={event => setModification(event.target.value)} />
-          </label>
-          <label className="field wide-field"><span>核对说明</span>
-            <textarea aria-label="核对说明" rows={5} maxLength={6000} value={note} disabled={!!busy} required onChange={event => setNote(event.target.value)} />
-          </label>
-          {note.trim() && <div className="field wide-field"><label htmlFor="governance-instruction">说明修改意见</label>
-            <FollowUpInput id="governance-instruction" followUp={!error && suggestion?.note === note ? suggestion.replyMeta : undefined}
-              onAccept={setInstruction} rows={2} maxLength={6000} value={instruction}
-              disabled={!!busy} placeholder="例如，只修改关于来源编号的结论" onChange={event => setInstruction(event.target.value)} /></div>}
-          <div className="wide-field"><button type="button" {...assistantPurposeProps('governance.note')} disabled={!canPrepare || !!busy} onClick={suggest}>
-            <Sparkles size={15} aria-hidden="true" />{busy === 'suggest' ? '正在整理核对说明…' : note.trim() && instruction.trim() ? '按意见修改核对说明' : '拟订核对说明'}
-          </button></div>
-        </div>
-        <AssistantStreamFeedback stream={stream} />
-        {!stream.status && suggestion?.note === note && <AssistantProcessTrace trace={suggestion.replyMeta?.trace} />}
-        {suggestion?.note === note && <RunReplyActions result={suggestion} />}
-        {view.canSave && <div className="button-row"><button className="primary" type="submit" disabled={!canPrepare || !note.trim() || !!busy}>
-          {busy === 'save' ? '正在保存…' : '保存核对结果'}
-        </button></div>}
-      </form>}
-    </>}
-    {error && <p className="error" role="alert">{error}</p>}
+    <HistoryWorkspace label="历史对话">
+      {!view && !error && <p role="status">正在核对治理范围…</p>}
+      {view && <>
+        <GovernanceConversation scope={{ contextId, catalogKind, catalogId, candidate }} findings={view.findings}
+          recent={view.history || []} initialCursor={view.nextCursor} />
+        <section className="panel content-panel" aria-label="核对发现">
+          <div className="panel-title"><div><h2>核对发现</h2><p>本体版本 {view.modelVersion}</p></div></div>
+          {view.findings.length ? view.findings.map(item => <article className="governance-item" key={item.id}>
+            <div className="governance-item-heading"><h3>{item.title}</h3><span className="muted">{kindLabel[item.kind]}</span></div>
+            <p>{item.detail}</p>
+            {item.fields.length > 0 && <Fields fields={item.fields} />}
+            {item.records.length > 0 && <Records records={item.records} />}
+          </article>) : <p>当前范围未发现术语或映射冲突。</p>}
+        </section>
+        {view.affected.length > 0 && <section className="panel content-panel" aria-label="影响范围">
+          <div className="panel-title"><h2>影响范围</h2></div>
+          {view.affected.map(impact => <article key={impact.type} className="governance-item">
+            <h3>{impact.label}</h3>
+            {impact.fields.length > 0 && <Fields fields={impact.fields} />}
+            {impact.pages.length > 0 && <div className="governance-pages">{impact.pages.map(page =>
+              <RouteLink key={page.route} route={page.route} label={page.label} />)}</div>}
+            {impact.records.length > 0 && <DetailButton title={impact.label} label="关联记录" trigger={`关联记录 · ${impact.records.length} 项`}>
+              <Records records={impact.records} />
+            </DetailButton>}
+          </article>)}
+        </section>}
+        {view.canSuggest && <form className="panel content-panel" aria-label="治理核对结论" onSubmit={save}>
+          <div className="panel-title"><h2>治理核对结论</h2></div>
+          <AssistantRunHistory capabilityId="governance.note" contextId={view.noteScope || contextId || (catalogKind && catalogId ? catalogKind + ':' + catalogId : 'data')} latestResult={suggestion} />
+          <div className="form-grid">
+            {mapping && <label className="field wide-field"><span>拟映射对象</span>
+              <select required value={targetId} disabled={!!busy} onChange={event => { setTargetId(event.target.value); setNote(''); setInstruction(''); }}>
+                <option value="">选择拟映射对象</option>
+                {view.targets.map(item => <option key={item.id} value={item.id}>{item.title} · {item.id}</option>)}
+              </select>
+            </label>}
+            <label className="field wide-field"><span>拟修改内容</span>
+              <textarea rows={3} value={modification} disabled={!!busy} required onChange={event => setModification(event.target.value)} />
+            </label>
+            <label className="field wide-field"><span>核对说明</span>
+              <textarea aria-label="核对说明" rows={5} maxLength={6000} value={note} disabled={!!busy} required onChange={event => setNote(event.target.value)} />
+            </label>
+            {note.trim() && <div className="field wide-field"><label htmlFor="governance-instruction">说明修改意见</label>
+              <FollowUpInput id="governance-instruction" followUp={!error && suggestion?.note === note ? suggestion.replyMeta : undefined}
+                onAccept={setInstruction} rows={2} maxLength={6000} value={instruction}
+                disabled={!!busy} placeholder="例如，只修改关于来源编号的结论" onChange={event => setInstruction(event.target.value)} /></div>}
+            <div className="wide-field"><button type="button" {...assistantPurposeProps('governance.note')} disabled={!canPrepare || !!busy} onClick={suggest}>
+              <Sparkles size={15} aria-hidden="true" />{busy === 'suggest' ? '正在整理核对说明…' : note.trim() && instruction.trim() ? '按意见修改核对说明' : '拟订核对说明'}
+            </button></div>
+          </div>
+          <AssistantStreamFeedback stream={stream} />
+          {!stream.status && suggestion?.note === note && <AssistantProcessTrace trace={suggestion.replyMeta?.trace} />}
+          {suggestion?.note === note && <RunReplyActions result={suggestion} />}
+          {view.canSave && <div className="button-row"><button className="primary" type="submit" disabled={!canPrepare || !note.trim() || !!busy}>
+            {busy === 'save' ? '正在保存…' : '保存核对结果'}
+          </button></div>}
+        </form>}
+      </>}
+      {error && <p className="error" role="alert">{error}</p>}
+    </HistoryWorkspace>
   </div>;
 }

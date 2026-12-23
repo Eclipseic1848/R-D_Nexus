@@ -36,3 +36,5 @@
 .qp-conflicts label{display:flex;align-items:baseline;gap:8px;padding:6px 0;white-space:pre-wrap}
 .qp-conflicts input{flex:none}
 @media(max-width:1120px){.qp-layout{grid-template-columns:minmax(0,1fr);gap:0}}
+
+@container (max-width: 770px) { .qp-layout { grid-template-columns: minmax(0,1fr); gap: 0; } }

@@ -1,3 +1,4 @@
+import { HistoryWorkspace } from '../conversations/ConversationHistory.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import type { FormEvent } from 'react';
@@ -345,108 +346,110 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
       <h1>{title}</h1>
       {view?.draft && <p>{view.draft.title} · {view.draft.status}</p>}
     </div></header>
-    {!opportunityId && view && view.opportunities.length > 0 && !savedId && <section className="panel content-panel">
-      <label className="field qp-opportunity"><span>关联商机</span>
-        <select value={selectedId} disabled={loading || !!busy} onChange={event => choose(event.target.value)}>
-          {!selectedId && <option value="">选择商机</option>}
-          {view.opportunities.map(item => <option value={item.id} key={item.id}>{item.title}</option>)}
-        </select>
-      </label>
-    </section>}
-    {loading && <p role="status">正在读取报价资料…</p>}
-    {!loading && !loadError && view && !view.opportunity && !view.opportunities.length && <p>请在商机页登记报价对应的商机。</p>}
-    {loadError && <div><p className="error" role="alert">{loadError}</p>
-      <button type="button" onClick={() => { setLoadError(''); setLoading(true); setLoadAttempt(value => value + 1); }}>重新读取报价资料</button>
-    </div>}
-    {error && !editable && <p className="error" role="alert">{error}</p>}
-    {savedId && <section className="panel content-panel"><h2>报价草稿已保存</h2><button type="button" onClick={() => open(savedId)}>查看报价草稿</button></section>}
-    {editable && view && <div className="qp-layout">
-      <Sources view={view} />
-      <form className="panel content-panel qp-editor" onSubmit={save}>
-        {notice && <p className="form-intro" role="status">{notice}</p>}
-        {review && latest && <section className="business-form-section qp-conflicts" aria-labelledby="quote-conflict-title">
-          <h2 id="quote-conflict-title" ref={conflictHeading} tabIndex={-1}>核对同事的更新</h2>
-          {review.conflicts.map(conflict => <fieldset key={conflict.key}>
-            <legend>{conflict.label}</legend>
-            {([['latest', '最新内容'], ['mine', '我的填写']] as const).map(([choice, label]) => <label key={choice}>
-              <input type="radio" name={`quote-${conflict.key}`} checked={choices[conflict.key] === choice}
-                onChange={() => setChoices(current => ({ ...current, [conflict.key]: choice }))} />
-              {label} · {conflict[choice]}
-            </label>)}
-          </fieldset>)}
-          <button type="button" className="primary" disabled={review.conflicts.some(conflict => !choices[conflict.key])}
-            onClick={() => resume(latest, review.fields)}>合并并继续填写</button>
-        </section>}
-        <fieldset className="qp-fields" disabled={!!busy || stale}>
-          <legend>报价信息</legend>
-          <div className="form-grid">
-            <label className="field wide-field"><span>报价标题</span><input required value={fields.title} onChange={event => update({ title: event.target.value })} /></label>
-            <label className="field"><span>生效日期</span><input required type="date" value={fields.start} onChange={event => update({ start: event.target.value })} /></label>
-            <label className="field"><span>有效截止日</span><input required type="date" min={fields.start} value={fields.end} onChange={event => update({ end: event.target.value })} /></label>
-            <label className="field wide-field"><span>报价说明</span><textarea rows={4} maxLength={6000} value={fields.description} onChange={event => update({ description: event.target.value })} /></label>
-            {fields.description.trim() && <div className="field wide-field"><label htmlFor="quote-instruction">修改意见</label>
-              <FollowUpInput id="quote-instruction" followUp={!busy && !stale && !error && suggestion?.description === fields.description ? suggestion.replyMeta : undefined}
-                onAccept={setInstruction} rows={2} maxLength={6000} value={instruction} placeholder="例如，只改第二段的维保范围" onChange={event => setInstruction(event.target.value)} /></div>}
-          </div>
-          <button type="button" {...assistantPurposeProps('quote.note')} onClick={suggest}><Sparkles size={16} aria-hidden="true" />{busy === 'suggest' ? '正在整理报价说明…' : fields.description.trim() && instruction.trim() ? '按意见修改报价说明' : '拟订报价说明'}</button>
-        </fieldset>
-        <AssistantStreamFeedback stream={stream} />
-        {!stream.status && suggestion?.description === fields.description && <AssistantProcessTrace trace={suggestion.replyMeta?.trace} />}
-        {suggestion?.description === fields.description && <RunReplyActions result={suggestion} />}
-        <h2>报价明细</h2>
-        {(quoteId || view.opportunity?.id) && <AssistantRunHistory capabilityId="quote.note" contextId={quoteId || view.opportunity?.id || ''} latestResult={suggestion} />}
-        {fields.lines.map((line, index) => {
-          const amount = quoteLineAmount(line.quantity, line.unitPrice);
-          return <fieldset className="qp-line" key={line.key} disabled={!!busy || stale}>
-            <legend>明细 {index + 1}</legend>
-            {fields.lines.length > 1 && <button type="button" className="text-button qp-remove" onClick={() => update({ lines: fields.lines.filter(item => item.key !== line.key) })}>
-              <X size={14} aria-hidden="true" />移除明细 {index + 1}
-            </button>}
+    <HistoryWorkspace>
+      {!opportunityId && view && view.opportunities.length > 0 && !savedId && <section className="panel content-panel">
+        <label className="field qp-opportunity"><span>关联商机</span>
+          <select value={selectedId} disabled={loading || !!busy} onChange={event => choose(event.target.value)}>
+            {!selectedId && <option value="">选择商机</option>}
+            {view.opportunities.map(item => <option value={item.id} key={item.id}>{item.title}</option>)}
+          </select>
+        </label>
+      </section>}
+      {loading && <p role="status">正在读取报价资料…</p>}
+      {!loading && !loadError && view && !view.opportunity && !view.opportunities.length && <p>请在商机页登记报价对应的商机。</p>}
+      {loadError && <div><p className="error" role="alert">{loadError}</p>
+        <button type="button" onClick={() => { setLoadError(''); setLoading(true); setLoadAttempt(value => value + 1); }}>重新读取报价资料</button>
+      </div>}
+      {error && !editable && <p className="error" role="alert">{error}</p>}
+      {savedId && <section className="panel content-panel"><h2>报价草稿已保存</h2><button type="button" onClick={() => open(savedId)}>查看报价草稿</button></section>}
+      {editable && view && <div className="qp-layout">
+        <Sources view={view} />
+        <form className="panel content-panel qp-editor" onSubmit={save}>
+          {notice && <p className="form-intro" role="status">{notice}</p>}
+          {review && latest && <section className="business-form-section qp-conflicts" aria-labelledby="quote-conflict-title">
+            <h2 id="quote-conflict-title" ref={conflictHeading} tabIndex={-1}>核对同事的更新</h2>
+            {review.conflicts.map(conflict => <fieldset key={conflict.key}>
+              <legend>{conflict.label}</legend>
+              {([['latest', '最新内容'], ['mine', '我的填写']] as const).map(([choice, label]) => <label key={choice}>
+                <input type="radio" name={`quote-${conflict.key}`} checked={choices[conflict.key] === choice}
+                  onChange={() => setChoices(current => ({ ...current, [conflict.key]: choice }))} />
+                {label} · {conflict[choice]}
+              </label>)}
+            </fieldset>)}
+            <button type="button" className="primary" disabled={review.conflicts.some(conflict => !choices[conflict.key])}
+              onClick={() => resume(latest, review.fields)}>合并并继续填写</button>
+          </section>}
+          <fieldset className="qp-fields" disabled={!!busy || stale}>
+            <legend>报价信息</legend>
             <div className="form-grid">
-              <label className="field"><span>报价标的</span><select required value={line.itemId} onChange={event => {
-                const itemId = event.target.value;
-                updateLine(line.key, { itemId, title: line.title || view.pricedItems.find(item => item.id === itemId)?.title || '' });
-              }}>
-                <option value="">选择产品、能力或资源</option>
-                {view.pricedItems.map(item => <option value={item.id} key={item.id}>{item.title}</option>)}
-              </select></label>
-              <label className="field"><span>明细名称</span><input required value={line.title} onChange={event => updateLine(line.key, { title: event.target.value })} /></label>
-              <label className="field"><span>报价数量</span><input required type="number" min="0" step="any" value={line.quantity} onChange={event => updateLine(line.key, { quantity: event.target.value })} /></label>
-              <label className="field"><span>计量单位</span><input required value={line.unitCode} onChange={event => updateLine(line.key, { unitCode: event.target.value })} /></label>
-              <label className="field"><span>报价单价</span><input required type="number" min="0" step="any" value={line.unitPrice} onChange={event => updateLine(line.key, { unitPrice: event.target.value })} /></label>
-              <label className="field"><span>币种</span><input required pattern="[A-Za-z]{3}" placeholder="CNY" value={line.currency} onChange={event => updateLine(line.key, { currency: event.target.value.toUpperCase() })} /></label>
-              <label className="field"><span>税口径</span><select required value={line.taxBasis} onChange={event => updateLine(line.key, { taxBasis: event.target.value })}>
-                <option value="">选择税口径</option>{taxOptions.map(item => <option key={item}>{item}</option>)}
-              </select></label>
-              <label className="field"><span>服务期限</span><input placeholder="例如 6个月" value={line.serviceTerm} onChange={event => updateLine(line.key, { serviceTerm: event.target.value })} /></label>
-              <label className="field wide-field"><span>金额依据说明</span><textarea required rows={2} value={line.note} onChange={event => updateLine(line.key, { note: event.target.value })} /></label>
+              <label className="field wide-field"><span>报价标题</span><input required value={fields.title} onChange={event => update({ title: event.target.value })} /></label>
+              <label className="field"><span>生效日期</span><input required type="date" value={fields.start} onChange={event => update({ start: event.target.value })} /></label>
+              <label className="field"><span>有效截止日</span><input required type="date" min={fields.start} value={fields.end} onChange={event => update({ end: event.target.value })} /></label>
+              <label className="field wide-field"><span>报价说明</span><textarea rows={4} maxLength={6000} value={fields.description} onChange={event => update({ description: event.target.value })} /></label>
+              {fields.description.trim() && <div className="field wide-field"><label htmlFor="quote-instruction">修改意见</label>
+                <FollowUpInput id="quote-instruction" followUp={!busy && !stale && !error && suggestion?.description === fields.description ? suggestion.replyMeta : undefined}
+                  onAccept={setInstruction} rows={2} maxLength={6000} value={instruction} placeholder="例如，只改第二段的维保范围" onChange={event => setInstruction(event.target.value)} /></div>}
             </div>
-            {view.costs.length > 0 && <fieldset className="qp-costs">
-              <legend>费用依据</legend>
-              {view.costs.map(cost => <label key={cost.id}><input type="checkbox" value={cost.id} checked={line.costIds.includes(cost.id)} onChange={event => updateLine(line.key, {
-                costIds: event.target.checked ? [...line.costIds, cost.id].sort() : line.costIds.filter(id => id !== cost.id),
-              })} />{cost.title}</label>)}
-            </fieldset>}
-            {amount != null && line.currency && <p className="qp-subtotal">报价小计 <strong>{money.format(amount)} {line.currency}</strong></p>}
-          </fieldset>;
-        })}
-        {totals.length > 0 && <section className="qp-totals" aria-label="报价合计">
-          <h3>报价合计</h3>
-          <dl>{totals.map(group => <div key={JSON.stringify([group.currency, group.taxBasis])}>
-            <dt>{group.currency} · {group.taxBasis}</dt>
-            <dd>{money.format(Number(group.cents) / 100)}</dd>
-          </div>)}</dl>
-        </section>}
-        {error && <p className="error" role="alert">{error}</p>}
-        <div className="qp-actions">
-          {stale && !review && <button type="button" onClick={reload}>重新读取报价资料</button>}
-          <button type="button" disabled={!!busy || stale} onClick={() => update({ lines: [...fields.lines, blankLine()] })}><Plus size={15} aria-hidden="true" />添加报价明细</button>
-          {removedIds.size > 0 && <button type="button" disabled={!!busy || stale} onClick={() => update({
-            lines: [...fields.lines, ...initialFields(view).lines.filter(line => removedIds.has(line.id))],
-          })}>恢复已移除明细</button>}
-          <button type="submit" className="primary" disabled={!!busy || stale}>{busy === 'save' ? '正在保存报价草稿…' : '确认并保存报价草稿'}</button>
-        </div>
-      </form>
-    </div>}
+            <button type="button" {...assistantPurposeProps('quote.note')} onClick={suggest}><Sparkles size={16} aria-hidden="true" />{busy === 'suggest' ? '正在整理报价说明…' : fields.description.trim() && instruction.trim() ? '按意见修改报价说明' : '拟订报价说明'}</button>
+          </fieldset>
+          <AssistantStreamFeedback stream={stream} />
+          {!stream.status && suggestion?.description === fields.description && <AssistantProcessTrace trace={suggestion.replyMeta?.trace} />}
+          {suggestion?.description === fields.description && <RunReplyActions result={suggestion} />}
+          <h2>报价明细</h2>
+          {(quoteId || view.opportunity?.id) && <AssistantRunHistory capabilityId="quote.note" contextId={quoteId || view.opportunity?.id || ''} latestResult={suggestion} />}
+          {fields.lines.map((line, index) => {
+            const amount = quoteLineAmount(line.quantity, line.unitPrice);
+            return <fieldset className="qp-line" key={line.key} disabled={!!busy || stale}>
+              <legend>明细 {index + 1}</legend>
+              {fields.lines.length > 1 && <button type="button" className="text-button qp-remove" onClick={() => update({ lines: fields.lines.filter(item => item.key !== line.key) })}>
+                <X size={14} aria-hidden="true" />移除明细 {index + 1}
+              </button>}
+              <div className="form-grid">
+                <label className="field"><span>报价标的</span><select required value={line.itemId} onChange={event => {
+                  const itemId = event.target.value;
+                  updateLine(line.key, { itemId, title: line.title || view.pricedItems.find(item => item.id === itemId)?.title || '' });
+                }}>
+                  <option value="">选择产品、能力或资源</option>
+                  {view.pricedItems.map(item => <option value={item.id} key={item.id}>{item.title}</option>)}
+                </select></label>
+                <label className="field"><span>明细名称</span><input required value={line.title} onChange={event => updateLine(line.key, { title: event.target.value })} /></label>
+                <label className="field"><span>报价数量</span><input required type="number" min="0" step="any" value={line.quantity} onChange={event => updateLine(line.key, { quantity: event.target.value })} /></label>
+                <label className="field"><span>计量单位</span><input required value={line.unitCode} onChange={event => updateLine(line.key, { unitCode: event.target.value })} /></label>
+                <label className="field"><span>报价单价</span><input required type="number" min="0" step="any" value={line.unitPrice} onChange={event => updateLine(line.key, { unitPrice: event.target.value })} /></label>
+                <label className="field"><span>币种</span><input required pattern="[A-Za-z]{3}" placeholder="CNY" value={line.currency} onChange={event => updateLine(line.key, { currency: event.target.value.toUpperCase() })} /></label>
+                <label className="field"><span>税口径</span><select required value={line.taxBasis} onChange={event => updateLine(line.key, { taxBasis: event.target.value })}>
+                  <option value="">选择税口径</option>{taxOptions.map(item => <option key={item}>{item}</option>)}
+                </select></label>
+                <label className="field"><span>服务期限</span><input placeholder="例如 6个月" value={line.serviceTerm} onChange={event => updateLine(line.key, { serviceTerm: event.target.value })} /></label>
+                <label className="field wide-field"><span>金额依据说明</span><textarea required rows={2} value={line.note} onChange={event => updateLine(line.key, { note: event.target.value })} /></label>
+              </div>
+              {view.costs.length > 0 && <fieldset className="qp-costs">
+                <legend>费用依据</legend>
+                {view.costs.map(cost => <label key={cost.id}><input type="checkbox" value={cost.id} checked={line.costIds.includes(cost.id)} onChange={event => updateLine(line.key, {
+                  costIds: event.target.checked ? [...line.costIds, cost.id].sort() : line.costIds.filter(id => id !== cost.id),
+                })} />{cost.title}</label>)}
+              </fieldset>}
+              {amount != null && line.currency && <p className="qp-subtotal">报价小计 <strong>{money.format(amount)} {line.currency}</strong></p>}
+            </fieldset>;
+          })}
+          {totals.length > 0 && <section className="qp-totals" aria-label="报价合计">
+            <h3>报价合计</h3>
+            <dl>{totals.map(group => <div key={JSON.stringify([group.currency, group.taxBasis])}>
+              <dt>{group.currency} · {group.taxBasis}</dt>
+              <dd>{money.format(Number(group.cents) / 100)}</dd>
+            </div>)}</dl>
+          </section>}
+          {error && <p className="error" role="alert">{error}</p>}
+          <div className="qp-actions">
+            {stale && !review && <button type="button" onClick={reload}>重新读取报价资料</button>}
+            <button type="button" disabled={!!busy || stale} onClick={() => update({ lines: [...fields.lines, blankLine()] })}><Plus size={15} aria-hidden="true" />添加报价明细</button>
+            {removedIds.size > 0 && <button type="button" disabled={!!busy || stale} onClick={() => update({
+              lines: [...fields.lines, ...initialFields(view).lines.filter(line => removedIds.has(line.id))],
+            })}>恢复已移除明细</button>}
+            <button type="submit" className="primary" disabled={!!busy || stale}>{busy === 'save' ? '正在保存报价草稿…' : '确认并保存报价草稿'}</button>
+          </div>
+        </form>
+      </div>}
+    </HistoryWorkspace>
   </div>;
 }

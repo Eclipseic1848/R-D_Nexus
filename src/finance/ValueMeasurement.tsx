@@ -1,3 +1,4 @@
+import { HistoryWorkspace } from '../conversations/ConversationHistory.tsx';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowUpRight } from 'lucide-react';
@@ -142,76 +143,78 @@ export default function ValueMeasurement({ recordId, open, refresh }: Props) {
       <div className="heading-line"><h1>研发价值测算</h1><span className="badge">{record.status}</span></div>
       <p>{record.title}</p>
     </div></div>
-    {error && <p className="error" role="alert">{error}</p>}
-    {notice && <p className="vm-notice" role="status">{notice}</p>}
-    <section className="panel content-panel vm-section" aria-label="测算依据">
-      <h2>测算依据</h2>
-      <dl className="vm-facts">
-        <div className="vm-fact"><dt>测算范围</dt><dd>{scope && <SourceLink item={scope} />}<small>{[record.scopeKey, record.costCategory].filter(Boolean).join(' · ')}</small></dd></div>
-        <div className="vm-fact"><dt>计入期间</dt><dd>{period ? <><SourceLink item={period} /><small>{period.start} 至 {previousCalendarDate(period.end)}</small></> : '待登记'}</dd></div>
-        <div className="vm-fact"><dt>测算规则</dt><dd>{rule && <><SourceLink item={rule} />{rule.versionLabel && <small>版本 {rule.versionLabel}</small>}</>}</dd></div>
-        {rule?.formulaText && <div className="vm-fact"><dt>规则口径</dt><dd>{rule.formulaText}</dd></div>}
-        <PriceBasis title="基准价格" price={baselinePrice} />
-        <PriceBasis title="实际价格" price={actualPrice} />
-      </dl>
-      {basisInputs.length > 0 && <div className="vm-links"><strong>前后对照资料</strong>{basisInputs.map(item => <SourceLink key={item.id} item={item} />)}</div>}
-    </section>
-    {source.calculation && <section className="panel content-panel vm-section" aria-label="已保存测算">
-      <h2>已保存测算</h2><Breakdown value={source.calculation} />
-    </section>}
-    <FormDiscussion key={recordId} title="询问测算依据" capabilityId="value.measure" contextId={recordId} fields={{ previewInput: draftCalculation?.input }} />
-    {calculate?.enabled && <section className="panel content-panel vm-section" aria-label="复算研发价值">
-      <h2>{source.calculation ? '重新测算' : '复算研发价值'}</h2>
-      <form onSubmit={event => preview(event, 'value.calculate', {
-        method: calculation.method, quantity: Number(calculation.quantity),
-        actualQuantity: Number(priceDifference ? calculation.quantity : calculation.actualQuantity),
-        quantityUnit, incrementalCost: Number(calculation.incrementalCost), evidence: calculation.evidence,
-      })}>
-        <fieldset className="form-grid vm-fields" disabled={busy}>
-          <label className="field"><span>测算方法</span><select required value={calculation.method} onChange={event => updateCalculation('method', event.target.value)}>
-            <option value="">选择测算方法</option><option>价格差法</option><option>效率换算法</option>
-          </select></label>
-          <label className="field"><span>计量单位</span><input value={unitLabel(quantityUnit)} readOnly /></label>
-          <label className="field"><span>{priceDifference ? '可比工作量' : '基准工作量'}</span><input type="number" step="any" min="0" required value={calculation.quantity} onChange={event => updateCalculation('quantity', event.target.value)} /></label>
-          {calculation.method === '效率换算法' && <label className="field"><span>实际工作量</span><input type="number" step="any" min="0" required value={calculation.actualQuantity} onChange={event => updateCalculation('actualQuantity', event.target.value)} /></label>}
-          <label className="field"><span>增量投入{record.currency && `（${record.currency}）`}</span><input type="number" step="any" min="0" required value={calculation.incrementalCost} onChange={event => updateCalculation('incrementalCost', event.target.value)} /></label>
-          <label className="field wide-field"><span>比较依据</span><textarea required rows={3} value={calculation.evidence} onChange={event => updateCalculation('evidence', event.target.value)} /></label>
-        </fieldset>
-        <button className={draftCalculation ? 'button' : 'primary'} disabled={busy || !quantityUnit} type="submit">复算</button>
-        {!quantityUnit && <button className="text-button" type="button" onClick={() => open(record.id)}>查看计价依据</button>}
-      </form>
-      {draftCalculation?.calculation && <div className="vm-preview">
-        <Breakdown value={draftCalculation.calculation} />
-        <button className="primary" type="button" disabled={busy} onClick={() => save(draftCalculation, record.version)}>保存测算结果</button>
-      </div>}
-    </section>}
-    {(confirm?.enabled || claims.length > 0) && <section className="panel content-panel vm-section" aria-label="研发价值确认">
-      <h2>研发价值确认</h2>
-      {confirm?.enabled && (usages.length ? <form onSubmit={event => preview(event, 'value.confirm', {
-        usageId, share: Number(confirmation.share) / 100, reason: confirmation.reason,
-      })}>
-        <fieldset className="form-grid vm-fields" disabled={busy}>
-          <label className="field"><span>实际版本使用记录</span><select required value={usageId} onChange={event => updateConfirmation('usageId', event.target.value)}>
-            <option value="">选择使用记录</option>{usages.map(usage => <option key={usage.id} value={usage.id}>{usage.title}</option>)}
-          </select></label>
-          <label className="field"><span>归因比例（%）</span><input type="number" step="any" min="0" max="100" required value={confirmation.share} onChange={event => updateConfirmation('share', event.target.value)} /></label>
-          {selectedUsage && <div className="vm-links wide-field"><SourceLink item={selectedUsage} /><SourceLink item={selectedUsage.usedVersion} />{selectedUsage.environment && <SourceLink item={selectedUsage.environment} />}{selectedUsage.evidence.map(item => <SourceLink key={item.id} item={item} />)}<small>{[selectedUsage.reportedDate, selectedUsage.description].filter(Boolean).join(' · ')}</small></div>}
-          <label className="field wide-field"><span>复核意见</span><textarea required rows={3} value={confirmation.reason} onChange={event => updateConfirmation('reason', event.target.value)} /></label>
-        </fieldset>
-        <button className={draftClaim ? 'button' : 'primary'} disabled={busy} type="submit">核对归因金额</button>
-      </form> : <p>请登记该测算范围的实际版本使用记录。</p>)}
-      {draftClaim?.claim && <div className="vm-preview">
-        <p>本次确认金额 <strong>{amount(draftClaim.claim.amount, draftClaim.claim.currency)}</strong></p>
-        <button className="primary" type="button" disabled={busy} onClick={() => save(draftClaim, record.version)}>确认研发价值</button>
-      </div>}
-      {claims.length > 0 && <>
-        <ul className="vm-claims">{claims.map(claim => <li key={claim.id}><SourceLink item={claim} />
-          <strong>{amount(claim.amount, claim.currency)}</strong>{claim.share != null && <small>归因 {decimal.format(claim.share * 100)}%</small>}</li>)}</ul>
-        {usages.filter(usage => source.confirmedUsageIds.includes(usage.id)).map(usage => <div className="vm-links" key={usage.id}>
-          <strong>实际使用记录</strong><SourceLink item={usage} /><SourceLink item={usage.usedVersion} />
-          {usage.evidence.map(item => <SourceLink key={item.id} item={item} />)}
-        </div>)}
-      </>}
-    </section>}
+    <HistoryWorkspace label="历史对话">
+      {error && <p className="error" role="alert">{error}</p>}
+      {notice && <p className="vm-notice" role="status">{notice}</p>}
+      <section className="panel content-panel vm-section" aria-label="测算依据">
+        <h2>测算依据</h2>
+        <dl className="vm-facts">
+          <div className="vm-fact"><dt>测算范围</dt><dd>{scope && <SourceLink item={scope} />}<small>{[record.scopeKey, record.costCategory].filter(Boolean).join(' · ')}</small></dd></div>
+          <div className="vm-fact"><dt>计入期间</dt><dd>{period ? <><SourceLink item={period} /><small>{period.start} 至 {previousCalendarDate(period.end)}</small></> : '待登记'}</dd></div>
+          <div className="vm-fact"><dt>测算规则</dt><dd>{rule && <><SourceLink item={rule} />{rule.versionLabel && <small>版本 {rule.versionLabel}</small>}</>}</dd></div>
+          {rule?.formulaText && <div className="vm-fact"><dt>规则口径</dt><dd>{rule.formulaText}</dd></div>}
+          <PriceBasis title="基准价格" price={baselinePrice} />
+          <PriceBasis title="实际价格" price={actualPrice} />
+        </dl>
+        {basisInputs.length > 0 && <div className="vm-links"><strong>前后对照资料</strong>{basisInputs.map(item => <SourceLink key={item.id} item={item} />)}</div>}
+      </section>
+      {source.calculation && <section className="panel content-panel vm-section" aria-label="已保存测算">
+        <h2>已保存测算</h2><Breakdown value={source.calculation} />
+      </section>}
+      <FormDiscussion key={recordId} title="询问测算依据" capabilityId="value.measure" contextId={recordId} fields={{ previewInput: draftCalculation?.input }} />
+      {calculate?.enabled && <section className="panel content-panel vm-section" aria-label="复算研发价值">
+        <h2>{source.calculation ? '重新测算' : '复算研发价值'}</h2>
+        <form onSubmit={event => preview(event, 'value.calculate', {
+          method: calculation.method, quantity: Number(calculation.quantity),
+          actualQuantity: Number(priceDifference ? calculation.quantity : calculation.actualQuantity),
+          quantityUnit, incrementalCost: Number(calculation.incrementalCost), evidence: calculation.evidence,
+        })}>
+          <fieldset className="form-grid vm-fields" disabled={busy}>
+            <label className="field"><span>测算方法</span><select required value={calculation.method} onChange={event => updateCalculation('method', event.target.value)}>
+              <option value="">选择测算方法</option><option>价格差法</option><option>效率换算法</option>
+            </select></label>
+            <label className="field"><span>计量单位</span><input value={unitLabel(quantityUnit)} readOnly /></label>
+            <label className="field"><span>{priceDifference ? '可比工作量' : '基准工作量'}</span><input type="number" step="any" min="0" required value={calculation.quantity} onChange={event => updateCalculation('quantity', event.target.value)} /></label>
+            {calculation.method === '效率换算法' && <label className="field"><span>实际工作量</span><input type="number" step="any" min="0" required value={calculation.actualQuantity} onChange={event => updateCalculation('actualQuantity', event.target.value)} /></label>}
+            <label className="field"><span>增量投入{record.currency && `（${record.currency}）`}</span><input type="number" step="any" min="0" required value={calculation.incrementalCost} onChange={event => updateCalculation('incrementalCost', event.target.value)} /></label>
+            <label className="field wide-field"><span>比较依据</span><textarea required rows={3} value={calculation.evidence} onChange={event => updateCalculation('evidence', event.target.value)} /></label>
+          </fieldset>
+          <button className={draftCalculation ? 'button' : 'primary'} disabled={busy || !quantityUnit} type="submit">复算</button>
+          {!quantityUnit && <button className="text-button" type="button" onClick={() => open(record.id)}>查看计价依据</button>}
+        </form>
+        {draftCalculation?.calculation && <div className="vm-preview">
+          <Breakdown value={draftCalculation.calculation} />
+          <button className="primary" type="button" disabled={busy} onClick={() => save(draftCalculation, record.version)}>保存测算结果</button>
+        </div>}
+      </section>}
+      {(confirm?.enabled || claims.length > 0) && <section className="panel content-panel vm-section" aria-label="研发价值确认">
+        <h2>研发价值确认</h2>
+        {confirm?.enabled && (usages.length ? <form onSubmit={event => preview(event, 'value.confirm', {
+          usageId, share: Number(confirmation.share) / 100, reason: confirmation.reason,
+        })}>
+          <fieldset className="form-grid vm-fields" disabled={busy}>
+            <label className="field"><span>实际版本使用记录</span><select required value={usageId} onChange={event => updateConfirmation('usageId', event.target.value)}>
+              <option value="">选择使用记录</option>{usages.map(usage => <option key={usage.id} value={usage.id}>{usage.title}</option>)}
+            </select></label>
+            <label className="field"><span>归因比例（%）</span><input type="number" step="any" min="0" max="100" required value={confirmation.share} onChange={event => updateConfirmation('share', event.target.value)} /></label>
+            {selectedUsage && <div className="vm-links wide-field"><SourceLink item={selectedUsage} /><SourceLink item={selectedUsage.usedVersion} />{selectedUsage.environment && <SourceLink item={selectedUsage.environment} />}{selectedUsage.evidence.map(item => <SourceLink key={item.id} item={item} />)}<small>{[selectedUsage.reportedDate, selectedUsage.description].filter(Boolean).join(' · ')}</small></div>}
+            <label className="field wide-field"><span>复核意见</span><textarea required rows={3} value={confirmation.reason} onChange={event => updateConfirmation('reason', event.target.value)} /></label>
+          </fieldset>
+          <button className={draftClaim ? 'button' : 'primary'} disabled={busy} type="submit">核对归因金额</button>
+        </form> : <p>请登记该测算范围的实际版本使用记录。</p>)}
+        {draftClaim?.claim && <div className="vm-preview">
+          <p>本次确认金额 <strong>{amount(draftClaim.claim.amount, draftClaim.claim.currency)}</strong></p>
+          <button className="primary" type="button" disabled={busy} onClick={() => save(draftClaim, record.version)}>确认研发价值</button>
+        </div>}
+        {claims.length > 0 && <>
+          <ul className="vm-claims">{claims.map(claim => <li key={claim.id}><SourceLink item={claim} />
+            <strong>{amount(claim.amount, claim.currency)}</strong>{claim.share != null && <small>归因 {decimal.format(claim.share * 100)}%</small>}</li>)}</ul>
+          {usages.filter(usage => source.confirmedUsageIds.includes(usage.id)).map(usage => <div className="vm-links" key={usage.id}>
+            <strong>实际使用记录</strong><SourceLink item={usage} /><SourceLink item={usage.usedVersion} />
+            {usage.evidence.map(item => <SourceLink key={item.id} item={item} />)}
+          </div>)}
+        </>}
+      </section>}
+    </HistoryWorkspace>
   </div>;
 }

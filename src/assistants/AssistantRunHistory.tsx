@@ -2,7 +2,7 @@ import AssistantReplyBody from './AssistantReplyBody.tsx';
 import AssistantProcessTrace from './AssistantProcessTrace.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/api.js';
-import ConversationHistory from '../conversations/ConversationHistory.tsx';
+import ConversationHistory, { usePageHistoryOpen } from '../conversations/ConversationHistory.tsx';
 import AssistantReplyActions, { type ReplyMeta } from './AssistantReplyActions.tsx';
 import { LoadedSkills } from '../skills/TurnSkillPicker.tsx';
 
@@ -33,12 +33,13 @@ export default function AssistantRunHistory({ capabilityId, contextId, latestRes
   onContinue?: (description: string, turns: { question: string; answer: string }[], result: RunResult) => void;
   initialRunId?: string;
 }) {
-  const [open, setOpen] = useState(true);
+  const open = usePageHistoryOpen();
   const [runs, setRuns] = useState<Run[]>([]);
   const [activeId, setActiveId] = useState(initialRunId || '');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const detail = useRef<HTMLElement>(null);
   const request = useRef(0);
   const scope = JSON.stringify([capabilityId, contextId]);
   const [loadedScope, setLoadedScope] = useState('');
@@ -83,9 +84,12 @@ export default function AssistantRunHistory({ capabilityId, contextId, latestRes
   }
 
   return <>
-    <ConversationHistory layout="record" label="助手办理历史" threads={visible} activeId={activeId} disabled={loading} onChoose={setActiveId}
+    <ConversationHistory layout="record" label="助手办理历史" threads={visible} activeId={activeId} disabled={loading} onChoose={id => {
+        setActiveId(id);
+        if (id) requestAnimationFrame(() => detail.current?.scrollIntoView({ block: 'nearest' }));
+      }}
       emptyState={loading || error || loadedScope !== scope ? false : undefined}
-      onOpenChange={setOpen} onDeleted={id => {
+      groupTitle={capabilityId === 'governance.note' ? '助手办理历史' : undefined} onDeleted={id => {
         setRuns(prior => prior.filter(item => item.id !== id));
         if (id === activeId) setActiveId('');
       }}>
@@ -94,7 +98,7 @@ export default function AssistantRunHistory({ capabilityId, contextId, latestRes
         <button type="button" className="text-button" onClick={() => cursor ? void loadOlder() : setRetry(n => n + 1)}>重试</button></div>
         : cursor && <button type="button" className="text-button" disabled={loading} onClick={() => void loadOlder()}>更早的办理记录</button>}
     </ConversationHistory>
-    {current && !loading && <section aria-label="办理记录">
+    {current && !loading && <section ref={detail} aria-label="办理记录">
       {current.input && <><h3>本次输入</h3><p className="aw-message-content">{current.input}</p></>}
       <h3>整理结果</h3>
       <AssistantProcessTrace key={current.id} trace={current.result.replyMeta?.trace} />

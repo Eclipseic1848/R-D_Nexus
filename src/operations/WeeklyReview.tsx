@@ -1,3 +1,4 @@
+import { HistoryWorkspace } from '../conversations/ConversationHistory.tsx';
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import { DetailButton } from '../components/DetailDialog.js';
@@ -45,15 +46,17 @@ export function ProjectWeeklyReview({ accountId, projectId, back, open, refresh,
   const { data, error, retry } = useReview<ProjectWeeklyView>(root + queryDate(date));
   return <section data-tour-ready={data ? 'project-week' : undefined}>
     <button className="back-link" type="button" onClick={back}><ArrowLeft size={14} />返回项目详情</button>
-    <div className="panel content-panel">
-      <label className="field"><span>工作周</span><input type="date" value={date || data?.period.start || ''}
-        onChange={event => setDate(event.target.value)} /></label>
-      {error ? <div><p role="alert" className="error">{error}</p><button type="button" onClick={retry}>重新读取</button></div> : data
-        ? <ProjectReport key={data.period.start} path={root} initial={data} open={open} refresh={refresh}
-          canUseSkills={canUseSkills} initialRunId={date === initialDate ? initialRunId : undefined}
-          draftKey={JSON.stringify(['project-weekly-report', accountId, projectId, data.period.start])} />
-        : <p role="status">正在读取项目周报依据…</p>}
-    </div>
+    <HistoryWorkspace>
+      <div className="panel content-panel">
+        <label className="field"><span>工作周</span><input type="date" value={date || data?.period.start || ''}
+          onChange={event => setDate(event.target.value)} /></label>
+        {error ? <div><p role="alert" className="error">{error}</p><button type="button" onClick={retry}>重新读取</button></div> : data
+          ? <ProjectReport key={data.period.start} path={root} initial={data} open={open} refresh={refresh}
+            canUseSkills={canUseSkills} initialRunId={date === initialDate ? initialRunId : undefined}
+            draftKey={JSON.stringify(['project-weekly-report', accountId, projectId, data.period.start])} />
+          : <p role="status">正在读取项目周报依据…</p>}
+      </div>
+    </HistoryWorkspace>
   </section>;
 }
 

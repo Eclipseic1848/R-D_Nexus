@@ -9,7 +9,7 @@
 .conversation-history summary { display: flex; min-height: 44px; align-items: center; gap: 8px; color: var(--ink); font-size: 14px; font-weight: 650; cursor: pointer; }
 .conversation-history summary::-webkit-details-marker { display: none; }
 .conversation-history summary > svg:first-child { color: var(--primary); flex: none; }
-.conversation-history > p { margin: 8px 0; color: var(--muted); font-size: 13px; }
+.conversation-history > p, .history-group > p { margin: 8px 0; color: var(--muted); font-size: 13px; }
 .conversation-history ul { list-style: none; max-block-size: 12rem; overflow-y: auto; margin: 4px 0; padding: 0 3px 0 0; scrollbar-width: thin; }
 .conversation-history-row {
   display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center;
@@ -44,7 +44,6 @@
 
 .history-panel { min-width: 0; }
 .history-panel .conversation-history { width: 100%; }
-.record-history { width: min(100%, 22rem); justify-self: start; margin-inline-end: auto; }
 .history-heading {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   min-width: 0; min-height: 44px; width: 100%; margin: 0; padding: 0;
@@ -99,6 +98,32 @@ details[open] > .history-heading .history-unfold, details:not([open]) > .history
 .conversation-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; }
 .conversation-content > * { min-width: 0; }
 .conversation-content > button { justify-self: start; }
+/* 多块资料和表单共用一个左栏。滚动正文时仍能直接切换记录。 */
+.history-split:has(> .history-rail .history-groups:empty) { grid-template-columns: minmax(0, 1fr); }
+.history-rail:has(.history-groups:empty) { display: none; }
+.conversation-region .history-rail { margin-bottom: 0; }
+.history-group + .history-group { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.history-group > h3 { margin: 6px 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.history-business > :last-child { margin-bottom: 0; }
+.history-business [aria-label="办理记录"] { scroll-margin-block: 80px 20px; }
+.history-rail .history-groups { max-height: min(42dvh, 23rem); overflow-y: auto; scrollbar-width: thin; }
+.history-rail .history-groups ul { max-block-size: none; overflow: visible; }
+@media (min-width: 800px) {
+  @container (min-width: 661px) {
+    .conversation-region > .history-split > .history-rail {
+      align-self: stretch; min-height: 0; overflow: visible;
+    }
+    .conversation-region .history-rail > :first-child {
+      position: sticky; top: 76px; max-height: calc(100dvh - 96px);
+      overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain;
+    }
+    .history-rail .history-groups { max-height: none; overflow: visible; }
+    .conversation-region .history-heading { position: sticky; top: 0; z-index: 1; }
+    .conversation-region .history-rail :is(.conversation-history ul, .iq-history) {
+      max-block-size: none; overflow: visible;
+    }
+  }
+}
 @container (max-width: 660px) {
   .conversation-region > .history-split:has(> .history-rail) { grid-template-columns: minmax(0, 1fr); }
   .conversation-region .history-rail details:not([open]) .history-title { position: static; clip-path: none; }
