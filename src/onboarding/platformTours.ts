@@ -131,7 +131,7 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
       return [
         step('.feedback-filters label:first-child', '筛选回复评价', '先选点赞或点踩，查看对应的助手回复反馈。'),
         step('.feedback-filters label:nth-child(2)', '只看待处理反馈', '按处理状态筛选，优先复核还没有处理的反馈。'),
-        step('.feedback-entry', '展开一条反馈', '查看这次提问、原回复和用户留下的原因。'),
+        step('.feedback-entry', '查看一条反馈', '查看这次提问、原回复和用户留下的原因。'),
       ];
     case 'feedback-admin/detail':
       return [

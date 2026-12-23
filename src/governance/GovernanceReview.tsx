@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowUpRight, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api, newRequestId } from '../api/api.js';
 import { GovernanceConversation } from './GovernanceConversation.tsx';
+import { DetailButton } from '../components/DetailDialog.js';
 import type { ConversationCursor } from '../conversations/OlderConversations.tsx';
 import type { GovernanceCandidate, GovernanceField, GovernanceReference, GovernanceReview as Review } from '../../server/governance/governance-review.ts';
 import { AssistantProcessTrace, AssistantStreamFeedback, isAssistantStreamAbort, useAssistantStream } from '../assistants/AssistantStream.jsx';
@@ -140,7 +141,9 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
           {impact.fields.length > 0 && <Fields fields={impact.fields} />}
           {impact.pages.length > 0 && <div className="governance-pages">{impact.pages.map(page =>
             <RouteLink key={page.route} route={page.route} label={page.label} />)}</div>}
-          {impact.records.length > 0 && <details><summary>关联记录 · {impact.records.length} 项</summary><Records records={impact.records} /></details>}
+          {impact.records.length > 0 && <DetailButton title={impact.label} label="关联记录" trigger={`关联记录 · ${impact.records.length} 项`}>
+            <Records records={impact.records} />
+          </DetailButton>}
         </article>)}
       </section>}
       {view.canSuggest && <form className="panel content-panel" aria-label="治理核对结论" onSubmit={save}>

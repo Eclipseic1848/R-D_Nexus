@@ -245,7 +245,7 @@
 }
 
 .rna-material-history summary,
-.rna-evidence summary {
+.rna-evidence > button {
   width: fit-content;
   display: flex;
   align-items: center;
@@ -254,8 +254,7 @@
   color: var(--primary);
 }
 
-.rna-material-history summary::-webkit-details-marker,
-.rna-evidence summary::-webkit-details-marker {
+.rna-material-history summary::-webkit-details-marker {
   display: none;
 }
 
@@ -502,34 +501,30 @@
   font-size: 12px;
 }
 
-.rna-evidence summary span {
+.rna-evidence > button span {
   color: var(--ink-soft);
 }
 
-.rna-evidence details[open] summary svg:last-child {
-  transform: rotate(90deg);
-}
-
-.rna-evidence ul {
+.rna-citations {
   list-style: none;
   margin: 9px 0 0;
   padding: 0;
 }
 
-.rna-evidence li {
+.rna-citations li {
   padding: 8px 9px;
   border-left: 2px solid var(--focus);
   margin-top: 7px;
   background: var(--primary-tint);
 }
 
-.rna-evidence small {
+.rna-citations small {
   display: block;
   margin-top: 3px;
   color: var(--ink-soft);
 }
 
-.rna-evidence blockquote {
+.rna-citations blockquote {
   margin: 6px 0 0;
   line-height: 1.6;
   white-space: pre-wrap;

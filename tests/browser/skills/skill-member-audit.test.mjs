@@ -110,8 +110,9 @@ test('员工在窄屏用键盘搜索、收藏、回查和就地恢复读取', { 
 
   await press(page.getByRole('button', { name: '打开导航' }));
   await openSidebarItem(page, '平台能力', 'Skill 中心');
-  await press(page.getByRole('button', { name: '查看技能详情' }));
-  const detail = page.getByRole('region', { name: '技能详情' });
+  const trigger = page.getByRole('button', { name: '查看技能详情' });
+  await press(trigger);
+  const detail = page.getByRole('dialog', { name: '技能详情' });
   await press(detail.getByRole('button', { name: '重新读取详情' }));
   assert.equal(await detail.getByRole('link', { name: '原件检查说明' }).getAttribute('href'), 'https://example.invalid/reference');
   const table = detail.getByRole('region', { name: '办理方法表格' });
@@ -119,6 +120,8 @@ test('员工在窄屏用键盘搜索、收藏、回查和就地恢复读取', { 
   assert.equal(await table.getByRole('cell', { name: '已签字' }).count(), 1);
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
+    const bounds = await detail.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= 844);
     const dimensions = await table.evaluate(node => ({
       tableScroll: node.scrollWidth, tableWidth: node.clientWidth, pageScroll: document.documentElement.scrollWidth,
     }));
@@ -129,6 +132,8 @@ test('员工在窄屏用键盘搜索、收藏、回查和就地恢复读取', { 
       await page.waitForFunction(node => node.scrollLeft > 0, await table.elementHandle(), { timeout: 2000 });
     }
   }
+  await press(detail.getByRole('button', { name: '关闭技能详情' }));
+  assert.ok(await trigger.evaluate(node => node === document.activeElement));
   await press(page.getByRole('button', { name: '收藏并启用：' + skill.displayName, exact: true }));
   await press(page.getByRole('button', { name: '在需求分析中使用' }));
   const retry = page.getByRole('button', { name: '重新读取办理方法' });

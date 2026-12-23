@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { DetailButton } from '../components/DetailDialog.tsx';
 import { ArrowRight, CheckCircle2, FileText, Flag } from 'lucide-react';
 import { qualitySummary, financialGroups, applicationCasesFor } from './metrics';
 import { isA, titleOf } from '../api/api';
@@ -22,18 +23,20 @@ function FinanceInsights({ record, records, open, catalog }) {
   const scopeLabel = (id, field) => id ? (byId.has(id) ? titleOf(byId.get(id)) : `${field}记录不可查看`) : `${field}未填写`;
   return <section className="panel">
     <div className="panel-title"><div><h2>投入与核算口径</h2><p>按归属、统计期间、币种与核算口径分组</p></div></div>
-    <div className="finance-groups">{groups.map(group => <details key={group.key}>
-      <summary>
+    <div className="finance-groups">{groups.map(group => <DetailButton key={group.key} className="finance-group"
+      title={`${catalog.classes[group.type]?.name} · ${amountText(group.amount)} ${group.currency}`} label="组成记录"
+      trigger={<>
         <span>{catalog.classes[group.type]?.name}</span>
         <b>{amountText(group.amount)} <small>{group.currency}</small></b>
         <span>{scopeLabel(group.owner, '归属')} · {scopeLabel(group.period, '期间')}</span>
         <span>{[group.tax, group.basis, `${group.records.length} 条组成记录`].filter(Boolean).join(' · ')}</span>
-      </summary>
-      <ul>{group.records.map(item => <li key={item.id}>
+      </>}>
+      <p>{scopeLabel(group.owner, '归属')} · {scopeLabel(group.period, '期间')} · {group.records.length} 条组成记录</p>
+      <ul className="finance-records">{group.records.map(item => <li key={item.id}>
         <button type="button" className="link" onClick={() => open(item.id)}>{titleOf(item)}</button>
         <span>{Number.isFinite(item.data.amount) ? `${amountText(item.data.amount)} ${group.currency}` : '金额未填写'}</span>
       </li>)}</ul>
-    </details>)}</div>
+    </DetailButton>)}</div>
   </section>;
 }
 

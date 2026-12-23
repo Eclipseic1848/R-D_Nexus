@@ -1,5 +1,6 @@
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
+import { DetailButton } from '../components/DetailDialog.js';
 import { ArrowLeft, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -170,11 +171,12 @@ function ProjectReport({ path, initial, open, refresh, draftKey, canUseSkills, i
       return <section key={category}>
         <h3>{category}</h3>
         {!facts.length && <p className="muted">本周暂无相应记录。</p>}
-        {facts.map((item, index) => <details key={index}>
-          <summary>{item.text}</summary>
+        {facts.map((item, index) => <DetailButton key={index} className="text-button weekly-fact" trigger={item.text}
+          title={category} label="周报依据">
+          <p>{item.text}</p>
           <div className="button-row">{item.references.map(reference => <button type="button" key={reference.id}
             onClick={() => open(reference.id)}>{reference.title}</button>)}</div>
-        </details>)}
+        </DetailButton>)}
       </section>;
     })}
     <form onSubmit={submit}>
@@ -245,8 +247,7 @@ const intakeColumns = [
 ] as const;
 
 function IntakeDetails({ person, open }: { person: IntakePerson; open: SharedProps['open'] }) {
-  return <details>
-    <summary>查看投入明细</summary>
+  return <DetailButton title={person.title} label="投入明细" trigger="查看投入明细">
     {person.crossWeek && <p>跨周安排保留整段计划，单列在明细中。</p>}
     {!!person.incomplete && <p>{person.incomplete} 条人时待核对。</p>}
     {person.missing.map(item => <p key={item.id}>可查范围内暂无对应的已提交或已确认日报：<button type="button" className="text-button"
@@ -258,7 +259,7 @@ function IntakeDetails({ person, open }: { person: IntakePerson; open: SharedPro
         + types[entry.kind] + ' ' + hours(entry.hours)}
     </p>)}
     {!person.entries.length && <p>此周暂无可查的工作安排或日报。</p>}
-  </details>;
+  </DetailButton>;
 }
 
 export function DepartmentWeeklyReview({ back, open, fromAllocations }: SharedProps & { fromAllocations: boolean }) {

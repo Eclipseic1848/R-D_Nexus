@@ -1,3 +1,4 @@
+.weekly-fact.text-button{display:block;text-align:left;white-space:normal;overflow-wrap:anywhere;margin:4px 0;line-height:1.6}
 .weekly-proposal{margin-top:16px;padding:16px;border:1px solid var(--border);border-radius:7px;background:var(--surface-soft)}
 .weekly-proposal h3{margin-top:0}
 #weekly-instruction{display:block;width:100%}
@@ -11,5 +12,4 @@
   .weekly-intake-people dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;margin:12px 0}
   .weekly-intake-people dt{color:var(--muted);font-size:12px}
   .weekly-intake-people dd{margin:3px 0 0;font-size:13px}
-  .weekly-intake-people details{overflow-wrap:anywhere}
 }

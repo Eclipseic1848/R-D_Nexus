@@ -65,19 +65,12 @@
 }
 
 .rao-attachment-heading a,
-.rao-content summary {
+.rao-content .text-button {
   color: var(--primary);
   font-size: 12px;
 }
 
-.rao-content details {
-  margin-top: 7px;
-}
-
-.rao-content summary {
-  cursor: pointer;
-  width: fit-content;
-}
+.rao-content .text-button { margin-top: 7px; }
 
 .rao-quotes {
   display: grid;

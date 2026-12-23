@@ -1,3 +1,5 @@
+import { flushSync } from 'react-dom';
+import { DetailDialog } from '../components/DetailDialog.tsx';
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
@@ -38,11 +40,18 @@ function AssessmentField({ label, value }) {
 }
 
 function Evidence({ evidence, thread, inline = false }) {
+  const [open, setOpen] = useState(false);
   if (!evidence?.length) return null;
+  function locate(id) {
+    flushSync(() => setOpen(false));
+    document.getElementById('rna-message-' + id)?.focus();
+  }
   return <div className="rna-evidence" aria-label="判断依据">
-    <details>
-      <summary><FileText size={14} />查看依据 <span>{evidence.length} 条</span><ChevronRight size={14} /></summary>
-      <ul>{evidence.map((item, index) => {
+    <button type="button" className="text-button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <FileText size={14} />查看依据 <span>{evidence.length} 条</span><ChevronRight size={14} />
+    </button>
+    {open && <DetailDialog title="判断依据" onDismiss={() => setOpen(false)}>
+      <ul className="rna-citations">{evidence.map((item, index) => {
         const message = thread?.messages?.find(row => row.role === 'user' && row.id === item.sourceId);
         const material = thread?.materials?.find(file => file.excerpts?.some(part => part.id === item.sourceId));
         const href = material && materialUrl(material);
@@ -51,12 +60,12 @@ function Evidence({ evidence, thread, inline = false }) {
           <small>{[item.locator, ...(item.fields || []).map(field => assessmentLabels[field])].filter(Boolean).join(' · ')}</small>
           <blockquote>{item.quote}</blockquote>
           {message && (inline ? <details><summary>查看对话原文</summary><blockquote>{message.content}</blockquote></details>
-            : <button className="text-button" type="button" onClick={() => document.getElementById('rna-message-' + message.id)?.focus()}>
+            : <button className="text-button" type="button" onClick={() => locate(message.id)}>
               定位对话原文<ArrowUpRight size={14} /></button>)}
           {href && <a className="text-button" href={href} download>打开原件<ArrowUpRight size={14} /></a>}
         </li>;
       })}</ul>
-    </details>
+    </DetailDialog>}
   </div>;
 }
 
