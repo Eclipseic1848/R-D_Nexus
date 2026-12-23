@@ -45,18 +45,18 @@ function FeedbackDetail({ item, notice, onDismiss, onRefresh }: {
   return <DetailDialog title={item.assistant} label="反馈详情" busy={saving} onDismiss={onDismiss}>
     {notice && <p role="status">{notice}</p>}
     <div className="feedback-context" data-tour-page={detail ? 'feedback-admin/detail' : undefined}>
-    {!detail && !error && <p role="status">正在读取这条对话…</p>}
-    {detail && <>
-      <dl>
-        <div><dt>本次评价</dt><dd>{detail.rating === 'up' ? '点赞' : '点踩'}</dd></div>
-        <div><dt>用户提问</dt><dd>{detail.question || '未记录'}</dd></div>
-        <div><dt>助手回复</dt><dd>{detail.answer ? <AssistantReplyBody text={detail.answer} /> : '未记录'}</dd></div>
-        {detail.reason && <div><dt>评价原因</dt><dd>{detail.reason}</dd></div>}
-      </dl>
-      {detail.status === 'pending' && <button type="button" disabled={saving} onClick={() => void resolve()}>
-        {saving ? '正在保存…' : '标为已处理'}</button>}
-    </>}
-    {error && <div role="alert" className="error"><p>{error}</p>{!detail && <button type="button" onClick={() => setRetry(n => n + 1)}>重试</button>}</div>}
+      {!detail && !error && <p role="status">正在读取这条对话…</p>}
+      {detail && <>
+        <dl>
+          <div><dt>本次评价</dt><dd>{detail.rating === 'up' ? '点赞' : '点踩'}</dd></div>
+          <div><dt>用户提问</dt><dd>{detail.question || '未记录'}</dd></div>
+          <div><dt>助手回复</dt><dd>{detail.answer ? <AssistantReplyBody text={detail.answer} /> : '未记录'}</dd></div>
+          {detail.reason && <div><dt>评价原因</dt><dd>{detail.reason}</dd></div>}
+        </dl>
+        {detail.status === 'pending' && <button type="button" disabled={saving} onClick={() => void resolve()}>
+          {saving ? '正在保存…' : '标为已处理'}</button>}
+      </>}
+      {error && <div role="alert" className="error"><p>{error}</p>{!detail && <button type="button" onClick={() => setRetry(n => n + 1)}>重试</button>}</div>}
     </div>
   </DetailDialog>;
 }

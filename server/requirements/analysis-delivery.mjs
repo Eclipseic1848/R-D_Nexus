@@ -4,6 +4,8 @@ import { renderOffice } from '../artifacts/office.mjs';
 import { currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 
 const formats = {
+  pdf: { pattern: /\bpdf\b/iu, label: 'PDF', title: '需求评估报告', mime: 'application/pdf' },
+  pptx: { pattern: /\b(?:pptx?|powerpoint)\b|演示文稿|幻灯片/iu, label: 'PPT', title: '需求评估汇报', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' },
   docx: { pattern: /\b(?:word|docx)\b/iu, label: 'Word', title: '需求评估报告', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
   xlsx: { pattern: /\b(?:excel|xlsx)\b/iu, label: 'Excel', title: '需求清单', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
 };
@@ -16,8 +18,8 @@ export function artifactType(format) {
   return formats[format].mime;
 }
 
-const writeFile = /导出|输出|下载|生成|制作|做成|制成|整理成|转(?:换)?[为成]|另存|(?:给我|发我|只要|来|我要|提供|做)\s*(?:一[份个]|(?=word|excel|xlsx|docx))/iu;
-const convertFormat = /(?:转(?:换)?|改|换)[为成]\s*(?=word|docx|excel|xlsx)/iu;
+const writeFile = /导出|输出|下载|生成|制作|做成|制成|整理成|转(?:换)?[为成]|另存|(?:给我|发我|只要|来|我要|提供|做)\s*(?:一[份个]|(?=word|excel|xlsx|docx|pdf|pptx?|powerpoint|演示文稿|幻灯片))/iu;
+const convertFormat = /(?:转(?:换)?|改|换)[为成]\s*(?=word|docx|excel|xlsx|pdf|pptx?|powerpoint|演示文稿|幻灯片)/iu;
 const changeLayout = /改[为成]|换成|修改|更新标题|增加|新增|添加|加[上个一]|单列|单独|另[开建列起]|去掉|移除|删[去除]|不含|保留|合并|放回|并回|取消/u;
 const businessContext = /客户(?:希望|要求|需要|提出)|系统(?:应|需|能|可|支持)|用户可|支持(?:直接)?(?:导出|下载|生成)|(?:自动|定时)(?:生成|导出)|功能需求|需求(?:是|[：:])|导出.{0,10}功能/u;
 
@@ -28,17 +30,17 @@ function requestedFormats(history, message) {
   let inferred;
   for (const part of message.split(/[，,。；;！!\n]/u).map(value => value.trim())) {
     if (businessContext.test(part) || /如何|怎么|为什么|可[以供]?(?:复制|粘贴)的?.{0,8}正文/u.test(part)) continue;
-    if (/(?:不必|无需|不要|不用|别|不需要)\s*(?:再|帮我|给我|直接)?\s*(?:导出|生成|制作|输出|下载|word|excel|xlsx|docx)/iu.test(part)) continue;
+    if (/(?:不必|无需|不要|不用|别|不需要)\s*(?:再|帮我|给我|直接)?\s*(?:导出|生成|制作|输出|下载|word|excel|xlsx|docx|pdf|pptx?|powerpoint|演示文稿|幻灯片)/iu.test(part)) continue;
     if (/[?？]|吗$/u.test(part) && !/你能|帮我|给我|请把/u.test(part)) continue;
     const convert = convertFormat.exec(part);
     const operation = writeFile.exec(part);
     const edit = changeLayout.test(part);
-    if (!operation && !edit && !/^(?:word|excel|docx|xlsx)$/iu.test(part)) continue;
+    if (!operation && !edit && !/^(?:word|excel|docx|xlsx|pdf|pptx?|powerpoint|演示文稿|幻灯片)$/iu.test(part)) continue;
     // “把 Excel 转成 Word”只生成目标格式，不重复交付原格式。
     const output = convert ? part.slice(convert.index) : operation && !edit ? part.slice(operation.index) : part;
     for (const [format, spec] of Object.entries(formats)) if (spec.pattern.test(output)) targets.add(format);
     if (last && edit && !/需求标题|需求名称|需求描述/u.test(part)
-      && /标题|列名|一列|工作表|待确认|待澄清|待核实|上(?:个|一版)文件/u.test(part)) {
+      && /标题|列名|一列|工作表|待确认|待澄清|待核实|模板|上(?:个|一版)文件/u.test(part)) {
       inferred = /工作表|列名|一列|主表/u.test(part) && history.some(f => f.format === 'xlsx') ? 'xlsx' : last.format;
     }
   }
@@ -47,13 +49,16 @@ function requestedFormats(history, message) {
 }
 
 // 仅从当前用户指令提取文件操作。附件、模型答复和旧消息中的示例都不能发起导出。
-export function planDelivery(thread, message, requested) {
+export function planDelivery(thread, message, requested, template) {
+  if (template !== undefined && !['full', 'brief'].includes(template)) {
+    throw Object.assign(new Error('请选择完整评估或汇报摘要模板。'), { status: 400 });
+  }
   const history = artifactHistory(thread);
   let targets = requested;
   if (targets !== undefined) {
-    if (!Array.isArray(targets) || !targets.length || targets.length > 2 || new Set(targets).size !== targets.length
+    if (!Array.isArray(targets) || !targets.length || targets.length > Object.keys(formats).length || new Set(targets).size !== targets.length
       || targets.some(f => typeof f !== 'string' || !Object.hasOwn(formats, f))) {
-      throw Object.assign(new Error('请选择 Word 或 Excel。'), { status: 400 });
+      throw Object.assign(new Error('请选择 Word、Excel、PDF 或 PPT。'), { status: 400 });
     }
   } else {
     targets = requestedFormats(history, message);
@@ -61,6 +66,9 @@ export function planDelivery(thread, message, requested) {
   }
   const title = /(?<!副)标题(?:请)?(?:改为|改成|换成|设为|用|为|[：:])\s*[《「“"]?([^》」”"。，；\n]{1,80})/u.exec(message)?.[1]?.trim();
   const edits = {};
+  if (template) edits.template = template;
+  else if (/汇报摘要|精简版|摘要模板/u.test(message)) edits.template = 'brief';
+  else if (/完整评估|完整版|完整模板/u.test(message)) edits.template = 'full';
   for (const [key, label] of Object.entries({
     owner: '负责人|责任人|经办人', department: '负责部门|责任部门|牵头部门', includeEvidence: '出处|引用|证据',
     includeEstimates: '投入依据|估算|估算字段',
@@ -91,7 +99,10 @@ export async function prepareDelivery(threadId, plan, analysis, analysisTurn, re
   }
   const files = [];
   for (const entry of plan.targets) {
-    const { format, title, version, options } = entry;
+    const { format, title, version } = entry;
+    // 模板只给出版式默认值。修改标题沿用上版模板，明确要求保留的字段优先。
+    const options = entry.options?.template === 'brief'
+      ? { includeEstimates: false, includeEvidence: false, ...entry.options } : entry.options || {};
     currentAssistantUsage()?.status('正在生成并检查 ' + formats[format].label + ' 文件');
     // 版式排除投入或出处时，不通过核对说明重新带出原文和金额。
     const checks = options.includeEvidence !== false && options.includeEstimates !== false
@@ -117,9 +128,9 @@ export async function prepareDelivery(threadId, plan, analysis, analysisTurn, re
 export function analysisText(text) {
   if (typeof text !== 'string') return text;
   // 只过滤虚构的交付动作，不改写“系统已支持导出 Excel”等能力判断。流式片段的末尾空格也要保留。
-  const link = /sandbox:|\/mnt\/data\/|https?:\/\/\S+\.(?:docx|xlsx)|\[[^\]]*(?:下载|word|excel|docx|xlsx)[^\]]*\]\(|下载(?:链接|地址)\s*[：:]/iu;
-  const promise = /^\s*(?:我(?:已|会|将|能|可以|无法|不能|不支持).{0,12}|(?:已(?:经)?|将|马上|正在|稍后)(?:为[你您]|帮[你您]|按要求)?)(?:发[送到往]|传到|上传至|导出|生成|提供|下载|输出|创建|制作|整理成|保存为).{0,26}(?:word|excel|xlsx|docx|文件|网盘|邮箱|邮件|链接)/iu;
-  const result = /^\s*(?:(?:word|excel|xlsx|docx|文件).{0,12}(?:已生成|已导出|已发送|已上传|可下载|点击下载)|(?:请)?点击.{0,10}下载)/iu;
+  const link = /sandbox:|\/mnt\/data\/|https?:\/\/\S+\.(?:docx|xlsx|pptx?|pdf)|\[[^\]]*(?:下载|word|excel|docx|xlsx|pdf|pptx?|powerpoint|演示文稿|幻灯片)[^\]]*\]\(|下载(?:链接|地址)\s*[：:]/iu;
+  const promise = /^\s*(?:我(?:已|会|将|能|可以|无法|不能|不支持).{0,12}|(?:已(?:经)?|将|马上|正在|稍后)(?:为[你您]|帮[你您]|按要求)?)(?:发[送到往]|传到|上传至|导出|生成|提供|下载|输出|创建|制作|整理成|保存为).{0,26}(?:word|excel|xlsx|docx|pdf|pptx?|powerpoint|演示文稿|幻灯片|文件|网盘|邮箱|邮件|链接)/iu;
+  const result = /^\s*(?:(?:word|excel|xlsx|docx|pdf|pptx?|powerpoint|演示文稿|幻灯片|文件).{0,12}(?:已生成|已导出|已发送|已上传|可下载|点击下载)|(?:请)?点击.{0,10}下载)/iu;
   return text.split(/(?<=[。！？；\n])/u).map(part => {
     const clauses = part.split(/(?<=[，,])/u);
     const kept = clauses.filter(clause => !link.test(clause) && !promise.test(clause) && !result.test(clause));

@@ -1,0 +1,28 @@
+.analysis-export-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 16px; }
+.analysis-export-options label { display: grid; gap: 6px; }
+.analysis-export-options p { grid-column: 1 / -1; margin: 0; color: var(--muted); }
+.analysis-export-options > button { grid-column: 1 / -1; justify-self: end; }
+.analysis-artifact, .artifact-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.analysis-artifact { margin-top: 9px; }
+.analysis-artifact .rna-artifact { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.analysis-artifact > button { min-height: 36px; }
+.artifact-actions .primary { margin-inline-start: auto; }
+.artifact-actions span { font-size: 13px; }
+.artifact-content {
+  margin-top: 14px;
+  overflow: auto;
+  max-height: 54dvh;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overscroll-behavior: contain;
+}
+.artifact-content h3 { margin: 0 0 12px; }
+.artifact-content p, .artifact-content td { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.9; }
+.artifact-content table { border-collapse: collapse; }
+.artifact-content :is(th, td) { min-width: 9rem; vertical-align: top; padding: 7px 9px; border: 1px solid var(--border); }
+.artifact-content th { background: var(--primary-tint); }
+@media (max-width: 600px) {
+  .artifact-actions button { min-height: 40px; padding-inline: 9px; }
+  .artifact-content { padding: 10px; }
+}

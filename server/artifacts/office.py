@@ -39,6 +39,36 @@ def entries(data, options):
         yield fields, references
 
 
+def narrative_keys(options):
+    keys = ["description", "scope", "acceptanceCriteria", "capability", "feasibility"]
+    if options.get("template") == "brief":
+        keys = ["feasibility", "scope", "acceptanceCriteria"]
+    keys.extend(key for key in ("owner", "department") if options.get(key))
+    if options.get("includeEstimates", True):
+        keys.extend(ESTIMATES)
+    if not options.get("separateQuestions"):
+        keys.append("missingInformation")
+    return keys
+
+
+def sections(data, items, options):
+    # 固定版式和演示文稿使用与 Word 相同的字段、引用过滤和待确认分组。
+    result = [{"heading": data["title"], "lines": [data.get("summary") or f"共 {len(items)} 项需求"]}]
+    keys = narrative_keys(options)
+    for item, references in items:
+        lines = [LABELS[k] + "　" + item[k] for k in keys if item[k]]
+        if options.get("includeEvidence", True):
+            for fields, source, location, quote in references:
+                lines.append(" · ".join(p for p in ("出处", source, location, fields) if p))
+                if quote:
+                    lines.append(quote)
+        result.append({"heading": f'{item["index"]}. {item["title"]}', "lines": lines})
+    if options.get("separateQuestions"):
+        lines = [f'{i["index"]}. {i["title"]}　{i["missingInformation"]}' for i, _ in items if i["missingInformation"]]
+        result.append({"heading": "待确认事项", "lines": lines or ["本次评估未列待确认事项。"]})
+    return result
+
+
 def word(data, items, options):
     from docx import Document
     from docx.oxml import OxmlElement
@@ -74,12 +104,7 @@ def word(data, items, options):
         doc.add_heading("分析摘要", level=1)
         doc.add_paragraph(text(data["summary"]))
     doc.add_heading("需求清单", level=1)
-    keys = ["description", "scope", "acceptanceCriteria", "capability", "feasibility"]
-    keys.extend(key for key in ("owner", "department") if options.get(key))
-    if options.get("includeEstimates", True):
-        keys.extend(ESTIMATES)
-    if not options.get("separateQuestions"):
-        keys.append("missingInformation")
+    keys = narrative_keys(options)
     for item, references in items:
         doc.add_heading(f'{item["index"]}. {item["title"]}', level=2)
         for key in keys:
@@ -165,7 +190,9 @@ def excel(data, items, options):
         sheet.auto_filter.ref = sheet.dimensions
 
     aliases = {label: key for key, label in LABELS.items()}
-    columns = [aliases.get(key, key) for key in options.get("columns") or DEFAULT_COLUMNS]
+    default = ("index", "title", "feasibility", "scope", "acceptanceCriteria", "estimates", "missingInformation") \
+        if options.get("template") == "brief" else DEFAULT_COLUMNS
+    columns = [aliases.get(key, key) for key in options.get("columns") or default]
     columns.extend(key for key in ("owner", "department") if options.get(key) and key not in columns)
     if not options.get("includeEstimates", True):
         columns = [key for key in columns if key not in (*ESTIMATES, "estimates")]
@@ -208,5 +235,9 @@ def excel(data, items, options):
 if __name__ == "__main__":
     request = json.load(sys.stdin)
     settings = request["options"]
-    renderer = {"docx": word, "xlsx": excel}[request["format"]]
-    sys.stdout.buffer.write(renderer(request, list(entries(request, settings)), settings))
+    items = list(entries(request, settings))
+    if request["format"] in ("pdf", "pptx"):
+        json.dump(sections(request, items, settings), sys.stdout, ensure_ascii=False)
+    else:
+        renderer = {"docx": word, "xlsx": excel}[request["format"]]
+        sys.stdout.buffer.write(renderer(request, items, settings))

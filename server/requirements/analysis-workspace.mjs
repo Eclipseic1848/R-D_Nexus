@@ -99,7 +99,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
       const file = artifactHistory(thread).find(item => item.id === fileId);
       const content = file && store.analysisMaterial(thread.id, file.id);
       if (!content) fail(404, '找不到这份成果文件');
-      return { name: file.name, type: artifactType(file.format), content };
+      return { name: file.name, format: file.format, type: artifactType(file.format), content };
     },
     forConfirmation(username, id, user) {
       if (busyUsers.has(username)) fail(409, '等本轮分析完成后再确认结果');
@@ -129,7 +129,7 @@ export function createAnalysisWorkspace(store, learning, canReadSources = () => 
       };
 
       if (!canReadSources(user, thread)) fail(403, '当前账号已无权读取本次分析使用的来源，请重新分析');
-      const plan = planDelivery(thread, message, input.exportFormats);
+      const plan = planDelivery(thread, message, input.exportFormats, input.exportTemplate);
       const historyReply = !files.length && !plan && skillHistory(thread.messages, message);
       const reportReply = !files.length && !plan && thread.analysis?.requirements?.length
         && /^(?:请|帮我)?(?:查看|核对|检查|列出|给出|显示|生成)(?:当前|已有|本次)?(?:需求评估核对报告|评估完整性|报告完整性|完整需求清单)[。！？?]?$/u.test(message)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
-import { renderOffice } from '../../server/artifacts/office.mjs';
+import { previewOffice, renderOffice } from '../../server/artifacts/office.mjs';
 
 const input = {
   title: '质检与归档', summary: '先复核，再归档。',
@@ -16,6 +16,32 @@ const input = {
     { title: '归档', description: '#REF!', scope: '已复核记录', hours: 0 },
   ],
 };
+
+test('PDF 与 PPT 长段落分页后中文正文、出处和页序可回读，摘要排除未选字段', async () => {
+  const scope = '零件复核与联合检验，保留编号。'.repeat(154) + '末页交接 ABC-019';
+  for (const format of ['pdf', 'pptx']) {
+    const bytes = await renderOffice({ ...input, format, requirements: [{ ...input.requirements[0], scope }],
+      options: { includeEstimates: false, separateQuestions: true } });
+    assert.equal(bytes.subarray(0, 2).toString(), format === 'pdf' ? '%P' : 'PK');
+    const { pages } = await previewOffice(format, bytes);
+    assert.ok(pages.length >= 2);
+    const text = pages.map(({ lines }, i) => {
+      assert.equal(lines[0].replace(/\s/gu, ''), '需求分析/' + (i + 1) + '·' + pages.length);
+      return lines.slice(1).join('');
+    }).join('');
+    assert.ok(text.includes(scope));
+    assert.match(text, /采购书.txt · 第 6 行/u);
+    assert.match(text, /待确认事项.*谁负责签发/u);
+    assert.doesNotMatch(text, /报价单|3200|16 人时/u);
+  }
+  for (const format of ['pdf', 'pptx', 'docx', 'xlsx']) {
+    const bytes = await renderOffice({ ...input, format, options: { template: 'brief', includeEstimates: false, includeEvidence: false } });
+    const body = JSON.stringify(await previewOffice(format, bytes));
+    assert.match(body, /排期待定/u);
+    assert.doesNotMatch(body, /报价单|采购书|3200|=1\+2/u);
+  }
+  await assert.rejects(previewOffice('pdf', Buffer.from('无效文件')), { status: 503 });
+});
 
 // 独立打开实际二进制，校验包内关系、正文和工作表，而非只看文件后缀。
 function inspect(bytes, format) {
@@ -81,7 +107,7 @@ test('长文本不会被 Excel 静默截断，无法生成的格式和内容不�
   const scope = '中文说明'.repeat(8400) + '结尾';
   const result = inspect(await renderOffice({ ...input, format: 'xlsx', requirements: [{ title: '归档', scope }] }), 'xlsx');
   assert.equal(result.需求清单.slice(1).map(row => row[3]).join(''), scope);
-  await assert.rejects(renderOffice({ ...input, format: 'pdf' }));
+  await assert.rejects(renderOffice({ ...input, format: 'html' }));
   await assert.rejects(renderOffice({ ...input, format: 'docx', requirements: [] }));
   await assert.rejects(renderOffice({ ...input, format: 'xlsx', title: '无效\u0000标题' }));
 });
