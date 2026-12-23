@@ -36,7 +36,7 @@ import { recordReviewChecks, recordReviewSources } from './assistants/workflow-p
 import { makeReplayReceipt, readDiscussionBasis, replayCapabilities, replayFields } from './assistants/assistant-replay.mjs';
 import { makeBusinessReplay } from './assistants/business-replay.mjs';
 import { discussionCapabilities } from '../shared/assistants/discussion-capabilities.mjs';
-import { canReadSharedKnowledge, knowledgeReadGrant } from './knowledge/knowledge-access.ts';
+import { archivedForBusiness, canReadSharedKnowledge, knowledgeReadGrant } from './knowledge/knowledge-access.ts';
 import { isSignedPrice, signedPriceOptions } from './sales/signed-price.ts';
 import { previewRoster } from './organization/roster-preview.ts';
 import { refreshCounts } from './requirements/analysis-review.mjs';
@@ -419,7 +419,8 @@ function projectVisibleRecord(user, record, records, isVisible) {
     data[key] = Array.isArray(data[key]) ? data[key].filter(isVisible) : isVisible(data[key]) ? data[key] : null;
   }
   const maintain = !isFrozenRecord(record, records) && !systemRecords.has(record.type) && canWrite(user, record, records) && lineDraftOpen(record, records);
-  return { ...record, data, canEdit: maintain && !record.archived && !record.deleted, canDelete: maintain && !record.deleted, canRestore: maintain && !!record.deleted };
+  const archived = archivedForBusiness(record);
+  return { ...record, data, archived, canEdit: maintain && !archived && !record.deleted, canDelete: maintain && !record.deleted, canRestore: maintain && !!record.deleted };
 }
 function readableRecords(user, records) {
   const readable = records.filter(r => canRead(user, r, records));
@@ -1419,7 +1420,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           const actor = store.session(token);
           return id => {
             const row = recordById(records, id);
-            return Boolean(actor && row && !row.archived && canRead(actor, row, records));
+            return Boolean(actor && row && !row.deleted && !archivedForBusiness(row) && canRead(actor, row, records));
           };
         },
       });

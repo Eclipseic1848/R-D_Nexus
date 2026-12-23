@@ -7,6 +7,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { migrateStoreSchema } from '../../server/storage/store-schema.ts';
 import { openStore } from '../../server/storage/store.mjs';
+import { createWorkbenchTools } from '../../server/workbench/workbench-tools.ts';
+import { assistantReply } from '../../server/assistants/assistant.mjs';
 
 const password = randomBytes(18).toString('base64url');
 const schemaVersion = db => db.prepare('PRAGMA user_version').get().user_version;
@@ -42,6 +44,45 @@ test('批次封存只影响选中的记录，原文、冻结状态和既有归�
     assert.deepEqual(originals(), before);
     db.prepare('DELETE FROM record_batch_archives WHERE audit_id=?').run(batch);
     assert.deepEqual(store.records(), rows);
+  } finally {
+    store.close();
+  }
+});
+
+test('批次封存隔离专属办理和来源，保留共用记录、人员及历史原件', async () => {
+  const row = (id, type, data) => ({ id, type, data: { nameZh: id, ...data }, frozen: true, archived: false });
+  const source = (id, sourceKey) => row(id, 'SourceRecord', { sourceKey, sourceOfRecord: 'RD-SOURCE-WORKFLOW', isSynthetic: false });
+  const records = [
+    source('RD-ORIGIN-AUDIT', 'audit'), source('RD-ORIGIN-TASK', 'task'),
+    row('audit', 'AuditRecord', { auditFor: ['task', 'run'] }),
+    row('run', 'ActionExecution', { aboutEntity: ['task'], ownedBy: 'owner' }),
+    row('state', 'StateRecord', { stateOf: 'task' }),
+    row('approval', 'Approval', { reviews: 'task' }),
+    row('decision', 'Decision', { decisionAbout: 'task', ownedBy: 'owner' }),
+    row('task', 'Task', { ownedBy: 'owner' }),
+    row('owner', 'Person', {}), row('req', 'Requirement', { ownedBy: 'owner' }),
+    row('shared', 'ActionExecution', { aboutEntity: ['task', 'req'] }),
+    row('mixed', 'AuditRecord', { auditFor: ['task', 'shared'] }),
+    row('other', 'Decision', { decisionAbout: 'req', ownedBy: 'owner' }),
+    source('RD-ORIGIN-OTHER', 'other'), source('external', 'task'),
+    row('empty', 'StateRecord', { stateOf: [] }),
+  ];
+  const store = openStore(':memory:', () => records, password);
+  try {
+    store.audit('maintenance', 'record.archive', 'task', '成功');
+    store.db.exec("INSERT INTO record_batch_archives SELECT 'task',id FROM audit");
+    const rows = store.records();
+    const { tools } = createWorkbenchTools({ records: rows, desk: {} });
+    const search = tools.find(tool => tool.name === 'search_business_records');
+    assert.deepEqual((await search.execute({ type: 'Decision' })).itemIds, ['other']);
+    assert.deepEqual((await search.execute({ type: 'SourceRecord' })).itemIds, ['RD-ORIGIN-OTHER', 'external']);
+    const impact = assistantReply({ records: rows, user: { role: 'admin' }, capabilityId: 'requirement.impact',
+      message: '查看关联', contextId: 'req', canRead: () => true });
+    assert.ok(impact.references.some(ref => ref.id === 'other'));
+    assert.ok(!impact.references.some(ref => ref.id === 'decision'));
+    assert.deepEqual(rows.filter(r => r.archived).map(r => r.id), records.slice(0, 8).map(r => r.id));
+    store.db.exec('DELETE FROM record_batch_archives');
+    assert.deepEqual(store.records(), records);
   } finally {
     store.close();
   }

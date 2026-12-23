@@ -5,9 +5,22 @@ import { createApp } from '../../server/index.mjs';
 import { passwordCredentials } from '../../server/storage/store.mjs';
 import { financeView, personnelView } from '../../server/wence/wence-metrics.ts';
 import { scopedRecordFields, wenceScope } from '../../server/wence/wence-scope.ts';
+import { canViewWenceTurn, wenceRecords } from '../../server/wence/wence.ts';
 import { staffingWeek } from '../fixtures/wence-staffing.mjs';
 
 const row = (id, type, data) => ({ id, type, version: 1, frozen: data.currentStatus === 'confirmed', data: { nameZh: id, ...data } });
+test('问策不复用引用归档知识的旧答复，同组织现行知识仍能查询', () => {
+  const records = [
+    row('center', 'OrganizationalUnit', { nameZh: '研发中心' }),
+    row('current', 'KnowledgeItem', { belongsToOrg: ['center'] }),
+    { ...row('past', 'KnowledgeItem', { belongsToOrg: ['center'] }), knowledgeLibrary: { archive: { at: '2026-12-01' } } },
+  ];
+  const context = { user: { role: 'admin' }, records, profile: { role: 'center' }, canRead: () => true };
+  assert.deepEqual(wenceRecords(context).records.map(item => item.id), ['center', 'current']);
+  assert.equal(canViewWenceTurn(context, { dependencies: ['past'] }), false);
+  assert.equal(canViewWenceTurn(context, { dependencies: ['current'] }), true);
+});
+
 test('中心公共成本只将未分摊部分留在内部成本，直接归属的成本仍去重', () => {
   const posting = { currency: 'CNY', currentStatus: 'confirmed', confirmedDate: '2026-11-15' };
   const records = [
