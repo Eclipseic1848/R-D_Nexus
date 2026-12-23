@@ -419,8 +419,7 @@ function projectVisibleRecord(user, record, records, isVisible) {
     data[key] = Array.isArray(data[key]) ? data[key].filter(isVisible) : isVisible(data[key]) ? data[key] : null;
   }
   const maintain = !isFrozenRecord(record, records) && !systemRecords.has(record.type) && canWrite(user, record, records) && lineDraftOpen(record, records);
-  const archived = archivedForBusiness(record);
-  return { ...record, data, archived, canEdit: maintain && !archived && !record.deleted, canDelete: maintain && !record.deleted, canRestore: maintain && !!record.deleted };
+  return { ...record, data, canEdit: maintain && !record.archived && !record.deleted, canDelete: maintain && !record.deleted, canRestore: maintain && !!record.deleted };
 }
 function readableRecords(user, records) {
   const readable = records.filter(r => canRead(user, r, records));
@@ -984,7 +983,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
   }
   function readWorkbench(user) {
     const all = indexedRecords();
-    const active = visibleRecords(user, all).filter(item => !item.deleted && !item.archived);
+    const active = visibleRecords(user, all).filter(item => !item.deleted && !archivedForBusiness(item));
     return { all, records: active, desk: workbenchData(active, inboxNotifications(user, active, all)) };
   }
   async function chatInWorkbench(token, input, offered, previousSources, savedId) {

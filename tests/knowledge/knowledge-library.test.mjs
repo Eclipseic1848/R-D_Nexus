@@ -375,7 +375,7 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   assert.equal(archived.active, false);
   const { records: listRecords } = await reviewer('state?compactKnowledge=1');
   const sharedArchive = listRecords.find(item => item.id === archived.id);
-  assert.equal(sharedArchive.archived, true);
+  assert.equal(sharedArchive.archived, false);
   assert.equal(sharedArchive.knowledgeLibrary.status, 'withdrawn');
   assert.equal(sharedArchive.knowledgeLibrary.archive.reason, archiveAction.reason);
   const { records: exported } = await reviewer('export');

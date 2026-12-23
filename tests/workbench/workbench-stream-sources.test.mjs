@@ -16,10 +16,14 @@ test('工作台详情按关系和方向列出本页实际路径，未读的关�
     { id: 't2', type: 'Task', data: { nameZh: '台架试验', taskInProject: 'p' } },
     { id: 's', type: 'CompensationRecord', data: { nameZh: '个人薪酬 10000', amountFor: 'p' } },
     { id: 'unrelated', type: 'Task', data: { nameZh: '另一项工作' } },
+    { id: 'past', type: 'KnowledgeItem', knowledgeLibrary: { archive: { at: '2026-12-01' } },
+      data: { nameZh: '旧版条款', aboutEntity: ['p'] } },
   ];
   const visible = new Map(records.map(row => [row.id, row]));
   const { tools } = createWorkbenchTools({ desk: { today: '2026-11-23', items: [], reminders: [] }, records, personId: 'u' });
   const { execute } = tools.find(tool => tool.name === 'read_business_record');
+  assert.deepEqual(await execute({ id: 'past' }), { found: false });
+  assert.equal((await tools.find(tool => tool.name === 'search_business_records').execute({ query: '旧版条款' })).total, 0);
   const args = { id: 'p' };
   const data = await execute(args, { callId: 'detail' });
   const used = new Set();
