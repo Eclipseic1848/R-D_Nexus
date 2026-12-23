@@ -12,7 +12,7 @@
 .conversation-history > p { margin: 8px 0; color: var(--muted); font-size: 13px; }
 .conversation-history ul { list-style: none; max-block-size: 12rem; overflow-y: auto; margin: 4px 0; padding: 0 3px 0 0; scrollbar-width: thin; }
 .conversation-history-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) 36px; align-items: center;
+  display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center;
   border-radius: 9px; margin-block: 2px; position: relative;
 }
 .conversation-history-row:is(:hover, :focus-within) { background: var(--primary-tint); }
@@ -37,11 +37,7 @@
 .conversation-history-row .conversation-history-open:hover:not(:disabled) { color: var(--primary); background: transparent; }
 .conversation-history-open:is([aria-current="true"], [aria-pressed="true"]) { color: var(--primary-hover); font-weight: 600; }
 .conversation-history-row time { font-size: 12px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
-.conversation-delete.icon-button { display: grid; place-items: center; width: 36px; height: 40px; padding: 0; border: 0; background: transparent; color: var(--muted); }
-@media (pointer: coarse) {
-  .conversation-history-row { grid-template-columns: minmax(0, 1fr) 44px; }
-  .conversation-delete.icon-button { width: 44px; height: 44px; }
-}
+.conversation-delete.icon-button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; color: var(--muted); }
 .conversation-delete.icon-button:hover:not(:disabled), .conversation-delete.icon-button:focus-visible { color: #a32835; }
 .conversation-history-row > button:focus-visible { outline-offset: -2px; }
 .conversation-history-row > [role="alert"] { grid-column: 1 / -1; margin: .2rem .6rem; }
