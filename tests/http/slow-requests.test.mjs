@@ -47,6 +47,8 @@ test('只监测同源目标读取，包含一秒边界，省去会话、查询�
     ['/api/requirement-analysis?view=summary', 'requirement-analysis'],
     ['/api/requirement-analysis/private-session', 'requirement-analysis.detail'],
     ['/api/skill-center?q=private', 'skill-center'],
+    ...['annual', 'assistant', 'workbench', 'wence', 'work-reports', 'governance-review', 'indicator-inquiry', 'weekly-review/department']
+      .map(page => ['/api/' + page + '?id=private', page]),
     ['/api/product-version-planning/private-1?includeId=private', 'product-version-planning'],
     ['/api/project-planning/private-2', 'project-planning'],
   ];

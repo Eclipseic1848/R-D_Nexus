@@ -319,3 +319,24 @@ test('一次追问中的多次期间查询单独比对来源，仅标记新进�
   receipt.reads[1].fields.periodStart = '2026-01-01';
   assert.equal(replay(records), 'evidenceMissing');
 });
+
+test('历史重算按正式库的批量封存关系读取档案，保留未封存的业务', t => {
+  const { path, db } = fixture(t);
+  db.exec(`ALTER TABLE records ADD COLUMN id TEXT;
+    CREATE TABLE record_batch_archives(record_id TEXT, audit_id TEXT);
+    INSERT INTO record_batch_archives VALUES('prior','1');
+    INSERT INTO users VALUES('owner','负责人','admin','P',NULL,1,NULL)`);
+  for (const id of ['prior','current']) {
+    db.prepare('INSERT INTO records VALUES(?,?)').run(JSON.stringify({id,type:'Project',data:{nameZh:id}}),id);
+  }
+  const answer = {role:'assistant',content:'在管项目一项',references:[]};
+  db.prepare("INSERT INTO assistant_threads VALUES('owner',?)").run(JSON.stringify({
+    capabilityId:'ops.brief', messages:[{role:'user',content:'本月概况'},answer],
+  }));
+  let active;
+  evaluateHistory(path,{executeRule:({records})=>{
+    active = records.filter(r=>!r.archived).map(r=>r.id);
+    return answer;
+  }});
+  assert.deepEqual(active,['current']);
+});

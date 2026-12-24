@@ -1,10 +1,11 @@
+import { ComposerAdd } from '../assistants/ComposerAdd.tsx';
 import ComposerAction from '../assistants/ComposerAction.tsx';
 import { flushSync } from 'react-dom';
 import { DetailDialog } from '../components/DetailDialog.tsx';
 import AssistantReplyBody from '../assistants/AssistantReplyBody.tsx';
 import { FollowUpInput } from '../assistants/FollowUpInput.tsx';
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
-import { ArrowUpRight, ChevronRight, FileSpreadsheet, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, Plus, Sparkles, X } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, FileSpreadsheet, FileText, ListChecks, LoaderCircle, Paperclip, Pencil, Sparkles, X } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import { api, download } from '../api/api';
 import { AnalysisArtifact, MoreFormats, templates } from './AnalysisArtifacts.tsx';
@@ -576,7 +577,9 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
         {inputError && <p className="rna-input-error" role="alert">{inputError}</p>}
         <div className="rna-composer-actions message-tools">
           <input type="file" ref={fileInput} hidden multiple accept=".txt,.md,.csv,.pdf,.docx,.xlsx,.pptx" onChange={addMaterials} />
-          <button type="button" className="composer-attach" aria-label="上传资料" title="上传资料" disabled={loading || submitting || !!loadError} onClick={() => fileInput.current.click()}><Plus size={21} aria-hidden="true" /></button>
+          <ComposerAdd upload={() => fileInput.current.click()} disabled={loading || submitting || !!loadError}
+            browse={canUseSkills ? browseSkills : undefined} choice={skill}
+            setChoice={value => { updateComposer({ skill: value }); setInputError(''); }} />
           {canUseSkills && <TurnSkillPicker choice={skill} skills={skillChoices} disabled={loading || submitting}
             browse={browseSkills} browseRef={skillBrowse} setChoice={value => { updateComposer({ skill: value }); setInputError(''); }} />}
           <ComposerAction stream={stream} pending={submitting} {...assistantPurposeProps('analysis')} disabled={!canSend} />

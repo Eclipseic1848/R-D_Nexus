@@ -99,6 +99,10 @@ function modalSteps({ modalKind, actionLabel }: TourContext): TourStep[] {
 }
 
 const pageSteps: Record<string, TourStep[]> = {
+  annual: [
+    step('.annual-nav', '切换年度业务', '在任务安排、工作日报和业务档案中查阅年度记录，在岗位流程中按当前职责办理。'),
+    step('.annual-filters', '查找事项', '按名称查找，点开事项即可核对详情和办理记录。'),
+  ],
   'feedback-analysis': [
     step('[data-tour-ready="feedback"] fieldset legend', '选择客户反馈', '可合并多条相关反馈。先核对原话和涉及对象，再勾选本次分析的记录。'),
     step('[data-tour-ready="feedback"] select', '决定需求归属', '选已有需求即可关联；要分析新的需求，保留“从反馈分析新需求”。'),

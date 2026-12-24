@@ -1,3 +1,4 @@
+import { annualWorkspace } from './annual/workspace.mjs';
 import { auditActionName } from '../shared/audit/audit-action.js';
 import { createServer as httpServer } from 'node:http';
 import { currentAssistantStream, currentAssistantUsage, isAssistantInteraction, previewVersionReader, serveAssistantStream, wantsAssistantStream, withAssistantUsage } from './assistants/assistant-stream.mjs';
@@ -14,6 +15,7 @@ import { dirname, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { deploymentHoldPath } from './deployment/deployment-hold.mjs';
 import { setResponseSecurityHeaders, serveStatic, sendWorkspaceJson } from './http/static-response.ts';
+import { readingPage } from '../shared/http/reading.ts';
 import { requestTiming, watchEventLoop } from './http/request-timing.ts';
 import { catalog, isA } from './ontology/catalog.mjs';
 import { validateAll, validDateTime } from './ontology/validate.mjs';
@@ -217,7 +219,8 @@ function indexWorkspaceRecords(records) {
   for (const { requirementId, feedbackIds } of confirmedFeedbackLinks(records)) {
     feedbackByRequirement.set(requirementId, [...(feedbackByRequirement.get(requirementId) || []), ...feedbackIds]);
   }
-  workspaceRecordIndexes.set(records, { byId, projectsByRequirement, feedbackByRequirement });
+  const organizationRows = records.filter(row => row.type === 'Person' || isManagedOrganization(row));
+  workspaceRecordIndexes.set(records, { byId, projectsByRequirement, feedbackByRequirement, organizationRows });
 }
 function recordById(records, id) {
   const index = workspaceRecordIndexes.get(records);
@@ -246,7 +249,7 @@ export function canRead(user, record, records = [], visited = new Set()) {
       && !visited.has(record.id) && canRead(user, source, records, new Set([...visited, record.id])));
   }
   if (user.role === 'admin') return true;
-  if (isSensitivePersonnelRecord(record.type)) return directorCanReviewPersonnel(user, record, records);
+  if (isSensitivePersonnelRecord(record.type)) return directorCanReviewPersonnel(user, record, records, workspaceRecordIndexes.get(records));
   if (knowledgeReadGrant(record)) return false;
   if (user.managementOrgId !== undefined && (accountAuditDefinitions.has(record.id)
       || (record.type === 'ActionExecution' && accountAuditDefinitions.has(record.data.executesAction)))) return false;
@@ -257,7 +260,7 @@ export function canRead(user, record, records = [], visited = new Set()) {
   if (user.managementOrgId !== undefined && securityLevel !== 'restricted'
       && (securityLevel === 'confidential' || isPersonalBusinessRecord(record))
       && (user.role === 'viewer' || (!isAssignedTo(user, record)
-        && !(isManagementRole(user.role) && managerCanMaintain(user, record, records, projectScope(record, records)))))) return false;
+        && !(isManagementRole(user.role) && managerCanMaintain(user, record, records, projectScope(record, records), workspaceRecordIndexes.get(records)))))) return false;
   if (isA(record.type, 'Requirement') && !visited.has(record.id)) {
     const relatedIds = values(record.data.aboutEntity);
     const feedbackIds = new Set(confirmedFeedbackIds(record.id, records));
@@ -343,15 +346,15 @@ export function canWrite(user, record, records) {
   }
   if (!isManagementRole(user.role)) return isAssignedTo(user, record);
   const projects = projectScope(record, records);
-  if (user.managementOrgId !== undefined) return managerCanMaintain(user, record, records, projects);
+  if (user.managementOrgId !== undefined) return managerCanMaintain(user, record, records, projects, workspaceRecordIndexes.get(records));
   return projects.every(id => recordById(records, id)?.data.ownedBy === user.personId);
 }
 const testRequestActions = new Set(['test.request.submit', 'test.request.accept', 'test.request.execute',
   'test.request.complete', 'test.request.return', 'test.request.withdraw']);
-function canRunRecordAction(user, record, records, actionId, input) {
+export function canRunRecordAction(user, record, records, actionId, input) {
   if (record.knowledgeLibrary) return false;
   if (isSensitivePersonnelRecord(record.type))
-    return actionId === 'people.review' && directorCanReviewPersonnel(user, record, records);
+    return actionId === 'people.review' && directorCanReviewPersonnel(user, record, records, workspaceRecordIndexes.get(records));
   if (actionId === 'test.request.submit' && record.type === 'ProductVersion') {
     return canWrite(user, record, records) || (user.role === 'member' && records.some(task => task.type === 'Task'
       && !task.archived && !task.deleted && isAssignedTo(user, task) && canRead(user, task, records)
@@ -442,7 +445,7 @@ function visibleRecord(user, target, records) {
   if (!withinRecordScope(target, canReadId)) return undefined;
   return projectVisibleRecord(user, target, records, id => canReadId(id) && withinRecordScope(recordById(records, id), canReadId));
 }
-const httpOperations = /^\/api\/(health|session|login|logout|catalog|state|records|files|accounts|account|audit|export|import|roster|assistant|workbench|wence|knowledge-library|skill-center|personal-memory|indicator-inquiry|feedback-analysis|requirement-analysis|weekly-review|work-reports|product-version-planning|project-planning|governance-review|quote-preparation|procurement-preparation|resource-scheduling|staffing-match)(?:\/|$)/u;
+const httpOperations = /^\/api\/(health|session|login|logout|catalog|state|annual|records|files|accounts|account|audit|export|import|roster|assistant|workbench|wence|knowledge-library|skill-center|personal-memory|indicator-inquiry|feedback-analysis|requirement-analysis|weekly-review|work-reports|product-version-planning|project-planning|governance-review|quote-preparation|procurement-preparation|resource-scheduling|staffing-match)(?:\/|$)/u;
 const recordOperations = /^\/api\/records\/[^/]+\/(actions|files|archive|restore|analysis-origin|application-preparation|value-measurement)(?:\/|$)/u;
 function httpOperation(route) {
   if (!route?.startsWith('/api/')) return 'page';
@@ -473,7 +476,7 @@ function inboxNotifications(user, records, all) {
     ? applicationReminders(records).filter(item => item.followUp && item.application.data.ownedBy === user.personId) : [];
   const filedIds = new Set(filing.map(item => item.application.id));
   const candidates = records.filter(record => !filedIds.has(record.id) && (record.canEdit
-    || (!record.frozen && !record.archived && !record.deleted && directorCanReviewPersonnel(user, record, all))
+    || (!record.frozen && !record.archived && !record.deleted && directorCanReviewPersonnel(user, record, all, workspaceRecordIndexes.get(all)))
     || (record.type === 'TestRequest' && canRunRecordAction(user, record, all, 'test.request.accept'))
     || (record.frozen && ['ProcurementOrder', 'DeliveryBatch'].includes(record.type)
     && !record.deleted && !record.archived && canWrite(user, record, all))));
@@ -648,13 +651,14 @@ export function pruneExpiredAttempts(attempts, now = Date.now()) {
   }
 }
 
-export function createApp({ seed, memoryBackend = createHindsightMemory(), weknoraClient = createWeKnoraClient(), skillHub, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, analysisLearningRuntimeOptions, knowledgeRuntimeOptions, businessDiscussionRuntimeOptions, dailyRuntimeOptions, workReportRuntimeOptions, projectPlanningRuntimeOptions, productVersionPlanningRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions, workbenchRuntimeOptions, wenceRuntimeOptions } = {}) {
+export function createApp({ seed, annualFile, memoryBackend = createHindsightMemory(), weknoraClient = createWeKnoraClient(), skillHub, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, analysisLearningRuntimeOptions, knowledgeRuntimeOptions, businessDiscussionRuntimeOptions, dailyRuntimeOptions, workReportRuntimeOptions, projectPlanningRuntimeOptions, productVersionPlanningRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions, workbenchRuntimeOptions, wenceRuntimeOptions } = {}) {
   const entry = publicOrigin ? URL.parse(publicOrigin) : null;
   if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
     throw new Error('RD_NEXUS_ORIGIN 须填写完整的 HTTP 访问地址，可含端口');
   }
   const workDatabase = !seed;
   const store = openStore(filename, seed, initialPassword, initialAdmin);
+  const annual = annualWorkspace(annualFile, { canRun: canRunRecordAction, canRead });
   const knowledgeReview = createKnowledgeReview(store.db);
   const personalMemory = createPersonalMemory(store.db, memoryBackend);
   const sharedMemory = memoryBackend && createSharedMemory(store, memoryBackend);
@@ -1168,8 +1172,9 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     setResponseSecurityHeaders(res);
     const correlationId = randomUUID();
     res.setHeader('X-Request-Id', correlationId);
-    let timing;
+    let timing, pageRead;
     const send = (status, data, { compress = false } = {}) => {
+      if (pageRead) timing.mark('workspace');
       if (user && status < 400 && /assistant|workbench|wence|inquiry|planning|requirement-analysis|weekly-review|work-reports|preparation|governance-review/u.test(route)) {
         feedback.ratings(user.id, data);
         timing?.mark('feedback');
@@ -1226,6 +1231,20 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         });
       }
       if (route.startsWith('/api/') && !user) fail(401, '请先登录');
+      pageRead = req.method === 'GET' && readingPage(route);
+      if (pageRead) timing = requestTiming(res, pageRead, correlationId, elapsed);
+      if (route === '/api/annual' && annual) {
+        if (req.method === 'GET') {
+          const params = requestUrl.searchParams;
+          const id = params.get('id');
+          return send(200, id ? annual.detail(user, id, params.get('section') === 'flows') : annual.list(user, params));
+        }
+        if (req.method === 'POST') {
+          const input = await bodyOf(req);
+          const actor = readCurrentUser() || fail(401, '请重新登录');
+          return send(200, annual.submit(actor, input));
+        }
+      }
       if (route === '/api/assistant/reply-feedback' && req.method === 'PUT') return send(200, feedback.rate(user, await bodyOf(req)));
       if (route === '/api/assistant/feedback-admin' || route.startsWith('/api/assistant/feedback-admin/')) {
         if (!feedbackAdmin(user, administrator)) fail(403, '仅系统管理员可管理助手反馈');
@@ -2727,6 +2746,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const recycledKnowledgeDrafts = recycledKnowledge(user, all, ids);
         const state = { records: requestUrl.searchParams.get('compactKnowledge') === '1' ? records.map(omitKnowledgeBody) : records,
           recycledKnowledgeDrafts, user, workDatabase, catalogVersion: catalog.version, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
+          ...(annual?.eligible(user) && { canUseAnnual: true }),
           canUseWence: !!wenceProfile(user, administrator, all, store.accounts()),
           canManageAssistantFeedback: feedbackAdmin(user, administrator),
           canUseSkills: !!skillCenter,
@@ -3176,6 +3196,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         ...(status !== 500 && error.recordId && { recordId: error.recordId, field: error.field }) });
     }
   }
+  // 用户阅读后切换业务页面时复用连接，不改变请求体、响应或流式办理的超时。
+  server.keepAliveTimeout = 30_000;
   server.once('listening', () => watchEventLoop(server));
   const attemptExpiry = setInterval(() => pruneExpiredAttempts(attempts), attemptWindowMs);
   attemptExpiry.unref();
@@ -3192,7 +3214,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     await weknora.prune(retiredKnowledge);
     const status = await weknora.status(ids);
     return { records: ids.length, documents: status.ready + status.pending + status.failed, ...status };
-  }, close: () => new Promise(resolveClose => server.close(() => { store.close(); resolveClose(); })) };
+  }, close: () => new Promise(resolveClose => server.close(() => { annual?.close(); store.close(); resolveClose(); })) };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -3215,7 +3237,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     },
   };
   const app = work
-    ? createApp({ filename: resolve(dataDirectory, 'work.sqlite'), publicOrigin, deploymentHold: deploymentHoldPath(dataDirectory), skillHub,
+    ? createApp({ filename: resolve(dataDirectory, 'work.sqlite'), annualFile: resolve(dataDirectory, 'annual.sqlite'), publicOrigin, deploymentHold: deploymentHoldPath(dataDirectory), skillHub,
       initialAdmin: { username: process.env.RD_CENTER_ADMIN_USERNAME, name: process.env.RD_CENTER_ADMIN_NAME } })
     : createApp({ seed: seedRecords, skillHub });
   app.server.listen(port, bind, () => console.log(`研发管理服务：${publicOrigin || `http://127.0.0.1:${port}`}`));

@@ -1,3 +1,4 @@
+import { readingPage } from '../../shared/http/reading.ts';
 function operationFor(path: string) {
   if (path === '/api/state') return 'state';
   if (path === '/api/skill-center') return 'skill-center';
@@ -5,6 +6,7 @@ function operationFor(path: string) {
   if (/^\/api\/project-planning\/[^/]+$/u.test(path)) return 'project-planning';
   if (path === '/api/requirement-analysis') return 'requirement-analysis';
   if (/^\/api\/requirement-analysis\/(?!(?:learning|chat|confirm)$)[\w-]+$/u.test(path)) return 'requirement-analysis.detail';
+  return readingPage(path);
 }
 
 const ms = (value: number) => Math.round(value * 10) / 10;

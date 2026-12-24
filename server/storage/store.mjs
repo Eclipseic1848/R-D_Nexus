@@ -31,6 +31,18 @@ function displayAudit(entry) {
   return { ...entry, detail: detail ?? entry.detail };
 }
 
+export function readStoredRecords(db) {
+  const batch = new Set();
+  const records = db.prepare(`SELECT r.json, a.audit_id FROM records r
+    LEFT JOIN record_batch_archives a ON a.record_id=r.id ORDER BY r.rowid`).all().map(row => {
+    const record = readReleaseDecision(JSON.parse(row.json));
+    if (row.audit_id != null) batch.add(record.id);
+    return record;
+  });
+  applyBatchArchives(records, batch);
+  return records;
+}
+
 export function openStore(filename, seed, initialPassword = process.env.RD_CENTER_INITIAL_PASSWORD, initialAdmin) {
   const publicUser = row => row && ({
     id: row.username, name: row.name, role: row.role, personId: row.personId,
@@ -117,17 +129,7 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
   return {
     db, transaction,
     // 批次封存单独保留审计依据，不改写原始业务版本、冻结标记和签批内容。
-    records() {
-      const batch = new Set();
-      const records = db.prepare(`SELECT r.json, a.audit_id FROM records r
-        LEFT JOIN record_batch_archives a ON a.record_id=r.id ORDER BY r.rowid`).all().map(row => {
-        const record = readReleaseDecision(JSON.parse(row.json));
-        if (row.audit_id != null) batch.add(record.id);
-        return record;
-      });
-      applyBatchArchives(records, batch);
-      return records;
-    },
+    records: () => readStoredRecords(db),
     save: records => records.forEach(record => write.run(record.id, JSON.stringify(record))),
     async authenticate(username, password) {
       return verifiedUser(username, await verifyPassword(username, password));
