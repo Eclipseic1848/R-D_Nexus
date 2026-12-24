@@ -25,7 +25,7 @@
 .aw-candidate-error{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .aw-candidate-error button{padding:5px 8px}
 .aw-main{grid-column:2;grid-row:1;display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0;min-width:0;background:#fff}
-.aw-modebar{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:68px;padding:15px 23px;border-bottom:1px solid var(--border)}
+.aw-modebar{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;padding:12px 20px;border-bottom:1px solid var(--border-soft)}
 .aw-modebar>div{display:flex;align-items:center;gap:10px;min-width:0}
 .aw-mode-mark{display:grid;place-items:center;width:31px;height:31px;border:1px solid var(--border);border-radius:7px;background:var(--primary-tint);color:var(--primary);flex-shrink:0}
 .aw-modebar b{display:block;font-size:14px;font-weight:600;color:var(--ink);max-width:340px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -57,7 +57,7 @@
 .aw-brief>ul{list-style:none;padding:0;margin:8px 0 12px}
 .aw-brief>ul>li{border-bottom:1px solid var(--border-soft);padding:8px 0}
 .aw-brief .aw-execution-record>span{font:inherit;color:var(--ink)}
-.aw-brief .aw-execution-link{min-height:32px}
+
 .aw-brief .indicator-inquiry{margin-top:8px}
 .aw-message-user .aw-message-content{background:var(--primary-tint);border:1px solid var(--primary-border);border-radius:0 7px 7px 7px;padding:11px 14px;color:var(--ink)}
 .aw-references{margin-top:16px;padding-top:11px;border-top:1px dashed var(--border)}
@@ -112,9 +112,22 @@
 .aw-load-error{padding:15px;background:#fff8f0;border:1px solid #ecdccb;border-radius:6px;color:#936035;font-size:14px}
 .aw-load-error button{margin-top:12px;font-size:14px;color:#936035;padding:6px 9px}
 .aw-composer{padding:15px 22px 13px;border-top:1px solid var(--border);background:var(--surface-soft)}
-.aw-composer-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:11px}
+.aw-composer-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;margin-bottom:11px}
 .aw-composer-heading>span{font-size:14px;font-weight:500;color:var(--ink)}
-.aw-composer-heading>button{max-width:65%;overflow:hidden;border:0;padding:0;background:none;color:var(--primary);font-size:14px;white-space:nowrap;line-height:1.5}
+.aw-composer-heading > button {
+  max-width: 100%;
+  min-height: 32px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font-size: 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.5;
+}
+.aw-composer-heading > button svg { flex: none; }
 .aw-composer-heading>button:hover{color:var(--primary)}
 .aw-capability-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px 13px;margin-bottom:11px}
 .aw-field{display:block;min-width:0}
@@ -186,7 +199,7 @@
 .aw-main{display:flex;flex-direction:column}
 .aw-modebar{padding:12px 14px}
 .aw-modebar b{max-width:230px;font-size:14px}
-.aw-workspace-focused .aw-modebar-initial,.aw-workspace[data-focused] .aw-composer-heading:not(:has(button)){display:none}
+.aw-workspace[data-focused] .aw-composer-heading:not(:has(button)){display:none}
 .aw-messages{max-height:45dvh;padding:16px 14px;flex:1}
 .aw-messages:empty,.aw-workspace-focused .aw-messages:has(.aw-welcome:only-child){display:none}
 .aw-loading{min-height:48px}
@@ -210,7 +223,7 @@
 .aw-composer{padding:13px 14px}
 .aw-capability-fields{gap:9px}
 .aw-field input,.aw-field textarea,.aw-field select,.aw-message-input textarea{font-size:14px}
-.aw-composer-heading>button{max-width:58%}
+.aw-composer-heading>button{min-height:36px}
 .aw-confirm,.aw-adjust,.aw-cancel{font-size:14px}}
 @media(prefers-reduced-motion:reduce){.aw-spin{animation:none}}
 .aw-execution{margin-top:15px;border:1px solid var(--border);border-radius:7px;background:#fff;overflow:hidden}
@@ -221,7 +234,7 @@
 .aw-execution-risk,.aw-execution-milestones{padding:11px 13px}
 .aw-execution-risk,.aw-execution-milestones:not(:first-child){border-top:1px solid var(--border)}
 .aw-execution p:not(:where(.assistant-reply-body *)){margin:6px 0 0;font-size:13px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
-.aw-execution-link{display:inline-flex;align-items:center;gap:4px;min-width:0;background:none;border:0;padding:0;font-size:13px;font-weight:500;text-align:left;color:var(--primary);overflow-wrap:anywhere}
+.aw-execution-link{display:inline-flex;min-height:32px;align-items:center;gap:4px;min-width:0;background:none;border:0;padding:0;font-size:13px;font-weight:500;text-align:left;color:var(--primary);overflow-wrap:anywhere}
 .aw-execution-link:hover{background:none;text-decoration:underline}
 .aw-execution-link>svg{flex:none}
 .aw-execution-logs{margin-top:9px;padding:7px 10px;background:var(--surface-soft);border-radius:5px}
@@ -280,3 +293,20 @@
 .aw-release-reference,.aw-release-references{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 7px}
 .aw-release-action{margin-top:11px;display:flex;flex-wrap:wrap;align-items:baseline;gap:5px 9px}
 @media(max-width:570px){.aw-release-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* 新对话直接显示业务问题，已有会话保留它自己的标题栏。 */
+.aw-workspace[data-focused] .aw-modebar-initial { display: none; }
+.aw-workspace[data-focused] .aw-main:has(.aw-modebar-initial) { grid-template-rows: minmax(0, 1fr) auto; }
+.aw-workspace .aw-composer { background: #fff; border-top-color: var(--border-soft); }
+.aw-workspace .aw-history-empty { font-size: 12px; padding-block: 12px; }
+@media (min-width: 801px) {
+  .aw-workspace[data-focused] .aw-messages:has(> .aw-welcome:only-child) {
+    display: flex;
+    align-items: safe center;
+    justify-content: center;
+    padding-block: 18px;
+  }
+  .aw-workspace .aw-welcome { margin: 0 auto; }
+  .aw-workspace .aw-welcome-icon { width: 46px; height: 46px; border: 0; border-radius: 12px; }
+  .aw-workspace .aw-welcome h2 { font-size: 18px; font-weight: 600; line-height: 1.55; }
+}

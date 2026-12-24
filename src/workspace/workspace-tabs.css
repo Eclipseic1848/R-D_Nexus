@@ -1,0 +1,39 @@
+.workspace-tab-bar {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.workspace-tab-bar:has(.detail-tabs) { margin-bottom: 16px; }
+.workspace-tab-bar > [role="tablist"] {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+  border-bottom: 0;
+  scrollbar-width: none;
+}
+
+.workspace-tab-bar [role="tab"] {
+  flex: none;
+  min-height: 44px;
+  padding-block: 12px;
+  font-size: 13px;
+}
+
+.workspace-tab-bar [role="tab"] span { font-size: 11px; font-variant-numeric: tabular-nums; }
+.workspace-tab-bar [role="tab"]:focus-visible { outline-offset: -3px; }
+.workspace-tab-bar .tab-scroll {
+  flex: none;
+  width: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+}
+.workspace-tab-bar .tab-scroll:disabled { opacity: .42; }
+.workspace-tab-bar .tab-scroll:enabled:hover { background: var(--primary-soft); }
+@media (max-width: 700px) {
+  .workspace-tab-bar [role="tablist"] { gap: 16px; }
+  .workspace-tab-bar .tab-scroll { width: 32px; }
+}

@@ -410,6 +410,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
       const allowCreate = model.canEdit && section.createType && catalog.classes[section.createType];
       const isWorklogs = section.id === 'worklogs';
       const hasEdit = !isWorklogs && section.rows.some(item => editable(item, user));
+      const columnName = key => isWorklogs ? worklogColumns[key] : fieldName(key, section.rows[0].type);
       const confirmedHours = isWorklogs ? section.rows.reduce((total, item) => {
         const { effortValue, effortUnit } = item.data;
         return stateOf(item) === '已确认' && ['hour', 'person-hour'].includes(effortUnit) && Number.isFinite(effortValue)
@@ -425,13 +426,13 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
           <div className="bd-field"><dt>预计投入</dt><dd>{effortText(record.data) || '未估算'}</dd></div>
           <div className="bd-field"><dt>已确认实际工时</dt><dd>{effortText({ effortValue: confirmedHours, effortUnit: 'person-hour' })}</dd></div>
         </dl>}
-        {section.rows.length ? <div className="bd-table-wrap"><table className="bd-table" aria-label={section.title}><thead><tr><th scope="col">{isWorklogs ? '日报' : '名称'}</th>{section.columns.map(key => <th scope="col" key={key}>{isWorklogs ? worklogColumns[key] : fieldName(key, section.rows[0].type)}</th>)}{hasEdit && <th scope="col" className="bd-row-operation">操作</th>}</tr></thead><tbody>{section.rows.map(item => {
+        {section.rows.length ? <div className="bd-table-wrap responsive-rows"><table className="bd-table" aria-label={section.title}><thead><tr><th scope="col">{isWorklogs ? '日报' : '名称'}</th>{section.columns.map(key => <th scope="col" key={key}>{columnName(key)}</th>)}{hasEdit && <th scope="col" className="bd-row-operation">操作</th>}</tr></thead><tbody>{section.rows.map(item => {
           const quote = section.id === 'cases' ? caseDesign(item.data.description)?.quote : undefined;
           const rowId = quote ? acceptanceAnchor(item.id) : undefined;
           const focused = rowId && rowId === focusId;
           return <tr key={item.id} id={rowId} tabIndex={focused ? -1 : undefined} className={focused ? 'bd-current-coverage' : undefined}>
             <td className="bd-name-cell">{objectLink(item)}{item.frozen && <span className="bd-record-id"><LockKeyhole size={10} aria-hidden="true" />已冻结</span>}</td>
-            {section.columns.map(key => <td key={key}>{key === 'coveredCriterion' ? <span className="bd-long-value">{quote || '—'}</span>
+            {section.columns.map(key => <td key={key} data-label={columnName(key)}>{key === 'coveredCriterion' ? <span className="bd-long-value">{quote || '—'}</span>
               : isWorklogs && key === 'effortValue' ? effortText(item.data) || value(key, item) : value(key, item)}</td>)}
             {hasEdit && <td className="bd-row-operation">{editable(item, user) && <button type="button" className="bd-edit-row" onClick={() => edit(item)} aria-label={`编辑${titleOf(item)}`}><Pencil size={13} />编辑</button>}</td>}
           </tr>;

@@ -60,3 +60,5 @@
 .skill-author-editor form:first-of-type { margin-top: 12px; }
 .skill-center .skill-author-body { width: min(100%, 48rem); }
 .skill-author-body textarea { font-size: 14px; }
+
+.skill-results li > a { display: inline-flex; align-items: center; min-height: 32px; overflow-wrap: anywhere; }

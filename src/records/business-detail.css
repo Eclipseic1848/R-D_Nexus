@@ -12,3 +12,22 @@
   [data-business-section="worklogs"] .bd-record-id{display:none}
 }
 .bd-current-coverage td{background:var(--primary-tint)}.bd-coverage-link{margin-right:12px}
+
+.business-detail .bd-field dt, .business-detail .bd-section-heading p { font-size: 12px; }
+.business-detail .bd-field dd, .business-detail .bd-field .bd-object-link { font-size: 13px; }
+.business-detail :is(.bd-object-link,.bd-edit-row,.bd-action-button) {
+  min-height: 28px;
+  font-size: 12px;
+  color: var(--primary);
+}
+.business-detail .bd-table :is(th,td,.bd-object-link,.bd-long-value) { font-size: 12px; }
+.business-detail .bd-section-heading { padding-block: 14px; flex-wrap: wrap; gap: 8px 16px; }
+.business-detail .bd-section-heading > div { flex: 1 1 180px; }
+.business-detail .bd-section-heading .bd-subtle-button { min-height: 34px; font-size: 12px; }
+.business-detail .bd-field dt { margin-bottom: 4px; }
+.business-detail .bd-fields { row-gap: 16px; }
+.business-detail .bd-section-heading h2 { font-size: 15px; }
+@media (max-width: 700px) {
+  .business-detail :is(.bd-edit-row,.bd-action-button) { min-height: 36px; }
+  .business-detail .bd-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); }
+}

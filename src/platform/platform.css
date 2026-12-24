@@ -37,3 +37,26 @@
 .file-drop input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .file-drop:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
 .import-result,.platform-data-layout .error{overflow-wrap:anywhere}
+
+.rule-catalog article .panel-title { flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; }
+.rule-catalog article .panel-title > div { flex: 1 1 320px; }
+.rule-catalog article .panel-title button { flex: none; }
+main .inline-links .text-button, main .account-list .text-button {
+  font-size: 12px;
+  min-width: 28px;
+  min-height: 30px;
+}
+main .account-list b { font-size: 14px; }
+main .account-list small { font-size: 12px; }
+main .model-fields :is(table,small), main .responsive-rows :is(th,td,small) { font-size: 12px; }
+main .model-fields:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.account-permissions .table-wrap th { white-space: normal; }
+.account-permissions .table-wrap :is(th,td) { overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .rule-catalog article .panel-title { display: grid; }
+  .rule-catalog article .panel-title button { justify-self: start; }
+  .rule-catalog article p { font-size: 13px; }
+  main .account-list .text-button { min-width: 44px; min-height: 44px; }
+  main .responsive-rows tbody tr { padding-inline: 12px; }
+  .account-permissions .table-wrap :is(th,td) { padding-inline: 6px; }
+}

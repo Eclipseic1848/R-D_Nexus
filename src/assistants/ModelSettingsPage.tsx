@@ -112,7 +112,7 @@ export default function ModelSettingsPage() {
         <p>所有助手共用此配置。保存后从下一条消息开始生效，正在生成的答复会继续完成。</p>
       </div>
       <fieldset className="model-options" disabled={disabled}>
-        <legend>默认服务</legend>
+        <legend>选择默认模型</legend>
         {providers.map(id => {
           const saved = current.configured[id];
           const result = results[id];
@@ -122,6 +122,9 @@ export default function ModelSettingsPage() {
               <input type="radio" name="provider" checked={draft.active === id} disabled={!ready(id)}
                 onChange={() => setDraft({ ...draft, active: id })} />
               {names[id]}
+              <span aria-hidden="true">{draft.active === id
+                ? current.active === id ? '当前默认' : '待保存'
+                : ready(id) ? '设为默认' : ''}</span>
             </label>
             <span className="model-key" data-ready={saved || !!result?.receipt}>
               {saved || result?.receipt ? <CircleCheck size={16} aria-hidden /> : <KeyRound size={16} aria-hidden />}
@@ -164,7 +167,7 @@ export default function ModelSettingsPage() {
       <div className="model-actions">
         <button className="primary" type="submit" disabled={!canSave}>保存配置</button>
         {(edited || results.deepseek || results.qwen) && <button type="button" disabled={disabled} onClick={() => show(current)}>撤销更改</button>}
-        {pending ? <span>请先测试 {names[pending]} 的新密钥</span> : changed && <span>保存后使用 {draft[draft.active]}</span>}
+        {pending ? <span>请先测试 {names[pending]} 的新密钥</span> : changed && <span role="status">保存后使用 {draft[draft.active]}</span>}
       </div>
     </form>}
     {busy && <p role="status">正在保存或读取配置…</p>}
