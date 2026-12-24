@@ -84,7 +84,7 @@ test('知识对照保留冲突双方和不同位置，撤权后追问只引用�
   for (const refresh of [false, true]) {
     if (refresh) {
       await page.reload();
-      await page.getByText('访问范围已变更的对话', { exact: true }).click();
+      await page.getByRole('button', { name: /^再比较《联调甲规程》/u }).click();
     }
     await messages.getByText(/无法判断条款是否一致/u).first().waitFor();
     assert.deepEqual(await citations.locator('blockquote').allTextContents(), [a, scope]);

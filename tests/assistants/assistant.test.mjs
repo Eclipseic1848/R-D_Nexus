@@ -275,8 +275,8 @@ test('知识查询可以跨条目找依据，切换来源保留旧会话，撤�
     assert.equal((await admin('/records/K-ORIGIN', { version: source.version, data: { ...source.data, securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN' } }, 'PUT')).status, 200);
     const history = await threads();
     const hidden = history.find(thread => thread.id === detail.id);
-    assert.equal(hidden.contextId, null);
-    assert.doesNotMatch(JSON.stringify(hidden), /K-ORIGIN|K-ANSWER|集群自检|xyzunknown/u);
+    assert.equal(hidden, undefined);
+    assert.doesNotMatch(JSON.stringify(history), /K-ORIGIN|xyzunknown/u);
     assert.match(history.find(thread => thread.id === list.body.thread.id).messages.at(-1).content, /集群自检/u);
   } finally { await app.close(); }
 });
@@ -416,10 +416,8 @@ test('知识问答核对文件出处、承接原件追问，拒绝过期会话�
     const revoked = await ask('帮我复述一遍', { threadId: follow.threadId, previousMessageId: fast.body.thread.messages.at(-1).id });
     assert.equal(revoked.status, 409);
     assert.equal((await viewer('/files/' + citation.fileId)).status, 404);
-    const history = (await viewer('/assistant?capabilityId=knowledge.search')).body.threads[0];
-    assert.equal(history.messages.length, 4);
-    assert.doesNotMatch(JSON.stringify(history), /srv\/platform|发布规程|KB-RELEASE/u);
-    assert.ok(history.messages.every(turn => !turn.replyMeta?.trace && !turn.trace));
+    const history = (await viewer('/assistant?capabilityId=knowledge.search')).body.threads;
+    assert.deepEqual(history, []);
     respond = async () => ({ value: { status: 'answered', answer: '一个虚构出处', sourceIds: ['不存在'] } });
     assert.equal((await ask('从哪里看？')).status, 502);
   } finally { await app.close(); }
@@ -798,7 +796,7 @@ test('项目经理核对延期、阻塞与进展，确认后跟进任务进入�
     const person = (await admin('/records/PERSON-LI')).body.record;
     assert.equal((await admin('/records/PERSON-LI', { version: person.version, data: { ...person.data, securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN' } }, 'PUT')).status, 200);
     const histories = (await manager('/assistant')).body.threads;
-    assert.ok(!histories.find(thread => thread.id === secondThread.id).messages.some(message => message.execution));
+    assert.ok(!histories.some(thread => thread.id === secondThread.id));
     const history = histories.find(thread => thread.id === threadId).messages.find(message => message.execution);
     assert.ok(!history.execution.owners.some(owner => owner.id === person.id));
     assert.equal(history.execution.risks.find(risk => risk.id === 'TASK-031').ownerId, 'PERSON-CHEN');
@@ -1223,7 +1221,7 @@ test('巡检发现分派整改和复验，验收任务后沿原流程复核关�
     const [proofId] = (await get(manager, taskId)).data.produces;
     assert.equal((await get(manager, proofId)).data.description, proof);
     for (let index = 0; index < 31; index++) running.app.store.saveThread('manager', {
-      id: `other-workflow-${index}`, capabilityId: 'version.check', contextId: 'VER-012', updatedAt: '2099-01-01T00:00:00Z', messages: [],
+      id: `other-workflow-${index}`, capabilityId: 'version.check', contextId: 'VER-012', updatedAt: '2099-01-01T00:00:00Z', messages: [{ role: 'user', content: '检查版本' }],
     });
     assert.ok(!(await manager('/assistant')).body.threads.some(thread => thread.id === threadId));
     assert.ok((await manager('/state')).body.inspectionRectificationHistoryIds.includes(findingId));
@@ -1250,7 +1248,7 @@ test('首屏外的指定对话沿用账号、助手、单据类型和上下文�
     updatedAt: '2026-10-01T00:00:00Z', messages: [{ id: randomUUID(), role: 'assistant', content: '原报价', references: [{ id: quote.id }] }] };
   app.store.saveThread('manager', thread);
   for (let i = 0; i < 30; i++) app.store.saveThread('manager', {
-    ...thread, id: randomUUID(), updatedAt: '2026-11-01T00:00:00Z', messages: [],
+    ...thread, id: randomUUID(), updatedAt: '2026-11-01T00:00:00Z', messages: [{ role: 'user', content: '核对报价' }],
   });
   const read = async (user, filters) => {
     const result = await user('/assistant?' + new URLSearchParams({ capabilityId: thread.capabilityId, includeId: thread.id, ...filters }));
@@ -1265,7 +1263,7 @@ test('首屏外的指定对话沿用账号、助手、单据类型和上下文�
   assert.equal(await read(viewer, {}), undefined);
   app.store.save([{ ...quote, data: { ...quote.data, securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN' } }]);
   assert.equal(await read(manager, { contextType: 'Quote' }), undefined);
-  assert.doesNotMatch(JSON.stringify(await read(manager, {})), /原报价|旧报价依据/u);
+  assert.equal(await read(manager, {}), undefined);
 });
 
 test('助手拒绝只读角色写入、跨账号提案和跨范围项目，变更或删除上下文使提案失效', async () => {
@@ -1315,8 +1313,7 @@ test('对话重启后保留，权限改变后所有返回路径隐藏原系统�
     const record = (await admin('/records/CONFIDENTIAL-PROJECT')).body.record;
     assert.equal((await admin('/records/CONFIDENTIAL-PROJECT', { version: record.version, data: { ...record.data, ownedBy: 'PERSON-ADMIN', securityLevel: 'restricted' } }, 'PUT')).status, 200);
     const historical = (await manager('/assistant')).body.threads.find(thread => thread.id === threadId);
-    assert.doesNotMatch(JSON.stringify(historical), /保密材料交付项目|CONFIDENTIAL-PROJECT/);
-    assert.equal(historical.messages.at(-1).proposal, undefined);
+    assert.equal(historical, undefined);
     assert.equal((await manager(`/assistant/proposals/${proposalId}/confirm`, { threadId })).status, 404);
     const cancelled = await manager(`/assistant/proposals/${proposalId}/cancel`, { threadId });
     assert.equal(cancelled.status, 200); assert.doesNotMatch(JSON.stringify(cancelled.body.thread), /保密材料交付项目|CONFIDENTIAL-PROJECT/);

@@ -121,7 +121,7 @@ test('从产品版本查回较早的发布检查，并继续查看同版本的�
     const id = randomUUID();
     app.store.saveThread('manager', {
       id, title, capabilityId: 'version.check', contextId, updatedAt,
-      messages: message ? [{ id: randomUUID(), role: 'assistant', content: message, references: [], steps: [] }] : [],
+      messages: [{ id: randomUUID(), role: 'assistant', content: message || '已检查', references: [], steps: [] }],
     });
     return id;
   };
@@ -328,7 +328,7 @@ test('需求池开始新分析，两个客户的待发原话与附件分别保�
   const { app, login } = await start(t);
   const thread = {
     id: '34d1fad3-6caa-4484-882a-0e27df3ceca1', kind: 'requirement-analysis',
-    title: '客户甲的报价需求', messages: [], materials: [], updatedAt: new Date().toISOString(),
+    title: '客户甲的报价需求', messages: [{ role: 'user', content: '请核对业务内容' }], materials: [], updatedAt: new Date().toISOString(),
   };
   app.store.saveThread('member', thread);
   const page = await login('member');

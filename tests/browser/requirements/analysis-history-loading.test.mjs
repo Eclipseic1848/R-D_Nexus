@@ -13,7 +13,7 @@ async function setup(t) {
   const password = randomBytes(18).toString('base64url');
   const app = createApp({ filename: ':memory:', seed: seedRecords, initialPassword: password });
   const previous = { id: randomUUID(), kind: 'requirement-analysis', title: '旧巡检需求',
-    updatedAt: new Date().toISOString(), messages: [], materials: [] };
+    updatedAt: new Date().toISOString(), messages: [{ role: 'user', content: '请核对业务内容' }], materials: [] };
   app.store.saveThread('manager', previous);
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ channel: process.env.RD_NEXUS_BROWSER_CHANNEL });

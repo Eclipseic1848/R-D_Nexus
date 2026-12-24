@@ -111,7 +111,11 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
     let live = true;
     setError('');
     void api('/wence?threadId=' + encodeURIComponent(threadId)).then(result => {
-      if (live) setThread(result.thread);
+      if (!live) return;
+      setThread(result.thread);
+      if (!result.thread.messages.length) {
+        setHistory(current => ({ ...current, threads: current.threads.filter(item => item.id !== threadId) }));
+      }
     }, (cause: Error) => {
       if (live) setError(cause.message);
     });
@@ -168,6 +172,8 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
     {evidenceId ? <WenceEvidence key={evidenceId} id={evidenceId} back={() => navigate(dialogueRoute())} />
     : <section className="panel wence-dialogue" aria-label="问策对话">
       {threadId || stream.status ? <div className="wence-messages" role="log" aria-label="对话消息">
+        {thread && !thread.messages.length && !stream.status &&
+          <p role="status">这段对话暂无可查看的内容。你可以在下方重新提问。</p>}
         {thread?.messages.map(message => <article key={message.id} className={'wence-turn ' + message.role}>
           <h2>{message.role === 'user' ? '你' : '问策Agent'}</h2>
           {message.role === 'assistant' && <AssistantProcessTrace trace={message.trace ?? message.replyMeta?.trace} />}

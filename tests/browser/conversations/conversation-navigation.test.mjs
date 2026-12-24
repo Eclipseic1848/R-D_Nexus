@@ -24,6 +24,10 @@ test('问策原会话读取、切页后的答复与两个助手的草稿隔离',
       return { value: { message: reply, referenceIds: [] } };
     } },
   });
+  const blocked = randomUUID();
+  app.store.saveThread('admin', { id: blocked, kind: 'wence', title: '已封存的项目', updatedAt: new Date().toISOString(),
+    messages: [{ id: randomUUID(), role: 'user', message: '已封存的项目' },
+      { id: randomUUID(), role: 'assistant', message: '原项目内容', dependencies: ['missing-project'] }] });
   const id = randomUUID();
   app.store.saveThread('admin', { id, kind: 'wence', title: original, updatedAt: new Date().toISOString(),
     messages: [{ id: randomUUID(), role: 'user', message: original }, { id: randomUUID(), role: 'assistant', message: previous }] });
@@ -46,6 +50,10 @@ test('问策原会话读取、切页后的答复与两个助手的草稿隔离',
   await login('admin');
   await openSidebarItem(page, '平台能力', '问策Agent');
   const question = page.getByLabel('向问策Agent 提问', { exact: true });
+  await page.goto(origin + '/#' + encodeURIComponent('wence?conversation=' + blocked));
+  await page.getByText(/这段对话暂无可查看的内容/u).waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /已封存的项目|原项目内容/u);
+  await page.getByRole('button', { name: '新对话', exact: true }).click();
   await question.fill('问策新对话的草稿');
   const wenceEntry = page.getByRole('button', { name: new RegExp('^' + original) });
   await page.route('**/api/wence?threadId=*', async route => { await read.promise; await route.continue(); });

@@ -17,7 +17,7 @@ test('历史草稿只投影有据可查的步骤，待确认、已保存和看�
   const draft = [{ message: '已按填写的内容整理草稿' }];
   assert.deepEqual(show(true).replyMeta.trace, draft);
   assert.equal(reply.replyMeta.trace, undefined);
-  assert.equal(show(false).replyMeta, undefined);
+  assert.equal(show(false), undefined);
   reply.proposal = { status: 'applied', recordIds: ['new'] };
   assert.deepEqual(show(true).replyMeta.trace, [...draft, { message: '经办人随后确认并保存了办理结果' }]);
   reply.replyMeta.trace = [{ message: '正在整理草稿', at: '2026-11-30T04:00:00Z' }];

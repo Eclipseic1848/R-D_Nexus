@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { isA } from '../ontology/catalog.mjs';
 import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { generateProjectPlan, planningBasis, prepareProjectPlan } from './project-planning.mjs';
-import { conversationPage, conversationPageSize, includeConversation } from '../conversations/conversation-page.mjs';
+import { conversationPage, includeConversation } from '../conversations/conversation-page.mjs';
 
 const titleOf = record => record.data.nameZh || record.id;
 const time = () => new Date().toISOString();
@@ -34,7 +34,7 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
     return !revisionOnly || (thread.revisionOnly === true && thread.basisRevisionId === source.revision.id) ? thread : null;
   }
   function history(user, requirementId, data, before, records) {
-    return conversationPage(store.threads(user.id, 'project-planning', null, null, { requirementId, before, limit: conversationPageSize + 1 }),
+    return conversationPage(before, options => store.threads(user.id, 'project-planning', null, null, { requirementId, ...options }),
       thread => confirmedView(usableThread(user, thread, requirementId, data, records)));
   }
 

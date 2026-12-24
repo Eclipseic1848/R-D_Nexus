@@ -111,7 +111,7 @@ test('需求可打开本人原会话并下载原件，删除对话后正式采�
   for (let index = 0; index < 30; index++) {
     app.store.saveThread('manager', {
       id: randomUUID(), kind: 'requirement-analysis', title: `后续需求会话 ${index + 1}`, updatedAt: '2026-11-25T00:00:00.000Z',
-      messages: [], materials: [],
+      messages: [{ role: 'user', content: '请核对业务内容' }], materials: [],
     });
   }
   app.store.saveAnalysisOrigin('REQ-017', { threadId, itemId: 'inspection-requirement', username: 'manager', fingerprint: 'v1', customerText: '请核对巡检需求定稿',
