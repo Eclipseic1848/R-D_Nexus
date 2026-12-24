@@ -1,3 +1,4 @@
+import { readStoredRecords } from '../../server/storage/store.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
@@ -195,6 +196,9 @@ export function evaluateHistory(filename = defaultDb, { seeded = resolve(filenam
   try {
     db.exec('PRAGMA query_only=ON; BEGIN');
     const tables = new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(row => row.name));
+    // 旧历史库只有 JSON。带封存批次的库必须与业务接口使用同一套归档和签批读取规则。
+    const loadRecords = () => tables.has('record_batch_archives') ? readStoredRecords(db)
+      : db.prepare('SELECT json FROM records ORDER BY rowid').all().map(row => JSON.parse(row.json));
     if (!tables.has('assistant_threads')) throw new Error('指定库没有助手历史表');
     const report = { format: 'rd-agent-history-v1', rows: 0, deleted: 0, unknown: 0, malformed: 0,
       userTurnsOrRuns: 0, storedContract: { valid: 0, invalid: 0, pending: 0 }, byType: {}, ruleReplay: {}, unavailableTurns: {},
@@ -272,7 +276,7 @@ export function evaluateHistory(filename = defaultDb, { seeded = resolve(filenam
         if (valid && ['application.note', 'project-weekly-review'].includes(thread.capabilityId)) {
           let basis = 'unavailableSnapshot';
           if (tables.has('records') && tables.has('users')) {
-            records ??= db.prepare('SELECT json FROM records ORDER BY rowid').all().map(row => JSON.parse(row.json));
+            records ??= loadRecords();
             basis = replayRunBasis(thread, owner(username), records, read);
           }
           bump(report.runBasisReplay, basis);
@@ -286,7 +290,7 @@ export function evaluateHistory(filename = defaultDb, { seeded = resolve(filenam
         for (const reply of thread.messages.filter(message => message?.role === 'assistant')) {
           if (!Object.hasOwn(reply, 'businessReplay')) { bump(counts, 'legacyNoReceipt'); continue; }
           if (!tables.has('records') || !tables.has('users')) { bump(counts, 'snapshotUnavailable'); continue; }
-          records ??= db.prepare('SELECT json FROM records ORDER BY rowid').all().map(row => JSON.parse(row.json));
+          records ??= loadRecords();
           bump(counts, checkBusinessReplay({ capability: businessCapability, owner: owner(username), reply,
             records, canRead: read, digest }));
         }
@@ -306,7 +310,7 @@ export function evaluateHistory(filename = defaultDb, { seeded = resolve(filenam
           const counts = report.recordedReplay[capability] ??= {};
           if (!receipt) { bump(counts, 'legacyNoReceipt'); continue; }
           const prior = thread.messages[i - 1];
-          records ??= db.prepare('SELECT json FROM records ORDER BY rowid').all().map(row => JSON.parse(row.json));
+          records ??= loadRecords();
           const status = replayRecordedTurn({ receipt, original, question: prior?.role === 'user' ? prior : null,
             owner: owner(username), records, canRead: read, canWrite, digest, executeRule });
           bump(counts, status);
@@ -314,7 +318,7 @@ export function evaluateHistory(filename = defaultDb, { seeded = resolve(filenam
         }
       }
       if (valid && kind === 'workflow' && replayCapabilities.has(thread.capabilityId)) {
-        records ??= db.prepare('SELECT json FROM records ORDER BY rowid').all().map(row => JSON.parse(row.json));
+        records ??= loadRecords();
         replayQuery(thread, owner(username), records, read, group.ruleReplay ??= {}, times, outputHash, rowid, executeRule, difference);
       } else {
         const reason = pending ? 'notGenerated' : !valid ? 'invalidStoredShape' : kind === 'workflow' &&

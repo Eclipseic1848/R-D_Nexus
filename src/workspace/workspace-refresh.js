@@ -13,7 +13,7 @@ export function workspaceModule(route, loaded = '') {
   // 从已有日报补写时要先读取原日期、状态和工作事项。
   if (root === 'work-report' && source === 'log') return '';
   // 这些页面由各自接口取数，导航、待办和来源摘要随任一模块返回。
-  return ['inbox', 'wence', 'personal-memory', 'skill-center', 'feedback-admin', 'workbench',
+  return ['annual', 'inbox', 'wence', 'personal-memory', 'skill-center', 'feedback-admin', 'workbench',
     'knowledge-library', 'indicator-inquiry', 'work-report', 'audit'].includes(root) ? loaded || 'navigation' : '';
 }
 

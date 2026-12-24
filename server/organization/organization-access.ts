@@ -9,6 +9,7 @@ type ScopeRecord = {
   deleted?: boolean;
 };
 type ScopeUser = { personId?: string | null; managementOrgId?: string | null };
+type OrganizationIndex = { byId: Map<string, ScopeRecord>; organizationRows: ScopeRecord[] };
 type ManagementUser = ScopeUser & { role: string };
 
 const organizationTypes = ['Organization', 'OrganizationalUnit'];
@@ -37,16 +38,24 @@ export function isSensitivePersonnelRecord(type: string) {
   return sensitivePersonnelTypes.has(type);
 }
 
-export function directorCanReviewPersonnel(user: ManagementUser, record: ScopeRecord, records: ScopeRecord[]) {
+// 只复用当前业务快照的记录查找。调岗、封存与权限决定仍按本次登录重新判断。
+function liveRecord(records: ScopeRecord[], id: unknown, index?: OrganizationIndex) {
+  if (!index) return records.find(item => item.id === id && !item.deleted && !item.archived);
+  const item = typeof id === 'string' ? index.byId.get(id) : undefined;
+  return item && !item.deleted && !item.archived ? item : undefined;
+}
+
+export function directorCanReviewPersonnel(user: ManagementUser, record: ScopeRecord, records: ScopeRecord[], index?: OrganizationIndex) {
   if (user.role !== 'director' || !isSensitivePersonnelRecord(record.type)) return false;
-  const centerId = effectiveManagementOrganizationId(user, records);
+  const organizationsByPerson = index?.organizationRows ?? records;
+  const centerId = effectiveManagementOrganizationId(user, organizationsByPerson);
   if (!centerId) return false;
   const subjectId = record.type === 'CompensationRecord' ? record.data.amountFor : record.data.assessesAgent;
-  const subject = records.find(item => item.id === subjectId && !item.archived && !item.deleted);
+  const subject = liveRecord(records, subjectId, index);
   if (!subject) return false;
   const organizations = isManagedOrganization(subject) ? [subject.id] : ids(subject.data.belongsToOrg);
   return organizations.length > 0
-    && [...organizations, ...ids(record.data.belongsToOrg)].every(id => containsOrganization(centerId, id, records));
+    && [...organizations, ...ids(record.data.belongsToOrg)].every(id => containsOrganization(centerId, id, organizationsByPerson));
 }
 
 export function isAssignedTo(user: ScopeUser, record: ScopeRecord) {
@@ -54,14 +63,14 @@ export function isAssignedTo(user: ScopeUser, record: ScopeRecord) {
 }
 
 export function managerCanMaintain(
-  user: ManagementUser, record: ScopeRecord, records: ScopeRecord[], projectIds: string[],
+  user: ManagementUser, record: ScopeRecord, records: ScopeRecord[], projectIds: string[], index?: OrganizationIndex,
 ) {
-  const find = (id: unknown) => records.find(item => item.id === id && !item.deleted && !item.archived);
+  const find = (id: unknown) => liveRecord(records, id, index);
   const departmentsOf = (id: unknown) => {
     const person = find(id);
     return person && isA(person.type, 'Person') ? ids(person.data.belongsToOrg) : [];
   };
-  const scope = find(effectiveManagementOrganizationId(user, records));
+  const scope = find(effectiveManagementOrganizationId(user, index?.organizationRows ?? records));
   if (!scope && user.role === 'manager' && projectIds.length === 0 && isAssignedTo(user, record)) return true;
   const inScope = (orgId: unknown) => {
     const visited = new Set<string>();

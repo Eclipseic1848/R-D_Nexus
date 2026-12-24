@@ -1,0 +1,15 @@
+.turn-skill-controls .composer-attach {
+  display:grid; place-items:center; width:40px; height:40px; padding:0; color:var(--ink-soft);
+  background:transparent; border:0; border-radius:50%;
+}
+.composer-attach[aria-expanded=true], .turn-skill-controls .composer-attach:hover:enabled { background:var(--primary-tint); color:var(--primary); }
+.composer-options {
+  position:fixed; inset:auto; margin:0; padding:6px; width:min(232px,calc(100vw - 16px));
+  max-height:calc(100dvh - 16px); overflow:auto; border:1px solid var(--primary-border);
+  border-radius:14px; background:#fff; box-shadow:0 8px 30px #18345824;
+}
+.composer-options button {
+  display:flex; align-items:center; gap:10px; width:100%; min-height:44px; padding:8px 12px;
+  background:none; color:var(--ink); text-align:left; border:0; border-radius:9px;
+}
+.composer-options button:hover, .composer-options button:focus-visible { background:var(--primary-tint); color:var(--primary); }

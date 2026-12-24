@@ -1,3 +1,4 @@
+import { ComposerAdd } from '../assistants/ComposerAdd.tsx';
 import { lazy, Suspense, useEffect, useRef, useState, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { Search } from 'lucide-react';
@@ -118,13 +119,14 @@ export function useConversationSkills(assistant: string, enabled: boolean) {
     choice, setChoice, reset: () => setChoice(''), blocked: enabled && skills.unavailable, refresh: skills.refresh,
     payload: enabled ? { skillMode: skills.mode, skill: skills.mode === 'manual' ? choice : '' } : {},
     controls: (disabled: boolean) => enabled && <>
-      <TurnSkillPicker choice={choice} setChoice={setChoice} skills={skills} disabled={disabled} browse={() => setFinding(true)} browseRef={browse} />
+      <TurnSkillPicker addMenu choice={choice} setChoice={setChoice} skills={skills} disabled={disabled} browse={() => setFinding(true)} browseRef={browse} />
       {finding && <SkillFinder assistant={assistant} finish={finish} />}
     </>,
   };
 }
 
-export function TurnSkillPicker({ choice, setChoice, skills, disabled, browse, browseRef }: {
+export function TurnSkillPicker({ addMenu, choice, setChoice, skills, disabled, browse, browseRef }: {
+  addMenu?: boolean;
   choice: string;
   setChoice: (value: string) => void;
   skills: ReturnType<typeof useTurnSkill>;
@@ -134,6 +136,7 @@ export function TurnSkillPicker({ choice, setChoice, skills, disabled, browse, b
 }) {
   return <div className="turn-skill-picker">
     <div className="turn-skill-controls">
+      {addMenu && <ComposerAdd {...{ choice, disabled, browse, setChoice }} />}
       <label data-tour="analysis-skill">办理方法
         <select value={choice} disabled={disabled} onChange={event => setChoice(event.target.value)}>
           <option value="">自动选用</option>

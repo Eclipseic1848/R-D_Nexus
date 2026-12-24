@@ -1,6 +1,7 @@
+import type { Reading } from '../../shared/http/reading.ts';
 import type { Server, ServerResponse } from 'node:http';
 
-type Operation = 'state' | 'requirement-analysis' | 'requirement-analysis.detail' | 'skill-center'
+type Operation = Reading | 'state' | 'requirement-analysis' | 'requirement-analysis.detail' | 'skill-center'
   | 'project-planning' | 'product-version-planning';
 type Stage = 'auth' | 'records' | 'scope' | 'workspace' | 'projection' | 'history' | 'detail'
   | 'skills' | 'recent' | 'feedback' | 'json' | 'gzip' | 'encode';

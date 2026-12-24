@@ -78,6 +78,7 @@ test('工作区、需求历史、规划及办理方法成功读取时可逐段�
   const base = 'http://127.0.0.1:' + app.server.address().port + '/api/';
   const missed = await fetch(base + 'state');
   assert.equal(missed.status, 401);
+  assert.match(missed.headers.get('keep-alive'), /timeout=30\b/u);
   assert.match(missed.headers.get('server-timing'), /^app;dur=[\d.]+$/u);
   const session = await fetch(base + 'login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username: 'manager', password }) });

@@ -44,6 +44,7 @@ const GovernanceReview = lazy(() => import('../governance/GovernanceReview'));
 const WorkReport = loadPage(() => import('../work-reports/WorkReport'));
 const WorkBench = loadPage(() => import('../workbench/WorkBench'));
 const AssistantFeedbackAdmin = loadPage(() => import('../assistants/AssistantFeedbackAdmin'));
+const AnnualWorkspace = loadPage(() => import('../annual/AnnualWorkspace'));
 const Wence = loadPage(() => import('../wence/Wence'));
 const KnowledgeLibrary = loadPage(() => import('../knowledge/KnowledgeLibrary'));
 const SkillCenter = loadPage(() => import('../skills/SkillCenter'));
@@ -66,7 +67,7 @@ const icons = { D01: Users, D02: FileText, D03: Box, D04: FolderKanban, D05: Shi
 const names = Object.fromEntries(Object.entries(businessModules).map(([id, module]) => [id, module.label]));
 const detailViews = { summary: '业务信息', trace: '关系追溯', fields: '全部字段', relations: '关联对象', evidence: '证据附件', history: '历史记录', actions: '办理操作', statistics: '统计分析' };
 const detailTabs = Object.values(detailViews);
-const listLabels = { 'feedback-admin': '反馈管理', workbench: '我的工作台', wence: '问策Agent', 'knowledge-library': '知识库', 'skill-center': 'Skill 中心', 'personal-memory': '我的记忆', inbox: '我的待办', search: '全局搜索', home: '管理统计', work: '工作填报', recycle: '回收站', audit: '操作审计' };
+const listLabels = { annual: '年度业务', 'feedback-admin': '反馈管理', workbench: '我的工作台', wence: '问策Agent', 'knowledge-library': '知识库', 'skill-center': 'Skill 中心', 'personal-memory': '我的记忆', inbox: '我的待办', search: '全局搜索', home: '管理统计', work: '工作填报', recycle: '回收站', audit: '操作审计' };
 function listLabel(path) {
   const [domain, category] = path.split('/');
   if (path === 'data/roster') return '人员名册预览';
@@ -940,6 +941,7 @@ export function App() {
     }}><History size={15} aria-hidden="true" />历史对话</button>}{record && !record.archived ? <>{record.canEdit && !record.frozen && <button onClick={() => edit(record)}><Settings2 size={16} />编辑{businessName(record.type)}</button>}{record.canDelete && <button onClick={() => remove(record)}><Trash2 size={16} />删除</button>}{recordAssistantEntries(record, state, catalog).map(entry => <button {...assistantPurposeProps(entry.purpose)} type="button" className="detail-agent-button" key={entry.route} onClick={() => navigate(entry.route)}><Sparkles size={16} />{entry.label}</button>)}{actions.filter(a => a.enabled !== false && !(record.type === 'ValueCalculation' && a.id.startsWith('value.'))).slice(0, 1).map(a => <button className="primary record-primary-action" key={a.id} data-action={a.id} disabled={busy} onClick={() => runAction(a)}>{a.label}<ArrowRight size={16} /></button>)}</> : route === 'home' ? <button {...assistantPurposeProps('indicator-inquiry')} type="button" onClick={() => navigate('indicator-inquiry/home')}><Sparkles size={16} />经营问数</button> : ['search', 'inbox'].includes(route) ? <button onClick={exportList}><ArrowDownToLine size={16} />导出</button> : null}</div></div>}
 
   {feedbackSource?.type === 'Feedback' && <FeedbackAnalysis key={route} record={feedbackSource} records={records} catalog={catalog} navigate={navigate} refresh={refresh} />}
+  {route === 'annual' && (state.canUseAnnual ? <AnnualWorkspace key={state.user.id} fallback={<p role="status">正在读取年度业务…</p>} /> : <Empty text="当前岗位未关联年度业务" />)}
   {routeRoot === 'workbench' && (deskId && !deskRecord ? <Empty text="当前账号无法查看这条业务记录" /> : <WorkBench fallback={<p role="status">正在打开工作台…</p>} key={JSON.stringify([route, params.get('conversation')])} initialThreadId={params.get('conversation') || ''} focusOnEntry={focusWorkBench} drafts={conversationDrafts}
       context={deskRecord ? { id: deskId, title: titleOf(deskRecord), kind: deskKind === 'resource' ? 'resource' : state.staffingTaskIds?.includes(deskId) ? 'staffing' : 'own' } : undefined}
       backToRecord={() => open(deskId)} openLink={(link, threadId) => {
