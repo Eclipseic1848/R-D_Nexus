@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from 'undici';
 import { createApp } from '../../server/index.mjs';
 import { runCoreMindJson } from '../../server/assistants/coremind-runtime.mjs';
-import { createModelSettings, selectedModel } from '../../server/assistants/model-settings.ts';
+import nacl from 'tweetnacl';
+import { DatabaseSync } from 'node:sqlite';
+import { testScope } from '../../shared/assistants/model-settings.ts';
+import { createModelSettings, selectedModel, selectedModelKey } from '../../server/assistants/model-settings.ts';
 
 const initial = { revision: 0, active: 'deepseek', deepseek: 'deepseek-flash', qwen: 'qwen-plus', workspace: '' };
 const next = { ...initial, active: 'qwen', workspace: 'ws-example' };
@@ -29,8 +32,8 @@ test('模型配置仅对指定管理员开放，切换校验服务端密钥、�
   async function client(username) {
     const login = await fetch(base + '/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
     const Cookie = login.headers.get('set-cookie').split(';')[0];
-    return async (status, body) => {
-      const res = await fetch(base + '/model-settings', { method: body ? 'PUT' : 'GET',
+    return async (status, body, suffix = '', method = body ? 'PUT' : 'GET') => {
+      const res = await fetch(base + '/model-settings' + suffix, { method,
         headers: { Cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const text = await res.text();
       assert.equal(text.includes(password), false);
@@ -44,9 +47,15 @@ test('模型配置仅对指定管理员开放，切换校验服务端密钥、�
     const request = await client(actor);
     await request(403);
     await request(403, next);
+    await request(403, { provider: 'qwen' }, '/test', 'POST');
+    await request(403, undefined, '/transfer');
   }
   assert.deepEqual(await admin(200), { ...initial, configured: { deepseek: true, qwen: false } });
-  assert.match((await admin(400, next)).error, /DASHSCOPE_API_KEY/u);
+  assert.match((await admin(400, next)).error, /API Key/u);
+  assert.ok((await admin(200, undefined, '/transfer')).publicKey);
+  await admin(400, { provider: 'qwen', model: next.qwen, workspace: 'bad.host', revision: 0 }, '/test', 'POST');
+  await admin(400, { provider: 'deepseek', model: initial.deepseek, workspace: '', revision: 0, apiKey: password }, '/test', 'POST');
+  await admin(409, { ...next, receipts: { qwen: 'invalid' } });
   process.env.DASHSCOPE_API_KEY = password;
   for (const invalid of [{ active: 'other' }, { qwen: 'unknown' }, { deepseek: 'qwen-plus' },
     { apiKey: password }, { workspace: 'bad.host/' }, { workspace: 'bad@host' }, { workspace: 'bad\n' }])
@@ -101,4 +110,63 @@ test('DeepSeek 与百炼按同一请求快照路由，切换不串密钥，真�
   assert.equal(createModelSettings(app.store.db).run(selectedModel).model, next.qwen);
   config.save({ ...next, revision: 1, workspace: '' });
   assert.equal(config.run(selectedModel).baseUrl, 'https://dashscope.aliyuncs.com/compatible-mode/v1');
+});
+
+test('密钥留空沿用原值，测试不写库，回执绑定会话与型号，保存加密且对话中的密钥不变', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'model-credentials-'));
+  const filename = join(dir, 'settings.sqlite');
+  const db = new DatabaseSync(filename);
+  const previous = getGlobalDispatcher(), mock = new MockAgent();
+  mock.disableNetConnect();
+  setGlobalDispatcher(mock);
+  t.after(async () => {
+    setGlobalDispatcher(previous);
+    await mock.close();
+    db.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const old = randomBytes(18).toString('hex'), secret = randomBytes(24).toString('hex');
+  configure(t, 'DEEPSEEK_API_KEY', old);
+  const config = createModelSettings(db);
+  const input = { provider: 'deepseek', model: initial.deepseek, revision: 0, workspace: '' };
+  const client = nacl.box.keyPair(), nonce = nacl.randomBytes(nacl.box.nonceLength);
+  const bytes = nacl.box(Buffer.from(JSON.stringify([testScope(input), secret])), nonce,
+    Buffer.from(config.publicKey(), 'base64'), client.secretKey);
+  const sealed = Buffer.concat([client.publicKey, nonce, bytes]).toString('base64');
+  const endpoint = mock.get('https://api.deepseek.com');
+  const request = key => endpoint.intercept({ path: '/chat/completions', method: 'POST', headers: { authorization: 'Bearer ' + key } });
+  const ok = { choices: [{ message: { content: 'OK' } }] };
+  request(old).reply(200, ok);
+  assert.deepEqual(await config.test(input, 'a'), { verified: true });
+  request(secret).reply(401, { message: secret });
+  await assert.rejects(config.test({ ...input, sealed }, 'a'), e => e.status === 422 && !e.message.includes(secret));
+  assert.equal(db.prepare('SELECT count(*) n FROM assistant_model_credentials').get().n, 0);
+  await assert.rejects(config.test({ ...input, sealed, model: 'deepseek-v4-pro' }, 'a'), { status: 400 });
+  request(secret).reply(307, '', { headers: { location: 'https://example.org/' } });
+  await assert.rejects(config.test({ ...input, sealed }, 'a'), { status: 502 });
+  request(secret).reply(200, { choices: [] });
+  await assert.rejects(config.test({ ...input, sealed }, 'a'), { status: 422 });
+  request(secret).reply(200, ok);
+  const { receipt } = await config.test({ ...input, sealed }, 'a');
+  assert.ok(receipt);
+  const update = { ...initial, receipts: { deepseek: receipt } };
+  assert.throws(() => config.save(update, 'b'), { status: 409 });
+  assert.throws(() => config.save({ ...update, deepseek: 'deepseek-v4-pro' }, 'a'), { status: 409 });
+  assert.throws(() => config.save({ ...update, receipts: { ...update.receipts, qwen: 'fake' } }, 'a'), { status: 409 });
+  const read = () => selectedModelKey(selectedModel().apiKeyEnv);
+  config.run(() => {
+    assert.equal(read(), old);
+    const saved = config.save(update, 'a');
+    assert.equal(JSON.stringify(saved).includes(secret), false);
+    assert.equal(read(), old);
+  });
+  assert.equal(config.run(read), secret);
+  assert.equal(process.env.DEEPSEEK_API_KEY, old);
+  assert.throws(() => config.save(update, 'a'), { status: 409 });
+  config.save({ ...initial, revision: 1 }, 'a');
+  const reopened = new DatabaseSync(filename);
+  try { assert.equal(createModelSettings(reopened).run(read), secret); } finally { reopened.close(); }
+  assert.equal((await readFile(filename)).includes(secret), false);
+  assert.equal((await readFile(filename + '.model-key')).length, 32);
+  mock.assertNoPendingInterceptors();
 });

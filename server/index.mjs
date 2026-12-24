@@ -1233,17 +1233,30 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       if (route.startsWith('/api/') && !user) fail(401, '请先登录');
       pageRead = req.method === 'GET' && readingPage(route);
       if (pageRead) timing = requestTiming(res, pageRead, correlationId, elapsed);
-      if (route === '/api/model-settings') {
+      if (route === '/api/model-settings' || route === '/api/model-settings/test' || route === '/api/model-settings/transfer') {
         if (!feedbackAdmin(user, administrator)) fail(403, '仅系统管理员可配置模型');
+        const sessionId = createHash('sha256').update(token).digest('hex');
+        if (route === '/api/model-settings/transfer' && req.method === 'GET') return send(200, { publicKey: modelSettings.publicKey() });
+        if (route === '/api/model-settings/test' && req.method === 'POST') {
+          const input = await bodyOf(req);
+          if (!feedbackAdmin(readCurrentUser() || fail(401, '请重新登录'), administrator)) fail(403, '仅系统管理员可配置模型');
+          const result = await modelSettings.test(input, sessionId);
+          if (!feedbackAdmin(readCurrentUser() || fail(401, '请重新登录'), administrator)) fail(403, '仅系统管理员可配置模型');
+          store.audit(user.id, 'assistant.model.test', 'model-settings', '成功', '测试连接 ' + input.model);
+          return send(200, result);
+        }
+        if (route !== '/api/model-settings') fail(405, '不支持该操作');
         if (req.method === 'GET') return send(200, modelSettings.describe());
         if (req.method === 'PUT') {
           const input = await bodyOf(req);
           const saved = store.transaction(() => {
             const actor = readCurrentUser() || fail(401, '请重新登录');
             if (!feedbackAdmin(actor, administrator)) fail(403, '仅系统管理员可配置模型');
-            const result = modelSettings.save(input);
+            const result = modelSettings.save(input, sessionId);
+            const changedKeys = Object.keys(input.receipts ?? {});
             store.audit(actor.id, 'assistant.model.configure', 'model-settings', '成功',
-              `助手使用 ${result[result.active]}，DeepSeek 选用 ${result.deepseek}，Qwen 选用 ${result.qwen}`);
+              `助手使用 ${result[result.active]}，DeepSeek 选用 ${result.deepseek}，Qwen 选用 ${result.qwen}` +
+              (changedKeys.length ? '，更新密钥 ' + changedKeys.join('、') : ''));
             return result;
           });
           return send(200, saved);

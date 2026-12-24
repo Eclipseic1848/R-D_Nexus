@@ -130,7 +130,8 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
     case 'model-settings':
       return [
         step('.model-current', '查看当前模型', '所有助手共用此处的默认模型。切换后，正在生成的答复会继续完成。'),
-        step('.model-options', '选择模型服务', '分别设置型号，选中要启用的服务，再保存配置。'),
+        step('.model-options', '设置模型服务', '填写或更换 API Key 后，选择型号并测试连接。留空会保留已配置的密钥。'),
+        step('.model-actions', '保存配置', '选中默认服务后保存。测试连接只验证所选服务，不会切换当前模型。'),
       ];
     case 'feedback-admin':
       return [
