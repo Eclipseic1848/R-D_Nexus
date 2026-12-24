@@ -2028,3 +2028,42 @@ test('采购通用表单和采购助手使用父单的经办权限', async t => 
   const amend = await member(detail, 'PUT', { version: edit.body.record.version, changes: { procurementLineOf: otherOrder, amountFor: otherOrder } });
   assert.equal(amend.status, 403);
 });
+
+test('采购和报价的明细权限同时约束待办、办理入口和最终提交', async t => {
+  const { app, client } = await listen(createApp({ filename: ':memory:', seed: seedRecords, initialPassword: fixturePassword }));
+  t.after(() => app.close());
+  const manager = client(), admin = client();
+  await login(manager, 'manager');
+  await login(admin, 'admin');
+  const rows = app.store.records();
+  for (const id of ['REC-PROCUREMENT-LINE-001', 'REC-QUOTE-LINE-001']) {
+    const line = rows.find(item => item.id === id);
+    const parent = line.data.procurementLineOf || line.data.quoteLineOf;
+    const path = '/api/records/' + parent + '/actions';
+    const action = async name => (await manager(path)).body.actions.find(item => item.id === name);
+    const submit = (actor, name) => actor(path + '/' + name, 'POST', {
+      version: app.store.records().find(item => item.id === parent).version,
+      input: { evidence: '已核对明细', reason: '核对通过' }, requestId: randomUUID(),
+    });
+    const name = line.data.procurementLineOf ? 'procurement.submit' : 'quote.approve';
+    assert.equal((await action(name)).enabled, true);
+    app.store.save([{ ...line, data: { ...line.data, securityLevel: 'restricted', ownedBy: 'PERSON-CHEN' } }]);
+    const blocked = async name => {
+      const step = await action(name);
+      assert.equal(step.enabled, false);
+      const result = await submit(manager, name);
+      assert.equal(result.status, 403);
+      assert.equal(step.reason, result.body.error);
+    };
+    await blocked(name);
+    if (name === 'procurement.submit') {
+      assert.equal((await submit(admin, name)).status, 200);
+      const pending = async () => (await manager('/api/state')).body.notifications.some(notice => notice.id === parent);
+      assert.equal(await pending(), false);
+      await blocked('procurement.approve');
+      app.store.save([line]);
+      assert.equal(await pending(), true);
+      assert.equal((await submit(manager, 'procurement.approve')).status, 200);
+    }
+  }
+});

@@ -18,6 +18,7 @@ async function start(t, username) {
     knowledgeRuntimeOptions: { run: answerFromRetrievedPassage },
     workReportRuntimeOptions: { run: async ({ input }) => ({ value: { rows: [
       { workId: null, description: '核对验收清单', sourceQuote: input.sourceText, duration: '' },
+      ...(input.sourceText.includes('复查图纸') ? [{ workId: null, description: '复查图纸', sourceQuote: '复查图纸', duration: '' }] : []),
     ] } }) },
     wenceRuntimeOptions: { run: async () => ({ value: { message: '已核对项目进度。', referenceIds: [] } }) },
   });
@@ -210,4 +211,30 @@ test('问策示例可撤销，删除后迟到的历史响应不能恢复旧标�
   await entry(second).click();
   await page.getByRole('log').getByText(second, { exact: true }).waitFor();
   assert.equal(await entry(first).count(), 0);
+});
+
+test('日报接近上限可选择整理结果，满额后保留原条目并正常保存', { timeout: 40_000 }, async t => {
+  const page = await start(t, 'member');
+  await openSidebarItem(page, null, '工作填报');
+  await button(page, '帮我填日报').click();
+  const original = page.getByLabel('工作原文');
+  await original.fill('核对验收清单和复查图纸');
+  assert.equal(await original.getAttribute('maxlength'), '6000');
+  const add = button(page, '添加填报条目');
+  for (let i = 0; i < 29; i++) await add.click();
+  const contents = page.getByLabel('工作内容', { exact: true });
+  assert.equal(await contents.first().getAttribute('maxlength'), '6000');
+  await contents.first().fill('原有内容');
+  await button(page, '整理工作原文').click();
+  await page.getByRole('checkbox', { name: '复查图纸' }).check();
+  assert.ok(await page.getByRole('checkbox', { name: '核对验收清单' }).isDisabled());
+  await button(page, '加入填报条目').click();
+  assert.equal(await contents.count(), 30);
+  assert.equal(await contents.first().inputValue(), '原有内容');
+  assert.equal(await contents.last().inputValue(), '复查图纸');
+  assert.ok(await add.isDisabled());
+  await button(page, '保存草稿').click();
+  await page.getByText('已保存当天草稿', { exact: true }).waitFor();
+  await button(page, '移除第 30 项').click();
+  assert.ok(await add.isEnabled());
 });

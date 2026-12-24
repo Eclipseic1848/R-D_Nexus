@@ -6,7 +6,7 @@ import { queryOutcome, scopedQueryPreview } from './assistants/query-evidence.mj
 import { workbenchQueryEvidence } from './workbench/query-evidence.mjs';
 import { createFeedback, feedbackAdmin } from './assistants/assistant-feedback.mjs';
 import { randomUUID, createHash } from 'node:crypto';
-import { prepareModuleResponse } from './workspace/module-records.mjs';
+import { moduleIncludesType, prepareModuleResponse } from './workspace/module-records.mjs';
 import { createWorkspaceSnapshotReader } from './workspace/record-snapshot.mjs';
 import { recentlyUpdatedRecords } from '../shared/management/home.mjs';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +17,7 @@ import { setResponseSecurityHeaders, serveStatic, sendWorkspaceJson } from './ht
 import { readingPage } from '../shared/http/reading.ts';
 import { requestTiming, watchEventLoop } from './http/request-timing.ts';
 import { catalog, isA } from './ontology/catalog.mjs';
-import { validateAll, validDateTime } from './ontology/validate.mjs';
+import { appendValidator, validateAll, validDateTime } from './ontology/validate.mjs';
 import { seedRecords } from './fixtures/seed.mjs';
 import { workflowCatalog, getActions, runAction, checkWorkLog, prepareValueCalculation, openFollowUp, inboxItems, linkInspectionRectification } from './workflows/workflows.mjs';
 import { openStore, passwordCredentials } from './storage/store.mjs';
@@ -471,6 +471,26 @@ function recycledKnowledge(user, records, visibleIds) {
       knowledgeLibrary: { status: 'draft' },
     }));
 }
+// 同一批待办只扫描一次在用明细，办理时仍按最新权限复核。
+function lineAccessReason(user, records) {
+  let lines;
+  return (id, actionId) => {
+    const purchase = actionId === 'procurement.submit' || actionId === 'procurement.approve';
+    if (!purchase && actionId !== 'quote.approve') return '';
+    if (!lines) {
+      lines = new Map();
+      for (const item of records) {
+        if (item.deleted || item.archived || !Object.hasOwn(lineParentField, item.type)) continue;
+        const parent = item.data[lineParentField[item.type]];
+        if (!lines.has(parent)) lines.set(parent, []);
+        lines.get(parent).push(item);
+      }
+    }
+    if (!lines.get(id)?.some(item => !canRead(user, item, records))) return '';
+    return purchase ? '采购明细有当前岗位无法核对的依据，请由申请人核对资料权限'
+      : '报价明细有当前岗位无法核对的依据，请由经办人核对资料权限';
+  };
+}
 function inboxNotifications(user, records, all) {
   const filing = user.role !== 'viewer' && user.personId
     ? applicationReminders(records).filter(item => item.followUp && item.application.data.ownedBy === user.personId) : [];
@@ -480,7 +500,8 @@ function inboxNotifications(user, records, all) {
     || (record.type === 'TestRequest' && canRunRecordAction(user, record, all, 'test.request.accept'))
     || (record.frozen && ['ProcurementOrder', 'DeliveryBatch'].includes(record.type)
     && !record.deleted && !record.archived && canWrite(user, record, all))));
-  const notifications = inboxItems(candidates, all, user);
+  const lineBlock = lineAccessReason(user, all);
+  const notifications = inboxItems(candidates, all, user).filter(item => !lineBlock(item.id, item.actionId));
   for (const { application, stage, replyDue } of filing) {
     notifications.push({ id: application.id, title: application.data.nameZh, status: stage, actionLabel: '跟进主办方办理进度',
       actionReason: replyDue ? '待答复轮次最近截止日：' + replyDue : '', actionEnabled: true, dueAt: replyDue ?? null });
@@ -927,7 +948,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     if (thread.contextId && byId.has(thread.contextId)) ids.push(thread.contextId);
     return ids.filter(Boolean).every(readable);
   }, kind => assistantCapabilities({ role: 'admin' }).find(item => item.id === kind)?.label);
-  function commit(before, after, user, action, ids, requestId, message, importFile) {
+  function commit(before, after, user, action, ids, requestId, message, importFile, batch) {
     const account = store.accounts().find(item => item.username === user.id);
     if (!account?.active || account.role !== user.role || account.personId !== user.personId
         || account.managementOrgId !== user.managementOrgId
@@ -935,20 +956,31 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     const executionId = addActionAudit(after, user, action, ids, requestId, message);
     const sourced = workDatabase ? registerRecordSources(before, after, { user, action, requestId, importFile }) : after;
     const updated = withVersions(before, sourced);
-    validateAll(updated);
-    const previousRecords = new Set(before);
-    store.save(updated.filter(item => !previousRecords.has(item)));
+    if (batch) {
+      // 新建日报只追加记录。复用前缀，确保其他业务动作不能误用增量校验。
+      if (before.some((item, i) => updated[i] !== item)) throw new Error('批量填报不能修改原记录');
+      const additions = updated.slice(before.length);
+      batch.validate(additions);
+      store.save(additions);
+      batch.records = updated;
+    } else {
+      validateAll(updated);
+      const previousRecords = new Set(before);
+      store.save(updated.filter(item => !previousRecords.has(item)));
+    }
     store.audit(user.id, action, ids[0] || '', '成功', message, ids);
     return { message, executionId, record: updated.find(r => r.id === ids[0]) };
   }
   const workReports = createWorkReportWorkspace({ store, canRead, canWrite, runtimeOptions: workReportRuntimeOptions,
-    submitWorkLog(before, user, data) {
+    submitWorkLog(batch, user, data) {
+      const before = batch.records;
+      batch.validate ??= appendValidator(before);
       const record = prepareCreate({ type: 'WorkLog', data }, before, user);
       const deleted = new Map(before.filter(item => item.deleted).map(item => [item.id, item]));
       const working = [...before.map(item => item.deleted ? { ...item, archived: true } : item), record];
       const { records, message } = runAction(working, record.id, 'worklog.submit', {}, user);
       const after = records.map(item => deleted.get(item.id) || item);
-      return commit(before, after, user, 'worklog.submit', [record.id], randomUUID(), message).record.id;
+      return commit(before, after, user, 'worklog.submit', [record.id], randomUUID(), message, undefined, batch).record.id;
     },
   });
   const planning = createProjectPlanningWorkspace({
@@ -2763,8 +2795,9 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type)
           && (user.role === 'admin' || (!governanceRecords.has(type) && !isSensitivePersonnelRecord(type) && (!workDatabase || !isOrganizationAuthority(type)))));
         const planningRequirementIds = planning.eligibleRequirementIds(records);
+        const module = requestUrl.searchParams.get('module');
         const readableHistory = thread => ids.has(thread.contextId) && hasConversationBody(visibleThread(thread, all, user, canRead));
-        const inspectionHistory = isManagementRole(user.role)
+        const inspectionHistory = isManagementRole(user.role) && moduleIncludesType(module, 'InspectionFinding')
           ? store.workflowContextIds(user.id, inspectionRectificationCapability.id, readableHistory) : new Set();
         const recycledKnowledgeDrafts = recycledKnowledge(user, all, ids);
         const state = { records: requestUrl.searchParams.get('compactKnowledge') === '1' ? records.map(omitKnowledgeBody) : records,
@@ -2776,7 +2809,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           canMaintainSkills: !!skillCenter && feedbackAdmin(user, administrator),
           dailyTaskIds: dailyTaskIds(user, all, canWrite),
           workReportTaskIds: workReports.taskIds(user, all),
-          dailyHistoryIds: [...store.workflowContextIds(user.id, 'daily.compose', readableHistory)],
+          dailyHistoryIds: moduleIncludesType(module, 'Task')
+            ? [...store.workflowContextIds(user.id, 'daily.compose', readableHistory)] : [],
           testDesignRevisionIds: testDesignRevisionIds(user, all, canRead, canWrite),
           inspectionRectificationFindingIds: inspectionRectificationFindingIds(user, all, canRead, canWrite),
           inspectionRectificationHistoryIds: records.filter(item => !item.deleted && !item.archived && item.type === 'InspectionFinding'
@@ -2797,7 +2831,6 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           }),
           notifications, workflowCatalog };
         timing.mark('workspace');
-        const module = requestUrl.searchParams.get('module');
         if (module) {
           if (module === 'home') state.recentlyUpdated = recentlyUpdatedRecords(state.records, catalog);
           prepareModuleResponse(state, module, requestUrl.searchParams, digest, snapshot.id);
@@ -3022,10 +3055,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
             const live = before.filter(r => !r.deleted);
             const available = getActions(target, live, user).find(a => a.id === actionId);
             if (!available?.enabled) fail(403, available?.reason || '此对象不支持此操作');
-            if (['procurement.submit', 'procurement.approve'].includes(actionId) && procurementLines(before, id).some(line => !canRead(user, line, before)))
-              fail(403, '采购明细有当前岗位无法核对的依据，请由申请人核对资料权限');
-            if (actionId === 'quote.approve' && quoteLines(before, id).some(line => !canRead(user, line, before)))
-              fail(403, '报价明细有当前岗位无法核对的依据，请由经办人核对资料权限');
+            const lineBlock = lineAccessReason(user, before)(id, actionId);
+            if (lineBlock) fail(403, lineBlock);
             if (['value.calculate', 'value.confirm'].includes(actionId) && input.previewToken !== undefined) {
               const preview = valuePreview({ contextId: id, records: before, user, canRead, canWrite }, actionId, input.input);
               if (preview.previewToken !== input.previewToken) fail(409, '测算依据已更新，请重新复算');
@@ -3075,9 +3106,12 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const target = deletedDraft || recordOf(before, id, user);
         if (section === 'actions' && req.method === 'GET') {
           const actions = target.deleted ? [] : getActions(target, before.filter(r => !r.deleted), user);
+          const lineBlock = lineAccessReason(user, before);
           return send(200, { actions: actions.map(action => {
             if (!canRunRecordAction(user, target, before, action.id))
               return { ...action, blockers: undefined, applicable: false, enabled: false, reason: '无此对象的办理权限' };
+            const blocked = action.enabled && lineBlock(id, action.id);
+            if (blocked) return { ...action, enabled: false, reason: blocked };
             if (action.id === 'contract.register-price' && action.enabled) {
               const { lines, files, reason } = priceOptions(target, before, user);
               return { ...action, enabled: !reason, reason, fields: action.fields.map(field =>

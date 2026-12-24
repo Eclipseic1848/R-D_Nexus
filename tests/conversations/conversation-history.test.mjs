@@ -346,4 +346,23 @@ test('日报历史入口与本人可读的历史同步，空记录和不可见�
   assert.deepEqual(await entry(), []);
   save([{ role: 'assistant', content: '日报内容', references: [{ id: 'TASK-031' }] }]);
   assert.deepEqual(await entry(), ['TASK-031']);
+  const calls = t.mock.method(app.store, 'workflowContextIds');
+  const state = async module => (await fetch(root + '/state?includeAudit=0&module=' + module, { headers })).json();
+  const nav = await state('navigation');
+  await state('navigation&known=' + nav.recordVersion);
+  await state('D02');
+  assert.equal(calls.mock.callCount(), 0);
+  for (const module of ['work', 'D04']) {
+    assert.deepEqual((await state(module)).dailyHistoryIds, ['TASK-031']);
+  }
+  save([]);
+  assert.deepEqual((await state('work')).dailyHistoryIds, []);
+  const manager = app.store.createSession({ id: 'manager' });
+  headers.cookie = 'rd_session=' + manager;
+  calls.mock.resetCalls();
+  await state('navigation');
+  assert.equal(calls.mock.callCount(), 0);
+  await state('D05');
+  assert.equal(calls.mock.callCount(), 1);
+  assert.notEqual(calls.mock.calls[0].arguments[1], 'daily.compose');
 });

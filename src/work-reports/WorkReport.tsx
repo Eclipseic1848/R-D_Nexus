@@ -1,6 +1,7 @@
 import { HistoryWorkspace } from '../conversations/ConversationHistory.tsx';
 import { useEffect, useRef, useState } from 'react';
-import type { RefObject } from 'react';
+import { maximumRows, maximumText } from '../../shared/work-reports/limits.ts';
+import type { ClipboardEvent, RefObject } from 'react';
 import { ArrowLeft, Plus, Sparkles } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import type { WorkReportRow, WorkReportView } from '../../server/work-reports/work-report.ts';
@@ -76,6 +77,7 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
   const stream = useAssistantStream(date);
   const [organized, setOrganized] = useState<(Pick<RunResult, 'replyMeta'> & { rows: WorkReportRow[] }) | null>(null);
   const proposal = organized?.rows;
+  const [selection, setSelection] = useState<string[]>([]);
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -102,7 +104,6 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
         if (draft.sourceText !== text && !draft.sourceText.endsWith('\n' + text)) {
           draft = { ...draft, sourceText: [draft.sourceText, text].filter(Boolean).join('\n') };
           writeDraft<LocalDraft>(draftKey, { ...draftContent(draft), base: base.current });
-          if (draft.sourceText.length > 6000) setMessage('合并后的工作原文超过 6000 字，请精简后保存。');
         }
       }
       setConflict(changedVersion ? loaded : null);
@@ -112,12 +113,18 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
       setDirty(!same(draft, loaded.draft));
     }).catch((failure: Error) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [url, draftKey, preferredWorkId, incoming, loadAttempt]);
+  }, [url, draftKey, date, preferredWorkId, incoming, loadAttempt]);
 
   const draft = view?.draft;
   const candidates = view?.candidates ?? [];
   const workNames = new Map(candidates.map(item => [item.id, item.name]));
   const rows = draft?.rows ?? [];
+  const overLimit = rows.length > maximumRows || (draft?.sourceText.length ?? 0) > maximumText
+    || rows.some(row => row.description.length > maximumText);
+  const retained = rows.filter(row => row.description.trim() || row.hours != null || row.workId !== preferredWorkId);
+  const capacity = Math.max(0, maximumRows - retained.length);
+  const needsSelection = (proposal?.length ?? 0) > capacity;
+  const chosen = needsSelection ? proposal?.filter(row => selection.includes(row.id)) : proposal;
   const ready = rows.filter(row => row.workId && workNames.has(row.workId)
     && row.description.trim() && validHours(row.hours));
   const completed = view?.submitted ?? [];
@@ -133,13 +140,22 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
     setMessage('');
   }
 
+  function checkPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const field = event.currentTarget;
+    const room = maximumText - field.value.length + field.selectionEnd - field.selectionStart;
+    if (event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n').length > room) {
+      event.preventDefault();
+      setMessage(`粘贴内容过长，本次未粘贴。最多还可输入 ${Math.max(0, room)} 字。`);
+    }
+  }
+
   function changeRow(id: string, fields: Partial<WorkReportRow>) {
     changeDraft({ rows: rows.map(row => row.id === id ? { ...row, ...fields } : row) });
     setRowErrors(previous => ({ ...previous, [id]: '' }));
   }
 
   async function storeDraft() {
-    if (!draft) return null;
+    if (!draft || overLimit) return null;
     const local = readDraft<LocalDraft>(draftKey);
     const saved: WorkReportView = await api('/work-reports/draft', {
       date, version: draft.version, sourceText: draft.sourceText, rows: draft.rows,
@@ -188,7 +204,7 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
   }
 
   async function leaveDay(next: () => void) {
-    if (busy || conflict) return;
+    if (busy || conflict || overLimit) return;
     if (!dirty) { next(); return; }
     const address = location.href;
     setBusy('leaving'); setError('');
@@ -207,6 +223,7 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
         date, version: draft.version, sourceText: draft.sourceText,
         ...(preferredWorkId && workNames.has(preferredWorkId) && { preferredWorkId }),
       });
+      setSelection([]);
       setOrganized(result);
       if (!result.rows.length) setMessage('工作原文暂未整理出可填写的事项');
     } catch (failure) { if (!isAssistantStreamAbort(failure)) await showFailure(failure); }
@@ -214,9 +231,8 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
   }
 
   function useProposal() {
-    if (!proposal) return;
-    const remaining = rows.filter(row => row.description.trim() || row.hours != null || row.workId !== preferredWorkId);
-    changeDraft({ rows: [...remaining, ...proposal] });
+    if (!chosen?.length || chosen.length > capacity) return;
+    changeDraft({ rows: [...retained, ...chosen] });
     setOrganized(null);
   }
 
@@ -242,14 +258,14 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
 
   return <>
     <header className="page-heading"><div>
-      <button className="back-link" type="button" disabled={!!busy || !!conflict} onClick={() => { void leaveDay(back); }}><ArrowLeft size={14} />{backLabel}</button>
+      <button className="back-link" type="button" disabled={!!busy || !!conflict || overLimit} onClick={() => { void leaveDay(back); }}><ArrowLeft size={14} />{backLabel}</button>
       <h1>帮我填日报</h1>
     </div></header>
     <HistoryWorkspace>
       <section className="panel content-panel work-report-date" data-tour-page={!conflict && view && draft ? 'work-report' : undefined}>
         <div className="field">
           <label htmlFor="work-report-date">工作日期</label>
-          <input id="work-report-date" type="date" value={date} disabled={!!busy || !!conflict} onChange={event => {
+          <input id="work-report-date" type="date" value={date} disabled={!!busy || !!conflict || overLimit} onChange={event => {
             const next = event.target.value;
             if (next && next !== date) void leaveDay(() => changeDate(next));
           }} />
@@ -280,13 +296,14 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
         <section className="panel content-panel work-report-editor">
           <div className="field">
             <label htmlFor="work-report-original">工作原文</label>
-            <textarea id="work-report-original" rows={4} value={draft.sourceText} disabled={!!busy} onChange={event => {
+            <small id="source-room" className="muted">{draft.sourceText.length} / {maximumText} 字</small>
+            <textarea aria-describedby="source-room" maxLength={maximumText} onPaste={checkPaste} id="work-report-original" rows={4} value={draft.sourceText} disabled={!!busy} onChange={event => {
               setOrganized(null);
               changeDraft({ sourceText: event.target.value });
             }} />
           </div>
           <div className="button-row">
-            <button type="button" {...assistantPurposeProps('work-report.organize')} disabled={!!busy || !draft.sourceText.trim()} onClick={organize}><Sparkles size={15} />{busy === 'organize' ? '正在整理…' : '整理工作原文'}</button>
+            <button type="button" {...assistantPurposeProps('work-report.organize')} disabled={!!busy || !draft.sourceText.trim() || draft.sourceText.length > maximumText} onClick={organize}><Sparkles size={15} />{busy === 'organize' ? '正在整理…' : '整理工作原文'}</button>
           </div>
           <AssistantRunHistory capabilityId="work-report.organize" contextId={date} latestResult={organized} />
           <AssistantStreamFeedback stream={stream} />
@@ -294,19 +311,26 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
           {organized && !proposal?.length && <RunReplyActions result={organized} />}
           {proposal && proposal.length > 0 && <section className="work-report-proposal" aria-label="整理结果">
             <h2>整理结果</h2>
+            {needsSelection && <p role="status">{capacity
+              ? `可再加入 ${capacity} 项，已选 ${selection.length} 项。请选择要填报的工作。`
+              : '填报条目已满，请先移除不需要的条目。'}</p>}
             <ul>{proposal.map(row => <li key={row.id}>
-              <strong>{row.description}</strong>
+              <strong>{needsSelection ? <label><input type="checkbox" checked={selection.includes(row.id)}
+                disabled={!!busy || (!selection.includes(row.id) && selection.length >= capacity)}
+                onChange={event => setSelection(event.target.checked ? [...selection, row.id] : selection.filter(id => id !== row.id))} />
+                {row.description}</label> : row.description}</strong>
               <span>{row.workId ? workNames.get(row.workId) || '待选择归属' : '待选择归属'} · {row.hours == null ? '待填写人时' : `${row.hours} 人时`}</span>
             </li>)}</ul>
             <RunReplyActions result={organized} />
             <div className="button-row">
-              <button type="button" disabled={!!busy} onClick={useProposal}>加入填报条目</button>
+              <button type="button" disabled={!!busy || !chosen?.length || chosen.length > capacity} onClick={useProposal}>加入填报条目</button>
               <button type="button" disabled={!!busy} onClick={() => setOrganized(null)}>取消本次整理</button>
             </div>
           </section>}
           <div className="work-report-list-heading">
             <h2>填报条目</h2>
-            <button type="button" disabled={!!busy} onClick={() => changeDraft({ rows: [...rows, emptyRow()] })}><Plus size={15} />添加填报条目</button>
+            <small className="muted" aria-live="polite">还可添加 {Math.max(0, maximumRows - rows.length)} 项</small>
+            <button type="button" disabled={!!busy || rows.length >= maximumRows} onClick={() => changeDraft({ rows: [...rows, emptyRow()] })}><Plus size={15} />添加填报条目</button>
           </div>
           {(!candidates.length || rows.some(row => !row.workId || !workNames.has(row.workId))) && (
             <p id="work-report-work-help" className="muted">{candidates.length
@@ -343,7 +367,8 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
             </div>
             <div className="field">
               <label htmlFor={`work-report-description-${row.id}`}>工作内容</label>
-              <textarea id={`work-report-description-${row.id}`} rows={2} value={row.description}
+              {row.description.length >= maximumText - 100 && <small className="muted">{row.description.length} / {maximumText} 字</small>}
+              <textarea maxLength={maximumText} onPaste={checkPaste} id={`work-report-description-${row.id}`} rows={2} value={row.description}
                 aria-describedby={missingDescription ? `work-report-description-help-${row.id}` : undefined}
                 onChange={event => changeRow(row.id, { description: event.target.value })} />
               {missingDescription && <small id={`work-report-description-help-${row.id}`}>提交前请填写工作内容。</small>}
@@ -352,9 +377,10 @@ function WorkReportDay({ accountId, date, changeDate, preferredWorkId, initialLo
             <button type="button" className="text-button" aria-label={`移除第 ${index + 1} 项`} onClick={() => changeDraft({ rows: rows.filter(item => item.id !== row.id) })}>移除此项</button>
             </fieldset>;
           })}
+          {overLimit && <p className="error" role="alert">请将填报条目减至 {maximumRows} 项以内，工作原文和每项内容各限 {maximumText} 字。</p>}
           <div className="button-row work-report-actions">
-            <button type="button" disabled={!!busy || (!draft.sourceText.trim() && !rows.length && !dirty)} onClick={save}>{busy === 'save' ? '正在保存…' : '保存草稿'}</button>
-            <button type="button" className="primary" disabled={!!busy || !ready.length} onClick={submit}>{busy === 'submit' ? '正在提交…' : '提交齐备条目'}</button>
+            <button type="button" disabled={!!busy || overLimit || (!draft.sourceText.trim() && !rows.length && !dirty)} onClick={save}>{busy === 'save' ? '正在保存…' : '保存草稿'}</button>
+            <button type="button" className="primary" disabled={!!busy || overLimit || !ready.length} onClick={submit}>{busy === 'submit' ? '正在提交…' : '提交齐备条目'}</button>
           </div>
         </section>
         <section className="panel content-panel work-report-submitted">

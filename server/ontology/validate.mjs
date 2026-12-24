@@ -83,8 +83,22 @@ function validNetwork(cidr) {
 }
 
 export function validateAll(records) {
+  return validateGroup(records, new Map());
+}
+
+// 仅用于事务内连续新增。旧记录已完整校验，失败的新增组不进入下一组的引用范围。
+export function appendValidator(records) {
+  let index = new Map();
+  validateGroup(records, index);
+  return additions => {
+    const next = new Map(index);
+    validateGroup(additions, next);
+    index = next;
+  };
+}
+
+function validateGroup(records, index) {
   if (!Array.isArray(records)) throw new Error('记录集合必须是数组。');
-  const index = new Map();
   const warnings = [];
   const warn = (code, record, field, message) => warnings.push({ code, recordId: record.id, field, message });
   for (const record of records) {

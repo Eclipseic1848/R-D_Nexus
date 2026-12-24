@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { CircleCheck, Eye, EyeOff, KeyRound, PlugZap } from 'lucide-react';
 import { api, getApi } from '../api/api.js';
 import { modelChoices, testScope, type ModelSelection, type ModelSettings, type ModelTest, type Provider } from '../../shared/assistants/model-settings.ts';
@@ -20,7 +20,7 @@ async function sealKey(test: ModelTest, key: string) {
   return btoa(String.fromCharCode(...pair.publicKey, ...nonce, ...box));
 }
 
-export default function ModelSettingsPage() {
+export default function ModelSettingsPage({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => void }) {
   const [current, setCurrent] = useState<ModelSettings>();
   const [draft, setDraft] = useState<ModelSelection>();
   const [keys, setKeys] = useState({ deepseek: '', qwen: '' });
@@ -82,6 +82,10 @@ export default function ModelSettingsPage() {
 
   const changed = current && draft && (Object.keys(draft) as (keyof ModelSelection)[]).some(key => draft[key] !== current[key]);
   const edited = changed || providers.some(id => keys[id].trim());
+  useLayoutEffect(() => {
+    onDirtyChange(edited);
+    return () => onDirtyChange(false);
+  }, [edited, onDirtyChange]);
   const pending = providers.find(id => keys[id].trim() && !results[id]?.receipt);
   const ready = (id: Provider) => !!(current?.configured[id] || results[id]?.receipt);
   const disabled = busy || !!testing;

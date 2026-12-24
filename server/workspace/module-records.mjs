@@ -10,6 +10,11 @@ const moduleTypes = new Map(Object.entries({ ...businessModules, work: workModul
 moduleTypes.set('navigation', new Set(organization));
 moduleTypes.set('home', moduleTypes.get('navigation'));
 
+// 详情和旧客户端请求完整工作区，保留所有历史入口。
+export function moduleIncludesType(module, type) {
+  return moduleTypes.get(module)?.has(type) ?? true;
+}
+
 // 数据治理的来源和日志详情包括长原文。只读行保留列表展示、筛选、排序和搜索所需字段。
 const logFields = new Map(['SourceRecord', 'ActionExecution', 'StateRecord', 'AuditRecord'].map(type => {
   const tab = businessModules.D11.tabs.find(item => item.types.includes(type));
