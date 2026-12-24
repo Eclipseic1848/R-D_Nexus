@@ -3,6 +3,7 @@ import { catalog, isA } from '../ontology/catalog.mjs';
 import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { dailyTaskIds } from '../assistants/assistant.mjs';
 import { runCoreMindJson } from '../assistants/coremind-runtime.mjs';
+import { maximumRows, maximumText } from '../../shared/work-reports/limits.ts';
 import { shanghaiDate, validCalendarDate } from '../../shared/time/time.mjs';
 
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
@@ -10,8 +11,6 @@ const live = item => item && !item.deleted && !item.archived;
 const rowId = value => typeof value === 'string' && /^[a-zA-Z0-9_.:-]{8,160}$/.test(value);
 const workId = value => value === null || (typeof value === 'string' && value.length > 0 && value.length <= 160);
 const validHours = value => typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 24;
-const maximumRows = 30;
-const maximumText = 6000;
 const asList = value => Array.isArray(value) ? value : value == null ? [] : [value];
 
 function reportDate(value) {
@@ -26,8 +25,8 @@ function checkVersion(draft, version) {
 }
 
 function draftInput({ sourceText, rows }) {
-  if (typeof sourceText !== 'string' || sourceText.length > maximumText) fail(400, '原始工作记录须在6000字以内');
-  if (!Array.isArray(rows) || rows.length > maximumRows) fail(400, '每份暂存最多包含30项工作');
+  if (typeof sourceText !== 'string' || sourceText.length > maximumText) fail(400, `原始工作记录须在${maximumText}字以内`);
+  if (!Array.isArray(rows) || rows.length > maximumRows) fail(400, `每份暂存最多包含${maximumRows}项工作`);
   const ids = new Set();
   return { sourceText, rows: rows.map(row => {
     // 个人草稿保留待修改的人时，提交为日报时再校验业务范围。
@@ -118,15 +117,16 @@ export function createWorkReportWorkspace({ store, canRead, canWrite, submitWork
 
   function update(user, input) {
     const date = reportDate(input.date);
-    store.transaction(() => {
-      scope(user, date, store.records());
+    return store.transaction(() => {
+      const records = store.records();
+      scope(user, date, records);
       const previous = load(user, date);
       checkVersion(previous, input.version);
       const next = draftInput(input);
       if (next.rows.some(row => previous.receipts.some(receipt => receipt.rowId === row.id))) fail(409, '有工作条目已提交，请重新打开此日报');
       save(user, date, { ...previous, ...next });
+      return view(user, date, records);
     });
-    return view(user, date);
   }
 
   async function organize(user, input, execute = run, currentUser = () => user) {
@@ -134,7 +134,7 @@ export function createWorkReportWorkspace({ store, canRead, canWrite, submitWork
     const { candidates, draft } = view(user, date);
     checkVersion(draft, input.version);
     const source = input.sourceText;
-    if (typeof source !== 'string' || !source.trim() || source.length > maximumText) fail(400, '请填写1至6000字的原始工作记录');
+    if (typeof source !== 'string' || !source.trim() || source.length > maximumText) fail(400, `请填写1至${maximumText}字的原始工作记录`);
     const preferred = candidates.find(item => item.id === input.preferredWorkId);
     const review = () => {
       const actor = currentUser();
@@ -177,39 +177,38 @@ export function createWorkReportWorkspace({ store, canRead, canWrite, submitWork
     const { rowIds } = input;
     if (!Array.isArray(rowIds) || !rowIds.length || rowIds.length > maximumRows || rowIds.some(id => !rowId(id))
       || new Set(rowIds).size !== rowIds.length) fail(400, '请选择要提交的工作条目');
-    scope(user, date, store.records());
-    const initial = load(user, date);
-    if (!rowIds.every(id => initial.receipts.some(receipt => receipt.rowId === id))) checkVersion(initial, input.version);
-    const results = rowIds.map(id => {
-      const expected = initial.rows.find(item => item.id === id);
-      try {
-        return store.transaction(() => {
-          const draft = load(user, date);
-          const saved = draft.receipts.find(receipt => receipt.rowId === id);
-          if (saved) return saved;
+    return store.transaction(() => {
+      // 写锁内人员和分配不变，新增日报立即计入下一条的当日工时。
+      const batch = { records: store.records() };
+      const { candidates } = scope(user, date, batch.records);
+      const byId = new Map(candidates.map(item => [item.id, item]));
+      const draft = load(user, date);
+      const receipts = new Map(draft.receipts.map(receipt => [receipt.rowId, receipt]));
+      if (!rowIds.every(id => receipts.has(id))) checkVersion(draft, input.version);
+      const results = rowIds.map(id => {
+        if (receipts.has(id)) return receipts.get(id);
+        try {
           const row = draft.rows.find(item => item.id === id);
           if (!row) fail(400, '该条目不在此日的填报草稿中');
-          if (!expected || row.workId !== expected.workId || row.description !== expected.description || row.hours !== expected.hours) {
-            fail(409, '此条工作已更新，请重新载入日报后提交');
-          }
-          const records = store.records();
-          const { candidates } = scope(user, date, records);
-          const work = candidates.find(item => item.id === row.workId);
+          const work = byId.get(row.workId);
           if (!work) fail(422, '请选择此日可填报的工作');
           if (!row.description.trim() || !validHours(row.hours)) fail(422, '请填写工作内容和大于0且不超过24的实际投入人时');
-          const recordId = submitWorkLog(records, user, { nameZh: `${date} · ${work.data.nameZh || work.id}`,
+          const recordId = submitWorkLog(batch, user, { nameZh: `${date} · ${work.data.nameZh || work.id}`,
             description: row.description.trim(), workFor: work.id, workAssignee: user.personId,
             effortValue: row.hours, effortUnit: 'person-hour', reportedDate: date });
           const receipt = { rowId: id, recordId };
-          save(user, date, { ...draft, rows: draft.rows.filter(item => item.id !== id), receipts: [...draft.receipts, receipt] });
+          receipts.set(id, receipt);
           return receipt;
-        });
-      } catch (error) {
-        if (error.status === 401 || !((error.status >= 400 && error.status < 500) || error.name === 'ValidationError')) throw error;
-        return { rowId: id, error: error.message };
+        } catch (error) {
+          if (error.status === 401 || !((error.status >= 400 && error.status < 500) || error.name === 'ValidationError')) throw error;
+          return { rowId: id, error: error.message };
+        }
+      });
+      if (receipts.size !== draft.receipts.length) {
+        save(user, date, { ...draft, rows: draft.rows.filter(row => !receipts.has(row.id)), receipts: [...receipts.values()] });
       }
+      return { ...view(user, date, batch.records), results };
     });
-    return { ...view(user, date), results };
   }
 
   function taskIds(user, records) {

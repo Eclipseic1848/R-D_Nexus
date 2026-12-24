@@ -1352,8 +1352,10 @@ export function runAction(source, id, actionId, input = {}, user, signedPriceFil
     if (field.type === 'reference') requireRecord(source, value, field.targetType, field.label);
     if (typeof value === 'string' && field.type !== 'number') normalized[field.key] = value.trim();
   }
-  // 在副本上完成整项办理；任何校验失败均不会向调用者泄漏部分变更。
-  const records = structuredClone(source);
+  // 日报提交只更改本条，状态流转会替换旧状态并追加新记录。其他动作仍隔离完整对象图。
+  const records = actionId === 'worklog.submit' && !normalized.evidence
+    ? source.map(item => item === original ? structuredClone(item) : item)
+    : structuredClone(source);
   const record = get(records, id);
   const context = { records, record, action, input: normalized, user, details: undefined, signedPriceFile };
   handlers.get(actionId)(context);

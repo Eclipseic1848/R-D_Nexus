@@ -239,3 +239,29 @@ test('整理多条只采原文实际工时，返回可编辑建议，模型等�
     assert.equal((await owner.http(workspace + selectedDay)).draft.sourceText, '新保存的原始记录');
   } finally { await running.app.close(); }
 });
+
+test('批量提交只读一次业务快照，逐项累计工时并保留失败行和幂等回执', async t => {
+  const running = await start();
+  t.after(() => running.app.close());
+  const { owner: { http }, task } = await setup(running);
+  const { store } = running.app;
+  const rows = Array.from({ length: 30 }, (_, i) => ({
+    id: randomUUID(), workId: task.id, description: '核对交付清单第' + (i + 1) + '项',
+    hours: i === 2 ? 24 : 0.5,
+  }));
+  const { draft } = await http(workspace + '/draft', 'PUT', { date: day, rows, sourceText: '', version: 0 });
+  const request = { date: day, version: draft.version, rowIds: rows.map(row => row.id) };
+  const reads = t.mock.method(store, 'records');
+  const first = await http(workspace + '/submit', 'POST', request);
+  assert.equal(reads.mock.callCount(), 1);
+  assert.equal(first.submitted.length, 29);
+  assert.match(first.results[2].error, /累计工时/);
+  assert.deepEqual(first.draft.rows, [rows[2]]);
+  const ids = first.results.filter(row => row.recordId).map(row => row.rowId);
+  const retry = await http(workspace + '/submit', 'POST', { ...request, rowIds: ids });
+  assert.equal(retry.submitted.length, 29);
+  assert.deepEqual(retry.results, first.results.filter(row => row.recordId));
+  const records = store.records();
+  assert.equal(records.filter(item => item.type === 'ActionExecution' && item.data.executesAction === 'ACTION-worklog-submit').length, 29);
+  assert.ok(records.filter(item => item.type === 'WorkLog').every(item => item.data.sourcedFrom?.length));
+});
