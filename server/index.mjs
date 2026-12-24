@@ -82,6 +82,7 @@ import { indicatorInquiry, indicatorSourceDetails } from './operations/indicator
 import { answerIndicatorInquiry, indicatorInquiryRefs } from './operations/indicator-answer.ts';
 import { governanceEvidenceName, governanceEvidenceNames, governanceReview } from './governance/governance-review.ts';
 import { governanceFacts, governanceScope } from './governance/governance-discussion.mjs';
+import { createModelSettings } from './assistants/model-settings.ts';
 import { modelParseAudit, runCoreMindJson } from './assistants/coremind-runtime.mjs';
 import { createWorkReportWorkspace } from './work-reports/work-report.mjs';
 import { applyWeeklyEdits, departmentWeeklyView, personWeeklyView, projectWeeklyEvidence, projectWeeklyReportKind, projectWeeklyView, weeklyFactPath } from './operations/weekly-review.ts';
@@ -658,6 +659,7 @@ export function createApp({ seed, annualFile, memoryBackend = createHindsightMem
   }
   const workDatabase = !seed;
   const store = openStore(filename, seed, initialPassword, initialAdmin);
+  const modelSettings = createModelSettings(store.db);
   const annual = annualWorkspace(annualFile, { canRun: canRunRecordAction, canRead });
   const knowledgeReview = createKnowledgeReview(store.db);
   const personalMemory = createPersonalMemory(store.db, memoryBackend);
@@ -1144,7 +1146,7 @@ export function createApp({ seed, annualFile, memoryBackend = createHindsightMem
   }
   const previewVersion = previewVersionReader(store.db);
   const readWorkspaceSnapshot = createWorkspaceSnapshotReader(store.db, previewVersion, indexedRecords);
-  const server = httpServer((req, res) => {
+  const server = httpServer((req, res) => modelSettings.run(() => {
     const path = req.url.split('?', 1)[0];
     if (!wantsAssistantStream(req, path)) return isAssistantInteraction(req, path)
       ? withAssistantUsage(() => handle(req, res)) : handle(req, res);
@@ -1165,7 +1167,7 @@ export function createApp({ seed, annualFile, memoryBackend = createHindsightMem
       }).catch(() => { previewBlocked = true; return false; });
     };
     return serveAssistantStream(res, path, canPreview, stream => handle(req, res, stream));
-  });
+  }));
   async function handle(req, res, stream) {
     const started = performance.now();
     const elapsed = () => Number((performance.now() - started).toFixed(1));
@@ -1233,6 +1235,22 @@ export function createApp({ seed, annualFile, memoryBackend = createHindsightMem
       if (route.startsWith('/api/') && !user) fail(401, '请先登录');
       pageRead = req.method === 'GET' && readingPage(route);
       if (pageRead) timing = requestTiming(res, pageRead, correlationId, elapsed);
+      if (route === '/api/model-settings') {
+        if (!feedbackAdmin(user, administrator)) fail(403, '仅系统管理员可配置模型');
+        if (req.method === 'GET') return send(200, modelSettings.describe());
+        if (req.method === 'PUT') {
+          const input = await bodyOf(req);
+          const saved = store.transaction(() => {
+            const actor = readCurrentUser() || fail(401, '请重新登录');
+            if (!feedbackAdmin(actor, administrator)) fail(403, '仅系统管理员可配置模型');
+            const result = modelSettings.save(input);
+            store.audit(actor.id, 'assistant.model.configure', 'model-settings', '成功',
+              `助手使用 ${result[result.active]}，DeepSeek 选用 ${result.deepseek}，Qwen 选用 ${result.qwen}`);
+            return result;
+          });
+          return send(200, saved);
+        }
+      }
       if (route === '/api/annual' && annual) {
         if (req.method === 'GET') {
           const params = requestUrl.searchParams;
@@ -2749,6 +2767,7 @@ export function createApp({ seed, annualFile, memoryBackend = createHindsightMem
           ...(annual?.eligible(user) && { canUseAnnual: true }),
           canUseWence: !!wenceProfile(user, administrator, all, store.accounts()),
           canManageAssistantFeedback: feedbackAdmin(user, administrator),
+          canConfigureModels: feedbackAdmin(user, administrator),
           canUseSkills: !!skillCenter,
           canMaintainSkills: !!skillCenter && feedbackAdmin(user, administrator),
           dailyTaskIds: dailyTaskIds(user, all, canWrite),

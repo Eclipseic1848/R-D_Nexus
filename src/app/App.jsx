@@ -43,6 +43,7 @@ const IndicatorInquiry = loadPage(() => import('../operations/IndicatorInquiry')
 const GovernanceReview = lazy(() => import('../governance/GovernanceReview'));
 const WorkReport = loadPage(() => import('../work-reports/WorkReport'));
 const WorkBench = loadPage(() => import('../workbench/WorkBench'));
+const ModelSettingsPage = loadPage(() => import('../assistants/ModelSettingsPage'));
 const AssistantFeedbackAdmin = loadPage(() => import('../assistants/AssistantFeedbackAdmin'));
 const AnnualWorkspace = loadPage(() => import('../annual/AnnualWorkspace'));
 const Wence = loadPage(() => import('../wence/Wence'));
@@ -52,7 +53,7 @@ const PersonalMemory = loadPage(() => import('../memory/PersonalMemory').then(mo
 const PlatformPages = loadPage(() => import('../platform/PlatformPages').then(module => ({ default: module.PlatformPages })));
 const AssistantWorkspace = lazy(() => import('../assistants/AssistantWorkspace').then(module => ({ default: module.AssistantWorkspace })));
 const workspaceSections = new Set([
-  'home', 'workbench', 'wence', 'knowledge-library', 'skill-center', 'personal-memory', 'feedback-admin', 'inbox', 'search', 'work', 'work-report', 'recycle', 'ontology', 'data', 'accounts', 'audit', 'assistant',
+  'home', 'workbench', 'wence', 'knowledge-library', 'skill-center', 'personal-memory', 'feedback-admin', 'model-settings', 'inbox', 'search', 'work', 'work-report', 'recycle', 'ontology', 'data', 'accounts', 'audit', 'assistant',
   'analysis', 'feedback-analysis', 'project-planning', 'product-version-planning', 'value-measurement',
   'staffing-match', 'resource-scheduling', 'procurement-preparation', 'application-preparation',
   'quote-preparation', 'indicator-inquiry', 'governance-review', 'project-weekly-review', 'department-weekly-review',
@@ -67,7 +68,7 @@ const icons = { D01: Users, D02: FileText, D03: Box, D04: FolderKanban, D05: Shi
 const names = Object.fromEntries(Object.entries(businessModules).map(([id, module]) => [id, module.label]));
 const detailViews = { summary: '业务信息', trace: '关系追溯', fields: '全部字段', relations: '关联对象', evidence: '证据附件', history: '历史记录', actions: '办理操作', statistics: '统计分析' };
 const detailTabs = Object.values(detailViews);
-const listLabels = { annual: '年度业务', 'feedback-admin': '反馈管理', workbench: '我的工作台', wence: '问策Agent', 'knowledge-library': '知识库', 'skill-center': 'Skill 中心', 'personal-memory': '我的记忆', inbox: '我的待办', search: '全局搜索', home: '管理统计', work: '工作填报', recycle: '回收站', audit: '操作审计' };
+const listLabels = { 'model-settings': '模型配置', annual: '年度业务', 'feedback-admin': '反馈管理', workbench: '我的工作台', wence: '问策Agent', 'knowledge-library': '知识库', 'skill-center': 'Skill 中心', 'personal-memory': '我的记忆', inbox: '我的待办', search: '全局搜索', home: '管理统计', work: '工作填报', recycle: '回收站', audit: '操作审计' };
 function listLabel(path) {
   const [domain, category] = path.split('/');
   if (path === 'data/roster') return '人员名册预览';
@@ -909,7 +910,7 @@ export function App() {
   const focusedTitle = weeklyProjectId ? '项目周报' : isDepartmentWeekly ? '部门人员投入复核' : focusedAssistant?.title;
   const group = record ? catalog.groups.find(g => g.members.includes(record.type)) : activeGroup;
   const activeDomain = (weeklyProjectId ? 'D04' : isDepartmentWeekly ? 'D01' : group?.id) || (record && homeRouteFor(record.type, catalog)) || focusedAssistant?.module || (isWorkReport ? workReportSource === 'organization' ? 'D01' : 'work' : (isResourceScheduling || isProcurementPreparation) ? 'D06' : preparationCaseId ? 'D07' : isQuotePreparation ? 'D08' : isIndicatorInquiry ? (inquirySource === 'home' ? 'home' : 'D10') : isGovernanceReview ? (['ontology', 'data'].includes(governanceEntry) ? governanceEntry : 'D11') : isStaffing ? staffingTaskId ? 'D04' : staffingFromWork ? 'work' : 'D01' : valueRecordId ? 'D09' : versionRequirementId ? 'D03' : planningRequirementId ? 'D04' : isAnalysis || feedbackSource ? 'D02' : route.split('/')[0]);
-  const title = routeRoot === 'feedback-admin' && !state.canManageAssistantFeedback ? '工作空间' : record ? titleOf(record) : focusedTitle || names[routeRoot] || listLabels[routeRoot] || { 'feedback-analysis': '从反馈整理需求', recycle: '回收站', home: '管理统计', inbox: '我的待办', work: '工作填报', 'work-report': '工作填报', ontology: '本体中心', data: '数据管理', accounts: '账户管理', audit: '操作审计', assistant: '研发工作助手', 'value-measurement': '研发价值测算', 'staffing-match': '匹配人员与排期', 'resource-scheduling': '核对可用时段', 'procurement-preparation': '准备采购申请', 'application-preparation': '核对申报材料', 'quote-preparation': '准备报价', 'indicator-inquiry': '经营问数', 'governance-review': '核对治理影响', analysis: '需求分析', 'project-planning': '项目计划助手', 'product-version-planning': '产品能力与版本规划助手', search: '全局搜索' }[route.split('/')[0]] || '工作空间';
+  const title = (routeRoot === 'model-settings' && !state.canConfigureModels || routeRoot === 'feedback-admin' && !state.canManageAssistantFeedback) ? '工作空间' : record ? titleOf(record) : focusedTitle || names[routeRoot] || listLabels[routeRoot] || { 'feedback-analysis': '从反馈整理需求', recycle: '回收站', home: '管理统计', inbox: '我的待办', work: '工作填报', 'work-report': '工作填报', ontology: '本体中心', data: '数据管理', accounts: '账户管理', audit: '操作审计', assistant: '研发工作助手', 'value-measurement': '研发价值测算', 'staffing-match': '匹配人员与排期', 'resource-scheduling': '核对可用时段', 'procurement-preparation': '准备采购申请', 'application-preparation': '核对申报材料', 'quote-preparation': '准备报价', 'indicator-inquiry': '经营问数', 'governance-review': '核对治理影响', analysis: '需求分析', 'project-planning': '项目计划助手', 'product-version-planning': '产品能力与版本规划助手', search: '全局搜索' }[route.split('/')[0]] || '工作空间';
   const returnRoute = record && (source || recordHome(record.type, catalog));
   const returnToList = () => {
     const opener = [...listOpeners.current.entries()].filter(([index, entry]) =>
@@ -973,6 +974,7 @@ export function App() {
           source: 'entry', from: workspaceRoute('knowledge-library', params),
         }) : 'assistant/knowledge/');
       }} />}
+  {route === 'model-settings' && (state.canConfigureModels ? <ModelSettingsPage fallback={<p role="status">正在读取模型配置…</p>} key={state.user.id} /> : <Empty text="当前账号无法打开此页面" />)}
   {route === 'feedback-admin' && (state.canManageAssistantFeedback ? <AssistantFeedbackAdmin fallback={<p role="status">正在读取反馈…</p>} key={state.user.id} /> : <Empty text="当前账号无法打开此页面" />)}
   {route === 'skill-center' && (state.canUseSkills ? <SkillCenter fallback={<p role="status">正在打开 Skill 中心…</p>} key={JSON.stringify([state.user.id, params.get('source')])} sourceRecordId={params.get('source') || ''} query={params.get('q') || ''}
       search={q => updateParams({ q, page: '' })} page={Math.max(0, Number.parseInt(params.get('page'), 10) || 0)}

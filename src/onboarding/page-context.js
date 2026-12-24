@@ -20,6 +20,7 @@ export function pageTourContext({ route, title, state, catalog, byId, record, ta
     return { ...base, tab: category.id, title: category.label, pageKey: root + '/' + category.id };
   }
   if (root === 'accounts' && role !== 'admin' || route === 'data/roster' && role !== 'admin'
+    || root === 'model-settings' && !state.canConfigureModels
     || root === 'wence' && !state.canUseWence || root === 'feedback-admin' && !state.canManageAssistantFeedback
     || root === 'work-report' && (role === 'viewer' || !state.createTypes?.includes('WorkLog'))
     || root === 'analysis' && !section && !state.createTypes?.includes('Requirement')) return null;
