@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Activity, BookOpen, Boxes, BriefcaseBusiness, CalendarDays, ChevronDown, ChevronRight, ClipboardCheck, Clock3, Database, History, KeyRound, Layers, LayoutGrid, LogOut, MessageSquare, Network, PanelLeftClose, PanelLeftOpen, Settings2, SlidersHorizontal, Sparkles, Trash2, Users } from 'lucide-react';
+import { Activity, BookOpen, Boxes, BriefcaseBusiness, ChevronDown, ChevronRight, ClipboardCheck, Clock3, Database, History, KeyRound, Layers, LayoutGrid, LogOut, MessageSquare, Network, PanelLeftClose, PanelLeftOpen, Settings2, SlidersHorizontal, Sparkles, Trash2, Users } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { assistantPurposeProps } from '../assistants/assistant-purpose.js';
 import './sidebar-navigation.css';
@@ -13,7 +13,7 @@ const sections = [
 ];
 
 const pages: Record<string, [string, LucideIcon]> = {
-  annual: ['年度业务', CalendarDays], workbench: ['我的工作台', Sparkles], inbox: ['我的待办', ClipboardCheck], work: ['工作填报', Clock3],
+  workbench: ['我的工作台', Sparkles], inbox: ['我的待办', ClipboardCheck], work: ['工作填报', Clock3],
   wence: ['问策Agent', Sparkles], 'knowledge-library': ['知识库', BookOpen], 'skill-center': ['Skill 中心', LayoutGrid], home: ['管理统计', Activity], ontology: ['本体中心', Network],
   data: ['数据管理', Database], audit: ['操作审计', History], recycle: ['回收站', Trash2], accounts: ['账户管理', Users],
   'model-settings': ['模型配置', SlidersHorizontal], 'feedback-admin': ['反馈管理', MessageSquare], 'personal-memory': ['我的记忆', BookOpen],
@@ -44,7 +44,7 @@ type Props = {
   activeDomain: string;
   domainNames: Record<string, string>;
   domainIcons: Record<string, LucideIcon>;
-  state: { user: { name: string; role: string }; canUseAnnual?: boolean; canUseWence: boolean; canUseSkills?: boolean; canConfigureModels?: boolean; canManageAssistantFeedback: boolean };
+  state: { user: { name: string; role: string }; canUseWence: boolean; canUseSkills?: boolean; canConfigureModels?: boolean; canManageAssistantFeedback: boolean };
   position: string;
   pendingCount: number;
   navigate: (id: string) => void;
@@ -102,7 +102,7 @@ export function SidebarNavigation({ route, activeDomain, domainNames, domainIcon
 
   return <nav aria-label="主导航" className="sidebar-navigation">
     <div className="sidebar-shortcuts" data-tour="sidebar-shortcuts">
-      {['workbench', 'inbox', 'work', ...(state.canUseAnnual ? ['annual'] : [])].map(pageButton)}
+      {['workbench', 'inbox', 'work'].map(pageButton)}
     </div>
     <div className="sidebar-scroll-area">
     <div className="sidebar-groups" ref={groupList}>

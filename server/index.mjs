@@ -1,4 +1,3 @@
-import { annualWorkspace } from './annual/workspace.mjs';
 import { auditActionName } from '../shared/audit/audit-action.js';
 import { createServer as httpServer } from 'node:http';
 import { currentAssistantStream, currentAssistantUsage, isAssistantInteraction, previewVersionReader, serveAssistantStream, wantsAssistantStream, withAssistantUsage } from './assistants/assistant-stream.mjs';
@@ -446,7 +445,7 @@ function visibleRecord(user, target, records) {
   if (!withinRecordScope(target, canReadId)) return undefined;
   return projectVisibleRecord(user, target, records, id => canReadId(id) && withinRecordScope(recordById(records, id), canReadId));
 }
-const httpOperations = /^\/api\/(health|session|login|logout|catalog|state|annual|records|files|accounts|account|audit|export|import|roster|assistant|workbench|wence|knowledge-library|skill-center|personal-memory|indicator-inquiry|feedback-analysis|requirement-analysis|weekly-review|work-reports|product-version-planning|project-planning|governance-review|quote-preparation|procurement-preparation|resource-scheduling|staffing-match)(?:\/|$)/u;
+const httpOperations = /^\/api\/(health|session|login|logout|catalog|state|records|files|accounts|account|audit|export|import|roster|assistant|workbench|wence|knowledge-library|skill-center|personal-memory|indicator-inquiry|feedback-analysis|requirement-analysis|weekly-review|work-reports|product-version-planning|project-planning|governance-review|quote-preparation|procurement-preparation|resource-scheduling|staffing-match)(?:\/|$)/u;
 const recordOperations = /^\/api\/records\/[^/]+\/(actions|files|archive|restore|analysis-origin|application-preparation|value-measurement)(?:\/|$)/u;
 function httpOperation(route) {
   if (!route?.startsWith('/api/')) return 'page';
@@ -652,7 +651,7 @@ export function pruneExpiredAttempts(attempts, now = Date.now()) {
   }
 }
 
-export function createApp({ seed, annualFile, memoryBackend = createHindsightMemory(), weknoraClient = createWeKnoraClient(), skillHub, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, analysisLearningRuntimeOptions, knowledgeRuntimeOptions, businessDiscussionRuntimeOptions, dailyRuntimeOptions, workReportRuntimeOptions, projectPlanningRuntimeOptions, productVersionPlanningRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions, workbenchRuntimeOptions, wenceRuntimeOptions } = {}) {
+export function createApp({ seed, memoryBackend = createHindsightMemory(), weknoraClient = createWeKnoraClient(), skillHub, filename = resolve(root, seed ? 'data/workspace.sqlite' : 'data/work.sqlite'), initialPassword, initialAdmin, publicOrigin, deploymentHold, analysisLearningRuntimeOptions, knowledgeRuntimeOptions, businessDiscussionRuntimeOptions, dailyRuntimeOptions, workReportRuntimeOptions, projectPlanningRuntimeOptions, productVersionPlanningRuntimeOptions, projectExecutionRuntimeOptions, changeImpactRuntimeOptions, testDesignRuntimeOptions, inspectionRectificationRuntimeOptions, applicationPreparationRuntimeOptions, quotePreparationRuntimeOptions, indicatorInquiryRuntimeOptions, governanceReviewRuntimeOptions, weeklyReportRuntimeOptions, workbenchRuntimeOptions, wenceRuntimeOptions } = {}) {
   const entry = publicOrigin ? URL.parse(publicOrigin) : null;
   if (publicOrigin && (!entry || entry.protocol !== 'http:' || entry.pathname !== '/' || entry.username || entry.password || entry.search || entry.hash)) {
     throw new Error('RD_NEXUS_ORIGIN 须填写完整的 HTTP 访问地址，可含端口');
@@ -660,7 +659,6 @@ export function createApp({ seed, annualFile, memoryBackend = createHindsightMem
   const workDatabase = !seed;
   const store = openStore(filename, seed, initialPassword, initialAdmin);
   const modelSettings = createModelSettings(store.db);
-  const annual = annualWorkspace(annualFile, { canRun: canRunRecordAction, canRead });
   const knowledgeReview = createKnowledgeReview(store.db);
   const personalMemory = createPersonalMemory(store.db, memoryBackend);
   const sharedMemory = memoryBackend && createSharedMemory(store, memoryBackend);
@@ -1249,18 +1247,6 @@ export function createApp({ seed, annualFile, memoryBackend = createHindsightMem
             return result;
           });
           return send(200, saved);
-        }
-      }
-      if (route === '/api/annual' && annual) {
-        if (req.method === 'GET') {
-          const params = requestUrl.searchParams;
-          const id = params.get('id');
-          return send(200, id ? annual.detail(user, id, params.get('section') === 'flows') : annual.list(user, params));
-        }
-        if (req.method === 'POST') {
-          const input = await bodyOf(req);
-          const actor = readCurrentUser() || fail(401, '请重新登录');
-          return send(200, annual.submit(actor, input));
         }
       }
       if (route === '/api/assistant/reply-feedback' && req.method === 'PUT') return send(200, feedback.rate(user, await bodyOf(req)));
@@ -2764,7 +2750,6 @@ export function createApp({ seed, annualFile, memoryBackend = createHindsightMem
         const recycledKnowledgeDrafts = recycledKnowledge(user, all, ids);
         const state = { records: requestUrl.searchParams.get('compactKnowledge') === '1' ? records.map(omitKnowledgeBody) : records,
           recycledKnowledgeDrafts, user, workDatabase, catalogVersion: catalog.version, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
-          ...(annual?.eligible(user) && { canUseAnnual: true }),
           canUseWence: !!wenceProfile(user, administrator, all, store.accounts()),
           canManageAssistantFeedback: feedbackAdmin(user, administrator),
           canConfigureModels: feedbackAdmin(user, administrator),
@@ -3233,7 +3218,7 @@ export function createApp({ seed, annualFile, memoryBackend = createHindsightMem
     await weknora.prune(retiredKnowledge);
     const status = await weknora.status(ids);
     return { records: ids.length, documents: status.ready + status.pending + status.failed, ...status };
-  }, close: () => new Promise(resolveClose => server.close(() => { annual?.close(); store.close(); resolveClose(); })) };
+  }, close: () => new Promise(resolveClose => server.close(() => { store.close(); resolveClose(); })) };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -3256,7 +3241,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     },
   };
   const app = work
-    ? createApp({ filename: resolve(dataDirectory, 'work.sqlite'), annualFile: resolve(dataDirectory, 'annual.sqlite'), publicOrigin, deploymentHold: deploymentHoldPath(dataDirectory), skillHub,
+    ? createApp({ filename: resolve(dataDirectory, 'work.sqlite'), publicOrigin, deploymentHold: deploymentHoldPath(dataDirectory), skillHub,
       initialAdmin: { username: process.env.RD_CENTER_ADMIN_USERNAME, name: process.env.RD_CENTER_ADMIN_NAME } })
     : createApp({ seed: seedRecords, skillHub });
   app.server.listen(port, bind, () => console.log(`研发管理服务：${publicOrigin || `http://127.0.0.1:${port}`}`));

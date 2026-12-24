@@ -1,45 +1,24 @@
-import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { gzipSync } from 'node:zlib';
-import { annualWorkspace } from '../../server/annual/workspace.mjs';
-import { seedRecords } from '../../server/fixtures/seed.mjs';
-import { canRead, canRunRecordAction as canRun } from '../../server/index.mjs';
+import assert from 'node:assert/strict';
+import { fixture } from './fixture.mjs';
+import { canWrite } from '../../server/index.mjs';
+import { dailyTaskIds } from '../../server/assistants/assistant.mjs';
+import { inboxItems, runAction } from '../../server/workflows/workflows.mjs';
 
-test('年度岗位办理按当前人员与岗位限定，执行原工作流且重复提交只保存一次', t => {
-  const folder = mkdtempSync(join(tmpdir(),'rd-annual-'));
-  const file = join(folder,'annual.sqlite');
-  assert.equal(annualWorkspace(file,{canRead,canRun}),undefined);
-  const db = new DatabaseSync(file);
-  db.exec(`PRAGMA user_version=1;
-    CREATE TABLE role_assignments(person,details,department);
-    CREATE TABLE cases(action PRIMARY KEY,role,title,name,type,status,expected,payload);
-    CREATE TABLE completions(person,action,at,result,PRIMARY KEY(person,action));`);
-  const actor = {id:'member',role:'member',personId:'PERSON-ZHOU'};
-  const id = 'task.start';
-  const source = seedRecords();
-  const key = createHash('sha256').update('role:'+actor.personId).digest('hex').slice(0,24);
-  db.prepare('INSERT INTO role_assignments VALUES(?,?,?)').run(key,JSON.stringify({
-    id:key,role:'member',alias:'项目组成员',managementOrgId:null,
-  }),'');
-  db.prepare("INSERT INTO cases VALUES(?,?,'梳理日报关联字段','开始任务','Task','草稿','进行中',?)")
-    .run(id,actor.role,gzipSync(JSON.stringify({user:actor,source,id:'TASK-035',input:{}})));
-  const space = annualWorkspace(file,{canRead,canRun});
-  t.after(()=>{space.close();db.close();rmSync(folder,{recursive:true});});
-  const form = {section:'flows',id,action:id};
-  for (const changed of [{personId:'other'},{role:'manager'},{managementOrgId:'other'}]) {
-    assert.throws(()=>space.submit({...actor,...changed},form),e=>e.status===403);
-  }
-  assert.throws(()=>space.submit(actor,{...form,action:'task.accept'}),e=>e.status===400);
-  assert.equal(space.list(actor,new URLSearchParams('section=flows')).completed,0);
-  const result = space.submit(actor,form);
-  assert.equal(result.status,'进行中');
-  assert.deepEqual(space.submit(actor,form),result);
-  assert.equal(space.list(actor,new URLSearchParams('section=flows')).completed,1);
-  assert.deepEqual(space.detail(actor,id,true),result);
-  assert.equal(JSON.stringify(result).includes(actor.personId),false);
+test('年度安排使用已有成员的人员编号，原待办、日报候选和开始任务操作共用一条记录', () => {
+  const {roster,rows} = fixture();
+  const records = [...roster,...rows];
+  assert.equal(rows.some(r => ['Approval','Decision','Person','Employment'].includes(r.type)),false);
+  const summary = rows.find(r => r.id === 'summary');
+  assert.equal(summary.data.workAssignee,'PERSON-CHEN');
+  assert.equal(summary.data.effortValue,undefined);
+  const member = {id:'member',role:'member',personId:'PERSON-CHEN'};
+  const task = rows.find(r => r.id === 'assignment');
+  assert.ok(task.data.sourcedFrom.length);
+  assert.ok(dailyTaskIds(member,records,canWrite).includes(task.id));
+  assert.ok(!dailyTaskIds({...member,personId:'PERSON-MANAGER'},records,canWrite).includes(task.id));
+  assert.equal(inboxItems([task],records,member)[0].actionId,'task.start');
+  const changed = runAction(records,task.id,'task.start',{},member).records;
+  const state = changed.find(r => r.id === task.id).data.currentStatus;
+  assert.equal(changed.find(r => r.id === state).data.nameZh,'进行中');
 });
