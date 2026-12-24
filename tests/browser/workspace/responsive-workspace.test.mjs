@@ -63,6 +63,13 @@ test('侧栏展开时可直接办理需求，长表单能看到保存，调整�
   assert.ok(selected.x >= strip.x - 1 && selected.x + selected.width <= strip.x + strip.width + 1);
   await page.setViewportSize({ width: 1440, height: 900 });
   await next.waitFor({ state: 'detached' });
+  // 测试质量的页签总宽度接近笔记本可用宽度，箭头出现时不能改变测量基准。
+  await page.setViewportSize({ width: 1366, height: 840 });
+  await openSidebarItem(page, '研发交付', '测试质量');
+  const executions = page.getByRole('tab', { name: /^执行与结果/ });
+  await executions.click();
+  await page.getByRole('heading', { name: '执行与结果', exact: true }).waitFor();
+  await fits(page.locator('.management-panel .table-wrap'));
 });
 
 test('窄屏项目明细、审计与本体列表无需横滚，规则操作不会竖排', { timeout: 45_000 }, async t => {

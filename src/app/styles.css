@@ -230,7 +230,6 @@
 .page-heading .heading-line { min-width: 0; }
 .page-heading p, .panel-title p { font-size: 12px; line-height: 1.55; }
 main h1[tabindex="-1"]:focus-visible { outline: 2px solid transparent; box-shadow: -4px 0 var(--focus); padding-inline-start: 8px; }
-main :is(button, input, textarea, select, summary, [tabindex]) { scroll-margin-block: 76px 12px; }
 main :is(.text-button, .link, .object-name) { min-height: 28px; }
 main :is(.record-table, .filterbar, .list-tabs, .pagination) :is(.text-button, select, input, small, td) { font-size: 12px; }
 main .record-table th { font-size: 12px; }
