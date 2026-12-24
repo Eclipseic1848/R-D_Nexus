@@ -37,3 +37,21 @@
 @media (max-width: 480px) {
   .model-option { padding: 14px; grid-template-columns: 1fr; gap: 10px; }
 }
+
+.model-option .model-choice {
+  min-height: 36px;
+  width: fit-content;
+  cursor: pointer;
+}
+.model-choice:has(:disabled) { cursor: default; }
+.model-choice span:not(:empty) {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.model-choice:has(:enabled:not(:checked)):hover span { text-decoration: underline; }
+.model-option:has(.model-choice input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.model-actions [role="status"] { color: var(--primary); overflow-wrap: anywhere; }

@@ -131,12 +131,14 @@ export function ManagementWorkspace({ route, params, updateParams, catalog, reco
     if (key === 'effectiveTo') return !dateRange;
     return true;
   });
-  const compactFields = mobileFields[`${domain}/${activeTab?.id}`] || columns.slice(0, 2);
+  // 窄栏仍保留列表字段，优先呈现本业务最常用的信息。
+  const priority = mobileFields[`${domain}/${activeTab?.id}`] || [];
+  const compactFields = [...new Set([...priority, 'ownedBy', ...columns])];
   const nameHeading = recycled ? '业务记录' : types.length > 1 && !types.includes(type) ? '名称' : `${label(type || activeTab.createType)}名称`;
   const filterCount = [type, stage, owner, sort !== 'updated', showArchived].filter(Boolean).length;
   const filtered = Boolean(query.trim() || filterCount);
   const clearFilters = () => updateParams({ q: null, type: null, status: null, owner: null, sort: null, archived: null, page: null });
-  const columnLabel = key => key === 'effectiveFrom' && dateRange ? (domain === 'D06' ? '预约时段' : '安排期间') : fieldLabel(key);
+  const columnLabel = key => key === 'ownedBy' ? '负责人' : key === 'effectiveFrom' && dateRange ? (domain === 'D06' ? '预约时段' : '安排期间') : fieldLabel(key);
   const fieldLabel = key => (key === 'effectiveTo' && (activeTab?.createType === 'PriceRecord' || activeTab?.types.includes('CalibrationRecord')) ? '有效截止日'
     : { deletedAt: '删除时间', ownedBy: '负责人', plannedEnd: '计划完成', nameZh: '名称', resultCode: '执行结论', inPeriod: '统计期间' }[key] || formProfiles[activeTab?.createType]?.labels?.[key] || catalog.relations[key]?.name || catalog.attributes[key]?.name || key);
   const fieldValue = (r, key) => {
@@ -192,10 +194,10 @@ export function ManagementWorkspace({ route, params, updateParams, catalog, reco
       const entries = r.archived ? [] : entriesFor(r, activeTab);
       const note = recordListNote(r, query, recycled);
       return <tr key={r.id} data-record-id={r.id}><td>{recycled ? <strong>{titleOf(r)}</strong> : <button className="object-name" title={'编号 ' + r.id} onClick={() => open(r.id)}>{titleOf(r)}</button>}{showStatus && showsWorkflowStatus(r.type) && <span className="management-mobile-status"><Badge>{status(r)}</Badge></span>}{note && <small>{note}</small>}{types.length > 1 && <span className="management-record-type">{label(r.type)}</span>}
-      {!recycled && <dl className="management-mobile-fields">{compactFields.filter(k => {
+      <dl className="management-mobile-fields">{compactFields.filter(k => {
         const item = listValue(r, k);
         return item != null && item !== '' && (!Array.isArray(item) || item.length > 0);
-      }).map(k => <div key={k}><dt>{columnLabel(k)}</dt><dd>{value(r, k)}</dd></div>)}</dl>}
+      }).map(k => <div key={k}><dt>{columnLabel(k)}</dt><dd>{value(r, k)}</dd></div>)}</dl>
       {!recycled && entries.length > 0 && <div className="record-assistant-actions">{entries.map(entry => <button {...assistantPurposeProps(entry.purpose)} className="text-button" type="button" key={entry.route} onClick={() => navigate(entry.route)}><Sparkles size={14} aria-hidden="true" />{entry.label}</button>)}</div>}</td>{showStatus && <td className="management-status-column">{showsWorkflowStatus(r.type) && <Badge>{status(r)}</Badge>}</td>}<td className="wide-list-column">{titleOf(byId[r.data.ownedBy])}</td>{columns.map(k => <td className="wide-list-column" key={k}>{value(r, k)}</td>)}<td className="operations-column"><div className="row-operations">{recycled ? r.canRestore && <button className="text-button" onClick={() => restore(r)}><RotateCcw size={13} />恢复</button> : <><button className="text-button duplicate-detail-link" onClick={() => open(r.id)}>详情</button>{r.canEdit && !r.frozen && <button className="text-button" onClick={() => edit(r)}><Pencil size={13} />编辑</button>}{!r.archived && r.canDelete && <button className="text-button delete-link" onClick={() => remove(r)}><Trash2 size={13} />删除</button>}</>}</div></td></tr>; })}</tbody></table>{!matched.length && <div className="management-empty"><Empty text={filtered ? '没有符合条件的记录' : recycled ? '回收站为空' : `尚无${activeTab.label}`} />{!filtered && !recycled && primary && <button className="primary" onClick={() => create(primary)}><Plus size={15} />新建{label(primary)}</button>}</div>}</div>
     <div className="pagination"><span>每页 15 条</span><div><button aria-label="上一页" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={16} /></button><span>{currentPage} / {pages}</span><button aria-label="下一页" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)}><ChevronRight size={16} /></button></div></div>
   </>;
