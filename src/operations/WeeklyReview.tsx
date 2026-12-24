@@ -277,7 +277,7 @@ export function DepartmentWeeklyReview({ back, open, fromAllocations }: SharedPr
   const { data, error, retry } = useReview<DepartmentWeeklyView>('/weekly-review/department?' + params);
   return <section data-tour-ready={data ? 'department-week' : undefined}>
     <button className="back-link" type="button" onClick={back}><ArrowLeft size={14} />{fromAllocations ? '返回工作安排' : '返回日报与工时'}</button>
-    <div className="panel content-panel">
+    <div className="panel content-panel weekly-intake">
       {error && <div><p role="alert" className="error">{error}</p><button type="button" onClick={retry}>重新读取</button></div>}
       {!data && !error && <p role="status">正在读取人员投入…</p>}
       {data && <>

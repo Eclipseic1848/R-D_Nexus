@@ -8,7 +8,7 @@ import { closeBrowserApp } from '../fixtures/close-app.mjs';
 import { returningUserPage } from '../fixtures/returning-user.mjs';
 import { openSidebarItem } from '../fixtures/sidebar.mjs';
 
-async function login(t) {
+async function login(t, username = 'admin') {
   const password = randomBytes(16).toString('hex');
   const app = createApp({ filename: ':memory:', initialPassword: password, initialAdmin: { username: 'admin' }, seed: seedRecords });
   t.after(() => closeBrowserApp(app));
@@ -18,10 +18,11 @@ async function login(t) {
   const page = await returningUserPage(browser, app, { viewport: { width: 1024, height: 768 } });
   page.setDefaultTimeout(6000);
   await page.goto('http://127.0.0.1:' + app.server.address().port);
-  await page.getByLabel('账号', { exact: true }).fill('admin');
+  await page.getByLabel('账号', { exact: true }).fill(username);
   await page.getByLabel('密码', { exact: true }).fill(password);
   await page.getByRole('button', { name: '登录', exact: true }).click();
-  await page.getByRole('heading', { name: '需求池', exact: true }).waitFor();
+  if (username === 'admin') await page.getByRole('heading', { name: '需求池', exact: true }).waitFor();
+  else await page.getByRole('navigation', { name: '主导航' }).waitFor();
   return page;
 }
 
@@ -92,4 +93,23 @@ test('窄屏项目明细、审计与本体列表无需横滚，规则操作不�
   await button.waitFor();
   const box = await button.boundingBox();
   assert.ok(box.width > box.height && box.height >= 24);
+});
+
+test('部门经理在平板上直接核对人员与投入明细，扩大窗口后可横向对比', { timeout: 45_000 }, async t => {
+  const page = await login(t, 'manager');
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await openSidebarItem(page, '组织与资源', '组织人才');
+  await page.getByRole('tab', { name: /^工作安排/u }).click();
+  await page.getByRole('button', { name: '核对本周人员投入' }).click();
+  const people = page.getByRole('list', { name: '人员投入' });
+  await fits(people);
+  const first = people.getByRole('listitem').first();
+  const name = await first.getByRole('heading').innerText();
+  await first.getByRole('button', { name: /查看投入明细/u }).click();
+  const detail = page.getByRole('dialog', { name: '投入明细' });
+  await detail.getByRole('heading', { name, exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fits(page.locator('.weekly-intake-table'));
+  await page.getByRole('rowheader', { name, exact: true }).waitFor();
 });
