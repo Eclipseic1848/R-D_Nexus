@@ -1,3 +1,4 @@
+import { visibleTitle, visibleTurns } from '../conversations/conversation-page.mjs';
 import { isManagementRole } from '../../shared/organization/account-roles.mjs';
 import { formatIndicatorValue } from '../../shared/operations/indicator-format.mjs';
 import { knowledgeSourceTypes } from '../../shared/knowledge/knowledge-passages.mjs';
@@ -426,21 +427,24 @@ export function visibleThread(thread, records, user, canRead, canReadSkillHistor
   byId = new Map(records.map(record => [record.id, record]))) {
   const context = byId.get(thread.contextId);
   const scoped = usesRecordHistory(thread.capabilityId);
-  const readableContext = context && !(scoped && (context.deleted || archivedForBusiness(context))) && canRead(user, context, records);
-  const hiddenSource = scoped && thread.contextId && !readableContext;
+  const readableContext = context && !context.deleted && !archivedForBusiness(context) && canRead(user, context, records);
+  const hiddenSource = (scoped || context) && thread.contextId && !readableContext;
   const readableOwner = owner => {
     const person = byId.get(owner.id);
     return person && !person.deleted && !person.archived && canRead(user, person, records);
   };
-  let restricted = false;
-  const messages = thread.messages.map(({ replay: _replay, businessReplay: _businessReplay, ...message }) => {
+  const allowed = message => {
     const references = [...(message.references || []), ...(message.proposal?.preconditions || []),
       ...(message.knowledgeReadIds || []).map(id => ({ id })), ...(message.businessReadIds || []).map(id => ({ id }))];
-    if (hiddenSource || !canReadSkillHistory(user, { reuse: { skills: message.skillLoads } }, records) || references.some(ref => {
+    return !(hiddenSource || !canReadSkillHistory(user, { reuse: { skills: message.skillLoads } }, records) || references.some(ref => {
       const record = byId.get(ref.id);
-      return !record || ((scoped || message.businessReadIds) && (record.deleted || archivedForBusiness(record))) || !canRead(user, record, records);
-    })) {
-      restricted = true;
+      return !record || record.deleted || archivedForBusiness(record) || !canRead(user, record, records);
+    }));
+  };
+  // 单条答复预览保留原有提示，历史会话只返回可见的完整问答。
+  const turns = thread.id ? visibleTurns(thread.messages, allowed) : thread.messages;
+  const messages = turns.map(({ replay: _replay, businessReplay: _businessReplay, ...message }) => {
+    if (!thread.id && !allowed(message)) {
       return { id: message.id, role: message.role, content: '相关对象的访问权限已变更，请选择当前有权限的对象重新查询。', references: [], steps: [] };
     }
     message = withRecordedProgress(message, thread.capabilityId);
@@ -466,5 +470,5 @@ export function visibleThread(thread, records, user, canRead, canReadSkillHistor
     }
     return message;
   });
-  return { ...thread, title: restricted ? '访问范围已变更的对话' : thread.title, contextId: readableContext ? context.id : null, messages };
+  return { ...thread, title: visibleTitle(thread, turns), contextId: readableContext ? context.id : null, messages };
 }

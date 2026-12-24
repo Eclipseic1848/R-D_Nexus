@@ -74,7 +74,7 @@ import { createWeKnoraClient } from './knowledge/weknora.ts';
 import { createWeKnoraLibrary } from './knowledge/weknora-library.ts';
 import { createKnowledgeReview } from './knowledge/knowledge-review.ts';
 import { handleConversationHistory, saveAssistantRun } from './conversations/conversation-history.mjs';
-import { conversationCursor, conversationPage, conversationPageSize, includeConversation } from './conversations/conversation-page.mjs';
+import { conversationCursor, conversationPage, hasConversationBody, includeConversation } from './conversations/conversation-page.mjs';
 import { quotePreparation, parseQuoteDraft } from './sales/quote-preparation.ts';
 import { textRevision, revisionPrompt, revisedText } from './assistants/business-text-revision.mjs';
 import { indicatorInquiry, indicatorSourceDetails } from './operations/indicator-inquiry.ts';
@@ -976,7 +976,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
   function inquiryReadable(thread, records, user) {
     return thread?.kind === inquiryKind && thread.referenceIds.every(id => {
       const target = records.find(item => item.id === id);
-      return target && !target.deleted && canRead(user, target, records);
+      return target && !target.deleted && !archivedForBusiness(target) && canRead(user, target, records);
     });
   }
   function inspectGovernance(records, user, input) {
@@ -1757,22 +1757,23 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         if (contextType && !['Quote', 'Contract'].includes(contextType)) fail(400, '请从合同或报价打开历史对话');
         if ((beforeAt || beforeId) && (!beforeId || !Number.isFinite(Date.parse(beforeAt)))) fail(400, '请刷新历史对话后重试');
         const contextIds = contextType ? records.filter(item => item.type === contextType && !item.deleted && !item.archived && canRead(user, item, records)).map(item => item.id) : undefined;
-        const results = store.threads(user.id, 'workflow', contextId, capabilityId, {
-          before: beforeAt ? { updatedAt: beforeAt, id: beforeId } : undefined, limit: 31, contextIds,
-        });
-        const page = results.slice(0, 30);
-        const last = results.length > page.length ? page.at(-1) : null;
+        const project = thread => {
+          const item = visibleThread(thread, records, user, canRead);
+          return hasConversationBody(item) ? item : null;
+        };
+        const page = conversationPage(beforeAt ? { updatedAt: beforeAt, id: beforeId } : undefined,
+          options => store.threads(user.id, 'workflow', contextId, capabilityId, { ...options, contextIds }), project);
         return send(200, {
           mode: 'workflow', capabilities: assistantCapabilities(user), dailyTaskIds: dailyTaskIds(user, records, canWrite),
-          threads: includeConversation(page, requestUrl.searchParams.get('includeId'), id => {
+          threads: includeConversation(page.threads, requestUrl.searchParams.get('includeId'), id => {
             const thread = store.thread(user.id, id);
             if (!thread || (thread.kind ?? 'workflow') !== 'workflow') return null;
             if (capabilityId !== null && thread.capabilityId !== capabilityId) return null;
             if (contextId !== null && (thread.contextId ?? '') !== contextId) return null;
             if (contextIds && !contextIds.includes(thread.contextId)) return null;
-            return thread;
-          }).map(thread => visibleThread(thread, records, user, canRead)),
-          nextCursor: last ? { updatedAt: last.updatedAt, id: last.id } : null,
+            return project(thread);
+          }),
+          nextCursor: page.nextCursor,
         });
       }
       if (route === '/api/work-reports' && req.method === 'GET') {
@@ -1815,8 +1816,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           ['contextId', 'metricId', 'scopeId', 'periodId', 'keyResultId'].map(key => [key, input[key] || undefined])));
         const view = indicatorInquiry({ ...selection, records: records.filter(item => canRead(user, item, records)) });
         if (req.method === 'GET') {
-          const page = conversationPage(store.threads(user.id, inquiryKind, null, null,
-            { before: conversationCursor(input), limit: conversationPageSize + 1 }), thread => {
+          const page = conversationPage(conversationCursor(input),
+            options => store.threads(user.id, inquiryKind, null, null, options), thread => {
             if ((selection.contextId && !thread.referenceIds.includes(selection.contextId)) || !inquiryReadable(thread, records, user)) return null;
             const { id, question, askedAt, turns } = thread.response;
             return { id, question: turns?.[0]?.question || question, askedAt };
@@ -1898,12 +1899,14 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         if (route.endsWith('/history')) {
           const thread = store.thread(user.id, input.threadId);
           if (!thread || thread.capabilityId !== capabilityId || thread.contextId !== scope) fail(404, '请选择当前核对范围内的对话');
-          return send(200, { thread: visibleThread(thread, records, user, canRead) });
+          const item = visibleThread(thread, records, user, canRead);
+          if (!hasConversationBody(item)) fail(404, '请选择当前核对范围内的对话');
+          return send(200, { thread: item });
         }
-        const page = conversationPage(store.threads(user.id, 'workflow', scope, capabilityId,
-          { before: conversationCursor(input), limit: conversationPageSize + 1 }), thread => {
-          const { id, title } = visibleThread(thread, records, user, canRead);
-          return { id, title };
+        const page = conversationPage(conversationCursor(input),
+          options => store.threads(user.id, 'workflow', scope, capabilityId, options), thread => {
+          const item = visibleThread(thread, records, user, canRead);
+          return hasConversationBody(item) ? { id: item.id, title: item.title } : null;
         });
         return send(200, { ...view, history: page.threads, nextCursor: page.nextCursor,
           ...(selection.candidate && { noteScope: scope }) });
@@ -2510,7 +2513,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const priorRisk = input.capabilityId === projectExecutionCapability.id && previous?.capabilityId === input.capabilityId && previous.contextId === input.contextId
           && previous.messages.findLast(item => item.execution)?.execution.risks[0]?.id === input.fields?.taskId ? previous : null;
         const riskHistory = priorRisk ? visibleThread(priorRisk, records, user, canRead).messages.slice(-12) : [];
-        if (priorRisk && input.previousMessageId && priorRisk.messages.at(-1)?.id !== input.previousMessageId) fail(409, '会话已更新，请重新打开项目风险核对');
+        if (priorRisk && input.previousMessageId && priorRisk.messages.at(-1)?.id !== input.previousMessageId
+          && riskHistory.at(-1)?.id !== input.previousMessageId) fail(409, '会话已更新，请重新打开项目风险核对');
         const checkRiskSources = ids => {
           const actor = store.session(token), live = store.records();
           if (actor?.id !== user.id || !isManagementRole(actor.role) || !canWrite(actor, live.find(item => item.id === input.contextId), live))
@@ -2746,7 +2750,9 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const createTypes = user.role === 'viewer' ? [] : Object.keys(catalog.classes).filter(type => !systemRecords.has(type)
           && (user.role === 'admin' || (!governanceRecords.has(type) && !isSensitivePersonnelRecord(type) && (!workDatabase || !isOrganizationAuthority(type)))));
         const planningRequirementIds = planning.eligibleRequirementIds(records);
-        const inspectionHistory = isManagementRole(user.role) ? new Set(store.workflowContextIds(user.id, inspectionRectificationCapability.id)) : new Set();
+        const readableHistory = thread => ids.has(thread.contextId) && hasConversationBody(visibleThread(thread, all, user, canRead));
+        const inspectionHistory = isManagementRole(user.role)
+          ? store.workflowContextIds(user.id, inspectionRectificationCapability.id, readableHistory) : new Set();
         const recycledKnowledgeDrafts = recycledKnowledge(user, all, ids);
         const state = { records: requestUrl.searchParams.get('compactKnowledge') === '1' ? records.map(omitKnowledgeBody) : records,
           recycledKnowledgeDrafts, user, workDatabase, catalogVersion: catalog.version, createTypes, versionPlanningRequirementIds: planningRequirementIds, projectPlanningRequirementIds: planningRequirementIds,
@@ -2757,7 +2763,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           canMaintainSkills: !!skillCenter && feedbackAdmin(user, administrator),
           dailyTaskIds: dailyTaskIds(user, all, canWrite),
           workReportTaskIds: workReports.taskIds(user, all),
-          dailyHistoryIds: [...new Set(store.workflowContextIds(user.id, 'daily.compose'))].filter(id => ids.has(id)),
+          dailyHistoryIds: [...store.workflowContextIds(user.id, 'daily.compose', readableHistory)],
           testDesignRevisionIds: testDesignRevisionIds(user, all, canRead, canWrite),
           inspectionRectificationFindingIds: inspectionRectificationFindingIds(user, all, canRead, canWrite),
           inspectionRectificationHistoryIds: records.filter(item => !item.deleted && !item.archived && item.type === 'InspectionFinding'

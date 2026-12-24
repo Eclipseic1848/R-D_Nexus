@@ -37,7 +37,7 @@ async function workspace(t, run) {
 test('需求分析跨页恢复原话、附件与会话，并隔离另一次分析和不同岗位', { timeout: 45_000 }, t => workspace(t, async ({ app, page, button, login, url }) => {
   const history = randomUUID();
   app.store.saveThread('manager', {
-    id: history, kind: 'requirement-analysis', title: '上一次客户分析', updatedAt: new Date().toISOString(), messages: [], materials: [],
+    id: history, kind: 'requirement-analysis', title: '上一次客户分析', updatedAt: new Date().toISOString(), messages: [{ role: 'user', content: '请核对业务内容' }], materials: [],
   });
   await page.goto(url);
   await login('manager');

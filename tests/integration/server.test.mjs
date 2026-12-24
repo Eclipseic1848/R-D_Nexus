@@ -209,7 +209,7 @@ test('从模拟签约工作簿登记合同义务单价，核对差额及原件�
   const again = await viewer('/api/assistant/chat', 'POST', question);
   assert.doesNotMatch(again.body.thread.messages.at(-1).content, /11,?5[02]0|模拟签约价格清单/u);
   const history = (await viewer('/api/assistant?capabilityId=contract.quote-diff')).body.threads.find(thread => thread.id === answer.body.thread.id);
-  assert.doesNotMatch(JSON.stringify(history), /11500|11,500|模拟签约价格清单/u);
+  assert.equal(history, undefined);
 });
 
 test('新建回执丢失后，本人用同一提交标识可回查且只产生一次写入', async () => {

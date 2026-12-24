@@ -7,7 +7,7 @@ import { currentAssistantStream, currentAssistantUsage } from '../assistants/ass
 import { modelReplyExample, runCoreMindJson } from '../assistants/coremind-runtime.mjs';
 import { makeBusinessReplay } from '../assistants/business-replay.mjs';
 import { versionPlanReplyText } from '../../shared/assistants/planning-reply-text.mjs';
-import { conversationPage, conversationPageSize, includeConversation } from '../conversations/conversation-page.mjs';
+import { conversationPage, includeConversation } from '../conversations/conversation-page.mjs';
 
 const kind = 'product-version-planning';
 const publicThread = thread => ({ ...thread, messages: thread.messages.map(({ businessReplay: _receipt, ...message }) => message) });
@@ -227,7 +227,7 @@ export function createProductVersionPlanningWorkspace({ store, canRead, canWrite
     latestPlan,
     get(user, requirementId, before, includeId, records = store.records()) {
       const { source, products, canConfirm, byId, revisionOnly } = context(user, requirementId, records);
-      const page = conversationPage(store.threads(user.id, kind, null, null, { requirementId, before, limit: conversationPageSize + 1 }),
+      const page = conversationPage(before, options => store.threads(user.id, kind, null, null, { requirementId, ...options }),
         thread => readableThread(user, thread, byId, revisionOnly, records) && publicThread(thread));
       page.threads = includeConversation(page.threads, includeId, id => {
         const thread = store.thread(user.id, id);

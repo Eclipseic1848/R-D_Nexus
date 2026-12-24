@@ -317,7 +317,7 @@ test('知识库按部门审批，生效修订与旧版出处可分别查阅', as
   });
   const { threads } = await other('assistant?capability=knowledge.search');
   const recalled = threads.find(item => item.id === crossDept.id);
-  assert.doesNotMatch(JSON.stringify(recalled), /蓝灯|提测检查清单/u);
+  assert.equal(recalled, undefined);
   await other('records/' + versionTwo.id + '/files', undefined, 404);
   assert.equal((await other(path + '?entry=' + versionTwo.id)).item, null);
   assert.equal((await other(path + '?filter=current&q=' + encodeURIComponent('蓝灯'))).total, 0);

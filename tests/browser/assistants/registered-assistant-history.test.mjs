@@ -251,7 +251,7 @@ test('第二页的发布检查在手动刷新及重新聚焦后保留选中项�
     messages: [{ id: messageId, role: 'assistant', content, references: [], steps: [] }] };
   app.store.saveThread('manager', original);
   for (let i = 1; i <= 30; i++) app.store.saveThread('manager', {
-    ...original, id: randomUUID(), title: '后续检查 ' + i, updatedAt: '2026-11-24T00:00:00Z', messages: [],
+    ...original, id: randomUUID(), title: '后续检查 ' + i, updatedAt: '2026-11-24T00:00:00Z', messages: [{ role: 'user', content: '请核对业务内容' }],
   });
   const page = await login('manager', browser);
   const button = name => page.getByRole('button', { name, exact: true });

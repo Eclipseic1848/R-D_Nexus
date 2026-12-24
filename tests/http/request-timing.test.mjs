@@ -88,7 +88,7 @@ test('工作区、需求历史、规划及办理方法成功读取时可逐段�
   const read = (path, encoding = 'gzip') => fetch(base + path, { headers: { Cookie: cookie, 'Accept-Encoding': encoding } });
   const marker = randomUUID();
   app.store.saveThread('manager', { id: marker, kind: 'requirement-analysis', title: marker,
-    messages: [], materials: [], updatedAt: '2026-11-18T08:00:00.000Z' });
+    messages: [{ role: 'user', content: marker }], materials: [], updatedAt: '2026-11-18T08:00:00.000Z' });
 
   async function check(response, expected) {
     assert.equal(response.status, 200);

@@ -66,10 +66,11 @@ export async function discussBusiness(input, { store, currentUser, canRead, read
     fail(404, '请从当前业务重新打开对话');
   const tailId = prior?.messages.at(-1)?.id;
   if (capabilityId === 'procurement.prepare' && prior && prior.formOrderId !== input.fields?.orderId) fail(409, '请从这份采购申请重新打开对话');
-  if (prior && input.previousMessageId !== tailId) fail(409, '对话已更新，请刷新后继续');
   const records = store.records();
   const recent = (thread, rows, actor) => visibleThread(thread, rows, actor, canRead).messages.slice(-12);
   const history = prior ? recent(prior, records, user) : [];
+  if (prior && input.previousMessageId !== tailId && (!history.length || input.previousMessageId !== history.at(-1).id))
+    fail(409, '对话已更新，请刷新后继续');
   const dialogue = messages => messages.map(({ role, content }) => ({ role, content }));
   const historyIds = new Set(history.flatMap(message => message.businessReadIds || (message.references || []).map(ref => ref.id)));
   const historyVersions = new Map(records.filter(row => historyIds.has(row.id)).map(row => [row.id, row.version]));

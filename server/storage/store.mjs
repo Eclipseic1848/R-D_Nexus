@@ -229,10 +229,17 @@ export function openStore(filename, seed, initialPassword = process.env.RD_CENTE
       ORDER BY updatedAt DESC, id DESC LIMIT ?`).all(username, kind, contextId, contextId, capabilityId, capabilityId,
       contextIds ? JSON.stringify(contextIds) : null, contextIds ? JSON.stringify(contextIds) : null,
       requirementId, requirementId, before?.updatedAt ?? null, before?.updatedAt ?? null, before?.id ?? null, limit).map(row => replyMetadata(JSON.parse(row.json))),
-    workflowContextIds: (username, capabilityId) => db.prepare(`
-      SELECT DISTINCT json_extract(json, '$.contextId') AS id FROM assistant_threads
-      WHERE username=? AND COALESCE(json_extract(json, '$.kind'), 'workflow')='workflow'
-        AND json_extract(json, '$.capabilityId')=?`).all(username, capabilityId).map(row => row.id),
+    workflowContextIds(username, capabilityId, visible) {
+      const ids = new Set();
+      const rows = db.prepare(`
+        SELECT json_extract(json, '$.contextId') AS id, json FROM assistant_threads
+        WHERE username=? AND COALESCE(json_extract(json, '$.kind'), 'workflow')='workflow'
+          AND json_extract(json, '$.capabilityId')=?`).iterate(username, capabilityId);
+      for (const row of rows) {
+        if (row.id && !ids.has(row.id) && visible(JSON.parse(row.json))) ids.add(row.id);
+      }
+      return ids;
+    },
     thread(username, id) {
       const row = db.prepare("SELECT json FROM assistant_threads WHERE username=? AND id=? AND json_extract(json, '$.kind') IS NOT 'deleted-thread'").get(username, id);
       return row ? replyMetadata(JSON.parse(row.json)) : null;

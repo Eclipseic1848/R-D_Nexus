@@ -68,12 +68,15 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
     return { actor, records, knowledge, byId };
   }
   function checkConversation() {
-    if (continuing && (store.thread(user.id, thread.id)?.messages.at(-1)?.id !== lastId
-      || (input.previousMessageId !== undefined && input.previousMessageId !== lastId)))
+    if (continuing && store.thread(user.id, thread.id)?.messages.at(-1)?.id !== lastId)
       fail(409, '这段对话有新回复，请读取最新对话后再提问');
   }
   checkConversation();
   const initial = currentScope(), context = initial.byId.get(contextId);
+  const readable = visibleThread(thread, initial.records, initial.actor, canRead, canReadSkillHistory).messages;
+  if (continuing && input.previousMessageId !== undefined && input.previousMessageId !== lastId
+    && input.previousMessageId !== readable.at(-1)?.id)
+    fail(409, '这段对话有新回复，请读取最新对话后再提问');
   const progress = currentAssistantUsage();
   progress?.recordStep('已确认本次可以查阅的知识范围', {
     source: '当前账号、所选知识和原对话', action: '按账号可见范围和本次入口确定可查原件',
@@ -93,7 +96,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
     store.saveThread(user.id, thread);
     return { thread: visibleThread(thread, store.records(), initial.actor, canRead, canReadSkillHistory) };
   }
-  const history = thread.messages.filter(message => !message.personalCommand).slice(-12).flatMap(message => {
+  const history = readable.filter(message => !message.personalCommand).slice(-12).flatMap(message => {
     if (!canReadSkillHistory(initial.actor, { reuse: { skills: message.skillLoads } }, initial.records)) return [];
     const citations = message.knowledgeCitations || message.knowledgeSources || [];
     const sources = [...(message.knowledgeReadIds || []), ...(message.references || []).map(ref => ref.id), ...citations.map(ref => ref.recordId)];

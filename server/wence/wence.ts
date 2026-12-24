@@ -1,3 +1,4 @@
+import { conversationPage, visibleTitle, visibleTurns } from '../conversations/conversation-page.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
 import type { CoreMindToolDefinition } from 'coremind-ai';
@@ -425,27 +426,26 @@ export function createWence(context: Custody) {
     return item;
   }
   function currentHistory(item: Thread, profile: WenceProfile, visible: Map<string, WenceRecord>) {
-    return item.messages.filter(message => visibleTurn(profile, message, visible));
+    return visibleTurns(item.messages, message => visibleTurn(profile, message, visible));
   }
   function show(item: Thread, actor = context.user(), visible = toolsFor(actor).visible) {
     const messages = currentHistory(item, actor.profile, visible);
-    return { ...item, title: item.messages[0] === messages[0] ? item.title : '问策对话',
+    return { ...item, title: visibleTitle(item, messages, '问策对话'),
       messages: messages.map(message => withRecordedProgress(message, item.kind)) };
   }
   return {
     list(before?: { id: string; updatedAt: string }) {
       const actor = context.user();
       const { visible, projectFinance } = toolsFor(actor);
-      const rows = context.store.threads(actor.user.id, 'wence', null, null, {limit: 31, before});
-      const threads = rows.slice(0, 30).map(row => {
-        const item = show(row, actor, visible);
-        const question = item.messages[0]?.message;
-        const title = question && item.title === question.slice(0, 45)
-          ? (question.length > 57 ? item.title + '…' + question.slice(-12) : question) : item.title;
-        return { id: item.id, title, updatedAt: item.updatedAt };
+      const page = conversationPage(before, options => context.store.threads(actor.user.id, 'wence', null, null, options), row => {
+        const messages = currentHistory(row, actor.profile, visible);
+        if (!messages.length) return null;
+        const question = messages[0].message;
+        const title = visibleTitle(row, messages, '问策对话');
+        return { id: row.id, updatedAt: row.updatedAt, title: question && title === question.slice(0, 45)
+          ? (question.length > 57 ? title + '…' + question.slice(-12) : question) : title };
       });
-      const last = threads.at(-1);
-      return { threads, next: rows.length > 30 ? { id: last!.id, updatedAt: last!.updatedAt } : null,
+      return { threads: page.threads, next: page.nextCursor,
         profile: { role: actor.profile.role, label: actor.profile.label, projectFinance } };
     },
     detail: (id: string) => show(thread(id)),

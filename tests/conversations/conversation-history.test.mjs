@@ -148,13 +148,14 @@ test('打开助手历史时，每个请求只读取一次全量业务记录', as
     ['project-planning', { requirementId: 'REQ-017' }],
     ['product-version-planning', { requirementId: 'REQ-017', accessIds: [] }],
     ...runs.map(([capabilityId, contextId, source]) =>
-      ['assistant-run', { contextId, capabilityId, input: {}, result: {}, sourceIds: [source] }]),
+      ['assistant-run', { contextId, capabilityId, input: { text: '本周进展' }, result: { answer: '进展已核对' }, sourceIds: [source] }]),
     ['workbench', { contextId: 'REQ-017' }],
     ['wence', {}],
   ]) {
     for (let i = 0; i < 30; i++) {
       const id = (extra.capabilityId || kind) + '-' + i;
-      app.store.saveThread('admin', { id, kind, title: id, messages: [], updatedAt: '2026-11-24T02:33:00.000Z', ...structuredClone(extra) });
+      app.store.saveThread('admin', { id, kind, title: id, updatedAt: '2026-11-24T02:33:00.000Z', ...structuredClone(extra),
+        messages: [['workbench', 'wence'].includes(kind) ? { role: 'user', message: id } : { role: 'user', content: id }] });
     }
   }
   const records = t.mock.method(app.store, 'records');
@@ -204,17 +205,19 @@ test('通用助手整页共用业务索引，下一次读取仍按最新报价�
     Object.defineProperty(rows, 'map', { value: mappings });
     return rows;
   });
-  const read = async () => {
+  const read = async (expected = 30) => {
     const response = await fetch(url, { headers });
     assert.equal(response.status, 200);
     const { threads } = await response.json();
-    assert.equal(threads.length, 30);
+    assert.equal(threads.length, expected);
     assert.ok(mappings.mock.callCount() <= 1, '整页映射业务记录的次数为 ' + mappings.mock.callCount());
     return threads;
   };
   assert.ok((await read()).every(thread => thread.messages[0].content === '报价说明'));
   app.store.save([{ ...quote, data: { ...quote.data, securityLevel: 'restricted', ownedBy: 'PERSON-ADMIN' } }]);
-  assert.doesNotMatch(JSON.stringify(await read()), /原报价|报价说明/u);
+  assert.deepEqual(await read(0), []);
+  app.store.save([quote]);
+  assert.ok((await read()).every(thread => thread.title === '原报价' && thread.messages[0].content === '报价说明'));
 });
 
 test('五个专用助手从同一正常入口找回第 31 条历史，同秒会话不重不漏', async t => {
@@ -240,8 +243,12 @@ test('五个专用助手从同一正常入口找回第 31 条历史，同秒会�
   ];
   for (const [kind, route, field, extra] of scenarios) {
     const ids = Array.from({ length: 31 }, (_, index) => kind + '-' + String(index).padStart(2, '0'));
+    for (let i = 0; i < 35; i++) {
+      app.store.saveThread('admin', { id: 'zz-' + kind + i, kind, updatedAt, title: '空白',
+        messages: [{ role: 'user', content: '  ' }], ...extra, ...(kind === 'indicator-inquiry' && { response: { question: '  ' } }) });
+    }
     ids.forEach(id => app.store.saveThread('admin', {
-      id, kind, updatedAt, title: id, messages: [], ...extra,
+      id, kind, updatedAt, title: id, messages: [{ role: 'user', content: id }], ...extra,
       ...(kind === 'indicator-inquiry' && { response: { id, question: id, askedAt: updatedAt } }),
     }));
     const firstResponse = await fetch(root + route, { headers });
@@ -262,4 +269,81 @@ test('五个专用助手从同一正常入口找回第 31 条历史，同秒会�
   const member = await login('member');
   const isolated = await fetch(root + '/requirement-analysis?beforeAt=' + encodeURIComponent(updatedAt) + '&beforeId=requirement-analysis-01', { headers: member });
   assert.deepEqual(await isolated.json(), { threads: [], nextCursor: null });
+});
+
+test('问策、工作台、业务助手按整轮可见性过滤标题和正文，跨页补足，授权恢复后原文完整', async t => {
+  const app = createApp({ filename: ':memory:', seed: seedRecords, initialAdmin: { username: 'admin' } });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const root = 'http://127.0.0.1:' + app.server.address().port + '/api';
+  const headers = { cookie: 'rd_session=' + app.store.createSession({ id: 'admin' }) };
+  const other = { cookie: 'rd_session=' + app.store.createSession({ id: 'member' }) };
+  const source = app.store.records().find(row => row.id === 'PRJ-A');
+  const updatedAt = '2026-11-25T01:00:00.000Z';
+  const routes = [
+    ['workbench', '/workbench/history', { sourceIds: [source.id] }],
+    ['workflow', '/assistant?capabilityId=knowledge.search', { knowledgeReadIds: [source.id] }],
+    ['wence', '/wence', { dependencies: [source.id] }],
+  ];
+  for (const [kind, route, refs] of routes) {
+    const field = kind === 'workflow' ? 'content' : 'message';
+    const pair = (question, answer, links = {}) => [
+      { role: 'user', [field]: question }, { role: 'assistant', [field]: answer, ...links },
+    ];
+    const read = async (query = {}, actor = headers) => {
+      const url = new URL(root + route);
+      for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
+      const response = await fetch(url, { headers: actor });
+      assert.equal(response.status, 200, route);
+      return response.json();
+    };
+    const save = (id, messages, title = '原项目问题') => app.store.saveThread('admin', {
+      id: kind + id, kind, title, updatedAt, messages, contextId: null,
+      ...(kind === 'workflow' && { capabilityId: 'knowledge.search' }),
+    });
+    const restricted = pair('原项目问题', '原项目答复', refs);
+    const available = pair('本周安排', '本周答复', { request: 'known-' + kind });
+    save('mixed', [...restricted, ...available]);
+    for (let i = 0; i < 35; i++) save('restricted-' + i, restricted);
+    for (let i = 0; i < 30; i++) save('available-' + i, pair('工作安排', '工作答复'), '工作安排');
+    const original = app.store.thread('admin', kind + 'mixed');
+    assert.equal((await read()).threads[0].title, '原项目问题', kind);
+    app.store.save([{ ...source, archived: true }]);
+    const first = await read({ includeId: kind + 'restricted-0' });
+    assert.equal(first.threads.length, 30, kind);
+    assert.equal(first.threads[0].title, '本周安排', kind);
+    const detail = kind === 'wence' ? (await read({ threadId: kind + 'mixed' })).thread : first.threads[0];
+    assert.deepEqual(detail.messages.map(m => m[field]), ['本周安排', '本周答复'], kind);
+    assert.doesNotMatch(JSON.stringify(first), /原项目/u);
+    const cursor = kind === 'wence' ? first.next : first.nextCursor;
+    const last = await read({ beforeId: cursor.id, [kind === 'wence' ? 'beforeTime' : 'beforeAt']: cursor.updatedAt });
+    assert.deepEqual(last.threads.map(row => row.id), [kind + 'available-0'], kind);
+    assert.equal(kind === 'wence' ? last.next : last.nextCursor, null);
+    if (kind !== 'wence') assert.deepEqual((await read({ includeId: kind + 'mixed' }, other)).threads, []);
+    if (kind === 'workbench') {
+      const response = await fetch(root + '/workbench/chat', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ threadId: kind + 'mixed', requestId: 'known-' + kind, message: '本周安排' }) });
+      assert.equal((await response.json()).message, '本周答复');
+    }
+    assert.deepEqual(app.store.thread('admin', kind + 'mixed'), original);
+    app.store.save([source]);
+    assert.equal((await read()).threads[0].title, '原项目问题', kind);
+  }
+});
+
+test('日报历史入口与本人可读的历史同步，空记录和不可见引用均不占入口', async t => {
+  const app = createApp({ filename: ':memory:', seed: seedRecords });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.close());
+  const headers = { cookie: 'rd_session=' + app.store.createSession({ id: 'admin' }) };
+  const root = 'http://127.0.0.1:' + app.server.address().port + '/api';
+  const daily = { id: 'daily', capabilityId: 'daily.compose', contextId: 'TASK-031', updatedAt: new Date().toISOString() };
+  const entry = async () => (await (await fetch(root + '/state', { headers })).json()).dailyHistoryIds;
+  const save = messages => app.store.saveThread('admin', { ...daily, messages });
+  save([]);
+  assert.deepEqual(await entry(), []);
+  save([{ role: 'assistant', content: '日报内容', references: [{ id: 'missing' }] }]);
+  assert.deepEqual(await entry(), []);
+  save([{ role: 'assistant', content: '日报内容', references: [{ id: 'TASK-031' }] }]);
+  assert.deepEqual(await entry(), ['TASK-031']);
 });
