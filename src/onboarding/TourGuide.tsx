@@ -19,7 +19,7 @@ function stepsFor(context: TourContext, scope: ParentNode): TourStep[] {
 }
 
 type Feature = { key: string; slot: HTMLElement | null; steps: TourStep[] };
-const platformNeedsMarker = new Set(['workbench', 'wence', 'knowledge-library', 'personal-memory', 'feedback-admin',
+const platformNeedsMarker = new Set(['workbench', 'wence', 'knowledge-library', 'personal-memory', 'feedback-admin', 'model-settings',
   'ontology', 'data', 'accounts', 'audit', 'analysis', 'work-report', 'skill-center']);
 
 function readFeature(context: TourContext): Feature | null {

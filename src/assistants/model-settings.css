@@ -1,0 +1,25 @@
+.model-settings { max-width: 980px; min-width: 0; }
+.model-current h2, .model-actions, .model-key, .model-options .model-choice {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+}
+.model-current h2 { margin: 0; font-size: 18px; }
+.model-current strong { font-size: 15px; color: #2056a7; overflow-wrap: anywhere; }
+.model-current p, .model-option p, .model-actions span { color: #506682; font-size: 14px; line-height: 1.6; }
+.model-current p { margin: 8px 0 22px; }
+.model-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; min-width: 0; border: 0; padding: 0; margin: 0; }
+.model-options legend { padding: 0; margin-bottom: 12px; font-weight: 600; }
+.model-option {
+  display: grid; grid-template-columns: 1fr auto; align-content: start; gap: 16px 8px;
+  min-width: 0; padding: 18px; border: 1px solid #d9e3f2; border-radius: 10px;
+}
+.model-option[data-selected=true] { border-color: #3970be; background: #f5f9ff; }
+.model-options .model-choice { gap: 8px; color: #213651; font-size: 17px; font-weight: 650; }
+.model-choice input { width: 18px; height: 18px; margin: 0; accent-color: #255bb0; }
+.model-key { gap: 6px; font-size: 13px; color: #705420; }
+.model-key[data-ready=true] { color: #117057; }
+.model-option label:not(.model-choice), .model-option p { grid-column: 1/-1; display: grid; gap: 7px; min-width: 0; }
+.model-option p { display: block; margin: 0; overflow-wrap: anywhere; }
+.model-actions { margin-top: 22px; }
+@media (max-width: 480px) {
+  .model-option { padding: 14px; grid-template-columns: 1fr; gap: 10px; }
+}

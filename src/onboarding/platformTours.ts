@@ -127,6 +127,11 @@ export function platformTourSteps({ pageKey, role }: TourContext): TourStep[] {
         step('.memory-entry textarea', '更正偏好内容', '把这条记忆改成以后希望助手遵循的具体要求。'),
         step('.memory-entry [type="submit"]', '保存这条更正', '保存后，后续对话会采用新内容。'),
       ];
+    case 'model-settings':
+      return [
+        step('.model-current', '查看当前模型', '所有助手共用此处的默认模型。切换后，正在生成的答复会继续完成。'),
+        step('.model-options', '选择模型服务', '分别设置型号，选中要启用的服务，再保存配置。'),
+      ];
     case 'feedback-admin':
       return [
         step('.feedback-filters label:first-child', '筛选回复评价', '先选点赞或点踩，查看对应的助手回复反馈。'),

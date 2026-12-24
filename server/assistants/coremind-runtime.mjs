@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { ChatSession, CoreMindRuntime, defineTool, parseAndValidate } from 'coremind-ai';
 import { redactSensitiveText } from 'coremind-ai/internal';
 import { EnvHttpProxyAgent, setGlobalDispatcher } from 'undici';
+import { selectedModel } from './model-settings.ts';
 import { currentAssistantStream, currentAssistantUsage } from './assistant-stream.mjs';
 import { fromModelRefText, mapJsonRefs, toModelRefText } from './coremind-record-refs.mjs';
 import { changeMarkdownField, changeMarkdownReply, restoreModelText, streamedFields, subscribeModelStream } from './model-stream.mjs';
@@ -20,7 +21,7 @@ if (proxyFlag === '--use-env-proxy' || (!proxyFlag && process.env.NODE_USE_ENV_P
   setGlobalDispatcher(new EnvHttpProxyAgent());
 
 const { version } = JSON.parse(readFileSync(findPackageJSON('coremind-ai', import.meta.url), 'utf8'));
-export const coreMindModel = 'deepseek-flash';
+export const coreMindModel = selectedModel().model;
 const runBudgetMs = 90_000;
 // 此 Windows 环境的 AppData 不允许 CoreMind 会话所需的同卷硬链接。
 const previewStateRoot = process.platform === 'win32' ? resolve(homedir(), '.rd-center-preview', 'coremind')
@@ -201,12 +202,20 @@ export async function runCoreMindJson(request, options = {}) {
 async function runCoreMindAttempt({
   assistantId, sessionId, systemPrompt, input, skills = [], tools = /** @type {import('coremind-ai').CoreMindToolDefinition[]} */ ([]),
   preferredSkillId, previewText = /** @type {((value: Record<string, any>) => string | undefined) | undefined} */ (undefined),
-}, { apiKey = process.env.DEEPSEEK_API_KEY, baseUrl, dataRoot = stateRoot() }, runTimeoutMs, analysisMethods) {
+}, { apiKey, baseUrl, dataRoot = stateRoot() }, runTimeoutMs, analysisMethods) {
   const stream = currentAssistantStream();
   const meter = currentAssistantUsage();
   if (meter) meter.prediction = '';
   stream?.signal.throwIfAborted();
-  if (!apiKey?.trim() && !baseUrl) throw runError(503, '助手服务暂不可用，请联系管理员。', new Error('DeepSeek API 密钥未配置'));
+  const provider = baseUrl
+    ? { id: 'local-business-probe', model: coreMindModel, baseUrl, contextWindow: 128_000, maxTokens: 8000 }
+    : selectedModel();
+  const env = {};
+  if (provider.apiKeyEnv) {
+    apiKey = (apiKey ?? process.env[provider.apiKeyEnv])?.trim();
+    if (!apiKey) throw runError(503, '助手服务暂不可用，请联系管理员。', new Error('模型密钥未配置'));
+    env[provider.apiKeyEnv] = apiKey;
+  }
   const id = hash(`${assistantId}\0${sessionId || randomUUID()}`).slice(0, 32);
   const workspace = resolve(dataRoot, id);
   await mkdir(workspace, { recursive: true });
@@ -315,11 +324,7 @@ async function runCoreMindAttempt({
     const config = parseAndValidate({
       schemaVersion: 2,
       name: assistantId,
-      provider: {
-        id: baseUrl ? 'local-business-probe' : 'deepseek',
-        model: coreMindModel,
-        ...(baseUrl ? { baseUrl, contextWindow: 128_000, maxTokens: 8000 } : { apiKeyEnv: 'DEEPSEEK_API_KEY' }),
-      },
+      provider,
       agents: { [assistantId]: { systemPrompt: toModelRefText(instructions), tools: [], skills: [...standard.keys()] } },
       defaultAgent: assistantId,
       options: { maxTokens: 7000, temperature: 0.2, thinkingLevel: 'off' },
@@ -331,7 +336,7 @@ async function runCoreMindAttempt({
     }).config;
     const runtime = await CoreMindRuntime.create({
       config, configDir: workspace, cwd: workspace, sessionId: id,
-      env: apiKey ? { DEEPSEEK_API_KEY: apiKey.trim() } : {}, toolEnv: {},
+      env, toolEnv: {},
       toolDefinitions: tools.map(tool => {
         const definition = { ...tool, execute: async (args, context) =>
           mapJsonRefs(await tool.execute(mapJsonRefs(args, fromModelRefText), context), toModelRefText) };
