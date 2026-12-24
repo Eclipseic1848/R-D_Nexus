@@ -19,7 +19,21 @@
 .model-key[data-ready=true] { color: #117057; }
 .model-option label:not(.model-choice), .model-option p { grid-column: 1/-1; display: grid; gap: 7px; min-width: 0; }
 .model-option p { display: block; margin: 0; overflow-wrap: anywhere; }
-.model-actions { margin-top: 22px; }
+.model-key-field, .model-test { grid-column: 1/-1; min-width: 0; }
+.model-key-field > div { position: relative; margin-top: 7px; }
+.model-key-field input { width: 100%; padding-right: 45px; }
+.model-key-field button {
+  position: absolute; inset: 2px 2px 2px auto; width: 40px; height: auto;
+  padding: 0; border: 0; background: transparent; color: var(--muted); justify-content: center;
+}
+.model-key-field button:enabled:hover { color: var(--primary); background: var(--surface-soft); }
+.model-option { grid-template-rows: auto auto auto 1fr; }
+.model-option > label:not(.model-choice) { align-content: start; }
+.model-test { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; align-self: end; }
+.model-test span { flex: 1 1 120px; color: #117057; font-size: 14px; line-height: 1.5; }
+.model-test span.error { color: #ac2929; }
+.model-usage { margin: 14px 0; color: #506682; font-size: 14px; line-height: 1.6; }
+.model-actions { margin-top: 18px; }
 @media (max-width: 480px) {
   .model-option { padding: 14px; grid-template-columns: 1fr; gap: 10px; }
 }

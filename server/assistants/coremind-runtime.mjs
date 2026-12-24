@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { ChatSession, CoreMindRuntime, defineTool, parseAndValidate } from 'coremind-ai';
 import { redactSensitiveText } from 'coremind-ai/internal';
 import { EnvHttpProxyAgent, setGlobalDispatcher } from 'undici';
-import { selectedModel } from './model-settings.ts';
+import { selectedModel, selectedModelKey } from './model-settings.ts';
 import { currentAssistantStream, currentAssistantUsage } from './assistant-stream.mjs';
 import { fromModelRefText, mapJsonRefs, toModelRefText } from './coremind-record-refs.mjs';
 import { changeMarkdownField, changeMarkdownReply, restoreModelText, streamedFields, subscribeModelStream } from './model-stream.mjs';
@@ -212,7 +212,7 @@ async function runCoreMindAttempt({
     : selectedModel();
   const env = {};
   if (provider.apiKeyEnv) {
-    apiKey = (apiKey ?? process.env[provider.apiKeyEnv])?.trim();
+    apiKey = (apiKey ?? selectedModelKey(provider.apiKeyEnv))?.trim();
     if (!apiKey) throw runError(503, '助手服务暂不可用，请联系管理员。', new Error('模型密钥未配置'));
     env[provider.apiKeyEnv] = apiKey;
   }

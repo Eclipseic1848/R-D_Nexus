@@ -10,4 +10,5 @@ dist/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+*.sqlite.model-key
 *.initial-password.txt
