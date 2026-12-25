@@ -2540,7 +2540,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const changedRecordContext = previous && [input.capabilityId, previous.capabilityId].some(usesRecordHistory)
           && (previous.capabilityId !== input.capabilityId || (previous.contextId || null) !== (input.contextId || null));
         let thread = previous && !changedRecordContext ? previous : { id: randomUUID(), title: '', messages: [], createdAt: date() };
-        const asOf = replayCapabilities.has(input.capabilityId) ? shanghaiDate() : undefined;
+        const rule = input.capabilityId !== 'daily.compose' || input.compose !== true;
+        const asOf = rule && replayCapabilities.has(input.capabilityId) ? shanghaiDate() : undefined;
         const args = { records, user, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, fields: input.fields, canRead, canWrite, asOf, progress: currentAssistantUsage() };
         const modelForCapability = options => {
           const audited = withModelAudit(user, input.capabilityId, options?.run);

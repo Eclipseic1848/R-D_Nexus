@@ -125,10 +125,10 @@ function draftProjectTasks({ fields, messageText, context, draft, progress }) {
   };
 }
 
-function draftDailyLog({ fields, messageText, context, user, draft, progress }) {
+function draftDailyLog({ fields, messageText, context, user, draft, progress, asOf }) {
   const effort = Number(fields.effortValue);
   if (effort <= 0 || effort > 24) error(400, '实际投入须为大于0且不超过24的小时数');
-  const reportedDate = fields.reportedDate == null || fields.reportedDate === '' ? shanghaiDate() : fields.reportedDate;
+  const reportedDate = fields.reportedDate == null || fields.reportedDate === '' ? (asOf ?? shanghaiDate()) : fields.reportedDate;
   progress?.recordStep('已核对日报的任务、日期和工时', {
     source: '所选任务和本轮填报',
     action: '核对工作日期和工时范围，并把日报草稿关联到任务',
