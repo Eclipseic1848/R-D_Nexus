@@ -108,7 +108,23 @@ test('DeepSeek 与百炼按同一请求快照路由，切换不串密钥，真�
   }
   mock.assertNoPendingInterceptors();
   assert.equal(createModelSettings(app.store.db).run(selectedModel).model, next.qwen);
-  config.save({ ...next, revision: 1, workspace: '' });
+  // 只更换型号，沿用现有百炼密钥和工作空间。验证真实 SDK 发往兼容端点的请求体。
+  const key = config.run(() => selectedModelKey(selectedModel().apiKeyEnv));
+  const model = 'qwen4-max';
+  config.save({ ...next, revision: 1, qwen: model });
+  const frame = { id: 'chat', model, choices: [{ index: 0, delta: { content: JSON.stringify(answer) }, finish_reason: 'stop' }] };
+  mock.get('https://ws-example.cn-beijing.maas.aliyuncs.com').intercept({
+    path: '/compatible-mode/v1/chat/completions', method: 'POST', headers: { authorization: 'Bearer ' + key },
+  }).reply(200, 'data: ' + JSON.stringify(frame) + '\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+  const sent = t.mock.method(globalThis, 'fetch');
+  const max = await config.run(run);
+  const payload = JSON.parse(sent.mock.calls[0].arguments[1].body);
+  assert.equal(payload.model, model);
+  assert.equal(payload.enable_thinking, false);
+  assert.equal(max.runtime.model, model);
+  assert.deepEqual(max.value, answer);
+  mock.assertNoPendingInterceptors();
+  config.save({ ...next, revision: 2, workspace: '' });
   assert.equal(config.run(selectedModel).baseUrl, 'https://dashscope.aliyuncs.com/compatible-mode/v1');
 });
 
