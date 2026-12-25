@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -229,7 +230,7 @@ export async function replayTrace(entries, type, storedDraft, outcomes = {}) {
   return counts;
 }
 
-export async function evaluateTraces(database, sdkRoot) {
+export async function evaluateTraces(database, sdkRoot, { onOutcome } = {}) {
   const started = performance.now();
   const db = new DatabaseSync(database, { readOnly: true });
   const sessions = new Map(), drafts = new Map(), draftScope = {};
@@ -276,6 +277,10 @@ export async function evaluateTraces(database, sdkRoot) {
       if (entries[0]?.kind !== 'header' || entries[0].id !== id) { increment(group, 'invalidLog'); continue; }
       const session = {};
       const result = await replayTrace(entries, type, drafts.get(id), session);
+      // 只向评测调用方提供不可直接打开业务记录的标识和计数，不写入用户正文或 SDK 原始日志。
+      if (session.comparableFinal && onOutcome) onOutcome({
+        key: createHash('sha256').update(id).digest('hex').slice(0, 16), type, counts: { ...session },
+      });
       for (const [key, n] of Object.entries(session)) {
         increment(outcomes.byType[type] ??= {}, key, n);
         increment(outcomes.counts, key, n);

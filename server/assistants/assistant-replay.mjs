@@ -44,7 +44,8 @@ function finalResult(reply) {
   if (reply.versionRelease) result.push(reply.versionRelease);
   // 确认状态、落库编号和随机主键不参与复算，保留业务字段及顺序。
   if (reply.proposal) result.push(reply.proposal.operations?.map(({ kind, type, data }) => {
-    const { entityId: _id, ...business } = data;
+    const business = { ...data };
+    delete business.entityId;
     return [kind, type, business];
   }));
   return result;

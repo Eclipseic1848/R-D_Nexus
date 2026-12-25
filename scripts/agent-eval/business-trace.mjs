@@ -113,7 +113,18 @@ export function compareBusinessResult(type, turn, value, stored, review, candida
     const risk = stored.execution.risks.find(row => row.id === turn.input.task.id);
     return text(risk.assessment) && text(risk.suggestion) ? 'finalContractPassed' : 'finalContractFailed';
   }
-  // 纯追问不一定有草稿，当前回执可核实其登记的出处，不能据此推断答复的语义。
+  // 纯追问没有新草稿。核对同轮正文、实际引用和读取范围，三者一致只代表引用契约成立。
+  if (review && Array.isArray(stored.sourceIds) && Array.isArray(stored.referenceIds) && object(value.changes)
+    && !Object.keys(value.changes).length && text(value.answer) && text(value.answer) === text(stored.answer)
+    && Array.isArray(value.sourceIds) && value.sourceIds.length && Array.isArray(turn.input.sources)) {
+    const ids = [...new Set(value.sourceIds)];
+    const sources = [...turn.input.sources, ...stored.sourceIds.map(sourceId => ({ id: sourceId }))];
+    if (ids.length === stored.referenceIds.length && ids.every((sourceId, i) => stored.referenceIds[i] === sourceId && stored.sourceIds.includes(sourceId))
+      && checkReview({ ...turn.input, sources }, turn.outputs, value, type) === 'passed') {
+      counts.reviewAnswerVerified = (counts.reviewAnswerVerified || 0) + 1;
+      return 'finalContractPassed';
+    }
+  }
   return 'finalEvidenceUnverifiable';
 }
 

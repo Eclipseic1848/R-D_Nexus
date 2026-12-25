@@ -1,3 +1,5 @@
+import { planningBasis } from '../../server/projects/project-planning.mjs';
+import { readStoredRecords } from '../../server/storage/store.mjs';
 import { visibleThread } from '../../server/assistants/assistant.mjs';
 import { checkBusinessReplay } from '../../server/assistants/business-replay.mjs';
 import { analysisSourceAccess } from '../../server/requirements/analysis-source-access.mjs';
@@ -26,7 +28,8 @@ export function draftReader(db) {
     const count = key => { scopeCounts[key] = (scopeCounts[key] || 0) + 1; };
     const actor = account.get(username, Date.now());
     if (!actor) { if (plan || test) count('ownerUnavailable'); return result; }
-    records ??= db.prepare('SELECT json FROM records ORDER BY rowid').all().map(row => JSON.parse(row.json));
+    records ??= tables.includes('record_batch_archives') ? readStoredRecords(db)
+      : db.prepare('SELECT json FROM records ORDER BY rowid').all().map(row => JSON.parse(row.json));
     byId ??= new Map(records.map(row => [row.id, row]));
     const store = { db, records: () => records, threads: () => plan ? [thread] : [],
       analysisOrigin: id => { const row = origin && origin.get(id); return row && JSON.parse(row.json); },
@@ -44,7 +47,7 @@ export function draftReader(db) {
         || !thread.accessIds.includes(thread.requirementId) || !thread.accessIds.every(id => readable(actor, id))
         || !allowed(actor, thread) || !tables.includes('files'))) return result;
       const workspace = createProjectPlanningWorkspace({ store, canRead, canWrite, digest, canReadOrigin: allowed, canReadSkillHistory: allowed });
-      let view;
+      let view, verifiedDocuments;
       try {
         const context = workspace.get(actor, thread.requirementId);
         if (version) {
@@ -54,23 +57,27 @@ export function draftReader(db) {
           return result;
         }
         view = context.thread;
+        // 当时保存的是完整来源指纹时，才可复用当前仍可见的同版原件。版本范围的指纹不代表全部原文。
+        if (view?.plan && !context.source.versionPlan && thread.sourceFingerprint === digest(context.source))
+          verifiedDocuments = planningBasis(context.source, []).documents;
       }
       catch (error) { if (![403, 404, 409].includes(error.status)) throw error; }
       if (version) return result;
       if (!view?.plan) { count('planNotVisibleOrSuperseded'); return result; }
-      put(thread.runtime, { plan: view.plan, humanEdited: !!view.receipt, confirmed: !!view.receipt?.savedAt,
+      put(thread.runtime, { plan: view.plan, verifiedDocuments, humanEdited: !!view.receipt, confirmed: !!view.receipt?.savedAt,
         userTurnId: view.messages.findLast(row => row.role === 'user')?.id });
     } else {
       const total = test ? thread.messages.filter(message => message.testDesign).length : 0;
       let visible = 0;
       const messages = visibleThread(thread, records, actor, canRead, allowed).messages;
-      for (const [index, message] of messages.entries()) {
+      const originals = new Map(thread.messages.map(message => [message.runtime?.sessionId, message]));
+      for (const message of messages) {
         if (test && message.testDesign) {
           visible++;
           if (!message.runtime?.sessionId) { count('testWithoutStructuredReceipt'); continue; }
         }
         if (!message.runtime?.sessionId || message.role !== 'assistant') continue;
-        const proposal = message.proposal, original = thread.messages[index];
+        const proposal = message.proposal, original = originals.get(message.runtime.sessionId);
         const confirmed = proposal?.status === 'applied';
         // 已确认或曾被另一稿替换属于办理状态，只有带可复核人工输出指纹的回执才证明人工修改。
         const humanRevisionVerified = !!original.businessReplay?.humanOutput && checkBusinessReplay({
@@ -83,6 +90,7 @@ export function draftReader(db) {
           // 项目执行首问和续问都会登记读取范围，模型始终接收项目和任务，不走草稿复核。
           review: thread.capabilityId !== 'project.execution' && Array.isArray(message.businessReadIds),
           sourceIds: message.businessReadIds, change: message.changeImpact,
+          answer: message.content, referenceIds: message.references?.map(ref => ref.id),
           inspection: message.inspectionRectification, execution: message.execution, design: message.testDesign,
           humanEdited: confirmed || !!proposal?.replacement,
         });
