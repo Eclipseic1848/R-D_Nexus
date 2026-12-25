@@ -297,7 +297,7 @@ async function runCoreMindAttempt({
     tools = [...tools, { ...calculator, reportsProgress: true }];
     systemPrompt += '\n按业务工具给出的口径和结果作答。需自行算数时，先用 calculate_numbers 批量核算分项和总数，'
       + '根据用户最新更正选取数值，统一单位，从原始分项列式，答复与建议均使用核算结果。追问也要复算，不照抄历史结论。'
-      + '用户要求展示过程时，写完整数字等式，单位放在结果之后。';
+      + '展示过程时，每项写成“名称：数字算式 = 结果 单位”，保持概述、推导和合计一致。对比变化时明确标注原值和新值。';
   }
   const toolNames = new Set(tools.filter(tool => tool.effect?.operations.length === 1
     && tool.effect.operations[0] === 'read').map(tool => tool.name));
