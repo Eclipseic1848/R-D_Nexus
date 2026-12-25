@@ -114,3 +114,16 @@ test('流式问策真实调用计算工具，矛盾算式不会预览，纠正�
   assert.match(body, /＝ 4 小时/u);
   assert.match(body, /"calls":3/u);
 });
+
+test('工作台先报出的数量与后续连等式不同，只保存重新核对后的结论', async t => {
+  const answers = ['**用量**：9.5 千克 → 2 × 3 + 5 = 6 + 5 = 11 千克。', '用量：2 × 3 + 5 = 6 + 5 = 11 千克。'];
+  const { ask } = await fixture(t, async ({ systemPrompt }) => {
+    if (answers.length === 1) assert.match(systemPrompt, /2 \* 3 \+ 5 = 11/u);
+    return { value: { message: answers.shift(), reportIntent: 'none', itemIds: [], linkIds: [] } };
+  });
+  const result = await ask('workbench', '两组各用 3 千克，另用 5 千克，共需要多少千克？');
+  assert.equal(result.status, 200);
+  const { thread } = await result.json();
+  assert.equal(answers.length, 0);
+  assert.equal(thread.messages.at(-1).message, '用量：2 × 3 + 5 = 6 + 5 = 11 千克。');
+});

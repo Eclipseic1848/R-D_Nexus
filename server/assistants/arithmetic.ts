@@ -52,19 +52,33 @@ export function calculate(expression: string): string | undefined {
   if (offset === parts.length && result.isFinite()) return result.toFixed();
 }
 
+const isFormula = (text: string) => /[\d)%]\s*[-+*/]/u.test(text);
+const scalar = /^[+-]?\d[\d,]*(?:\.\d+)?\s*%?$/u;
+
 function mismatch(expression: string, claim: string) {
-  if (!/[\d)%]\s*[-+*/]/u.test(expression) || !/^[+-]?\d[\d,]*(?:\.\d+)?\s*%?$/u.test(claim)) return;
-  if (/\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b/u.test(expression)) return;
+  if (!isFormula(expression) || !(scalar.test(claim) || isFormula(claim))) return;
+  if ([expression, claim].some(side => /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b/u.test(side))) return;
   const actual = calculate(expression);
   const stated = calculate(claim);
   if (actual === undefined || stated === undefined) return;
-  const value = new Decimal(actual).shiftedBy(claim.endsWith('%') ? 2 : 0);
-  const decimals = claim.match(/\.(\d+)/u)?.[1].length ?? 0;
-  const expected = new Decimal(stated).shiftedBy(claim.endsWith('%') ? 2 : 0);
+  const percent = scalar.test(claim) && claim.endsWith('%');
+  const value = new Decimal(actual).shiftedBy(percent ? 2 : 0);
+  const decimals = scalar.test(claim) ? claim.match(/\.(\d+)/u)?.[1].length ?? 0 : 0;
+  const expected = new Decimal(stated).shiftedBy(percent ? 2 : 0);
   // 保留展示精度，如 1/3 = 33.33%。连续除乘有末位误差，但不把半个单位算成一个。
   if (value.eq(expected) || (decimals && value.decimalPlaces(decimals).eq(expected)) ||
       (expression.includes('/') && value.minus(expected).abs().lt('1e-24'))) return;
-  return expression.replace(/\s+/gu, ' ') + ' = ' + value.toFixed() + (claim.endsWith('%') ? '%' : '');
+  return expression.replace(/\s+/gu, ' ') + ' = ' + value.toFixed() + (percent ? '%' : '');
+}
+
+// 有些回复会先报一个结果，再用箭头引出推导。只对照同一行、同一单位的明确结论。
+function leadingResult(text: string, start: number, end: number, last: string) {
+  const prefix = text.slice(Math.max(0, start - 96), start);
+  const match = /[：:][ \t]*([+-]?\d[\d,]*(?:\.\d+)?)[ \t]*(\p{Script=Han}{1,8}|%)[ \t]*[→⇒]$/u.exec(prefix);
+  if (!match || !scalar.test(last)) return;
+  if (last.endsWith('%')) return match[2] === '%' ? match[1] + '%' : undefined;
+  const unit = /^\p{Script=Han}{1,8}(?=$|[\s，。；、,.;)])/u.exec(text.slice(end, end + 10))?.[0];
+  if (unit === match[2]) return match[1];
 }
 
 // 只校验独立的数字等式和“结果（算式）”。不从编号、日期、范围或混合单位中截取算式。
@@ -84,9 +98,15 @@ export function arithmeticConflict(text: string) {
     if (/^[+*/-]/u.test(chunk) && /\p{Script=Han}/u.test(before)) continue;
     if (chunk.startsWith('(') && chunk.endsWith(')')) chunk = chunk.slice(1, -1);
     const sides = chunk.split('=').map(item => item.trim());
-    if (sides.length !== 2) continue;
-    const correction = mismatch(sides[0], sides[1]) ?? mismatch(sides[1], sides[0]);
-    if (correction) return correction;
+    const expression = sides.find(isFormula);
+    if (!expression || sides.some(side => !side)) continue;
+    const leading = leadingResult(plain, match.index!, match.index! + match[0].length, sides[sides.length - 1]);
+    if (leading) sides.push(leading);
+    for (const side of sides) {
+      if (side === expression) continue;
+      const correction = mismatch(expression, side);
+      if (correction) return correction;
+    }
   }
   // 括号内的 1-3、1/2 也可能是范围或页码。只按本处明确的运算符判定。
   for (const match of prose.matchAll(/(?<![\w.,])([+-]?\d[\d,]{0,64}(?:\.\d{1,28})?%?)[ \t]{0,8}(\p{Script=Han}{0,4})[ \t]{0,8}[(（]([\d.,%+*/×÷−＋ \t-]{1,512})[)）]/gu)) {

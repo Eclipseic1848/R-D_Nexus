@@ -51,3 +51,21 @@ test('对话、评估、问数、项目、文稿及日报说明复用同一校�
   assert.equal(replyConflict({ sourceQuote: bad, rows: [{ description: bad, sourceQuote: bad }],
     evidence: [{ quote: bad }], cases: [{ expected: bad }], referenceIds: [bad], amount: 95 }), undefined);
 });
+
+test('逐项校验连等式和同一单位的前置结论，保留不同量纲与前后对比', () => {
+  for (const [first, step, end] of [[12, '3 × 6 + 4 = 18 + 4', 22], [8.25, '1.5 × 2 + 4 = 3 + 4', 7]]) {
+    const correct = step + ' = ' + end;
+    assert.equal(arithmeticConflict('合计：' + correct + ' 千克。'), undefined);
+    assert.equal(arithmeticConflict('合计：' + end + ' 千克 → ' + correct + ' 千克。'), undefined);
+    assert.ok(arithmeticConflict('合计：**' + first + ' 千克** → ' + correct + ' 千克。'));
+    assert.ok(arithmeticConflict('合计：' + step + ' = ' + (end + 1) + ' 千克。'));
+  }
+  assert.ok(arithmeticConflict('本期：3 × 8 = 11 + 12 = 24 万元。'));
+  assert.ok(arithmeticConflict('2 + 7 ＝ 8 + 3'));
+  assert.ok(arithmeticConflict('占比：60% → 3 ÷ 4 = 75%。'));
+  assert.equal(arithmeticConflict('耗时：3 小时 → 3 × 180 = 540 元。'), undefined);
+  assert.equal(arithmeticConflict('费用：3 元 → 3 ÷ 2 = 1.5 元/件。'), undefined);
+  assert.equal(arithmeticConflict('调整前：3 小时 → 调整后：2 + 3 = 5 小时。'), undefined);
+  assert.equal(arithmeticConflict('原预算：20 万元 → 30 万元。'), undefined);
+  assert.equal(arithmeticConflict('分项：9 ÷ 10 = 0.9 = 90%'), undefined);
+});
