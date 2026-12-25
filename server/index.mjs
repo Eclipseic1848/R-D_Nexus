@@ -21,7 +21,7 @@ import { appendValidator, validateAll, validDateTime } from './ontology/validate
 import { seedRecords } from './fixtures/seed.mjs';
 import { workflowCatalog, getActions, runAction, checkWorkLog, prepareValueCalculation, openFollowUp, inboxItems, linkInspectionRectification } from './workflows/workflows.mjs';
 import { openStore, passwordCredentials } from './storage/store.mjs';
-import { assistantCapabilities, assistantDraftType, assistantReply, composeDailyReply, dailyTaskIds, usesRecordHistory, visibleThread as projectVisibleThread } from './assistants/assistant.mjs';
+import { assistantCapabilities, assistantDraftType, assistantReply, composeDailyReply, dailyTaskIds, specialistTasks, usesRecordHistory, visibleThread as projectVisibleThread } from './assistants/assistant.mjs';
 import { createAnalysisWorkspace } from './requirements/analysis-workspace.mjs';
 import { createSkillCenter } from './skills/skill-center.mjs';
 import { skillAssistantOptions } from '../shared/skills/skill-assistants.mjs';
@@ -45,13 +45,13 @@ import { prepareAnalysisConfirmation } from './requirements/analysis-confirmatio
 import { createAnalysisLearning } from './requirements/analysis-learning.mjs';
 import { createProjectPlanningWorkspace } from './projects/project-planning-workspace.mjs';
 import { generateProjectPlan } from './projects/project-planning.mjs';
-import { prepareProjectFollowUp, projectExecutionCandidates, projectExecutionCapability, reviewProjectExecution } from './projects/project-execution.mjs';
-import { changeImpactCapability, prepareChangeFollowUp, reviewRequirementChange } from './requirements/requirement-change-impact.mjs';
-import { generateTestDesign, prepareTestDesign, testDesignCapability, testDesignRevisionIds } from './quality/test-design.mjs';
-import { inspectionRectificationCapability, inspectionRectificationFindingIds, prepareInspectionRectification, reviewInspectionRectification } from './quality/inspection-rectification.mjs';
+import { prepareProjectFollowUp, projectExecutionCandidates, projectExecutionCapability } from './projects/project-execution.mjs';
+import { changeImpactCapability, prepareChangeFollowUp } from './requirements/requirement-change-impact.mjs';
+import { prepareTestDesign, testDesignCapability, testDesignRevisionIds } from './quality/test-design.mjs';
+import { inspectionRectificationCapability, inspectionRectificationFindingIds, prepareInspectionRectification } from './quality/inspection-rectification.mjs';
 import { previewOffice } from './artifacts/office.mjs';
-import { deliveryCheckCapability, deliveryCheckCandidates, reviewDelivery } from './quality/delivery-check.ts';
-import { costCheckCapability, costCheckCandidates, reviewCost } from './finance/cost-check.ts';
+import { deliveryCheckCandidates } from './quality/delivery-check.ts';
+import { costCheckCapability, costCheckCandidates } from './finance/cost-check.ts';
 import { valueMeasurement, previewValueMeasurement } from './finance/value-measurement.ts';
 import { valueCalculationReferences } from '../shared/finance/value-calculation.ts';
 import { staffingMatch, staffingTasks } from './organization/staffing-match.ts';
@@ -2471,8 +2471,9 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
             const args = { records, fields, user: actor, capabilityId: input.capabilityId, contextId: input.contextId, message: input.message, canRead, canWrite, asOf, progress };
             if (asOf) return readDiscussionBasis(args);
             if (['procurement.prepare', 'value.measure'].includes(input.capabilityId)) return readFormEvidence(input.capabilityId, { ...args, filesForRecord }, fields);
-            const result = input.capabilityId === 'cost.check' ? reviewCost(costCheckAccess(args))
-              : input.capabilityId === 'delivery.check' ? reviewDelivery({ ...args, filesForRecord }) : assistantReply({ ...args, includeCostLedger: true });
+            const result = specialistTasks.has(args.capabilityId)
+              ? specialistTasks.reply({ ...args, filesForRecord }, costCheckAccess)
+              : assistantReply({ ...args, includeCostLedger: true });
             return { content: result.content, references: result.references, ledger: result.costLedger, costCheck: result.costCheck,
               versionRelease: result.versionRelease, deliveryCheck: result.deliveryCheck };
           };
@@ -2579,31 +2580,36 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           if (priorRisk && store.thread(user.id, priorRisk.id)?.messages.at(-1)?.id !== priorRisk.messages.at(-1)?.id)
             fail(409, '会话已更新，请重新打开项目风险核对');
         };
-        const execution = input.capabilityId === projectExecutionCapability.id ? await reviewProjectExecution({ ...args,
-          checkSources: checkRiskSources, checkPreviewSources: checkRiskPreviewSources,
-          history: riskHistory.map(({ role, content, execution: detail }) => ({ role, content, assessment: detail?.risks[0]?.assessment, suggestion: detail?.risks[0]?.suggestion })),
-        }, modelForCapability(projectExecutionRuntimeOptions)) : null;
-        if (execution) {
-          const refs = [...new Set([...execution.references.map(ref => ref.id), ...historicalRiskIds])];
-          checkRiskPreviewSources(refs);
-          execution.businessReadIds = refs;
-        }
-        const change = input.capabilityId === changeImpactCapability.id ? await reviewRequirementChange(args, modelForCapability(changeImpactRuntimeOptions)) : null;
-        const design = input.capabilityId === testDesignCapability.id ? await generateTestDesign(args, modelForCapability(testDesignRuntimeOptions)) : null;
-        if (design?.runtime?.skillLoads?.length) design.skillLoads = design.runtime.skillLoads;
-        const rectification = input.capabilityId === inspectionRectificationCapability.id ? await reviewInspectionRectification(args, modelForCapability(inspectionRectificationRuntimeOptions)) : null;
-        const delivery = input.capabilityId === deliveryCheckCapability.id ? reviewDelivery({ ...args, filesForRecord }) : null;
-        const cost = input.capabilityId === costCheckCapability.id ? reviewCost(costCheckAccess(args)) : null;
-        if (cost?.costCheck.canSave) {
-          cost.proposal = {
-            id: randomUUID(), kind: costCheckCapability.id, catalogVersion: catalog.version, status: 'pending', contextId: input.contextId,
-            preconditions: cost.references.map(ref => ({ id: ref.id, version: records.find(item => item.id === ref.id).version })),
-            operations: [costReportOperation(cost)],
+        const risk = input.capabilityId === projectExecutionCapability.id;
+        const runSpecialist = () => {
+          const options = {
+            [projectExecutionCapability.id]: projectExecutionRuntimeOptions, [changeImpactCapability.id]: changeImpactRuntimeOptions,
+            [testDesignCapability.id]: testDesignRuntimeOptions, [inspectionRectificationCapability.id]: inspectionRectificationRuntimeOptions,
           };
-          cost.steps.push({ label: '保存投入成本核对结果', status: 'pending' });
+          const runtime = Object.hasOwn(options, input.capabilityId) ? modelForCapability(options[input.capabilityId]) : costCheckAccess;
+          return specialistTasks.reply({ ...args, filesForRecord, ...(risk && {
+            checkSources: checkRiskSources, checkPreviewSources: checkRiskPreviewSources,
+            history: riskHistory.map(({ role, content, execution: detail }) => ({ role, content, assessment: detail?.risks[0]?.assessment, suggestion: detail?.risks[0]?.suggestion })),
+          }) }, runtime);
+        };
+        const reply = daily?.reply ?? (specialistTasks.has(input.capabilityId) ? await runSpecialist() : assistantReply(args));
+        const { execution, changeImpact: change, testDesign: design, inspectionRectification: rectification,
+          deliveryCheck: delivery, costCheck: cost } = reply;
+        if (execution) {
+          const refs = [...new Set([...reply.references.map(ref => ref.id), ...historicalRiskIds])];
+          checkRiskPreviewSources(refs);
+          reply.businessReadIds = refs;
+        }
+        if (design && reply.runtime?.skillLoads?.length) reply.skillLoads = reply.runtime.skillLoads;
+        if (cost?.canSave) {
+          reply.proposal = {
+            id: randomUUID(), kind: costCheckCapability.id, catalogVersion: catalog.version, status: 'pending', contextId: input.contextId,
+            preconditions: reply.references.map(ref => ({ id: ref.id, version: records.find(item => item.id === ref.id).version })),
+            operations: [costReportOperation(reply)],
+          };
+          reply.steps.push({ label: '保存投入成本核对结果', status: 'pending' });
         }
         const focused = daily || execution || change || design || rectification;
-        const reply = daily?.reply ?? execution ?? change ?? design ?? rectification ?? delivery ?? cost ?? assistantReply(args);
         recordReviewChecks(args.progress, reply);
         const reviewLabel = execution ? '核对项目进展与风险' : change ? '核对需求变更影响' : design ? '拟订测试用例'
           : rectification ? '拟订整改与复验' : delivery ? '核对交付验收' : cost ? '核对投入成本' : '';
@@ -2611,7 +2617,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         if ((focused || replacing) && thread === previous) thread = store.thread(user.id, previous.id);
         if (execution && priorRisk) {
           const older = thread.messages.findLast(item => item.execution && item.proposal)?.proposal;
-          if (older?.status === 'pending') { older.status = 'cancelled'; older.replacement = { proposalId: execution.proposal.id }; }
+          if (older?.status === 'pending') { older.status = 'cancelled'; older.replacement = { proposalId: reply.proposal.id }; }
         }
         if (replacing) {
           const source = replacementSource(thread);
@@ -2621,8 +2627,8 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           source.proposal.replacement = { proposalId: reply.proposal.id, inputHash: adjustmentHash };
           source.steps = source.steps.map(step => step.status === 'pending' ? { label: '已由新草稿替换', status: 'cancelled' } : step);
         }
-        if (!thread.title) thread.title = execution?.execution.risks[0].title || change?.changeImpact.change.title || design?.testDesign.revision.title
-          || rectification?.inspectionRectification.finding.title || delivery?.deliveryCheck.batch.title || cost?.costCheck.scope.title
+        if (!thread.title) thread.title = execution?.risks[0].title || change?.change.title || design?.revision.title
+          || rectification?.finding.title || delivery?.batch.title || cost?.scope.title
           || (daily ? reply.proposal.operations[0].data.nameZh : original.split(/\r?\n/)[0].slice(0, 48));
         thread.capabilityId = input.capabilityId; thread.contextId = input.contextId || null; thread.updatedAt = date();
         if (reply.proposal) reply.proposal.personId = user.personId;
@@ -2674,7 +2680,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const edited = proposal.original && Object.hasOwn(input, 'description');
         if (edited && (typeof input.description !== 'string' || !input.description.trim() || input.description.length > 6000)) fail(400, '日报正文须为1至6000个字符');
         const followUpArgs = { records, user, contextId: proposal.contextId, canRead, canWrite };
-        const currentCost = costCheck ? reviewCost(costCheckAccess({ ...followUpArgs, fields: { budgetId: message.costCheck.budget.id } })) : null;
+        const currentCost = costCheck ? specialistTasks.reply({ ...followUpArgs, capabilityId: costCheckCapability.id, fields: { budgetId: message.costCheck.budget.id } }, costCheckAccess) : null;
         if (currentCost && (!currentCost.costCheck.canSave || canonical(currentCost.costCheck) !== canonical(message.costCheck)))
           fail(409, '预算、工时或费率已更新，请重新核对投入成本');
         const changeFollowUp = proposal.kind === changeImpactCapability.id;

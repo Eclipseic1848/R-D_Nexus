@@ -7,13 +7,13 @@ import { projectTaskTitles } from '../../shared/projects/project-task-titles.mjs
 import { randomUUID } from 'node:crypto';
 import { catalog, isA } from '../ontology/catalog.mjs';
 import { archivedForBusiness } from '../knowledge/knowledge-access.ts';
-import { projectExecutionCapability } from '../projects/project-execution.mjs';
-import { changeImpactCapability } from '../requirements/requirement-change-impact.mjs';
-import { testDesignCapability } from '../quality/test-design.mjs';
+import { projectExecutionCapability, reviewProjectExecution } from '../projects/project-execution.mjs';
+import { changeImpactCapability, reviewRequirementChange } from '../requirements/requirement-change-impact.mjs';
+import { testDesignCapability, generateTestDesign } from '../quality/test-design.mjs';
 import { versionReleaseCheck } from '../workflows/workflows.mjs';
-import { inspectionRectificationCapability } from '../quality/inspection-rectification.mjs';
-import { deliveryCheckCapability } from '../quality/delivery-check.ts';
-import { costCheckCapability } from '../finance/cost-check.ts';
+import { inspectionRectificationCapability, reviewInspectionRectification } from '../quality/inspection-rectification.mjs';
+import { deliveryCheckCapability, reviewDelivery } from '../quality/delivery-check.ts';
+import { costCheckCapability, reviewCost } from '../finance/cost-check.ts';
 import { applicationReminders } from '../applications/application-reminders.ts';
 import { shanghaiDate, validCalendarDate } from '../../shared/time/time.mjs';
 import { compareContractQuote } from '../sales/contract-quote-diff.ts';
@@ -72,15 +72,61 @@ export function createAssistantRegistry(entries) {
     if (typeof id !== 'string' || !id.trim() || id !== id.trim() || byId.has(id)) throw new Error('助手标识缺失或重复 ' + id);
     if (!Array.isArray(item.fields) || !Array.isArray(item.contextTypes)) throw new Error('助手缺少字段或对象定义 ' + id);
     if (item.external ? item.execute !== undefined : typeof item.execute !== 'function') throw new Error('助手执行方式无效 ' + id);
-    byId.set(id, { ...item, validate: fieldValidator(item) });
+    const validate = fieldValidator({ ...item, fields: item.parameters ?? item.fields });
+    byId.set(id, { ...item, validate, stats: { succeeded: 0, failed: 0, elapsedMs: 0 } });
   }
   const definitions = entries.map(({ id, label, description, contextTypes, fields, optionalContext, readOnly }) => ({
     id, label, description, contextTypes, fields, ...(optionalContext && { optionalContext }), ...(readOnly && { readOnly }),
   }));
-  return { definitions, draftType: id => byId.get(id)?.draftType,
-    reply: args => executeAssistant(byId.get(args.capabilityId), args) };
+  return { definitions, has: id => byId.has(id), draftType: id => byId.get(id)?.draftType,
+    statistics: () => Object.fromEntries([...byId].map(([id, task]) => [id, { ...task.stats }])),
+    reply: (args, runtime) => runRegistered(byId.get(args.capabilityId), args, runtime) };
 }
+// 同步查询保留原有返回方式。专用办理可异步执行，权限及领域校验仍由各自的执行器负责。
+function runRegistered(task, args, runtime) {
+  if (!task) error(403, '请选择当前账号可以办理的事项');
+  const started = performance.now();
+  function record(outcome) {
+    task.stats[outcome]++;
+    task.stats.elapsedMs += performance.now() - started;
+  }
+  function failed(cause) {
+    record('failed');
+    throw cause;
+  }
+  function checked(reply) {
+    if (reply?.role !== 'assistant' || typeof reply.content !== 'string' || !reply.content.trim()
+      || !Array.isArray(reply.steps) || !Array.isArray(reply.references) || reply.references.some(ref => !ref?.id)
+      || (task.resultKey && (!reply[task.resultKey] || typeof reply[task.resultKey] !== 'object' || Array.isArray(reply[task.resultKey]))))
+      error(502, '本次办理结果不完整，请重新办理');
+    record('succeeded');
+    return reply;
+  }
+  try {
+    if (!task.resultKey) return checked(executeAssistant(task, args));
+    const { fields = {} } = args;
+    if (!fields || typeof fields !== 'object' || Array.isArray(fields)) error(400, '办理字段格式无效');
+    task.validate(fields);
+    const result = task.execute(args, runtime);
+    return result instanceof Promise ? result.then(checked).catch(failed) : checked(result);
+  } catch (cause) { return failed(cause); }
+}
+
+const selection = (key, label) => ({ key, label, type: 'text' });
+const specialists = [
+  { ...testDesignCapability, resultKey: 'testDesign', execute: generateTestDesign },
+  { ...deliveryCheckCapability, resultKey: 'deliveryCheck', execute: reviewDelivery,
+    parameters: [selection('obligationId', '合同义务'), selection('receiptFileId', '签收原件')] },
+  { ...projectExecutionCapability, resultKey: 'execution', execute: reviewProjectExecution,
+    parameters: [selection('taskId', '项目任务')] },
+  { ...changeImpactCapability, resultKey: 'changeImpact', execute: reviewRequirementChange },
+  { ...inspectionRectificationCapability, resultKey: 'inspectionRectification', execute: reviewInspectionRectification },
+  { ...costCheckCapability, resultKey: 'costCheck', execute: (args, checkAccess) => reviewCost(checkAccess(args)),
+    parameters: [selection('budgetId', '人工预算')] },
+];
+export const specialistTasks = createAssistantRegistry(specialists);
 const registry = createAssistantRegistry(registrations);
+export const assistantExecutionStatistics = () => ({ ...registry.statistics(), ...specialistTasks.statistics() });
 const { definitions } = registry;
 export const assistantReply = registry.reply;
 export const assistantDraftType = registry.draftType;
@@ -143,9 +189,9 @@ function draftDailyLog({ fields, messageText, context, user, draft, progress, as
 
 export const usesRecordHistory = id => ['knowledge.search', 'contract.quote-diff', 'application.deadlines', 'cost.period', 'ops.brief'].includes(id);
 export function assistantCapabilities(user) {
-  if (user.role === 'viewer') return [...definitions.filter(item => item.readOnly), deliveryCheckCapability];
-  return [...definitions, testDesignCapability, deliveryCheckCapability,
-    ...(isManagementRole(user.role) ? [projectExecutionCapability, changeImpactCapability, inspectionRectificationCapability, costCheckCapability] : [])];
+  const tasks = specialistTasks.definitions.filter(item => item.readOnly
+    || (item.id === testDesignCapability.id && user.role !== 'viewer') || isManagementRole(user.role));
+  return [...definitions.filter(item => user.role !== 'viewer' || item.readOnly), ...tasks];
 }
 
 const dailyTaskStatuses = new Set(['待处理', '已安排', '进行中', '待返工', '已阻塞', '受阻', '待验收', '已完成']);
