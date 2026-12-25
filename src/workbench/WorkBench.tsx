@@ -264,7 +264,7 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
         </div>}
         <form className="message-composer" noValidate onSubmit={event => { event.preventDefault(); void ask(draft); }}>
           <label className="workbench-label" htmlFor={promptId}>向工作助手提问</label>
-          <FollowUpInput id={promptId} ref={editor} className="resize-none" rows={2} placeholder="说说你想处理的工作…" value={draft} maxLength={workbenchMessageLimit}
+          <FollowUpInput id={promptId} ref={editor} onInput={stream.finishPreview} className="resize-none" rows={2} placeholder="说说你想处理的工作…" value={draft} maxLength={workbenchMessageLimit}
             followUp={!pending && lastTurn?.role === 'assistant' ? lastTurn.replyMeta : undefined} onAccept={setDraft}
             aria-describedby={chatError ? `${hintId} ${errorId}` : hintId} onChange={event => setDraft(event.target.value)}
             onKeyDown={event => {

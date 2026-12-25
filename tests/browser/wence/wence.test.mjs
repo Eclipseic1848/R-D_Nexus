@@ -257,7 +257,7 @@ test('问策Agent 的导航、示例、连续追问和出处', { timeout: 45_000
   await history.getByRole('button', { name: /^巡检交付有何风险/u }).click();
   await question.fill('把刚才那条列入周会');
   await question.press('Enter');
-  await dialogue.getByText('列入周会：发布前完成回归核对。').waitFor();
+  await dialogue.locator('.wence-turn.assistant').getByText('列入周会：发布前完成回归核对。').waitFor();
   assert.equal(await traces.count(), 2);
   assert.equal(await firstTrace.getAttribute('open'), null);
   await firstTrace.locator('summary').press('Space');

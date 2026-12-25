@@ -30,7 +30,7 @@ function inlineNumberedList(line: string) {
   return { introduction: line.slice(0, markers[0].index).trim(), items };
 }
 
-function replyBlocks(text: string) {
+function replyBlocks(text: string, streaming: boolean) {
   const blocks: Block[] = [];
   let pending: string[] = [];
   let fenced = false;
@@ -44,8 +44,12 @@ function replyBlocks(text: string) {
     pending = [];
     list = undefined;
   }
-  for (const raw of text.replace(/\r\n?/gu, '\n').split('\n')) {
+  const lines = text.replace(/\r\n?/gu, '\n').split('\n');
+  for (const [index, raw] of lines.entries()) {
     const line = raw.trim();
+    // 标题、列表的标记可能单独到达，等内容出现再显示这一行。
+    if (streaming && !fenced && index === lines.length - 1 &&
+      /^(?:#{1,6}|[-+*•·]|\*\*|\x60{1,2}|\d{1,3}[.．、）)])$/u.test(line)) break;
     if (/^\x60{3}[\w+-]*$/u.test(line)) {
       flush();
       fenced = !fenced;
@@ -90,9 +94,9 @@ function inline(text: string) {
   });
 }
 
-export default function AssistantReplyBody({ text }: { text: string }) {
+export default function AssistantReplyBody({ text, streaming = false }: { text: string; streaming?: boolean }) {
   return <div className="assistant-reply-body">
-    {replyBlocks(text).map((block, index) => {
+    {replyBlocks(text, streaming).map((block, index) => {
       switch (block.type) {
         case 'heading': return <h3 key={index}>{inline(block.text)}</h3>;
         case 'paragraph': return <p key={index}>{inline(block.text)}</p>;

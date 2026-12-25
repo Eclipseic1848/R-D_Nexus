@@ -49,14 +49,26 @@ test('工作助手生成中及历史均保留答复层级，评价仍可回查�
   await menu.getByRole('button', { name: '我的工作台', exact: true }).click();
   const input = member.getByLabel('向工作助手提问');
   await input.fill(question);
+  await member.evaluate(() => {
+    window.liveFrames = [];
+    const frames = new MutationObserver(() => {
+      const text = document.querySelector('.assistant-stream-text p')?.textContent;
+      if (text && text !== window.liveFrames.at(-1)) window.liveFrames.push(text);
+    });
+    frames.observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
   await input.press('Enter');
   const log = member.getByRole('log');
   const live = log.locator('.assistant-stream-text .assistant-reply-body');
   const unusedWidth = body => body.evaluate(element => element.parentElement.clientWidth - element.clientWidth);
   await live.getByRole('heading', { name: '联调进展' }).waitFor();
+  await live.getByText('打开原记录', { exact: true }).waitFor();
+  const frames = await member.evaluate(() => window.liveFrames);
+  assert.ok(frames.some(text => text.length < opening.length && opening.startsWith(text)), '单包答复也应分帧呈现');
   assert.equal(await live.getByRole('listitem').count(), 2);
   assert.ok(await unusedWidth(live) <= 2, '生成正文应铺满消息内栏');
   release.resolve();
+  await live.waitFor({ state: 'hidden' });
   const reply = log.locator('.assistant-reply-body');
   await reply.getByText('查看字面文字 <b>原文</b>。', { exact: true }).waitFor();
   assert.ok(await unusedWidth(reply) <= 22, '历史正文应铺满消息内栏，保留消息自身内边距');

@@ -108,6 +108,17 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .assistant-stream-text[data-writing="true"] .assistant-reply-body > :is(p, h3, pre):last-child::after,
+  .assistant-stream-text[data-writing="true"] .assistant-reply-body > :is(ul, ol):last-child > li:last-child::after {
+    content: '';
+    display: inline-block;
+    width: 2px;
+    height: 1em;
+    margin-inline-start: 3px;
+    vertical-align: -.12em;
+    border-radius: 1px;
+    background: var(--primary);
+  }
   .assistant-stream-dot.is-active { animation: assistant-stream-pulse 1.6s ease-in-out infinite alternate; }
   @keyframes assistant-stream-pulse { to { opacity: .45; } }
 }
