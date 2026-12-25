@@ -51,7 +51,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, proj
   const [edits, setEdits] = useState({});
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState('');
-  const stream = useAssistantStream(requirementId);
+  const stream = useAssistantStream(JSON.stringify([requirementId, thread?.id]));
   const [error, setError] = useState('');
   const skills = useConversationSkills('product-version-planning', Boolean(canUseSkills));
   useSkillReceiptFocus(initialTurn, thread?.messages);
@@ -224,7 +224,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, proj
             }}>
               {skills.controls(Boolean(busy))}
               <div className="message-composer">
-                <FollowUpInput followUp={matchesReview && thread.selection.targetVersionId === selection.targetVersionId && !error && canCheck ? thread.messages.at(-1)?.replyMeta : undefined} onAccept={setMessage}
+                <FollowUpInput stream={stream} followUp={matchesReview && thread.selection.targetVersionId === selection.targetVersionId && !error && canCheck ? thread.messages.at(-1)?.replyMeta : undefined} onAccept={setMessage}
                   aria-label="补充核对资料" placeholder="可补充版本说明、测试记录或已核实的差异" rows={3} maxLength={12000}
                   value={message} onChange={event => setMessage(event.target.value)} disabled={!!busy} />
                 {matchesReview || busy === 'check'

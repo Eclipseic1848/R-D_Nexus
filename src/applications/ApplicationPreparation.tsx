@@ -225,7 +225,7 @@ export default function ApplicationPreparation({ caseId, open, refresh }: Props)
             </fieldset>
             {!!(title || description || instruction) && <div className="field wide-field"><label htmlFor="application-instruction">修改意见</label>
               <div className="message-composer">
-                <FollowUpInput disabled={!!busy} id="application-instruction" followUp={!busy && !refreshing && !error && suggestion?.title === title && suggestion.description === description ? suggestion.replyMeta : undefined}
+                <FollowUpInput stream={stream} disabled={!!busy} id="application-instruction" followUp={!busy && !refreshing && !error && suggestion?.title === title && suggestion.description === description ? suggestion.replyMeta : undefined}
                   onAccept={setInstruction} rows={2} maxLength={6000} value={instruction} placeholder="例如，只调整办理说明，写清本次要补交的材料"
                   onChange={event => setInstruction(event.target.value)} />
                 <ComposerAction type="button" stream={stream} label="按意见修改待办" {...assistantPurposeProps('application.note')}

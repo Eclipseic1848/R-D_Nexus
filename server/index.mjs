@@ -1153,13 +1153,14 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
           ? [query, previous].filter(Boolean).join('\n').slice(0, 6500) : '';
         const prepared = usePreferences ? await personalMemory.modelRequest(user.id, request, recallQuery) : request;
         currentAssistantUsage()?.status(modelProgress(request.assistantId));
-        const reply = await run(prepared, ...options);
+        const stream = currentAssistantStream();
+        const reply = stream ? await stream.runModel(() => run(prepared, ...options)) : await run(prepared, ...options);
         runtime = reply?.runtime;
         result = '成功';
         return reply;
       } catch (error) {
         runtime = error?.runtime;
-        const reason = error?.code === 'invalid_model_result' ? '输出格式' : error?.code === 'budget_exceeded' ? '运行预算'
+        const reason = currentAssistantStream()?.guided ? '用户补充要求' : error?.code === 'invalid_model_result' ? '输出格式' : error?.code === 'budget_exceeded' ? '运行预算'
           : error?.code === 'provider_transient' ? '模型服务暂时异常'
           : ({ 409: '状态冲突', 502: '模型执行', 503: '服务不可用', 504: '超时' }[error?.status] || '未分类');
         failure = '，失败分类 ' + reason;
@@ -1174,6 +1175,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       }
     };
   }
+  const activeStreams = new Map();
   const previewVersion = previewVersionReader(store.db);
   const readWorkspaceSnapshot = createWorkspaceSnapshotReader(store.db, previewVersion, indexedRecords);
   const server = httpServer((req, res) => modelSettings.run(() => {
@@ -1263,6 +1265,17 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         });
       }
       if (route.startsWith('/api/') && !user) fail(401, '请先登录');
+      if (stream) {
+        activeStreams.set(correlationId, { token, stream });
+        res.once('close', () => activeStreams.delete(correlationId));
+      }
+      if (route === '/api/assistant/guide' && req.method === 'POST') {
+        const { runId } = await bodyOf(req);
+        const active = activeStreams.get(runId);
+        if (!active || active.token !== token || !readCurrentUser()) fail(404, '本轮处理已结束');
+        active.stream.guide();
+        return send(200, { received: true });
+      }
       pageRead = req.method === 'GET' && readingPage(route);
       if (pageRead) timing = requestTiming(res, pageRead, correlationId, elapsed);
       if (route === '/api/model-settings' || route === '/api/model-settings/test' || route === '/api/model-settings/transfer') {
@@ -3243,6 +3256,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       if (!['GET', 'HEAD'].includes(req.method)) fail(405, '不支持此请求方法');
       return await serveStatic(req, res, resolve(root, 'dist/client'), route);
     } catch (error) {
+      if (stream?.guided) return send(409, { error: '正在按补充要求调整', details: { assistantGuide: correlationId } });
       const missingFile = error.code === 'ENOENT';
       const status = error.status || (missingFile ? 404 : error.name === 'ValidationError' ? 422 : 500);
       const message = missingFile ? '暂时无法打开该页面，请稍后重试' : status === 500 ? '操作未完成，请稍后重试' : error.message;

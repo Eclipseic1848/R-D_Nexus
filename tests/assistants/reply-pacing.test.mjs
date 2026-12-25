@@ -40,9 +40,41 @@ test('同包终稿从首字开始，表情和组合字符不拆开，长答复�
   assert.ok(output.read().startsWith('进度👩‍💻e\u0301'));
   assert.ok(output.read().length < answer.length);
   tick(426);
+  assert.ok(output.read().length < answer.length / 2);
+  tick(4400);
   await end;
   assert.equal(output.read(), answer);
   assert.equal(frames.size, 0);
+});
+
+test('需求分析整包到达时，510 字正文逐步显示，终稿不会挤在半秒内播完', async t => {
+  const { output, tick, frames } = player(t);
+  const answer = '请核对本轮的验收口径'.repeat(51);
+  output.push(answer);
+  const done = output.complete(answer);
+  for (let i = 1; i <= 12; i++) {
+    tick(16);
+    assert.equal(output.read(), answer.slice(0, i));
+  }
+  for (let i = 0; i < 120; i++) tick(16);
+  assert.ok(output.read().length > 100 && output.read().length < 350);
+  for (let i = 0; i < 180; i++) tick(16);
+  assert.equal(frames.size, 0);
+  await done;
+  assert.equal(output.read(), answer);
+});
+
+test('核准正文与已显示内容不同，撤回不一致的文字后仍分帧显示', async t => {
+  const { output, tick } = player(t);
+  output.push('本轮有三项');
+  output.flush();
+  const done = output.complete('本轮共有九项需求');
+  assert.equal(output.read(), '本轮');
+  tick();
+  assert.equal(output.read(), '本轮共');
+  output.flush();
+  await done;
+  assert.equal(output.read(), '本轮共有九项需求');
 });
 
 test('撤回清空预览和待显示文字，停止后旧队列不能继续更新', t => {

@@ -394,7 +394,7 @@ export default function QuotePreparation({ opportunityId, quoteId, open, refresh
           </fieldset>
           {!!fields.description.trim() && <div className="field wide-field"><label htmlFor="quote-instruction">修改意见</label>
             <div className="message-composer">
-              <FollowUpInput disabled={!!busy || stale} id="quote-instruction" followUp={!busy && !stale && !error && suggestion?.description === fields.description ? suggestion.replyMeta : undefined}
+              <FollowUpInput stream={stream} disabled={!!busy || stale} id="quote-instruction" followUp={!busy && !stale && !error && suggestion?.description === fields.description ? suggestion.replyMeta : undefined}
                 onAccept={setInstruction} rows={2} maxLength={6000} value={instruction} placeholder="例如，只改第二段的维保范围" onChange={event => setInstruction(event.target.value)} />
               <ComposerAction type="button" stream={stream} label="按意见修改报价说明" {...assistantPurposeProps('quote.note')}
                 disabled={!!busy || stale || !hasRevision} onClick={suggest} />

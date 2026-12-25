@@ -95,7 +95,7 @@ export function GovernanceConversation({ scope, findings, recent, initialCursor 
         </select></label>}
         <div className="field"><label htmlFor="governance-question">{thread ? '继续追问' : '治理问题'}</label>
           <div className="message-composer">
-            <FollowUpInput id="governance-question" followUp={!error && selected === answerFinding ? thread?.messages.at(-1)?.replyMeta : undefined} onAccept={setQuestion}
+            <FollowUpInput stream={stream} id="governance-question" followUp={!error && selected === answerFinding ? thread?.messages.at(-1)?.replyMeta : undefined} onAccept={setQuestion}
               value={question} rows={2} maxLength={6000} disabled={busy} placeholder="例如，哪两个来源字段发生冲突？" onChange={event => setQuestion(event.target.value)} />
             <ComposerAction stream={stream} label="发送问题" pending={busy} {...assistantPurposeProps('governance.inquire')} disabled={!question.trim() || busy} />
           </div>

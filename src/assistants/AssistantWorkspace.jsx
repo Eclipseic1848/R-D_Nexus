@@ -997,19 +997,19 @@ export function AssistantWorkspace({ catalog, records, user, contextId, focusedC
         {(capability?.fields || []).length > 0 && <div className="aw-capability-fields">{capability.fields.map(field => <label key={field.key} className={`aw-field ${field.type === 'textarea' ? 'aw-field-wide' : ''}`} htmlFor={`assistant-field-${field.key}`}><span>{field.label}{field.required && <i aria-label="必填">*</i>}</span>{fieldControl(field)}</label>)}</div>}
         <div className={hasQuestion ? 'message-composer' : undefined}>
           {needsDescription(capability) && <div className="aw-message-input"><label htmlFor="assistant-message">{daily ? '工作进展' : capability?.id === 'knowledge.search' ? '检索问题' : capability?.readOnly ? '核对说明' : '需求描述'}</label>
-            <FollowUpInput id="assistant-message" followUp={capability.id === 'knowledge.search' ? followUp : undefined} onAccept={setMessage}
+            <FollowUpInput stream={stream} id="assistant-message" followUp={capability.id === 'knowledge.search' ? followUp : undefined} onAccept={setMessage}
               placeholder={knowledgeOnly && thread ? '可以继续问原文、适用条件或具体做法' : undefined} ref={inputRef} value={message} onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} required={!daily} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); formRef.current?.requestSubmit(); } }} /></div>}
           {discussionCapabilities.includes(capability?.id) && <div className="aw-message-input"><label htmlFor="business-question">业务问题</label>
-            <FollowUpInput id="business-question" followUp={followUp} onAccept={setMessage} value={message} onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} /></div>}
+            <FollowUpInput stream={stream} id="business-question" followUp={followUp} onAccept={setMessage} value={message} onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} /></div>}
           {reviewEntry && <div className="aw-message-input"><label htmlFor="review-question">追问或修改要求</label>
-            <FollowUpInput id="review-question" followUp={followUp} onAccept={setMessage} value={message}
+            <FollowUpInput stream={stream} id="review-question" followUp={followUp} onAccept={setMessage} value={message}
               onChange={event => setMessage(event.target.value)} disabled={busy} rows={2} maxLength={6000} /></div>}
           {draftOnly && startAnalysis && <button {...assistantPurposeProps('analysis')} type="button" className="text-button" disabled={busy} onClick={() => startAnalysis([
             fields.nameZh, message, fields.acceptanceCriteria && '验收要求：' + fields.acceptanceCriteria,
             selectedContext && '关联项目：' + titleOf(activeRecords.find(item => item.id === selectedContext)),
           ].filter(Boolean).join('\n\n'))}><Sparkles size={14} aria-hidden="true" />用对话分析需求</button>}
           {execution && <div className="aw-message-input"><label htmlFor="execution-question">风险问题或最新进展</label>
-            <FollowUpInput id="execution-question" followUp={followUp} onAccept={setMessage} rows={2} value={message} disabled={busy} maxLength={6000} onChange={event => setMessage(event.target.value)} /></div>}
+            <FollowUpInput stream={stream} id="execution-question" followUp={followUp} onAccept={setMessage} rows={2} value={message} disabled={busy} maxLength={6000} onChange={event => setMessage(event.target.value)} /></div>}
           {daily && <label className="aw-message-input" htmlFor="assistant-blockers"><span>遇到的阻塞</span><textarea id="assistant-blockers" value={fields.blockers ?? ''} onChange={event => setFields(current => ({ ...current, blockers: event.target.value }))} disabled={busy} rows={2} maxLength={3000} /></label>}
           {inputError && <p className="aw-inline-error" role="alert">{inputError}</p>}
           <div className="aw-composer-footer">

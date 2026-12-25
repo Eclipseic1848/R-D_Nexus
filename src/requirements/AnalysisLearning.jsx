@@ -240,7 +240,7 @@ function LearningDialog({ thread, onClose, canMaintainSkills }) {
         </fieldset>
         <div className="field"><label htmlFor="learning-instruction">修改意见或问题</label>
           <div className="message-composer">
-            <FollowUpInput disabled={!!busy} id="learning-instruction" followUp={busy || error ? undefined : (draft.reviewTurns?.at(-1) || draft).replyMeta}
+            <FollowUpInput stream={stream} disabled={!!busy} id="learning-instruction" followUp={busy || error ? undefined : (draft.reviewTurns?.at(-1) || draft).replyMeta}
               onAccept={setInstruction} value={instruction} rows={2} onChange={event => setInstruction(event.target.value)} maxLength={6000} />
             <ComposerAction type="button" label="发送意见" stream={stream} {...assistantPurposeProps('analysis.learn.revise')} disabled={!!busy || !instruction.trim()} onClick={revise} />
           </div>

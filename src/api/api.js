@@ -35,6 +35,7 @@ async function requestApi(path, body, method, stream, readOnly = false, signal =
     if (response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'text/event-stream' || !response.body) {
       throw new Error('未收到助手的实时答复，请刷新页面后重试。');
     }
+    stream.onOpen?.(response.headers.get('X-Request-Id'));
     return readAssistantStream(response.body, stream);
   }
   const data = await response.json().catch(() => null);

@@ -169,7 +169,7 @@ export default function GovernanceReview({ contextId, catalogKind, catalogId, ca
             </label>
             {!!note.trim() && <div className="field wide-field"><label htmlFor="governance-instruction">说明修改意见</label>
               <div className="message-composer">
-                <FollowUpInput disabled={!!busy} id="governance-instruction" followUp={!error && suggestion?.note === note ? suggestion.replyMeta : undefined}
+                <FollowUpInput stream={stream} disabled={!!busy} id="governance-instruction" followUp={!error && suggestion?.note === note ? suggestion.replyMeta : undefined}
                   onAccept={setInstruction} rows={2} maxLength={6000} value={instruction}
                   placeholder="例如，只修改关于来源编号的结论" onChange={event => setInstruction(event.target.value)} />
                 <ComposerAction type="button" stream={stream} label="按意见修改核对说明" {...assistantPurposeProps('governance.note')}

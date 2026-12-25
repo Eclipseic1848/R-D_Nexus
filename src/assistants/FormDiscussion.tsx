@@ -91,8 +91,8 @@ export default function FormDiscussion({ title, groupTitle, capabilityId, contex
       <AssistantStreamFeedback stream={stream} inComposer />
       <div className="field"><label htmlFor={questionId}>{thread ? '继续追问' : title}</label>
         <div className="message-composer">
-          <FollowUpInput id={questionId} followUp={busy || error ? undefined : thread?.messages.at(-1)?.replyMeta} onAccept={setQuestion}
-            rows={2} maxLength={6000} value={question} readOnly={stream.running} onChange={event => setQuestion(event.target.value)} />
+          <FollowUpInput stream={stream} id={questionId} followUp={busy || error ? undefined : thread?.messages.at(-1)?.replyMeta} onAccept={setQuestion}
+            rows={2} maxLength={6000} value={question} disabled={busy} onChange={event => setQuestion(event.target.value)} />
           <ComposerAction type="button" label="发送问题" stream={stream} pending={busy} {...assistantPurposeProps(capabilityId === 'procurement.prepare' ? 'procurement.inquire' : 'value.inquire')} disabled={busy || !question.trim()} onClick={ask} />
         </div>
       </div>
