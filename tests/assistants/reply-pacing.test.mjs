@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createReplyPacer } from '../../src/assistants/reply-pacing.ts';
+
+// 使用手动推进的浏览器帧，避免测试结果依赖 CI 主机速度。
+function player(t) {
+  let now = 100, next = 0;
+  const frames = new Map();
+  const motion = Object.assign(new EventTarget(), { matches: false });
+  const page = Object.assign(new EventTarget(), { hidden: false });
+  const browser = {
+    window: { matchMedia: () => motion }, document: page,
+    requestAnimationFrame(callback) { frames.set(++next, callback); return next; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+  };
+  Object.assign(globalThis, browser);
+  t.after(() => { for (const key of Object.keys(browser)) delete globalThis[key]; });
+  t.mock.method(performance, 'now', () => now);
+  function tick(ms = 24) {
+    now += ms;
+    const callbacks = [...frames.values()];
+    frames.clear();
+    for (const callback of callbacks) callback(now);
+  }
+  return { output: createReplyPacer(), tick, frames, page, motion };
+}
+
+test('同包终稿从首字开始，表情和组合字符不拆开，长答复按时收尾', async t => {
+  const { output, tick, frames } = player(t);
+  output.push('进');
+  output.push('度👩‍💻e\u0301');
+  tick();
+  assert.equal(output.read(), '进');
+  tick();
+  tick();
+  assert.equal(output.read(), '进度👩‍💻');
+  const answer = '进度👩‍💻e\u0301' + '核对回执'.repeat(2000);
+  const end = output.complete(answer);
+  tick();
+  assert.ok(output.read().startsWith('进度👩‍💻e\u0301'));
+  assert.ok(output.read().length < answer.length);
+  tick(426);
+  await end;
+  assert.equal(output.read(), answer);
+  assert.equal(frames.size, 0);
+});
+
+test('撤回清空预览和待显示文字，停止后旧队列不能继续更新', t => {
+  const { output, tick, frames } = player(t);
+  output.push('已撤回的原件内容');
+  tick();
+  output.reset();
+  assert.equal(output.read(), '');
+  output.push('新答复');
+  tick();
+  output.dispose();
+  tick(500);
+  assert.equal(output.read(), '新');
+  assert.equal(frames.size, 0);
+});
+
+test('按核准内容替换未显示的后缀，关闭动效、离开标签或停止收尾时立即完成', async t => {
+  const { output, tick, page, motion, frames } = player(t);
+  output.push('现有资料待复查');
+  tick();
+  const done = output.complete('现已确认');
+  page.hidden = true;
+  page.dispatchEvent(new Event('visibilitychange'));
+  await done;
+  assert.equal(output.read(), '现已确认');
+  output.reset();
+  page.hidden = false;
+  motion.matches = true;
+  await output.complete('直接显示');
+  assert.equal(output.read(), '直接显示');
+  output.reset();
+  motion.matches = false;
+  const final = output.complete('仅收到最终答复');
+  assert.ok(output.finishing);
+  output.flush();
+  await final;
+  assert.equal(output.read(), '仅收到最终答复');
+  assert.equal(frames.size, 0);
+});
