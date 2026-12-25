@@ -3,6 +3,7 @@ import { redactSensitiveText } from 'coremind-ai/internal';
 import { fromModelRefText, mapJsonRefs } from './coremind-record-refs.mjs';
 import { revisedText } from './business-text-revision.mjs';
 import { modelProgress, toolProgress } from './processing-progress.mjs';
+import { arithmeticConflict } from './arithmetic.ts';
 
 const narrativeFields = {
   wence: 'message', 'requirement-analysis': 'reply', 'project-planning': 'reply',
@@ -235,6 +236,8 @@ export function subscribeModelStream(session, stream, { assistantId, input, prev
     else if (draftPreviews.has(assistantId)) body = draftPreview(assistantId, value, input);
     else body = ordinaryText(assistantId, value, input);
     if (typeof body === 'string' && body) {
+      // 只阻止已经发现矛盾的预览。未写完的数字由下一次增量重新检查。
+      if (arithmeticConflict(body)) return;
       // 段末的编号或凭据可能在下一段继续，待边界确定后再显示完整词。
       const next = redactSensitiveText(body.replace(/[\uD800-\uDBFF]$/u, '').replace(/[A-Za-z0-9_~+/=.:%@?-]+$/u, ''));
       if (!shownAnswer && !internalResult && next.trim()) {

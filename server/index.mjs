@@ -83,6 +83,7 @@ import { governanceEvidenceName, governanceEvidenceNames, governanceReview } fro
 import { governanceFacts, governanceScope } from './governance/governance-discussion.mjs';
 import { createModelSettings } from './assistants/model-settings.ts';
 import { modelParseAudit, runCoreMindJson } from './assistants/coremind-runtime.mjs';
+import { replyConflict } from './assistants/arithmetic.ts';
 import { createWorkReportWorkspace } from './work-reports/work-report.mjs';
 import { applyWeeklyEdits, departmentWeeklyView, personWeeklyView, projectWeeklyEvidence, projectWeeklyReportKind, projectWeeklyView, weeklyFactPath } from './operations/weekly-review.ts';
 import { createProductVersionPlanningWorkspace, isProductVersionPlan } from './products/product-version-planning.mjs';
@@ -1131,14 +1132,13 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     return { ...reply, historySourceIds: [...historySourceIds] };
   }
   function withModelAudit(user, context, run = runCoreMindJson, allowPreferences = true) {
-    return async (...args) => {
+    async function execute(request, options) {
       const started = performance.now();
       let result = '失败';
       let failure = '';
       let runtime;
       try {
         const usePreferences = allowPreferences && ['workbench', 'wence', 'knowledge.search', 'indicator-inquiry', 'ops.brief', 'cost.period'].includes(context);
-        const [request, ...options] = args;
         const input = request.input;
         const query = input?.问题 ?? input?.当前问题 ?? input?.question;
         const history = input?.对话 ?? input?.已有对话 ?? input?.history;
@@ -1156,12 +1156,19 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const stream = currentAssistantStream();
         const reply = stream ? await stream.runModel(() => run(prepared, ...options)) : await run(prepared, ...options);
         runtime = reply?.runtime;
+        const correction = replyConflict(reply?.value);
+        if (correction) {
+          stream?.reset();
+          throw Object.assign(new Error('答复中的算式与结果不一致，请重新核算。'), {
+            status: 502, code: 'arithmetic_mismatch', runtime, correction,
+          });
+        }
         result = '成功';
         return reply;
       } catch (error) {
         runtime = error?.runtime;
         const reason = currentAssistantStream()?.guided ? '用户补充要求' : error?.code === 'invalid_model_result' ? '输出格式' : error?.code === 'budget_exceeded' ? '运行预算'
-          : error?.code === 'provider_transient' ? '模型服务暂时异常'
+          : error?.code === 'arithmetic_mismatch' ? '算式与结果不一致' : error?.code === 'provider_transient' ? '模型服务暂时异常'
           : ({ 409: '状态冲突', 502: '模型执行', 503: '服务不可用', 504: '超时' }[error?.status] || '未分类');
         failure = '，失败分类 ' + reason;
         throw error;
@@ -1172,6 +1179,20 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         const recovery = runtime?.transportRetries === 1 ? '，连接中断后重试 1 次' : '';
         store.audit(user.id, 'assistant.model.run', context, result,
           '模型调用耗时 ' + elapsed + ' 毫秒' + failure + recovery + modelParseAudit(runtime) + receipt);
+      }
+    }
+    return async (request, ...options) => {
+      try {
+        return await execute(request, options);
+      } catch (error) {
+        if (error?.code !== 'arithmetic_mismatch') throw error;
+        // 只重做生成，避免替换同值的其他数量，或重交业务操作。两次调用分别计量和审计。
+        currentAssistantUsage()?.recordStep('正在复核计算结果', {
+          source: '本轮答复中的算式', action: '逐项核算并对照答复。', result: '发现结果不一致，重新核对相关结论。',
+        });
+        return execute({ ...request, systemPrompt: request.systemPrompt +
+          '\n上次答复计算不一致。服务端复算得到 ' + error.correction +
+          '。请按最新输入再核对各项及合计，修正所有相关结论，保留原文、出处和完整输出格式。' }, options);
       }
     };
   }
