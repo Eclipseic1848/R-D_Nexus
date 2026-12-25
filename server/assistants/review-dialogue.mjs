@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
+import { recordReviewChecks } from './workflow-progress.mjs';
 import { visibleThread } from './assistant.mjs';
 import { changeImpactRevision } from '../requirements/requirement-change-impact.mjs';
 import { inspectionRevision } from '../quality/inspection-rectification.mjs';
@@ -186,6 +187,7 @@ export async function continueReview(input, { store, currentUser, canRead, canWr
   if (kind === 'requirement.change-impact' || kind === 'inspection.rectify') reply.businessReplay = makeBusinessReplay({
     capability: kind, user: live.user, reply, records: live.records, sourceIds: [input.contextId, ...businessReadIds], digest,
   });
+  if (reply.testDesign) recordReviewChecks(progress, reply);
   progress?.recordStep('已核对追问答复和本次修改', {
     source: '当前草稿、经办人本轮意见和引用记录', action: '重新核对依据版本和答复出处，并检查修改内容是否可应用',
     result: `本轮保留 ${reply.references.length} 条出处。${update ? '形成一份新的待确认草稿' : '本轮仅答复问题，原草稿未作修改'}`,

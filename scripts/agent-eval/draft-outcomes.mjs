@@ -92,6 +92,7 @@ export function compareTestDraft(input, candidate, stored, counts) {
 function planOutcome(turn, stored, counts) {
   if (!Array.isArray(stored.plan.tasks) || !Array.isArray(stored.plan.milestones)) return 'finalEvidenceUnverifiable';
   const sources = planSources(turn);
+  const recovered = new Map(list(stored.verifiedDocuments).map(doc => [doc.id, doc.text]));
   let missing = false;
   for (const kind of ['tasks', 'milestones']) {
     for (const item of list(stored.plan[kind])) {
@@ -105,6 +106,10 @@ function planOutcome(turn, stored, counts) {
       }
       for (const proof of item.evidence) {
         const verdict = originalStatus(proof, sources);
+        if (verdict === 'WithoutOriginal' && originalStatus(proof, recovered) === 'Verified') {
+          add(counts, 'planQuotesRecovered');
+          continue;
+        }
         if (verdict !== 'Verified') {
           // 局部改稿会沿用旧条目，当前轮次没有原件或原件已换版时不据此判错。
           missing = true;
@@ -128,7 +133,10 @@ function designOutcome(input, value, stored, review, counts) {
     if (!list(item.coverage).length) add(counts, 'testCasesWithoutOptionalCoverage');
     if (verified.length < list(item.coverage).length) add(counts, 'testClaimsWithoutAnchor', item.coverage.length - verified.length);
   }
-  const gaps = scenarios.filter(scenario => !covered.has(scenario.id)).length;
+  const unverified = scenarios.filter(scenario => !covered.has(scenario.id));
+  const gaps = unverified.length;
+  const declared = new Set(stored.design.cases.flatMap(item => list(item.coverage).map(claim => claim?.scenarioId)));
+  for (const { id } of unverified) add(counts, declared.has(id) ? 'testScenariosWithBrokenClaim' : 'testScenariosWithoutClaim');
   add(counts, 'testScenarios', scenarios.length);
   add(counts, 'testScenariosWithoutAnchor', gaps);
   add(counts, review ? 'testReviewScenariosWithoutAnchor' : 'testInitialScenariosWithoutAnchor', gaps);

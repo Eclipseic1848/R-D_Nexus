@@ -7,13 +7,21 @@ const differenceLabels = {
 };
 
 // 结果、原始候选和引用条目的计数单位不同。同一轮可能同时有重试和人工处理。
-export function replaySummary(historyCoverage, outcomes) {
+export function replaySummary(historyCoverage, outcomes, legacyDifferences) {
   const lines = [];
   const differences = Object.entries(historyCoverage?.attribution ?? {}).filter(([, count]) => count > 0);
   if (differences.length) {
     lines.push('', '## 查询差异', '', '下表解释已统计的差异，不另计轮次。脱敏定位见 JSON 中的 `history.queryDifferences`。', '',
       '| 复核结果 | 次数 |', '| --- | ---: |',
       ...differences.map(([key, count]) => `| ${differenceLabels[key] ?? key} | ${count} |`));
+  }
+  if (legacyDifferences) {
+    const labels = { textOnly: '仅正文', sourceSetOnly: '仅来源集合', referenceDetailsOnly: '仅引用信息或顺序',
+      textAndSourceSet: '正文和来源集合', textAndReferenceDetails: '正文和引用信息或顺序', noReferenceList: '原记录缺引用清单' };
+    lines.push('', '### 缺回执的旧记录', '', '按原业务日复算适用的查询。下表只描述差异，缺少原快照时无法判断变化原因。', '',
+      '| 任务 | 不同之处 | 轮次 |', '| --- | --- | ---: |');
+    for (const [type, counts] of Object.entries(legacyDifferences))
+      for (const [field, count] of Object.entries(counts)) lines.push('| ' + type + ' | ' + labels[field] + ' | ' + count + ' |');
   }
   const c = outcomes?.counts;
   if (c) {

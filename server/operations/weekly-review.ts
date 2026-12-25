@@ -140,7 +140,9 @@ export function departmentWeeklyView(args: Source & { organizationId?: unknown }
     return false;
   }
   const organizations = records.filter(item => isManagedOrganization(item) && under(rootId, item.id));
-  const selected = organizations.find(item => item.id === (args.organizationId || rootId));
+  const requested = args.organizationId;
+  if (requested != null && typeof requested !== 'string') fail(400, '请选择有效的组织');
+  const selected = organizations.find(item => item.id === (requested || rootId));
   if (!selected) fail(403, '请选择当前管理范围内的组织');
   const people = records.filter(item => isA(item.type, 'Person') && list(item.data.belongsToOrg).some(id => under(selected.id, id)));
   return { period, organization: ref(selected), organizations: organizations.map(ref), people: weeklyPeople(scope, people) };

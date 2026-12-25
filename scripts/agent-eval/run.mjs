@@ -8,10 +8,12 @@ import { replaySummary } from './replay-summary.mjs';
 import { evaluateTraces } from './traces.mjs';
 import { evaluateRegistered } from './registered.mjs';
 import { evaluateSpecialized } from './specialized.mjs';
+import { replayArchive } from './archived-cases.mjs';
+import { dimensions, taskProfile } from './variant-profile.mjs';
 import { compareEvaluationReports, summarizeVariantCoverage } from './coverage.mjs';
 
 const { values } = parseArgs({ options: {
-  database: { type: 'string' }, 'sdk-root': { type: 'string' }, 'out-dir': { type: 'string' }, baseline: { type: 'string' },
+  archive: { type: 'string' }, 'history-profile': { type: 'string' }, database: { type: 'string' }, 'sdk-root': { type: 'string' }, 'out-dir': { type: 'string' }, baseline: { type: 'string' },
   all: { type: 'boolean' }, 'variants-only': { type: 'boolean' }, 'live-repeats': { type: 'string' },
 } });
 if (values['variants-only'] && (values.database || values['sdk-root'])) throw new Error('仅跑变体时应省略历史库参数');
@@ -42,13 +44,23 @@ if (!values['variants-only'] && (values.database || values['sdk-root'] || exists
       c.reviewShapeFailed || c.testDesignContractFailed) report.errors.push('运行记录回放有缺失或失败');
   }
 }
+const distribution = values['history-profile'] ? JSON.parse(readFileSync(values['history-profile'], 'utf8')) : report.history;
+const profile = taskProfile(distribution?.history ?? distribution);
+if (values['history-profile'] && !profile.size) throw new Error('指定的历史分布没有有效记录');
+if (!values['variants-only'] && !report.history) report.errors.push('未读取历史库，请指定 --database 或使用 --variants-only');
+report.variantProfile = Object.fromEntries(profile);
 report.cases = [
-  ...(await evaluateRegistered(report.history)).map(row => ({ ...row, method: '隔离 HTTP' })),
-  ...await evaluateSpecialized(),
+  ...(await evaluateRegistered(report.history, profile)).map(row => ({ ...row, method: '隔离 HTTP' })),
+  ...await evaluateSpecialized(profile),
 ];
 const coverage = summarizeVariantCoverage(report.cases);
 report.tasks = coverage.tasks;
 report.errors.push(...coverage.errors);
+if (values.archive) {
+  const archive = JSON.parse(readFileSync(values.archive, 'utf8'));
+  report.archive = await replayArchive(archive, report.cases);
+  if (report.archive.passed !== report.archive.total) report.errors.push('历史用例未全部通过，见 archive.failed 和 archive.missing');
+}
 if (values.baseline !== undefined) {
   report.baseline = compareEvaluationReports(baseline, report);
   report.errors.push(...report.baseline.errors);
@@ -116,14 +128,22 @@ const markdown = ['# 研枢助手评测', '', '工作区基于提交 `' + report
       ...Object.entries(audit.failureClasses).map(([reason, n]) => `- ${reason}，${n} 次。`)] : []),
   ] : []),
   report.traces ? `关联运行记录 ${report.traces.counts.sessions || 0} 份，终稿解析 ${report.traces.counts.parsed || 0}/${report.traces.counts.requests || 0} 轮。` : '本次没有读取 SDK 轨迹。',
-  ...replaySummary(report.historyCoverage, report.traces?.outcomes),
+  ...replaySummary(report.historyCoverage, report.traces?.outcomes, report.history?.legacyDifferences),
   '', '## 受控评测',
   '', `受控变体 ${report.cases.length - failures.length}/${report.cases.length}。模型执行器使用可控输出，业务服务、权限与校验运行真实代码。`,
   `泛化集通过 ${generated.filter(row => row.passed).length}/${generated.length}。每类单独检查至少 30 个不同输入，原题和留出题分别计数。`,
+  ...(report.archive ? ['', `历史受控用例 ${report.archive.passed}/${report.archive.total}。本轮已执行 ${report.archive.reused} 项，另跑旧版输入 ${report.archive.replayed.length} 项。缺少可执行输入 ${report.archive.missing.length} 项。其中 ${report.archive.idOnly} 项原报告没有输入摘要，按编号、类型、场景和题集匹配。`] : []),
   ...(comparison ? ['', `基线原已通过的用例，本次同口径通过 ${comparison.retainedPassed}/${comparison.originalPassed}。缺席 ${comparison.missing.length}，口径变化 ${comparison.changed.length}，由通过转为失败 ${comparison.regressed.length}，新增 ${comparison.added.length}。`,
     `历史库聚合结果：${report.baseline.history.status}。SDK 轨迹聚合结果：${report.baseline.traces.status}。逐题编号见 [JSON 报告](report.json) 的 baseline.cases。`] : []),
   '', '| 任务 | 执行层 | 全部通过/总数 | 其中留出通过/总数 | 其中泛化通过/总数 |', '| --- | --- | ---: | ---: | ---: |',
   ...report.tasks.map(t => `| ${t.taskType} | ${Object.entries(t.methods).map(([name, n]) => name + ' ' + n).join('、')} | ${t.passed}/${t.total} | ${t.holdout.passed}/${t.holdout.total} | ${t.generalization.passed}/${t.generalization.total} |`),
+  '', '## 泛化场景覆盖', '',
+  '表内为按八类场景标注的通过数和总数，专用业务原有的细分场景另计入上表。历史分布只用于选择输入形态，不计入历史回放成绩。',
+  '', '| 任务 | ' + dimensions.join(' | ') + ' |', '| --- |' + ' ---: |'.repeat(dimensions.length),
+  ...report.tasks.map(t => '| ' + t.taskType + ' | ' + dimensions.map(key => {
+    const score = t.dimensions[key];
+    return score ? score.passed + '/' + score.total : '缺失';
+  }).join(' | ') + ' |'),
   ...(report.live ? [`\n真实模型业务题通过 ${report.live.passed}/${report.live.total} 次，${report.live.stableCases}/${report.live.cases} 题在全部 ${report.live.repeats} 轮通过。[逐题成绩](live.json)`] : []),
   ...report.regression.map(s => `\n${s.name}：${s.passed ? '通过' : '失败'}${s.tests ? `，${s.pass}/${s.tests}，跳过 ${s.skipped}` : ''}。`),
   ...failures.map(row => `\n- ${row.id} · ${row.category} · ${row.detail}`), ...report.errors.map(message => '\n- ' + message), ''];

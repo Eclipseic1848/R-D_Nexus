@@ -1,3 +1,5 @@
+import { verifiedCaseEvidence } from '../../shared/quality/test-design-coverage.ts';
+
 // 办理回执取自本轮实际得到的结果，只展示业务类别、条数和核对结论。
 export function recordReviewSources(progress, { assistantId, input }) {
   if (!progress) return;
@@ -42,12 +44,16 @@ export function recordReviewChecks(progress, reply) {
       action: '比对范围和验收条件，沿已登记的关系找受影响对象', result: counts.join('、'),
     });
   } else if (testDesign) {
-    const covered = new Set(testDesign.cases.flatMap(item => item.coverage.map(row => row.scenarioId)));
+    const { cases, scenarios = [], revision } = testDesign;
+    const covered = new Set(cases.flatMap(item => item.quote && revision?.acceptanceCriteria?.includes(item.quote)
+      ? verifiedCaseEvidence(item.coverage, item.steps, item.expected, scenarios).map(row => row.scenarioId) : []));
+    const gaps = scenarios.length - covered.size;
     progress.recordStep('已将测试用例逐项对回验收条件', {
       source: '当前需求修订的验收原文、用例步骤和预期结果',
       action: '核对用例引文和操作步骤，统计有对应步骤和预期结果的验收情形',
       path: '需求 → 对应修订 → 验收条件',
-      result: `生成 ${testDesign.cases.length} 条用例草稿。${testDesign.scenarios.length} 个验收情形中有 ${covered.size} 个已对应到用例`,
+      result: `生成 ${testDesign.cases.length} 条用例草稿。${scenarios.length} 个验收情形中有 ${covered.size} 个已对应到用例`
+        + (gaps ? `，另有 ${gaps} 个待补充操作步骤或预期结果依据` : ''),
     });
   } else if (inspectionRectification) {
     progress.recordStep('已核对巡检发现的影响和整改依据', {

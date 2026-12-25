@@ -3,12 +3,18 @@ import { readApplicationDeadlines } from '../applications/application-discussion
 import { catalog } from '../ontology/catalog.mjs';
 import { readOperationsBrief, selectedBriefObservation } from '../operations/operations-brief-discussion.mjs';
 import { validCalendarDate } from '../../shared/time/time.mjs';
+import { projectTaskTitles } from '../../shared/projects/project-task-titles.mjs';
 
-export const replayCapabilities = new Set(['ops.brief', 'cost.period', 'requirement.impact', 'application.deadlines', 'version.check']);
+export const formCapabilities = new Set(['requirement.draft', 'project.tasks', 'daily.compose', 'contract.quote-diff']);
+export const replayCapabilities = new Set(['ops.brief', 'cost.period', 'requirement.impact', 'application.deadlines', 'version.check', ...formCapabilities]);
 const isFingerprint = value => typeof value === 'string' && /^[0-9a-f]{64}$/u.test(value);
 const isFields = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export function replayFields(capabilityId, fields, references = [], readResult) {
+  if (capabilityId === 'contract.quote-diff') return fields.counterpartId ? { counterpartId: fields.counterpartId } : {};
+  if (capabilityId === 'requirement.draft') return { nameZh: fields.nameZh?.trim(), acceptanceCriteria: fields.acceptanceCriteria.trim() };
+  if (capabilityId === 'project.tasks') return fields.taskTitles ? { taskTitles: fields.taskTitles.trim() } : {};
+  if (capabilityId === 'daily.compose') return { effortValue: Number(fields.effortValue), reportedDate: fields.reportedDate || undefined };
   if (capabilityId === 'cost.period') return { periodStart: fields.periodStart, periodEnd: fields.periodEnd };
   if (capabilityId === 'application.deadlines' && readResult && fields.caseId)
     return { caseId: references.some(ref => ref.id === fields.caseId) ? fields.caseId : true };
@@ -36,12 +42,18 @@ function finalResult(reply) {
     reply.costPeriod ? replayFields('cost.period', reply.costPeriod) : null];
   // 版本检查同时展示结构化发布清单，旧类型继续使用原摘要格式。
   if (reply.versionRelease) result.push(reply.versionRelease);
+  // 确认状态、落库编号和随机主键不参与复算，保留业务字段及顺序。
+  if (reply.proposal) result.push(reply.proposal.operations?.map(({ kind, type, data }) => {
+    const business = { ...data };
+    delete business.entityId;
+    return [kind, type, business];
+  }));
   return result;
 }
 
 // 只绑定重算实际使用的条件和来源版本，不保留问题原文、表单扩展字段或业务快照。
-function queryFingerprint({ capabilityId, contextId, businessDate, fields, reads, sources }, digest) {
-  return digest({ capabilityId, contextId, businessDate, fields, reads, sources });
+function queryFingerprint({ capabilityId, contextId, businessDate, fields, reads, sources, input }, digest) {
+  return digest({ capabilityId, contextId, businessDate, fields, reads, sources, input });
 }
 
 const sourceSet = (result, digest) => digest(result.references.map(ref => ref.id).sort());
@@ -60,12 +72,35 @@ function replaySources(args, sourceIds) {
   return sources;
 }
 
+// 从提交的表单独立核对产出，避免同一生成器重复算错也算通过。
+function matchesForm(receipt, original, message, owner) {
+  const { capabilityId, fields, contextId } = receipt;
+  if (capabilityId === 'contract.quote-diff') {
+    const ids = new Set(original.references.map(ref => ref.id));
+    return ids.has(contextId) && (!fields.counterpartId || ids.has(fields.counterpartId));
+  }
+  const rows = original.proposal?.operations.map(op => op.data) ?? [];
+  if (!rows.length || rows.some(row => row.ownedBy !== owner.personId)) return false;
+  if (capabilityId === 'project.tasks') {
+    const titles = projectTaskTitles(fields.taskTitles || message);
+    return titles.length === rows.length && rows.every((row, i) => row.nameZh === titles[i] && row.taskInProject === contextId);
+  }
+  const [row] = rows;
+  if (rows.length !== 1 || row.description !== message) return false;
+  if (capabilityId === 'requirement.draft') return row.acceptanceCriteria === fields.acceptanceCriteria
+    && row.nameZh === (fields.nameZh || message.split(/\r?\n/u)[0].slice(0, 120)) && (row.aboutEntity?.[0] ?? null) === contextId;
+  return row.workFor === contextId && row.workAssignee === owner.personId && row.effortValue === fields.effortValue
+    && row.reportedDate === (fields.reportedDate || receipt.businessDate);
+}
+
 export function makeReplayReceipt({ args, reply, sourceIds, reads, runtime, digest }) {
-  const sources = replaySources(args, sourceIds);
+  const sources = replaySources(args, [...sourceIds, ...(reply.proposal?.preconditions ?? []).map(row => row.id)]);
+  const form = !reads && formCapabilities.has(args.capabilityId);
   const modelRunId = runtime?.framework === 'CoreMind' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(runtime.runId)
     ? runtime.runId : undefined;
   const receipt = {
-    version: 2, capabilityId: args.capabilityId, contextId: args.contextId || null, businessDate: args.asOf,
+    version: form ? 3 : 2, capabilityId: args.capabilityId, contextId: args.contextId || null, businessDate: args.asOf,
+    ...(form && { input: digest(args.message.trim()) }),
     scope: digest(scope(args.user)), catalogVersion: catalog.version, finalState: 'completed',
     sources: sources.map(record => [record.id, record.version]),
     output: digest(finalResult(reply)),
@@ -75,7 +110,8 @@ export function makeReplayReceipt({ args, reply, sourceIds, reads, runtime, dige
 }
 
 export function replayRecordedTurn({ receipt, question, original, owner, records, canRead, canWrite, digest, executeRule = assistantReply }) {
-  const detailed = receipt?.version === 2;
+  const form = receipt?.version === 3;
+  const detailed = form || receipt?.version === 2;
   if ((!detailed && receipt?.version !== 1) || receipt.finalState !== 'completed' || !replayCapabilities.has(receipt.capabilityId)
     || !validCalendarDate(receipt.businessDate) || !receipt.catalogVersion || typeof receipt.catalogVersion !== 'string'
     || !isFingerprint(receipt.scope) || !isFingerprint(receipt.output) || !Array.isArray(receipt.sources)
@@ -84,8 +120,12 @@ export function replayRecordedTurn({ receipt, question, original, owner, records
       : !Array.isArray(receipt.reads) || !receipt.reads.length
         || receipt.reads.some(read => !isFields(read?.fields) || !isFingerprint(read.fingerprint)
           || (detailed && !isFingerprint(read.sourceSet))))) return 'evidenceMissing';
+  if (form !== (formCapabilities.has(receipt.capabilityId) && !receipt.reads)
+    || (form && (typeof question.content !== 'string' || receipt.input !== digest(question.content.trim())))) return 'evidenceMissing';
   if (detailed && receipt.query !== queryFingerprint(receipt, digest)) return 'evidenceMissing';
   // 留存答复的完整性独立于当前岗位和业务来源，可先按写入时的摘要检查。
+  if (form && (!Array.isArray(original.references) || (original.proposal && (!Array.isArray(original.proposal.operations)
+    || original.proposal.operations.some(op => !isFields(op?.data)))))) return 'evidenceMissing';
   if (digest(finalResult(original)) !== receipt.output) return 'storedResultChanged';
   if (!owner) return 'permissionChanged';
   const byId = new Map(records.map(row => [row.id, row]));
@@ -111,6 +151,7 @@ export function replayRecordedTurn({ receipt, question, original, owner, records
       }
       return changed ? 'basisChanged' : 'basisReconstructed';
     }
+    if (form && !matchesForm(receipt, original, question.content.trim(), owner)) return 'contractMismatch';
     const result = executeRule({ ...args, fields: receipt.fields });
     if (digest(finalResult(result)) === receipt.output) return 'reconstructed';
     if (!detailed) return 'basisChanged';

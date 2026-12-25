@@ -199,9 +199,15 @@ test('跨 UTC 日期的简报用当时的上海日期复算，语料摘要只取
   db.prepare('UPDATE assistant_threads SET json=?').run(JSON.stringify(history));
   const changedOriginal = evaluateHistory(path);
   assert.deepEqual(changedOriginal.ruleReplay, { differentOnCurrentSnapshot: 1 });
+  assert.deepEqual(changedOriginal.legacyDifferences, { 'ops.brief': { textOnly: 1 } });
   assert.equal(changedOriginal.ruleOutputDigest, first.ruleOutputDigest);
   db.prepare('INSERT INTO records VALUES(?)').run(JSON.stringify({ id:'P', type:'Project', version:1, data:{nameZh:'项目'} }));
   assert.notEqual(evaluateHistory(path).ruleOutputDigest, first.ruleOutputDigest);
+  const compare = references => evaluateHistory(path, { executeRule: () => ({ references, content: origin.content }) });
+  const changed = compare([{ id: 'P', name: '仅限原件' }]);
+  assert.deepEqual(changed.legacyDifferences, { 'ops.brief': { sourceSetOnly: 1 } });
+  assert.ok(!JSON.stringify(changed).includes('仅限原件'));
+  assert.ok(historyErrors({ ...changed, userTurnsOrRuns: 2 }).some(message => message.includes('轮次不匹配')));
   db.close();
 });
 

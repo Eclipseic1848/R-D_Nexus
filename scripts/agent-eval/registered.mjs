@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import archivedEvaluation from '../../docs/agent-eval/助手评测数据-20261201.json' with { type: 'json' };
 import { contractComparisonCases } from './contract-comparison-cases.mjs';
 import { registeredHoldouts } from './registered-holdout.mjs';
-import { generalizationCases, registeredInput } from './registered-generalization.mjs';
+import { generalizationCases, registeredInput, registeredMatrix } from './registered-generalization.mjs';
 import { createApp } from '../../server/index.mjs';
 import { discussionCapabilities } from '../../shared/assistants/discussion-capabilities.mjs';
 import { checkReply, example, families, key, modelResponse, registeredContexts, seedRegistered } from './registered-fixtures.mjs';
@@ -109,13 +109,13 @@ export function variants(taskType, history) {
   return cases;
 }
 
-export async function evaluateRegistered(history) {
-  const rows = await evaluateSet(history);
+export async function evaluateRegistered(history, profile) {
+  const rows = await evaluateSet(history, undefined, profile);
   for (const sample of registeredHoldouts()) rows.push(...await evaluateSet(history, sample));
   return rows;
 }
 
-async function evaluateSet(history, holdout) {
+async function evaluateSet(history, holdout, profile) {
   const contracts = holdout ? undefined : contractComparisonCases();
   const initialPassword = randomBytes(24).toString('hex');
   let modelCalls = 0, invalidResult = false;
@@ -143,7 +143,8 @@ async function evaluateSet(history, holdout) {
     for (const { id: taskType } of capabilities.capabilities) {
       const tests = holdout ? [holdout.caseFor(taskType)] : variants(taskType, history);
       if (contracts && taskType === 'contract.quote-diff') tests.push(...contracts.cases);
-      if (!holdout) tests.push(...generalizationCases(taskType, history ?? archivedEvaluation.historical));
+      if (!holdout) tests.push(...generalizationCases(taskType, history ?? archivedEvaluation.historical, !!profile));
+      if (!holdout && profile) tests.push(...registeredMatrix(taskType, profile.get(taskType)));
       for (const test of tests) {
         const started = performance.now();
         let detail = '';

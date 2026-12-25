@@ -95,12 +95,14 @@ export function createModelSettings(db: DatabaseSync) {
       return { verified: true, receipt };
     },
     // 选择和密钥按同一轮固定。凭据不进入返回给助手的模型信息。
-    run<T>(fn: () => T) {
+    // 仅服务端同题对照使用指定服务商。业务请求不提供此参数，仍按全站配置固定本轮。
+    run<T>(fn: () => T, provider?: Provider) {
       let snapshot: { selection: ModelSelection; key?: string } | undefined;
       return requestModel.run(() => {
         if (!snapshot) {
           const current = selection();
-          snapshot = { selection: current, key: keys.read(current.active) };
+          const active = provider ?? current.active;
+          snapshot = { selection: { ...current, active }, key: keys.read(active) };
         }
         return snapshot;
       }, fn);

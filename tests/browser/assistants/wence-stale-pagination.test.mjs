@@ -88,9 +88,11 @@ test('问策删除后，旧分页和旧分页的网络错误均不得覆盖新�
     assert.equal(await rows.count(), 30);
     for (const title of removed) assert(!(await titles()).includes(title));
   }
+  // 发起请求后按钮文案会临时变为“正在读取…”，旧名称消失不能证明最后一页已经渲染。
   await older.click();
-  await older.waitFor({ state: 'detached' });
+  await rows.nth(32).waitFor();
   const final = await titles();
+  assert.equal(await older.count(), 0);
   assert.equal(final.length, 33);
   assert.equal(new Set(final).size, 33);
   for (const title of removed) assert(!final.includes(title));

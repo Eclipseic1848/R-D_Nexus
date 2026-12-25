@@ -1,3 +1,4 @@
+import { dimensions } from './variant-profile.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import accepted from '../../docs/agent-eval/助手评测数据-20261202.json' with { type: 'json' };
 
@@ -7,15 +8,22 @@ export function summarizeVariantCoverage(cases) {
   const seen = new Map(), inputs = new Set(), groups = new Map(), original = new Map(), errors = [];
   const count = (counts, key) => { counts[key] = (counts[key] || 0) + 1; };
   for (const { id, taskType, category, method, passed, dataset, inputDigest } of cases) {
+    if (typeof id !== 'string' || !id.trim() || typeof passed !== 'boolean') throw new Error('用例缺少编号或布尔成绩 ' + id);
+    if (dataset !== undefined && !['generalization', 'holdout'].includes(dataset)) throw new Error('未知数据集 ' + id);
     if (seen.has(id)) throw new Error('用例编号重复 ' + id);
     seen.set(id, dataset);
     const task = groups.get(taskType) || { taskType, total: 0, passed: 0, methods: {}, categories: {},
-      holdout: { total: 0, passed: 0 }, generalization: { total: 0, passed: 0, distinct: 0 } };
+      dimensions: {}, holdout: { total: 0, passed: 0 }, generalization: { total: 0, passed: 0, distinct: 0 } };
     task.total++;
     task.passed += Number(passed);
     count(task.methods, method);
     count(task.categories, category);
     if (dataset === 'generalization') {
+      if (dimensions.includes(category)) {
+        const score = task.dimensions[category] ??= { total: 0, passed: 0 };
+        score.total++;
+        if (passed) score.passed++;
+      }
       const batch = task.generalization;
       batch.total++;
       batch.passed += Number(passed);
@@ -51,6 +59,8 @@ export function summarizeVariantCoverage(cases) {
   for (const task of groups.values()) {
     if (task.total < 30) errors.push('类型样本不足 ' + task.taskType + '：' + task.total);
     if (task.holdout.total < 30) errors.push('留出样本不足 ' + task.taskType + '：' + task.holdout.total);
+    const absent = dimensions.filter(name => !task.dimensions[name]);
+    if (absent.length) errors.push(task.taskType + ' 的泛化集缺少场景 ' + absent.join('、'));
     if (task.generalization.distinct < 30) errors.push('泛化输入不足 ' + task.taskType + '：' + task.generalization.distinct);
     if (task.total !== task.passed) errors.push(task.taskType + ' 通过 ' + task.passed + '/' + task.total);
     task.method = Object.keys(task.methods).join('、');
@@ -93,8 +103,8 @@ export function compareEvaluationReports(previous, current) {
     if (!after) { errors.push('未复验基线中的' + label); return { status: '本次缺失' }; }
     // 仅首次补录的诊断字段单列。下一轮必须对照这些字段，历史调用的审计耗时也须保持一致。
     const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
-    const diagnostic = key === 'history' ? 'queryDifferences' : 'outcomes';
-    const addedFields = !Object.hasOwn(before, diagnostic) && Object.hasOwn(after, diagnostic) ? [diagnostic] : [];
+    const diagnostics = key === 'history' ? ['queryDifferences', 'legacyDifferences'] : ['outcomes'];
+    const addedFields = diagnostics.filter(field => !Object.hasOwn(before, field) && Object.hasOwn(after, field));
     for (const field of addedFields) keys.delete(field);
     const changedFields = [...keys].filter(field => !['elapsedMs', 'ruleElapsedMs'].includes(field)
       && !isDeepStrictEqual(before[field], after[field])).sort();
