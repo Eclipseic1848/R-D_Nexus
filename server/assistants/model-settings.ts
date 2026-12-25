@@ -19,6 +19,8 @@ export function selectedModel() {
   const { active, deepseek, qwen, workspace } = requestModel.getStore()?.().selection ?? defaults;
   if (active === 'deepseek') return { id: active, model: deepseek, apiKeyEnv: keyNames.deepseek };
   return { id: 'alibaba-model-studio', model: qwen, apiKeyEnv: keyNames.qwen,
+    // Qwen4-Max 默认开启思考。声明百炼开关格式，使 SDK 传递研枢的 thinkingLevel 设置。
+    ...(qwen === 'qwen4-max' && { thinkingFormat: 'qwen' as const }),
     baseUrl: qwenBase(workspace), contextWindow: 131072, maxTokens: 8192 };
 }
 
@@ -95,14 +97,17 @@ export function createModelSettings(db: DatabaseSync) {
       return { verified: true, receipt };
     },
     // 选择和密钥按同一轮固定。凭据不进入返回给助手的模型信息。
-    // 仅服务端同题对照使用指定服务商。业务请求不提供此参数，仍按全站配置固定本轮。
-    run<T>(fn: () => T, provider?: Provider) {
+    // 仅服务端同题对照指定服务商和型号，不写回配置。业务请求仍按全站配置固定本轮。
+    run<T>(fn: () => T, provider?: Provider, model?: string) {
+      if (model !== undefined && (!provider || !modelChoices[provider]?.includes(model))) reject(400, '请选择可用的模型服务和型号。');
       let snapshot: { selection: ModelSelection; key?: string } | undefined;
       return requestModel.run(() => {
         if (!snapshot) {
           const current = selection();
           const active = provider ?? current.active;
-          snapshot = { selection: { ...current, active }, key: keys.read(active) };
+          const selected = { ...current, active };
+          if (model) selected[active] = model;
+          snapshot = { selection: selected, key: keys.read(active) };
         }
         return snapshot;
       }, fn);

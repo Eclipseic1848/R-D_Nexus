@@ -11,6 +11,9 @@ test('评测选型只在当前异步调用生效，正常请求和配置版本�
   const before = settings.describe();
   const probe = async () => { await Promise.resolve(); return selectedModel().model; };
   assert.deepEqual(await Promise.all([settings.run(probe, 'qwen'), settings.run(probe)]), [before.qwen, before.deepseek]);
+  assert.deepEqual(await Promise.all([settings.run(probe, 'qwen', 'qwen4-max'), settings.run(probe, 'qwen'), settings.run(probe)]),
+    ['qwen4-max', before.qwen, before.deepseek]);
+  assert.throws(() => settings.run(probe, 'deepseek', 'qwen4-max'), { status: 400 });
   assert.deepEqual(settings.describe(), before);
 });
 
@@ -35,6 +38,37 @@ test('独立标准检查拆项、原文及数值，不接受串题、错版、�
     correct.analysis.requirements.push(row);
     assert.equal(score(fixture, correct).passed, false);
   }
+});
+
+test('指定三款型号逐题轮换，失败也归入原型号，两款百炼模型不合并计分', async () => {
+  const models = ['deepseek-flash', 'qwen-plus', 'qwen4-max'];
+  let calls = 0;
+  const run = async (provider, fixture, model) => {
+    calls++;
+    if (model === 'qwen4-max' && fixture.id === 'split') throw Error('无可评分结果');
+    return { result: { ...sample(fixture), model } };
+  };
+  for (const invalid of [models.slice(1), [...models, 'unknown'], ['qwen-plus', 'qwen-plus', 'qwen-max'],
+    ['deepseek-flash', 'qwen-plus', 'unknown']]) {
+    await assert.rejects(compareModels({ messages: 45, models: invalid, run }));
+  }
+  assert.equal(calls, 0);
+  const rows = await compareModels({ messages: 45, models, run });
+  assert.equal(calls, 45);
+  for (const { id } of fixtures) {
+    const group = rows.filter(r => r.task === id);
+    assert.equal(new Set(group.map(r => r.material)).size, 1);
+    assert.equal(new Set(group.map(r => [r.round, r.target].join())).size, 9);
+    for (let position = 0; position < 3; position++) {
+      assert.deepEqual(new Set(group.filter((_, i) => i % 3 === position).map(r => r.target)), new Set(models));
+    }
+  }
+  assert.ok(rows.every(r => r.provider === (r.target === 'deepseek-flash' ? 'deepseek' : 'qwen')));
+  const summary = summarize(rows);
+  assert.equal(summary['qwen-plus'].passed, 15);
+  assert.equal(summary['qwen4-max'].passed, 12);
+  assert.equal(summary['qwen4-max'].stableCorrect, 4);
+  assert.equal(summary['qwen4-max'].failedRequests, 3);
 });
 
 test('相同题组交错执行，保留失败轮，区分稳定正确、稳定错误与样本不足', async () => {

@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { modelChoices } from '../../shared/assistants/model-settings.ts';
 import { currentAssistantUsage, withAssistantUsage } from '../../server/assistants/assistant-stream.mjs';
 import { createModelSettings, selectedModel } from '../../server/assistants/model-settings.ts';
 import { analyzeRequirement } from '../../server/requirements/requirement-analysis.mjs';
@@ -62,8 +63,11 @@ export function score(fixture, result) {
 }
 
 export function summarize(rows) {
-  return Object.fromEntries(['deepseek', 'qwen'].map(provider => {
-    const runs = rows.filter(r => r.provider === provider);
+  // 旧回执按服务商汇总。显式指定型号时，失败轮也归入原定型号。
+  const modelKey = row => row.target ?? row.provider;
+  const keys = rows.some(row => row.target) ? [...new Set(rows.map(modelKey))] : ['deepseek', 'qwen'];
+  return Object.fromEntries(keys.map(key => {
+    const runs = rows.filter(r => modelKey(r) === key);
     const times = runs.map(r => r.ms).sort((a, b) => a - b);
     const percentile = p => times[Math.ceil(times.length * p) - 1] ?? null;
     let stableCorrect = 0, stableWrong = 0, sameResult = 0;
@@ -78,22 +82,37 @@ export function summarize(rows) {
     }
     const sum = field => runs.every(r => Number.isFinite(r.usage?.[field]))
       ? runs.reduce((n, r) => n + r.usage[field], 0) : null;
-    return [provider, { attempted: runs.length, passed: runs.filter(r => r.passed).length,
+    return [key, { attempted: runs.length, passed: runs.filter(r => r.passed).length,
       failedRequests: runs.filter(r => !r.signature).length, stableCorrect, stableWrong, sameResult,
       p50: percentile(.5), p95: percentile(.95), calls: sum('calls'), tokens: sum('totalTokens') }];
   }));
 }
 
-export async function compareModels({ messages, run, record = () => {} }) {
-  if (![6, 12, 30].includes(messages)) throw new Error('请明确同题对照的消息总数，按每题两种模型各三轮安排。');
+function comparisonTargets(models, messages) {
+  const targets = models ? models.map(model => {
+    const provider = Object.keys(modelChoices).find(id => modelChoices[id].includes(model));
+    if (!provider) throw Error('请使用模型配置中的型号。');
+    return { provider, model };
+  }) : [{ provider: 'deepseek' }, { provider: 'qwen' }];
+  if (![2, 3].includes(targets.length) || (models && new Set(models).size !== models.length)
+    || ![1, 2, fixtures.length].includes(messages / (3 * targets.length))) {
+    throw Error('请按两款或三款不同型号、每题各三轮确定消息总数。');
+  }
+  return targets;
+}
+
+export async function compareModels({ messages, models, run, record = () => {} }) {
+  const targets = comparisonTargets(models, messages);
   const rows = [];
   for (let round = 1; round <= 3; round++) {
-    for (const [i, fixture] of fixtures.slice(0, messages / 6).entries()) {
-      for (const provider of (round + i) % 2 ? ['deepseek', 'qwen'] : ['qwen', 'deepseek']) {
+    for (const [i, fixture] of fixtures.slice(0, messages / (3 * targets.length)).entries()) {
+      // 每题逐轮轮换起始型号，三款模型各先答一次。
+      const offset = (round - 1 + i) % targets.length;
+      for (const { provider, model } of [...targets.slice(offset), ...targets.slice(0, offset)]) {
         const start = performance.now();
-        const row = { task: fixture.id, provider, round, material: hash([fixture.prompt + instruction, fixture.materials]) };
+        const row = { task: fixture.id, provider, ...(model && { target: model }), round, material: hash([fixture.prompt + instruction, fixture.materials]) };
         try {
-          const { result, usage } = await run(provider, fixture);
+          const { result, usage } = await run(provider, fixture, model);
           Object.assign(row, score(fixture, result), { model: result.model, usage });
         } catch (error) {
           Object.assign(row, { passed: false, reasons: [error.status === 502 ? 'response' : 'request'] });
@@ -108,9 +127,11 @@ export async function compareModels({ messages, run, record = () => {} }) {
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { database: { type: 'string' }, out: { type: 'string' }, messages: { type: 'string' } } });
+  const { values } = parseArgs({ options: { database: { type: 'string' }, out: { type: 'string' }, messages: { type: 'string' }, models: { type: 'string' } } });
   const messages = Number(values.messages);
-  if (!values.database || !values.out || ![6, 12, 30].includes(messages)) throw Error('需要数据库、新输出目录及明确的计费消息总数');
+  const models = values.models?.split(',').map(model => model.trim());
+  if (!values.database || !values.out) throw Error('需要数据库和新输出目录');
+  comparisonTargets(models, messages);
   const db = new DatabaseSync(resolve(values.database), { readOnly: true });
   try {
     const settings = createModelSettings(db);
@@ -119,16 +140,16 @@ async function main() {
     const dir = resolve(values.out);
     mkdirSync(dir, { mode: 0o700 });
     const record = row => appendFileSync(resolve(dir, 'attempts.jsonl'), JSON.stringify(row) + '\n', { encoding: 'utf8', mode: 0o600 });
-    const run = (provider, fixture) => settings.run(() => withAssistantUsage(async () => {
+    const run = (provider, fixture, model) => settings.run(() => withAssistantUsage(async () => {
       const turns = [{ id: 'question', role: 'user', content: fixture.prompt + instruction }];
       const result = await analyzeRequirement({ messages: turns, materials: fixture.materials, sessionId: randomUUID() },
         { dataRoot: resolve(dir, 'sessions') });
       if (result.model !== selectedModel().model) throw Error('返回型号与选型不一致');
       return { result, usage: currentAssistantUsage().measuredUsage() };
-    }), provider);
-    const rows = await compareModels({ messages, run, record });
+    }), provider, model);
+    const rows = await compareModels({ messages, models, run, record });
     const after = settings.describe();
-    const result = { models: [before.deepseek, before.qwen], active: before.active,
+    const result = { models: models ?? [before.deepseek, before.qwen], active: before.active,
       unchanged: before.revision === after.revision && before.active === after.active, summary: summarize(rows), rows };
     writeFileSync(resolve(dir, 'report.json'), JSON.stringify(result, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
     console.log(JSON.stringify(result));

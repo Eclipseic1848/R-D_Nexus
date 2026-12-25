@@ -1,6 +1,6 @@
 export const modelChoices = {
   deepseek: ['deepseek-flash', 'deepseek-v4-pro'],
-  qwen: ['qwen-plus', 'qwen-flash', 'qwen-max'],
+  qwen: ['qwen-plus', 'qwen-flash', 'qwen-max', 'qwen4-max'],
 };
 export type Provider = keyof typeof modelChoices;
 export type ModelSelection = {

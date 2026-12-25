@@ -90,6 +90,13 @@ test('系统管理员从数据与治理切换助手模型，刷新保留设置�
   await admin.getByText(/配置已保存/u).waitFor();
   await admin.reload();
   await admin.getByText('Qwen · qwen-plus', { exact: true }).waitFor();
+  await admin.getByLabel('Qwen 型号').selectOption('qwen4-max');
+  await save.click();
+  await admin.getByText('Qwen · qwen4-max', { exact: true }).waitFor();
+  await admin.reload();
+  await admin.getByText('Qwen · qwen4-max', { exact: true }).waitFor();
+  assert.equal(await key.inputValue(), '');
+  assert.equal(await admin.getByLabel('Qwen 型号').inputValue(), 'qwen4-max');
   assert.ok(await qwen.isChecked());
   assert.equal(await admin.getByLabel('百炼业务空间 ID').inputValue(), 'ws-office');
   await admin.setViewportSize({ width: 375, height: 720 });
