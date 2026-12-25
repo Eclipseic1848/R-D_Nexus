@@ -114,7 +114,8 @@ test('报价冲突保留不同字段的填写，并逐项核对相同字段和�
   await openDraft(mine);
   await description(mine).fill('交付范围以现场确认为准。\n维保期六个月。\n付款计划另议。');
   await field(mine, '修改意见').fill('只改维保，改为十二个月。');
-  await button(mine, '按意见修改报价说明').click();
+  // 修改意见的回车只交给报价助手，不提交外层报价表单。
+  await field(mine, '修改意见').press('Enter');
   await button(mine, '拟订报价说明').waitFor();
   const trace = mine.locator('.qp-editor .assistant-process-trace');
   assert.equal(await trace.getAttribute('open'), null);

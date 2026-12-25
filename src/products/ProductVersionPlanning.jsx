@@ -229,7 +229,7 @@ export default function ProductVersionPlanning({ requirementId, openRecord, proj
                   value={message} onChange={event => setMessage(event.target.value)} disabled={!!busy} />
                 {matchesReview || busy === 'check'
                   ? <ComposerAction stream={stream} label="发送补充" {...assistantPurposeProps('product-version-planning')} pending={busy === 'check'} disabled={!canCheck || !!busy || skills.blocked || !message.trim()} />
-                  : <button type="submit" className="primary" {...assistantPurposeProps('product-version-planning')} disabled={!canCheck || !!busy || skills.blocked}><Sparkles size={15} aria-hidden="true" />核对已有能力</button>}
+                  : <button ref={stream.action} type="submit" className="primary" {...assistantPurposeProps('product-version-planning')} disabled={!canCheck || !!busy || skills.blocked}><Sparkles size={15} aria-hidden="true" />核对已有能力</button>}
               </div>
             </form>
           </section>

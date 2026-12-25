@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { formatMappingStatus, isA, newRequestId, shanghaiDateTime, shanghaiInstant, titleOf } from '../api/api';
 import { formProfiles } from '../management/management';
 import { testRequestMaterials } from '../../shared/quality/test-request.ts';
@@ -73,14 +73,17 @@ export function Field({ name, spec = {}, definition, relation, value, onChange, 
   </Container>;
 }
 
-export function RecordForm({ catalog, records, record, latest, onResolve, initialType, initialData, lockType = false, workDatabase, save, busy, cancel, onDirtyChange }) {
+export function RecordForm({ catalog, records, record, latest, onResolve, initialType, initialData, draft, lockType = false, workDatabase, save, busy, cancel, onDirtyChange }) {
   const [base, setBase] = useState(record);
   const [type, setType] = useState(record?.type || initialType || 'Requirement');
-  const [data, setData] = useState(() => record ? { ...record.data } : { nameZh: '', ...formProfiles[initialType || 'Requirement']?.defaults, ...initialData });
-  const [showAll, setShowAll] = useState(false);
+  const [data, setData] = useState(() => draft?.data ?? (record ? { ...record.data } : { nameZh: '', ...formProfiles[initialType || 'Requirement']?.defaults, ...initialData }));
+  const [showAll, setShowAll] = useState(draft?.showAll ?? false);
   const initialValues = base?.data ?? { nameZh: '', ...formProfiles[initialType || 'Requirement']?.defaults, ...initialData };
   const dirty = type !== (base?.type || initialType || 'Requirement') || Object.keys({ ...initialValues, ...data }).some(key => JSON.stringify(initialValues[key] ?? '') !== JSON.stringify(data[key] ?? ''));
-  useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
+  useLayoutEffect(() => {
+    onDirtyChange?.(dirty, { base, data, showAll });
+    return () => onDirtyChange?.(false);
+  }, [dirty, base, data, showAll, onDirtyChange]);
   const schema = catalog.schema.$defs[type];
   const required = new Set([...(schema.required || []), 'nameZh']);
   for (const [valueField, unitField] of [['effortValue', 'effortUnit'], ['quantity', 'unitCode']]) {
@@ -165,11 +168,15 @@ function WorkLogSummary({ data, records }) {
   </fieldset>;
 }
 
-export function ActionForm({ action, catalog, record, records, initialInput, save, busy, onDirtyChange }) {
-  const [input, setInput] = useState(() => ({ ...Object.fromEntries((action.fields || []).filter(field => field.default !== undefined).map(field => [field.key || field.name, field.default])), ...initialInput }));
-  const initialValues = useRef(JSON.stringify(input));
-  const dirty = JSON.stringify(input) !== initialValues.current;
-  useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
+export function ActionForm({ action, catalog, record, records, initialInput, draft, save, busy, onDirtyChange }) {
+  const [initial] = useState(() => ({ ...Object.fromEntries((action.fields || []).filter(field => field.default !== undefined).map(field => [field.key || field.name, field.default])), ...initialInput }));
+  const [input, setInput] = useState(draft?.input ?? initial);
+  const dirty = JSON.stringify(input) !== JSON.stringify(initial);
+  const attempt = useRef(draft?.attempt?.current ?? null);
+  useLayoutEffect(() => {
+    onDirtyChange?.(dirty, { input, attempt });
+    return () => onDirtyChange?.(false);
+  }, [dirty, input, onDirtyChange]);
   const materials = action.id === 'test.request.submit' && record ? testRequestMaterials(records, record.id, input.planId, input.environmentId) : null;
   const changeField = (key, value) => {
     if (materials && key === 'planId') {
@@ -177,7 +184,6 @@ export function ActionForm({ action, catalog, record, records, initialInput, sav
       setInput({ ...input, planId: value, environmentId: environments.length === 1 ? environments[0] : '' });
     } else setInput({ ...input, [key]: value });
   };
-  const attempt = useRef(null);
   function submit(event) {
     event.preventDefault();
     if (busy) return;

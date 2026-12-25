@@ -58,8 +58,8 @@ const detailSteps: Record<string, TourStep[]> = {
   '业务信息': [
     step('.bd-overview .bd-section-heading h2', '先看这条记录', '这里汇总了这项业务的主要信息。带链接的字段可以打开原记录。'),
     step('.heading-actions .detail-agent-button', '请助手处理这条记录', '用上方的业务入口开始，助手会带入当前记录。'),
-    step('.bd-actions .bd-action-button:not(:disabled)', '继续办理', '先核对记录和事项说明，确认要执行这个动作后再点按钮。'),
-    step('.bd-overview [aria-label="编辑当前业务信息"]', '修改业务信息', '点这里打开编辑表单，核对后保存。'),
+    step('.heading-actions .record-primary-action:not(:disabled), .bd-actions .bd-action-button:not(:disabled)', '继续办理', '先核对记录和事项说明，确认要执行这个动作后再点按钮。'),
+    step('.heading-actions .record-edit', '修改业务信息', '点这里打开编辑表单，核对后保存。'),
   ],
   '关系追溯': [step('.relation-center', '从当前记录追溯', '中心是正在看的记录，周围的对象与它直接相关。'), step('.relation-node', '打开相关业务', '按箭头和关系名称找到要查的对象，再点它查看详情。'), step(panel + ' .panel-title button', '继续查多层关联', '查看三层以内的关联路径和距离。')],
   '统计分析': [step(selectedDetailTab, '核对这条记录的统计', '结合当前记录的关联对象阅读统计结果。'), step(panel + ' .content-panel button', '回查办理历史', '有数值需要解释时，回到历史记录看办理过程。')],

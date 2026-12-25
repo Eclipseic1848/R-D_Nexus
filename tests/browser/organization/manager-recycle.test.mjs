@@ -68,7 +68,7 @@ test('部门经理恢复本人项目，各岗位从操作审计和档案导出�
     await openSidebarItem(page, '数据与治理', '回收站');
     const row = page.locator(`tr[data-record-id="${project.id}"]`);
     await row.getByText(projectName, { exact: true }).waitFor();
-    assert.equal(await button(row, '恢复').count(), restore ? 1 : 0);
+    assert.equal(await button(row, '恢复 ' + projectName).count(), restore ? 1 : 0);
     await openSidebarItem(page, '数据与治理', '操作审计');
     await page.getByLabel('搜索审计记录').fill(document.id);
     if (allowed) await button(page, document.data.nameZh).first().waitFor();
@@ -82,7 +82,7 @@ test('部门经理恢复本人项目，各岗位从操作审计和档案导出�
   }
 
   await openSidebarItem(lead, '数据与治理', '回收站');
-  await button(lead.locator(`tr[data-record-id="${project.id}"]`), '恢复').click();
+  await button(lead.locator(`tr[data-record-id="${project.id}"]`), '恢复 ' + projectName).click();
   await button(dialog, '确认恢复').click();
   await detail.waitFor();
   await button(lead, '编辑项目').waitFor();

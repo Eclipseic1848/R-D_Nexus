@@ -60,3 +60,13 @@ main .model-fields:focus-visible { outline: 2px solid var(--focus); outline-offs
   main .responsive-rows tbody tr { padding-inline: 12px; }
   .account-permissions .table-wrap :is(th,td) { padding-inline: 6px; }
 }
+
+@media (max-width: 700px), (pointer: coarse) {
+  .content-panel summary.disclosure-row {
+    box-sizing: border-box;
+    min-height: 44px;
+    line-height: 22px;
+    padding-block: 11px;
+    font-size: 13px;
+  }
+}

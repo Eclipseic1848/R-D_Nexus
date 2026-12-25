@@ -266,13 +266,7 @@ export default function WorkBench({ openItem, openInbox, openLink, context, back
           <label className="workbench-label" htmlFor={promptId}>向工作助手提问</label>
           <FollowUpInput stream={stream} disabled={busy} id={promptId} ref={editor} className="resize-none" rows={2} placeholder="说说你想处理的工作…" value={draft} maxLength={workbenchMessageLimit}
             followUp={!pending && lastTurn?.role === 'assistant' ? lastTurn.replyMeta : undefined} onAccept={setDraft}
-            aria-describedby={chatError ? `${hintId} ${errorId}` : hintId} onChange={event => setDraft(event.target.value)}
-            onKeyDown={event => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-                event.preventDefault();
-                void ask(draft);
-              }
-            }} />
+            aria-describedby={chatError ? `${hintId} ${errorId}` : hintId} onChange={event => setDraft(event.target.value)} />
           <ComposerAction stream={stream} pending={busy} {...assistantPurposeProps(purpose)} disabled={busy || restoring || !draft.trim()} />
         </form>
         <p className="workbench-label" id={hintId}>Enter 发送 · Shift + Enter 换行</p>

@@ -107,7 +107,7 @@ function OntologyPage({ route, catalog, state, records, open, create, navigate, 
             const field = catalog.attributes[id] || catalog.relations[id];
             const schema = classSchema.properties[id];
             const required = classSchema.required?.includes(id);
-            return <tr key={id}><td><b>{fieldName(field)}</b><small>{id}</small>{!field.from.includes(selected.id) && <small className="muted">继承字段</small>}</td><td>{catalog.relations[id] ? <TypeLinks types={field.to} catalog={catalog} select={selectType} /> : fieldTypes[field.type] || field.type}</td><td>{required ? '必填' : '选填'} · {field.count}{schema.minItems && <small>至少 {schema.minItems} 个关联</small>}{schema.minimum !== undefined && <small>最小值 {schema.minimum}</small>}{schema.maximum !== undefined && <small>最大值 {schema.maximum}</small>}</td><td>{field.definition || field.rule}{schema.pattern && <details><summary>格式约束</summary><code>{schema.pattern}</code></details>}</td></tr>;
+            return <tr key={id}><td><b>{fieldName(field)}</b><small>{id}</small>{!field.from.includes(selected.id) && <small className="muted">继承字段</small>}</td><td>{catalog.relations[id] ? <TypeLinks types={field.to} catalog={catalog} select={selectType} /> : fieldTypes[field.type] || field.type}</td><td>{required ? '必填' : '选填'} · {field.count}{schema.minItems && <small>至少 {schema.minItems} 个关联</small>}{schema.minimum !== undefined && <small>最小值 {schema.minimum}</small>}{schema.maximum !== undefined && <small>最大值 {schema.maximum}</small>}</td><td>{field.definition || field.rule}{schema.pattern && <details><summary className="disclosure-row">格式约束</summary><code>{schema.pattern}</code></details>}</td></tr>;
           })}</tbody></table></div>
           <div className="panel-title"><div><h3>业务记录</h3><p>含下级类型，共 {instances.length} 项</p></div></div>
           {instances.slice((instancePage - 1) * 8, instancePage * 8).map(record => <button type="button" key={record.id} className="focus-row" data-return-record={record.id} onClick={() => open(record.id)}><div><b>{titleOf(record)}</b><p>{record.id} · {catalog.classes[record.type].name}</p></div><ArrowUpRight size={16} /></button>)}
@@ -309,7 +309,7 @@ function AccountsPanel({ state, records, catalog, create, refresh, notify, reset
     <button type="button" disabled={busy} onClick={async () => { setBusy(true); await readAccounts(); setBusy(false); }}>重新读取账户列表</button>
   </div>;
   return <section className="panel content-panel accounts-panel" data-tour-page={loaded ? editing ? 'accounts/edit' : 'accounts' : undefined}><div className="panel-title"><div><h2>账户与授权</h2></div><ShieldCheck size={22} /></div>
-    <details className="account-permissions"><summary>查看角色权限矩阵</summary>
+    <details className="account-permissions"><summary className="disclosure-row">查看角色权限矩阵</summary>
       <div className="table-wrap"><table aria-label="角色权限矩阵">
         <thead><tr><th scope="col">角色</th><th scope="col">可办理事项</th><th scope="col">业务范围</th></tr></thead>
         <tbody>{accountRoleMatrix.map(([role, activities, scope]) => <tr key={role}>

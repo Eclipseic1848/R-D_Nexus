@@ -255,7 +255,6 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
   const focusAfterChoice = useRef(false);
   const skillBrowse = useRef(null);
   const fileInput = useRef(null);
-  const form = useRef(null);
   const { message = '', materials = [], skill = initialSkill } = composers.get(composerKey) || {};
   const skillChoices = useTurnSkill('analysis', skill, Boolean(canUseSkills));
   useEffect(() => {
@@ -564,16 +563,14 @@ export function RequirementAnalysis({ user, threadId, entryId, analysisDrafts, o
           </li>;
         })}</ul>
       </details>}
-      <form className="rna-composer message-composer" ref={form} onSubmit={event => { event.preventDefault(); send(); }}>
+      <form className="rna-composer message-composer" onSubmit={event => { event.preventDefault(); send(); }}>
         {materials.length > 0 && <div className="rna-attachments" aria-label="待发送资料">
           {materials.map(file => <span key={fileKey(file)}><FileText size={14} />{file.name}
             <button type="button" aria-label={`移除 ${file.name}`} disabled={submitting} onClick={() => { updateComposer({ materials: materials.filter(item => item !== file) }); setInputError(''); }}><X size={13} /></button>
           </span>)}
         </div>}
         <FollowUpInput stream={stream} followUp={inputError || loadError ? undefined : messages.at(-1)?.replyMeta}
-          onAccept={prediction => updateComposer({ message: prediction })} ref={input} aria-label="需求或追问" value={message} onChange={event => updateComposer({ message: event.target.value })} disabled={loading || submitting || !!loadError} rows={3} placeholder={thread ? '回答助手的问题，或继续追问人数、工期和成本…' : '粘贴客户原话，或说明要分析的需求…'} onKeyDown={event => {
-          if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); form.current.requestSubmit(); }
-        }} />
+          onAccept={prediction => updateComposer({ message: prediction })} ref={input} aria-label="需求或追问" value={message} onChange={event => updateComposer({ message: event.target.value })} disabled={loading || submitting || !!loadError} rows={3} placeholder={thread ? '回答助手的问题，或继续追问人数、工期和成本…' : '粘贴客户原话，或说明要分析的需求…'} />
         {inputError && <p className="rna-input-error" role="alert">{inputError}</p>}
         <div className="rna-composer-actions message-tools">
           <input type="file" ref={fileInput} hidden multiple accept=".txt,.md,.csv,.pdf,.docx,.xlsx,.pptx" onChange={addMaterials} />

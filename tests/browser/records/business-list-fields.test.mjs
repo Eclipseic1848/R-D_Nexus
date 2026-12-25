@@ -121,7 +121,7 @@ test('手填日报带入本人和上海日期，风险跟踪间隔用中文单�
     await openSidebarItem(page, '研发交付', '项目管理');
     await page.getByRole('tab', { name: /^风险/ }).click();
     const row = page.locator('tr[data-record-id="' + risk.id + '"]');
-    await row.getByRole('button', { name: '编辑', exact: true }).click();
+    await row.getByRole('button', { name: '编辑 ' + risk.data.nameZh, exact: true }).click();
     const interval = dialog.getByLabel('跟踪间隔');
     assert.equal(await interval.inputValue(), '1个月2天3小时');
     await interval.fill('两周');

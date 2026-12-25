@@ -270,12 +270,12 @@ test('手机需求台账在 390 与 320 宽度展示完整标题、状态、三�
     const assistants = row.locator('.record-assistant-actions button');
     assert.equal(await assistants.count(), 3);
     assert.ok(heading.width >= box.width - 32 && heading.y + heading.height <= status.y + 1, JSON.stringify({ width, box, heading, status }));
-    const operations = await row.getByRole('button', { name: '编辑', exact: true }).boundingBox();
+    const operations = await row.getByRole('button', { name: '编辑 ' + title, exact: true }).boundingBox();
     for (const item of await assistants.all()) {
       const bounds = await item.boundingBox();
       assert.ok(bounds.x >= box.x && bounds.x + bounds.width <= box.x + box.width + 1 && bounds.y >= status.y + status.height && bounds.y + bounds.height <= operations.y + 1);
     }
-    assert.ok(await row.getByRole('button', { name: '删除', exact: true }).isVisible());
+    assert.ok(await row.getByRole('button', { name: '删除 ' + title, exact: true }).isVisible());
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   }
 }));

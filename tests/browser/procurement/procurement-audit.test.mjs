@@ -91,7 +91,7 @@ test('采购申请保留人工录入，换标的解除旧询价，历史和审�
   await button('确认删除').click();
   await openSidebarItem(page, '数据与治理', '回收站');
   const row = page.getByRole('row').filter({ hasText: '巡检交班核对单' });
-  await row.getByRole('button', { name: '恢复', exact: true }).click();
+  await row.getByRole('button', { name: '恢复 ' + '巡检交班核对单', exact: true }).click();
   const restored = page.waitForResponse(response => response.url().endsWith('/restore'));
   await button('确认恢复').click();
   assert.equal((await restored).status(), 200);

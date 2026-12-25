@@ -100,3 +100,4 @@
   .management-filter-options.is-open { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 114px), 1fr)); padding: 10px; background: var(--surface-soft); border-radius: 8px; }
   .management-table .record-assistant-actions .text-button { min-height: 34px; }
 }
+.management-toolbar [data-results-title] { scroll-margin-top: 80px; }
