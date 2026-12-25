@@ -31,6 +31,36 @@ test('新增只读查询只需登记执行函数，目录不透出内部配置�
   assert.throws(() => assistantReply(args), { status: 403 });
 });
 
+test('重复任务、重复字段、未知字段类型和未指定的执行器在注册时报告', () => {
+  const field = { key: 'label', type: 'text' };
+  const descriptor = { id: 'project.read', fields: [field], contextTypes: [], execute: () => ({ content: '完成' }) };
+  const register = (...entries) => createAssistantRegistry(entries);
+  assert.throws(() => register(descriptor, descriptor), /重复.*project.read/u);
+  assert.throws(() => register({ ...descriptor, fields: [field, field] }), /字段重复/u);
+  assert.throws(() => register({ ...descriptor, fields: [{ ...field, type: 'unknown' }] }), /定义无效/u);
+  assert.throws(() => register({ ...descriptor, execute: null }), /执行方式/u);
+  assert.throws(() => register({ ...descriptor, external: true }), /执行方式/u);
+  assert.throws(() => register({ ...descriptor, defaultedFields: ['other'] }), /默认字段/u);
+});
+
+test('登记的新查询在执行前校验必填、日期及数字，保留业务允许的数字文本', () => {
+  let calls = 0;
+  const registry = createAssistantRegistry([{ id: 'period.summary', readOnly: true, optionalContext: true,
+    fields: [{ key: 'day', type: 'date', required: true }, { key: 'limit', type: 'number' },
+      { key: 'tag', type: 'text', required: true }], contextTypes: [],
+    execute: ({ fields }) => { calls++; return { content: String(fields.limit) }; },
+  }]);
+  const fields = { day: '2024-02-29', tag: '交付', limit: '8.5' };
+  const ask = changes => registry.reply({ capabilityId: 'period.summary', message: '核对', user: { role: 'viewer' },
+    records: [], fields: { ...fields, ...changes } });
+  for (const change of [{ day: undefined }, { day: false }, { day: '2025-02-29' }, { limit: [] }, { limit: true },
+    { limit: 'NaN' }, { limit: '   ' }, { tag: '  ' }, { tag: {} }]) assert.throws(() => ask(change), { status: 400 });
+  assert.equal(calls, 0);
+  assert.equal(ask({ unrelated: true }).content, '8.5');
+  assert.equal(ask({ limit: 0 }).content, '0');
+  assert.equal(calls, 2);
+});
+
 test('岗位目录公开草稿表单，已登记的类型保留原输入、归属和确认条件', () => {
   const user = { role: 'manager', personId: 'person' };
   const records = [

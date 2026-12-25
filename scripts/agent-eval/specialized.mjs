@@ -1,3 +1,4 @@
+import { checkSpecialized, specializedMatrix } from './specialized-matrix.mjs';
 import { ruleSuites } from './specialized-rules.mjs';
 import { modelSuites } from './specialized-models.mjs';
 import { specializedHttp } from './specialized-http.mjs';
@@ -39,7 +40,7 @@ export function* specializedCases(taskType, scenarios) {
   }
 }
 
-export async function evaluateSpecialized() {
+export async function evaluateSpecialized(profile) {
   const http = await specializedHttp();
   let models;
   const results = [];
@@ -49,12 +50,14 @@ export async function evaluateSpecialized() {
       const [httpScenarios, httpCheck] = http.suites.get(taskType) || [[], null];
       const categories = [...scenarios, ...httpScenarios];
       const cases = [...specializedCases(taskType, categories), ...specializedGeneralizationCases(taskType, categories)];
-      for (const { id, mode, category, sample, dataset, inputDigest } of cases) {
+      if (profile) cases.push(...specializedMatrix(taskType, categories, profile.get(taskType)));
+      for (const { id, mode, category, sample, dataset, inputDigest, mutation, scenario, fromHistory } of cases) {
         const started = performance.now();
         const result = { id, taskType, category, ...(dataset && { dataset, sample }), ...(inputDigest && { inputDigest }),
+          ...(scenario && { scenario }), ...(mutation && { mutation }), ...(fromHistory && { fromHistory }),
           method: mode < scenarios.length ? '业务执行器' : '隔离 HTTP', passed: true };
         try {
-          if (mode < scenarios.length) await check(sample, mode);
+          if (mode < scenarios.length) await checkSpecialized(check, sample, mode, mutation);
           else await httpCheck(sample, mode - scenarios.length);
         } catch (error) {
           result.passed = false;

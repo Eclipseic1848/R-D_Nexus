@@ -16,14 +16,16 @@ const throws = (status, fn) => assert.throws(fn, { status });
 // 样本使用上海日历日期，按整天平移，避免读取运行机器的本地时区。
 const shiftDay = (day, offset) => new Date(Date.parse(day) + offset * 86_400_000).toISOString().slice(0, 10);
 
+const unchanged = value => value;
+
 export const ruleSuites = [
   [
     'project.weekly-report',
     ['局部修改', '整段改写', '清空选段', '原文重复', '选区外修改', '重叠修改'],
-    ({ title, note, untouched }, n) => {
+    ({ title, note, untouched }, n, vary = unchanged) => {
       const prefix = untouched ? '附件原话：' + untouched + '\n' : '';
       const original = prefix + title + '。完成核对。';
-      const edits = [{ original: title, replacement: n === 2 ? '' : note }];
+      const edits = [vary({ original: title, replacement: n === 2 ? '' : note })];
       if (n === 1) edits.push({ original: '完成核对', replacement: '待复核' });
       if (n === 5) edits.push({ original: title + '。', replacement: '复核。' });
       const edit = () => applyWeeklyEdits(n === 3 ? original + title : original, edits, n === 4 ? '完成核对' : '');
@@ -34,7 +36,7 @@ export const ruleSuites = [
   [
     'department.weekly-effort',
     ['已确认', '已提交', '已退回', '草稿', '跨部门', '日期格式错误'],
-    ({ title, hours, day, allocationEnd, invalidDate }, n) => {
+    ({ title, hours, day, allocationEnd, invalidDate }, n, vary = unchanged) => {
       const status = ['已确认', '已提交', '已退回', '草稿'][n] || '已确认';
       const records = [
         row('department', 'OrganizationalUnit'),
@@ -59,11 +61,11 @@ export const ruleSuites = [
         row('private', 'WorkLog', { ...records.at(-1).data, private: true, effortValue: 16 })
       );
       const read = () =>
-        departmentWeeklyView({
+        departmentWeeklyView(vary({
           ...source(records),
           date: n === 5 ? invalidDate ?? day + '!' : day,
           organizationId: n === 4 ? 'other' : 'department',
-        });
+        }));
       if (n > 3) return throws(n === 4 ? 403 : 400, read);
       const person = read().people[0];
       for (const [i, key] of ['confirmed', 'submitted', 'returned'].entries()) assert.equal(person[key], i === n ? hours : 0);
@@ -81,7 +83,7 @@ export const ruleSuites = [
   [
     'staffing.match',
     ['正常排期', '同日安排', '需主管', '零投入', '对象类型错误', '起止倒置'],
-    ({ title, hours, day, end, booking }, n) => {
+    ({ title, hours, day, end, booking }, n, vary = unchanged) => {
       const records = [
         row('project', 'Project', { ownedBy: 'person' }),
         row('job', 'Task', { nameZh: title, taskInProject: 'project' }),
@@ -100,12 +102,12 @@ export const ruleSuites = [
         staffingMatch({
           ...source(records),
           user: n === 2 ? { ...leader, role: 'member' } : leader,
-          query: {
+          query: vary({
             taskId: n === 4 ? 'project' : 'job',
             start: n === 5 ? end : day,
             end: n === 1 || n === 5 ? day : end,
             hours: n === 3 ? 0 : hours,
-          },
+          }),
         });
       if (n > 1) return throws(n === 2 ? 403 : n === 4 ? 404 : 422, read);
       const reply = read();
@@ -124,7 +126,7 @@ export const ruleSuites = [
   [
     'resource.schedule',
     ['容量充足', '刚好用尽', '超额', '无效单位', '资源类型错误', '零时长'],
-    ({ title, hours, day, end, unit = '台', reserved = 0 }, n) => {
+    ({ title, hours, day, end, unit = '台', reserved = 0 }, n, vary = unchanged, issue) => {
       const records = [row('resource', n === 4 ? 'Person' : 'Equipment', { nameZh: title }), row('job', 'Task')];
       if (reserved) records.push(
         row('assigned', 'ControlledConcept', { nameZh: '已分配' }),
@@ -142,7 +144,8 @@ export const ruleSuites = [
         quantity: hours,
       };
       const capacity = reserved + (n === 0 ? hours + 1 : n === 2 ? hours / 2 : hours);
-      const result = resourceReservationCheck(records, data, capacity);
+      const result = resourceReservationCheck(records, vary(data), capacity);
+      if (issue) return assert.ok(result.issues.some(message => message.includes(issue)));
       if (reserved && n < 3) {
         assert.equal(result.peak, reserved);
         assert.deepEqual(result.booked.map(item => item.id), ['occupied']);
@@ -160,7 +163,7 @@ export const ruleSuites = [
   [
     'procurement.prepare',
     ['合规询价', '其他物项', '受限询价', '归档询价', '单位缺失', '采购标的缺失'],
-    ({ title, hours, day = '2020-01-01', currency = 'CNY', unit = '台', conflict }, n) => {
+    ({ title, hours, day = '2020-01-01', currency = 'CNY', unit = '台', conflict }, n, vary = unchanged) => {
       const records = [
         row('item', 'MaterialSpec', { nameZh: title, modelText: title }),
         row('supplier', 'Organization'),
@@ -185,7 +188,7 @@ export const ruleSuites = [
         records.push(row('foreign', 'PriceRecord', { priceFor: 'foreign-item', priceSupplier: 'supplier',
           scopeKey: '采购', currency, unitCode: unit, unitPrice: 0, effectiveFrom: day, description: conflict }));
       }
-      const read = () => procurementEvidence({ ...source(records), itemId: n === 5 ? 'other' : 'item' });
+      const read = () => procurementEvidence(vary({ ...source(records), itemId: n === 5 ? 'other' : 'item' }));
       if (n === 5) return throws(404, read);
       const result = read();
       assert.equal(result.item.title, title);
@@ -204,7 +207,7 @@ export const ruleSuites = [
   [
     'value.measure',
     ['可读测算', '计价依据受限', '归档测算', '缺失快照', '未知公式', '金额为零'],
-    ({ title, hours, quantity = 1, currency, unit }, n) => {
+    ({ title, hours, quantity = 1, currency, unit }, n, vary = unchanged) => {
       const base = hours * 3,
         actual = hours * 2;
       const records = [
@@ -228,7 +231,7 @@ export const ruleSuites = [
           { archived: n === 2 }
         ),
       ];
-      const read = () => valueMeasurement({ ...source(records), contextId: 'value' });
+      const read = () => valueMeasurement(vary({ ...source(records), contextId: 'value' }));
       if (n === 2) return throws(404, read);
       const result = read();
       assert.equal(result.record.title, title);
@@ -248,7 +251,7 @@ export const ruleSuites = [
   [
     'application.follow-up',
     ['按要求选材料', '要求欠材料', '局部修改', '错误材料', '重复选择', '模型遗漏正文'],
-    async ({ title, note, day, end, conflict }, n) => {
+    async ({ title, note, day, end, conflict }, n, vary = unchanged) => {
       const view = {
         application: { title },
         subject: { id: 'subject', title },
@@ -267,8 +270,8 @@ export const ruleSuites = [
       }
       const pair = { ruleId: 'rule', materialId: n === 3 ? 'other' : 'material' };
       const select = () =>
-        applicationFollowUpBasis(view, { ruleId: 'rule', ...(day && { roundId: 'round' }),
-          selections: n === 1 ? [] : n === 4 ? [pair, day ? { ...pair, materialId: 'obsolete' } : pair] : [pair] });
+        applicationFollowUpBasis(view, vary({ ruleId: 'rule', ...(day && { roundId: 'round' }),
+          selections: n === 1 ? [] : n === 4 ? [pair, day ? { ...pair, materialId: 'obsolete' } : pair] : [pair] }));
       if (n === 3 || n === 4) return throws(422, select);
       const basis = select();
       assert.equal(basis.sourceIds.includes('material'), n !== 1);
@@ -293,7 +296,7 @@ export const ruleSuites = [
   [
     'quote.prepare',
     ['正常明细', '同币种合计', '跨币种', '依据版本已更新', '缺少数量', '不可用成本'],
-    ({ title, hours, day, end, price = 4, currency = 'USD', unit = '件' }, n) => {
+    ({ title, hours, day, end, price = 4, currency = 'USD', unit = '件' }, n, vary = unchanged) => {
       const context = {
         opportunity: { id: 'op', customers: [{ id: 'c' }] },
         pricedItems: [{ id: 'item' }],
@@ -313,7 +316,7 @@ export const ruleSuites = [
       };
       const read = () =>
         parseQuoteDraft(
-          {
+          vary({
             opportunityId: 'op',
             basisToken: n === 3 ? 'old' : 'base',
             title,
@@ -321,7 +324,7 @@ export const ruleSuites = [
             start: day,
             end,
             lines: n === 1 || n === 2 ? [line, { ...line, currency: n === 2 ? currency : 'CNY' }] : [line],
-          },
+          }),
           context
         );
       if (n > 2) return throws(n === 3 ? 409 : 422, read);
@@ -341,7 +344,7 @@ export const ruleSuites = [
   [
     'governance.review',
     ['读导入行', '查看原始值', '不相关记录', '未知发现', '原值与导入值一致', '未保存的新记录'],
-    ({ title, note, type = 'Project', line = 7 }, n) => {
+    ({ title, note, type = 'Project', line = 7 }, n, vary = unchanged) => {
       const records = [row('p', type, { nameZh: title }), row('other', type)];
       const imported = n === 4 ? title : note;
       const candidate = {
@@ -352,7 +355,7 @@ export const ruleSuites = [
       };
       const fact = governanceFacts(
         records,
-        { candidate },
+        { candidate: vary(candidate) },
         n === 1 || n === 4 ? { recordId: 'p' } : n === 2 ? { recordId: 'other' } : n === 3 ? { findingId: 'unknown' } : {}
       );
       if (n === 2 || n === 3) return assert.deepEqual(fact.references, []);
@@ -367,7 +370,7 @@ export const ruleSuites = [
   [
     'feedback.to-requirement',
     ['单条关联', '多条关联', '重复选择', '重复办理', '错误类型', '混入非编号'],
-    ({ title, note, priorLinks = 0, wrongType = 'Requirement', invalidId = 2 }, n) => {
+    ({ title, note, priorLinks = 0, wrongType = 'Requirement', invalidId = 2 }, n, vary = unchanged) => {
       const prior = Array.from({ length: priorLinks }, (_, i) => 'existing-' + i);
       const records = [
         row('feedback', 'Feedback', { nameZh: title, description: note, convertedToRequirement: n === 3 ? [...prior, 'requirement'] : prior }),
@@ -387,7 +390,7 @@ export const ruleSuites = [
                 : ['feedback'];
       const select = () =>
         feedbackSources(
-          ids,
+          vary({ feedbackIds: ids }).feedbackIds,
           id => records.find(r => r.id === id),
           () => {}
         );

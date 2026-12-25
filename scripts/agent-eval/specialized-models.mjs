@@ -17,6 +17,8 @@ import { inMemoryTestBackend } from '../../tests/fixtures/memory-backend.mjs';
 const manager = { id: 'manager', role: 'manager', personId: 'PERSON-ZHOU' };
 const row = (id, type, data = {}) => ({ id, type, version: 1, data: { entityId: id, nameZh: id, ...data } });
 
+const unchanged = value => value;
+
 export function modelSuites() {
   const store = openStore(':memory:', seedRecords, randomBytes(18).toString('hex'));
   const members = store.records();
@@ -45,7 +47,7 @@ export function modelSuites() {
     [
       'personal-memory.manage',
       ['更正后召回新版本', '重复保存与冲突更正', '长度上限与越界', '缺少内容和错误类型', '跨账号办理与召回', '过期撤回与遗忘', '业务事实不能存为偏好'],
-      async ({ title, note, hours, fact, fill = '字' }, n) => {
+      async ({ title, note, hours, fact, fill = '字' }, n, vary = unchanged) => {
         const backend = inMemoryTestBackend();
         const memory = createPersonalMemory(store.db, backend);
         const owner = 'member', other = 'manager', text = '先列出' + title + '事项', revised = '列表之后' + note;
@@ -53,7 +55,7 @@ export function modelSuites() {
         store.db.exec('SAVEPOINT memory_case');
         try {
           const { savedPreferenceId: id } = await memory.savePreference(owner, text);
-          const update = value => memory.apply(owner, { action: 'update', id, text: value });
+          const update = value => memory.apply(owner, vary({ action: 'update', id, text: value }));
           let expected = [text];
           if (n === 0) {
             await update(revised);
@@ -96,7 +98,7 @@ export function modelSuites() {
     [
       'workbench',
       ['读取可见档案', '带上下文', '历史追问', '未知来源', '无法核对的结果', '历史格式错误'],
-      async ({ title, note, day, conflict, invalidRole = 'tool' }, n) => {
+      async ({ title, note, day, conflict, invalidRole = 'tool' }, n, vary = unchanged) => {
         const desk = { today: day, items: [], reminders: [] },
           records = [row('visible', 'Task', { nameZh: title })];
         const context = { ...createWorkbenchTools({ desk, records }), today: day, visibleIds: new Set(['visible']) };
@@ -126,7 +128,7 @@ export function modelSuites() {
             },
           };
         };
-        const answer = () => answerWorkbench(question, context, { run, intentRun: async () => ({ value: {
+        const answer = () => answerWorkbench(vary(question), context, { run, intentRun: async () => ({ value: {
           scope: 'ordinary', needsBusinessReply: true, documentMode: 'business',
         } }) });
         if (n >= 4) return assert.rejects(answer, { status: n === 4 ? 502 : 400 });
@@ -147,7 +149,7 @@ export function modelSuites() {
         '查询可见项目原件',
         '岗位工具仅核对可见提测单',
       ],
-      async ({ title, note, conflict, invalidId = 13 }, n) => {
+      async ({ title, note, conflict, invalidId = 13 }, n, vary = unchanged) => {
         const messages = new Map();
         const records = [
           row('center', 'OrganizationalUnit', { nameZh: '研发中心' }),
@@ -189,7 +191,7 @@ export function modelSuites() {
           },
         });
         const input = { message: title, requestId: n === 4 ? invalidId : randomUUID() };
-        const chat = () => wence.chat(input);
+        const chat = () => wence.chat(vary(input));
         if (n >= 3 && n <= 5) return assert.rejects(chat, { status: [409, 400, 502][n - 3] });
         const first = await chat();
         assert.deepEqual(
@@ -212,7 +214,7 @@ export function modelSuites() {
     [
       'requirement.analysis',
       ['原话取证', '附件取证', '引文不符', '不存在的来源', '复用上轮编号', '模型输出类型错误'],
-      async ({ title, note, conflict, invalidItems = {} }, n) => {
+      async ({ title, note, conflict, invalidItems = {} }, n, vary = unchanged) => {
         const input = {
           messages: [{ id: 'turn', role: 'user', content: title + '。' + note }],
           materials: [{ id: 'doc', sourceName: '验收材料', locator: '第1段', text: note }],
@@ -226,9 +228,9 @@ export function modelSuites() {
           else assert.ok(record.text.includes(note));
           const evidence = [{ sourceId: id, quote: n === 2 ? conflict || '从未登记的事情' : note, fields: ['scope'] }];
           if (conflict) evidence.push({ sourceId: 'old', quote: note, fields: ['hours'] });
-          return { value: { reply: title, analysis: { requirements: n === 5 ? invalidItems : [{
+          return { value: { reply: title, analysis: vary({ requirements: n === 5 ? invalidItems : [{
             title, scope: note, evidence, ...(conflict && { hours: 90 }),
-          }] } } };
+          }] }) } };
         };
         const ask = () => analyzeRequirement(input, { run });
         if (n === 5) return assert.rejects(ask, { status: 502 });
@@ -245,7 +247,7 @@ export function modelSuites() {
     [
       'analysis.learning',
       ['客户原文', '确认摘录', '伪造引文', '关键词类型错误', '旧发布版本', '不可见材料'],
-      async ({ title, note, conflict, invalidKeywords = 1 }, n) => {
+      async ({ title, note, conflict, invalidKeywords = 1 }, n, vary = unchanged) => {
         const origin = {
           threadId: 'source',
           username: manager.id,
@@ -279,7 +281,7 @@ export function modelSuites() {
         const save = () =>
           engine.draft(
             manager,
-            { threadId: 'source', recordId: 'req', ...(n === 4 && { basedOnId: 'old' }) },
+            vary({ threadId: 'source', recordId: 'req', ...(n === 4 && { basedOnId: 'old' }) }),
             () => manager,
             run
           );
@@ -293,7 +295,7 @@ export function modelSuites() {
     [
       'project.planning',
       ['需求材料', '项目目标', '经办人原话', '无出处', '伪引文', '缺里程碑结构'],
-      async ({ title, note, conflict, hours, day, end }, n) => {
+      async ({ title, note, conflict, hours, day, end }, n, vary = unchanged) => {
         const text = conflict ? note + '，' + day + ' 至 ' + end + '，投入 ' + hours + ' 人时' : note;
         const task = { key: 'task', title, description: note, ...(conflict && { plannedStart: day, plannedEnd: end, hours }) };
         const project = n === 1,
@@ -308,7 +310,7 @@ export function modelSuites() {
               assert.ok(basis.documents.some(doc => doc.id === 'origin'));
               const sourceId = n === 2 ? 'turn' : n === 3 ? 'missing' : 'origin';
               const evidence = [{ sourceId, quote: n === 4 ? conflict || '不存在的承诺' : text }];
-              return { value: { reply: note, plan: { tasks: [{ ...task, evidence }], milestones: n === 5 ? null : [] } } };
+              return { value: { reply: note, plan: vary({ tasks: [{ ...task, evidence }], milestones: n === 5 ? null : [] }) } };
             },
           });
         if (n === 5) return assert.rejects(ask, { status: 502 });
@@ -324,7 +326,7 @@ export function modelSuites() {
     [
       'product.version-planning',
       ['经办人确认', '未引用', '编造引文', '没有核对项', '对照版本不可用', '消息类型错误'],
-      async ({ title, note, conflict, invalidMessage = 3, status = 'supported', lockedStatus }, n) => {
+      async ({ title, note, conflict, invalidMessage = 3, status = 'supported', lockedStatus }, n, vary = unchanged) => {
         const selection = {
           productId: original.data.versionOf,
           referenceVersionId: original.id,
@@ -346,7 +348,7 @@ export function modelSuites() {
             value: { reply: title, items: n === 3 ? [] : [{ title, status, disposition: 'reuse', evidence }] },
           };
         };
-        const ask = () => versionWorkspace.chat(manager, 'REQ-017', { ...selection, message: n === 5 ? invalidMessage : note }, run);
+        const ask = () => versionWorkspace.chat(manager, 'REQ-017', vary({ ...selection, message: n === 5 ? invalidMessage : note }), run);
         if (n >= 3) return assert.rejects(ask, { status: [502, 409, 400][n - 3] });
         const result = await ask();
         assert.equal(result.items[0].title, title);
@@ -362,7 +364,7 @@ export function modelSuites() {
     [
       'work-report.organize',
       ['实际工时', '预计工时', '无时长', '无法核实引文', '错误日期', '过期草稿'],
-      async ({ title, hours, day, duration = hours + '小时', invalidDate }, n) => {
+      async ({ title, hours, day, duration = hours + '小时', invalidDate }, n, vary = unchanged) => {
         const sourceText = title + (n === 1 ? '预计' : '实际') + duration + '。';
         const run = async ({ input }) => {
           assert.equal(input.sourceText, sourceText);
@@ -380,7 +382,7 @@ export function modelSuites() {
           };
         };
         const ask = () =>
-          reportWorkspace.organize(manager, { date: n === 4 ? invalidDate ?? day + '?' : day, version: n === 5 ? 2 : 0, sourceText }, run);
+          reportWorkspace.organize(manager, vary({ date: n === 4 ? invalidDate ?? day + '?' : day, version: n === 5 ? 2 : 0, sourceText }), run);
         if (n >= 3) return assert.rejects(ask, { status: [502, 400, 409][n - 3] });
         const { rows } = await ask();
         assert.equal(rows[0].workId, null);
@@ -391,7 +393,7 @@ export function modelSuites() {
     [
       'indicator.inquiry',
       ['正式读数', '指定期间', '引用去重', '未知引用', '比例与账面不同', '缺正文', '指标符号与读数相反', '核对正负百分点'],
-      async ({ title, note, hours, day, end = day }, n) => {
+      async ({ title, note, hours, day, end = day }, n, vary = unchanged) => {
         const period = { id: 'period', title: day, start: day, end };
         const basis = {
           metric: { id: 'metric', title },
@@ -411,10 +413,10 @@ export function modelSuites() {
             assert.deepEqual(result.period, period);
           }
           return {
-            value: {
+            value: vary({
               answer: n === 5 ? null : n === 4 ? '比率为 101%' : n === 6 ? '比率为 -' + hours + '%' : answer,
               citations: n === 3 ? ['missing'] : n === 2 ? ['metric', 'metric'] : ['metric'],
-            },
+            }),
           };
         };
         const ask = () =>

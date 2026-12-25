@@ -13,6 +13,7 @@ import { applicationPreparation } from '../../server/applications/application-pr
 import { canRead, canWrite, digest } from '../../server/index.mjs';
 import { shanghaiDate } from '../../shared/time/time.mjs';
 import { projectWeeklyView } from '../../server/operations/weekly-review.ts';
+import { summarizeHistoryCoverage } from './history-accounting.mjs';
 import { storedFailureClass } from './model-audit.mjs';
 
 const capabilities = new Set([...assistantCapabilities({ role: 'manager' }).map(row => row.id),
@@ -35,6 +36,7 @@ export function parseStoredThread(json) {
 
 export function historyErrors(h) {
   const errors = [];
+  if (summarizeHistoryCoverage(h).discrepancy) errors.push('历史回执与提问轮次不匹配，无法核清每一轮');
   if (h.malformed || h.unknown || h.storedContract.invalid || h.analysisEvidence.invalid || h.analysisEvidence.quoteNotInStoredSource
     || h.ruleReplay.invalidResult || h.ruleReplay.executionError || h.runFingerprint.mismatch
     || h.runFingerprint.invalidReceipt || h.runBasisReplay.executionError) errors.push('历史数据或业务契约校验失败');
@@ -125,6 +127,17 @@ function checkAnalysisEvidence(thread, counts, linkedSource) {
   }
 }
 
+// 旧会话没有生成时的来源快照。只说明哪些字段不同，不猜测当时改了哪条业务数据。
+function compareLegacy(original, result) {
+  if (!Array.isArray(original.references)) return 'noReferenceList';
+  const textChanged = original.content !== result.content;
+  if (isDeepStrictEqual(original.references, result.references)) return 'textOnly';
+  const ids = entries => new Set(entries.map(entry => entry?.id));
+  if (!isDeepStrictEqual(ids(original.references), ids(result.references)))
+    return textChanged ? 'textAndSourceSet' : 'sourceSetOnly';
+  return textChanged ? 'textAndReferenceDetails' : 'referenceDetailsOnly';
+}
+
 function replayQuery(thread, owner, records, read, counts, times, hash, rowid, executeRule, difference) {
   for (let i = 0; i < thread.messages.length; i++) {
     const question = thread.messages[i];
@@ -151,11 +164,14 @@ function replayQuery(thread, owner, records, read, counts, times, hash, rowid, e
       if (valid) hash.update(JSON.stringify([thread.id ?? rowid, question.id ?? i, thread.capabilityId, result.content, result.references]) + '\n', 'utf8');
       if (!valid) bump(counts, 'invalidResult');
       else if (matches(result)) bump(counts, 'matched');
-      else if (['ops.brief', 'application.deadlines'].includes(thread.capabilityId) && Number.isFinite(Date.parse(original.createdAt))
-        && matches(executeRule({ ...args, asOf: shanghaiDate(original.createdAt) }))) bump(counts, 'matchedWithHistoricalDate');
       else {
-        bump(counts, 'differentOnCurrentSnapshot');
-        difference(i, thread.capabilityId, 'legacyMissingReceipt');
+        const dated = ['ops.brief', 'application.deadlines'].includes(thread.capabilityId) && Number.isFinite(Date.parse(original.createdAt));
+        const comparison = dated ? executeRule({ ...args, asOf: shanghaiDate(original.createdAt) }) : result;
+        if (dated && matches(comparison)) bump(counts, 'matchedWithHistoricalDate');
+        else {
+          bump(counts, 'differentOnCurrentSnapshot');
+          difference(i, thread.capabilityId, 'legacyMissingReceipt', compareLegacy(original, comparison));
+        }
       }
     } catch (error) {
       bump(counts, [403, 404].includes(error.status) ? 'unavailableCurrentScope' : 'executionError');
@@ -258,9 +274,10 @@ export function evaluateHistory(filename = defaultDb, { seeded = resolve(filenam
       if (!thread) { report.malformed++; continue; }
       const kind = thread.kind ?? 'workflow';
       // 同一快照可按会话和提问位置回查，不把编号、姓名、原文或查询条件写入报告。
-      const difference = (i, capabilityId, status) => report.queryDifferences.push({
-        turnKey: digest([thread.id ?? rowid, i]).slice(0, 24), capabilityId, status,
-      });
+      const difference = (i, capabilityId, status, changed) => {
+        report.queryDifferences.push({ turnKey: digest([thread.id ?? rowid, i]).slice(0, 24), capabilityId, status });
+        if (changed) bump((report.legacyDifferences ??= {})[capabilityId] ??= {}, changed);
+      };
       if (kind === 'deleted-thread') { report.deleted++; continue; }
       if (!kinds.has(kind)) { report.unknown++; continue; }
       const type = ['assistant-run', 'workflow'].includes(kind) ? kind + '/' + (capabilities.has(thread.capabilityId) ? thread.capabilityId : 'other') : kind;

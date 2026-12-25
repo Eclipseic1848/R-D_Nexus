@@ -23,8 +23,8 @@ import { withRecordedProgress } from './processing-progress.mjs';
 
 const registrations = [
   { id: 'requirement.draft', label: '整理需求草稿', description: '整理客户需求与验收条件。', contextTypes: ['Project'], optionalContext: true, fields: [{ key: 'nameZh', label: '需求名称（留空使用描述首行）', type: 'text', required: false }, { key: 'acceptanceCriteria', label: '验收条件', type: 'textarea', required: true }], draftType: assistantDraftForms['requirement.draft'].type, execute: draftRequirement },
-  { id: 'project.tasks', label: '编排项目任务', description: '为项目批量建立任务草稿。', contextTypes: ['Project'], fields: [{ key: 'taskTitles', label: '任务名称，每行一项', type: 'textarea', required: true }], draftType: assistantDraftForms['project.tasks'].type, execute: draftProjectTasks },
-  { id: 'daily.compose', label: '日报与工时助手', description: '记录任务进展、阻塞和实际工时，整理成日报。', contextTypes: ['Task'], fields: [{ key: 'effortValue', label: '实际投入工时', type: 'number', required: true }, { key: 'reportedDate', label: '工作日期', type: 'date', required: true }], draftType: assistantDraftForms['daily.compose'].type, execute: draftDailyLog },
+  { id: 'project.tasks', defaultedFields: ['taskTitles'], label: '编排项目任务', description: '为项目批量建立任务草稿。', contextTypes: ['Project'], fields: [{ key: 'taskTitles', label: '任务名称，每行一项', type: 'textarea', required: true }], draftType: assistantDraftForms['project.tasks'].type, execute: draftProjectTasks },
+  { id: 'daily.compose', defaultedFields: ['reportedDate'], label: '日报与工时助手', description: '记录任务进展、阻塞和实际工时，整理成日报。', contextTypes: ['Task'], fields: [{ key: 'effortValue', label: '实际投入工时', type: 'number', required: true }, { key: 'reportedDate', label: '工作日期', type: 'date', required: true }], draftType: assistantDraftForms['daily.compose'].type, execute: draftDailyLog },
   { id: 'version.check', execute: checkVersion, checkContext: versionReleaseCheck, label: '版本发布检查助手', description: '核对基线、测试证据、缺陷及发布审批。', contextTypes: ['ProductVersion'], fields: [], readOnly: true },
   { id: 'requirement.impact', execute: traceImpact, label: '查看需求关联', description: '查看需求及修订的两层关联。', contextTypes: ['Requirement', 'RequirementRevision'], fields: [], readOnly: true },
   { id: 'ops.brief', execute: summarizeOperations, label: '经营简报助手', description: '汇总本月指标观测、目标和项目概况。', contextTypes: [], optionalContext: true, fields: [], readOnly: true },
@@ -32,11 +32,48 @@ const registrations = [
   { id: 'cost.period', execute: comparePeriodCosts, label: '期间成本助手', description: '按期间汇总项目已确认成本并与预算比对。', contextTypes: ['Project', 'POCProject'],
     fields: [{ key: 'periodStart', label: '期间开始', type: 'date', required: true }, { key: 'periodEnd', label: '期间结束', type: 'date', required: true }], readOnly: true },
   { id: 'contract.quote-diff', execute: checkContractQuote, label: '合同与报价差异助手', description: '核对所选报价与合同的数量、单位、服务期限和条款。', contextTypes: ['Quote', 'Contract'], fields: [], readOnly: true },
-  { id: 'knowledge.search', label: '知识检索助手', description: '检索可查看的知识记录和文字附件，并列出出处。', contextTypes: knowledgeSourceTypes, optionalContext: true, fields: [], readOnly: true },
+  { id: 'knowledge.search', external: true, label: '知识检索助手', description: '检索可查看的知识记录和文字附件，并列出出处。', contextTypes: knowledgeSourceTypes, optionalContext: true, fields: [], readOnly: true },
 ];
+const fieldTypes = new Map([
+  ['text', value => typeof value === 'string'],
+  ['textarea', value => typeof value === 'string'],
+  ['date', validCalendarDate],
+  ['number', value => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== ''))
+    && Number.isFinite(Number(value))],
+]);
+
+// 表单中的必填项可由既有业务规则补入，例如任务名称取消息、日报日期取上海当天。
+function fieldValidator({ id, fields, defaultedFields = [] }) {
+  const keys = new Set();
+  const rules = fields.map(({ key, type, required, label }) => {
+    if (typeof key !== 'string' || !key.trim() || keys.has(key) || !fieldTypes.has(type))
+      throw new Error('助手字段重复或定义无效 ' + id + '/' + key);
+    keys.add(key);
+    return { key, label: label || key, required: required && !defaultedFields.includes(key), valid: fieldTypes.get(type) };
+  });
+  if (defaultedFields.some(key => !keys.has(key))) throw new Error('助手默认字段未登记 ' + id);
+  return values => {
+    for (const { key, label, required, valid } of rules) {
+      const value = values[key];
+      if (value == null || value === '') {
+        if (required) error(400, '请填写' + label);
+      } else if (!valid(value) || (required && typeof value === 'string' && !value.trim())) {
+        error(400, '请填写有效的' + label);
+      }
+    }
+  };
+}
+
 // 注册时分开业务执行配置与工作区表单，目录只返回展示和选取所需的字段。
 export function createAssistantRegistry(entries) {
-  const byId = new Map(entries.map(item => [item.id, item]));
+  const byId = new Map();
+  for (const item of entries) {
+    const id = item?.id;
+    if (typeof id !== 'string' || !id.trim() || id !== id.trim() || byId.has(id)) throw new Error('助手标识缺失或重复 ' + id);
+    if (!Array.isArray(item.fields) || !Array.isArray(item.contextTypes)) throw new Error('助手缺少字段或对象定义 ' + id);
+    if (item.external ? item.execute !== undefined : typeof item.execute !== 'function') throw new Error('助手执行方式无效 ' + id);
+    byId.set(id, { ...item, validate: fieldValidator(item) });
+  }
   const definitions = entries.map(({ id, label, description, contextTypes, fields, optionalContext, readOnly }) => ({
     id, label, description, contextTypes, fields, ...(optionalContext && { optionalContext }), ...(readOnly && { readOnly }),
   }));
@@ -89,11 +126,9 @@ function draftProjectTasks({ fields, messageText, context, draft, progress }) {
 }
 
 function draftDailyLog({ fields, messageText, context, user, draft, progress }) {
-  const inputEffort = fields.effortValue;
-  const effort = typeof inputEffort === 'number' || typeof inputEffort === 'string' ? Number(inputEffort) : NaN;
-  if (!Number.isFinite(effort) || effort <= 0 || effort > 24) error(400, '实际投入须为大于0且不超过24的小时数');
+  const effort = Number(fields.effortValue);
+  if (effort <= 0 || effort > 24) error(400, '实际投入须为大于0且不超过24的小时数');
   const reportedDate = fields.reportedDate == null || fields.reportedDate === '' ? shanghaiDate() : fields.reportedDate;
-  if (!validCalendarDate(reportedDate)) error(400, '工作日期无效');
   progress?.recordStep('已核对日报的任务、日期和工时', {
     source: '所选任务和本轮填报',
     action: '核对工作日期和工时范围，并把日报草稿关联到任务',
@@ -167,6 +202,7 @@ function executeAssistant(capability, { records, user, contextId, message, field
   const references = context ? [reference(context)] : [];
   const steps = [{ label: '核对角色与业务范围', status: 'completed' }, { label: '读取当前业务记录', status: 'completed' }];
   if (!capability.execute) error(400, '请选择对应的业务助手');
+  capability.validate(fields);
   const type = capability.draftType;
   const draft = data => ({ kind: 'create', type, data: { entityId: type + '-' + randomUUID(), ownedBy: user.personId, ...data } });
   // 规则和草稿共用身份、业务范围和上下文校验，草稿再核对引用对象的版本。
@@ -311,7 +347,7 @@ function checkDeadlines({ context, visible, references, progress, asOf }) {
 
 function comparePeriodCosts({ context, visible, references, progress, fields, includeCostLedger }) {
   const start = fields.periodStart, end = fields.periodEnd;
-  if (!validCalendarDate(start) || !validCalendarDate(end) || start > end) error(400, '请选择有效的期间开始和结束日期');
+  if (start > end) error(400, '请选择有效的期间开始和结束日期');
   const status = item => name(visible.find(candidate => candidate.id === item.data.currentStatus)) || '';
   const inRange = item => {
     // 公共成本分摊建档即确认，未另填确认日期时按登记时间归期。

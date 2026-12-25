@@ -3,8 +3,21 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { createApp } from '../../server/index.mjs';
+import { departmentWeeklyView } from '../../server/operations/weekly-review.ts';
 import { nextCalendarDate, shanghaiDate } from '../../shared/time/time.mjs';
 import { createSkillScopes } from '../../server/skills/skill-scopes.mjs';
+
+test('部门周投入仅在未选组织时默认管理部门，错型值不能扩大查询范围', () => {
+  const args = {
+    records: [{ id: 'dept', type: 'OrganizationalUnit', version: 1, data: { nameZh: '开发部' } },
+      { id: 'person', type: 'Person', version: 1, data: { belongsToOrg: 'dept' } }],
+    user: { role: 'manager', personId: 'person', managementOrgId: 'dept' }, canRead: () => true, canWrite: () => true, date: '2024-02-29',
+  };
+  const query = organizationId => departmentWeeklyView({ ...args, organizationId });
+  for (const value of [undefined, null, '', 'dept']) assert.equal(query(value).organization.id, 'dept');
+  for (const value of [false, true, 0, {}, ['dept']]) assert.throws(() => query(value), { status: 400 });
+  assert.throws(() => query('other'), { status: 403 });
+});
 
 test('项目周报沿用验收和日报依据，部门及中心投入按权限和状态独立计算', async t => {
   const password = randomBytes(18).toString('base64url');
