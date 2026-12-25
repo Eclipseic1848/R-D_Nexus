@@ -11,6 +11,7 @@ import { redactSensitiveText } from 'coremind-ai/internal';
 import { EnvHttpProxyAgent, setGlobalDispatcher } from 'undici';
 import { selectedModel, selectedModelKey } from './model-settings.ts';
 import { currentAssistantStream, currentAssistantUsage } from './assistant-stream.mjs';
+import { calculate } from './arithmetic.ts';
 import { fromModelRefText, mapJsonRefs, toModelRefText } from './coremind-record-refs.mjs';
 import { changeMarkdownField, changeMarkdownReply, restoreModelText, streamedFields, subscribeModelStream } from './model-stream.mjs';
 
@@ -276,6 +277,28 @@ async function runCoreMindAttempt({
     });
     tools = [...tools, loader];
   }
+  const fields = streamedFields(assistantId, previewText, input);
+  if (fields.length || changeMarkdownField(assistantId)) {
+    const calculator = defineTool({
+      name: 'calculate_numbers',
+      description: '按顺序核算一组纯数字算式。支持小数、括号、百分数和加减乘除。算式不带标签、等号或单位。',
+      parameters: { type: 'object', properties: { expressions: { type: 'array', items: { type: 'string' } } },
+        required: ['expressions'], additionalProperties: false },
+      effect: { operations: ['read'], reversible: true },
+      execute: async ({ expressions }) => {
+        const rows = Array.isArray(expressions) && expressions.map(expression => ({ expression, result: calculate(expression) }));
+        if (!rows?.length || rows.some(row => row.result === undefined))
+          return { text: '请核对算式，只填数字和运算符，除数不能为零。', isError: true };
+        meter?.recordStep('已核算数值', { source: '本轮使用的数值', action: '按算式和运算顺序逐项计算。',
+          result: '已核算 ' + rows.length + ' 个算式。' });
+        return JSON.stringify(rows);
+      },
+    });
+    tools = [...tools, { ...calculator, reportsProgress: true }];
+    systemPrompt += '\n按业务工具给出的口径和结果作答。需自行算数时，先用 calculate_numbers 批量核算分项和总数，'
+      + '根据用户最新更正选取数值，统一单位，从原始分项列式，答复与建议均使用核算结果。追问也要复算，不照抄历史结论。'
+      + '用户要求展示过程时，写完整数字等式，单位放在结果之后。';
+  }
   const toolNames = new Set(tools.filter(tool => tool.effect?.operations.length === 1
     && tool.effect.operations[0] === 'read').map(tool => tool.name));
   if (tools.length !== toolNames.size) throw runError(500, '此助手的业务工具配置无效。');
@@ -291,7 +314,6 @@ async function runCoreMindAttempt({
     if (preferred) instructions += '\n用户本轮指定了编号 ' + preferred[0] + ' 的办理方法。办理本轮事项时优先读取该项，若用户明确排除它适用的事项，则按实际任务作答。';
     if (!markdownField) instructions += '最终回复只返回一个 JSON 对象。';
   }
-  const fields = streamedFields(assistantId, previewText, input);
   const prose = fields.length ? '面向经办人的正文（' + fields.join('、') + '）' : '草稿中面向经办人的说明正文';
   instructions += '\n' + prose + '按内容排版：简短回答直接说清。较长解释按话题分段，段落之间留一个空行'
     + (markdownField ? '。' : '（JSON 字符串写作 \\n\\n）。')
