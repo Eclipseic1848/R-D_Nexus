@@ -246,7 +246,7 @@ export default function IndicatorInquiry({ contextId, backLabel, back, embedded 
         <AssistantStreamFeedback stream={stream} inComposer />
         <div className="field wide-field"><label htmlFor="indicator-question">{activeReply ? '继续追问' : '经营问题'}</label>
           <div className="message-composer">
-            <FollowUpInput id="indicator-question" followUp={activeReply && !error ? turns.at(-1)?.replyMeta : undefined} onAccept={setQuestion}
+            <FollowUpInput stream={stream} id="indicator-question" followUp={activeReply && !error ? turns.at(-1)?.replyMeta : undefined} onAccept={setQuestion}
               rows={3} maxLength={400} required value={question} disabled={unavailable} onChange={event => { setQuestion(event.target.value); setError(''); }}
               placeholder={activeReply ? '例如，哪几条原始记录能说明原因？' : '例如，本期进度离目标还有多少差距？'} />
             <ComposerAction stream={stream} label={activeReply ? '发送追问' : '查看回答'} pending={busy} {...assistantPurposeProps('indicator-inquiry')} disabled={unavailable || !!rangeError || !view.facts || !question.trim()} />

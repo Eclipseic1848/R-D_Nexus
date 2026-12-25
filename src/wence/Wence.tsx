@@ -218,7 +218,7 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
       {beforeExample && <button type="button" className="text-button" disabled={busy} onClick={restoreQuestion}>恢复原问题</button>}
       <form className="wence-form message-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
         <label className="wence-input-label" htmlFor="wence-question">向问策Agent 提问</label>
-        <FollowUpInput id="wence-question" ref={input} rows={3} maxLength={6000} value={draft} readOnly={busy}
+        <FollowUpInput stream={stream} id="wence-question" ref={input} rows={3} maxLength={6000} value={draft} readOnly={busy}
           followUp={!busy && !reading && !error && lastTurn?.role === 'assistant' ? lastTurn.replyMeta : undefined} onAccept={setDraft}
           placeholder={profile?.role === 'center' ? '你想了解研发中心的哪件事？' : '你想了解哪件事？'} onChange={event => { setBeforeExample(''); setDraft(event.target.value); }}
           onKeyDown={event => {

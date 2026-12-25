@@ -129,7 +129,7 @@ export default function ProjectPlanning({ requirementId, drafts, openRecord, onS
   const [projectTitle, setProjectTitle] = useState('');
   const [operation, setOperation] = useState('');
   const busy = Boolean(operation);
-  const stream = useAssistantStream(requirementId);
+  const stream = useAssistantStream(draftKey(requirementId, thread?.id));
   const [modified, setModified] = useState(false);
   const [newSuggestion, setNewSuggestion] = useState(false);
   const [error, setError] = useState('');
@@ -309,7 +309,7 @@ export default function ProjectPlanning({ requirementId, drafts, openRecord, onS
               {[...thread.plan.tasks, ...thread.plan.milestones].map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
             </select></label>}
             <div className="message-composer">
-              <FollowUpInput followUp={error ? undefined : thread?.messages.at(-1)?.replyMeta} onAccept={setMessage}
+              <FollowUpInput stream={stream} followUp={error ? undefined : thread?.messages.at(-1)?.replyMeta} onAccept={setMessage}
                 aria-label="给项目计划助手的消息" placeholder={editable ? '补充交期、人员可用性或任务依赖' : '想了解哪项任务、交期或依赖？'} rows={3}
                 value={message} maxLength={12000} onChange={event => setMessage(event.target.value)} disabled={busy} />
               <ComposerAction stream={stream} pending={operation === 'chat'} {...assistantPurposeProps(purpose)} disabled={!message.trim() || busy || skills.blocked} />

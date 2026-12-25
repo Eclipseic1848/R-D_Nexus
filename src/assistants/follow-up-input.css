@@ -1,6 +1,26 @@
 .follow-up-input { position: relative; width: 100%; min-width: 0; }
 .field:has(> .follow-up-input) > label { font-weight: 500; color: var(--ink-soft); }
 .follow-up-input > textarea { display: block; width: 100%; }
+.follow-up-tools, .follow-up-queue > li {
+  display: flex; align-items: center; gap: 6px; color: var(--muted);
+}
+.follow-up-tools { justify-content: flex-end; flex-wrap: wrap; margin-block-start: 2px; }
+.message-composer:has(> .composer-action):has(.follow-up-tools) {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+}
+.message-composer:has(> .composer-action) > .follow-up-input:has(.follow-up-tools) { display: contents; }
+.message-composer:has(> .composer-action) .follow-up-input > :is(textarea, .follow-up-queue) { grid-column: 1 / -1; }
+.message-composer:has(> .composer-action) .follow-up-tools { grid-column: 1; }
+.follow-up-input :is(.follow-up-tools, .follow-up-queue) button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 32px; min-width: 32px; padding: 3px 8px; border: 0; border-radius: 10px;
+  font-size: 13px; color: var(--ink-soft); background: transparent;
+}
+.follow-up-input .follow-up-tools button:last-child { color: var(--primary); background: var(--primary-tint); }
+.follow-up-input :is(.follow-up-tools, .follow-up-queue) button:hover:enabled { background: var(--surface-soft); color: var(--primary); }
+.follow-up-queue { list-style: none; margin: 0; padding: 0 6px; max-height: 96px; overflow: auto; background: var(--surface-soft); border-radius: 10px; }
+.follow-up-queue span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
+.assistant-guide { padding: 6px 10px; border-inline-start: 2px solid var(--primary); color: var(--ink-soft); overflow-wrap: anywhere; }
 .follow-up-input[data-prediction] textarea { padding-inline-end: 52px; field-sizing: content; }
 .follow-up-input[data-prediction] textarea::placeholder { color: #68717d; font-size: inherit; opacity: 1; }
 .follow-up-input .follow-up-accept {
@@ -16,6 +36,7 @@
 .follow-up-accept span { display: none; }
 .follow-up-hint { display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (pointer: coarse) {
+  .follow-up-input :is(.follow-up-tools, .follow-up-queue) button { min-width: 44px; min-height: 44px; }
   .follow-up-input .follow-up-accept { min-width: 44px; min-height: 44px; }
   .follow-up-accept kbd { display: none; }
   .follow-up-accept span { display: inline; }

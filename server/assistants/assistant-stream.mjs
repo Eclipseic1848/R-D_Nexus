@@ -93,6 +93,14 @@ export function withAssistantUsage(handle) {
 export function serveAssistantStream(res, route, canPreview, handle) {
   const controller = new AbortController();
   res.once('close', () => { if (!res.writableEnded) controller.abort(); });
+  // 只允许在模型执行阶段让出本轮。若已进入保存阶段，由客户端在原会话接着发送。
+  let guideRequested = false, guided = false, modelCalls = 0;
+  function checkGuide() {
+    if (guideRequested && modelCalls && !controller.signal.aborted) {
+      guided = true;
+      controller.abort();
+    }
+  }
   let preview = false, detailsShown = false, generation = 0, queued, checkPreview;
   function emit(event, data) {
     if (res.destroyed || res.writableEnded) return;
@@ -120,6 +128,24 @@ export function serveAssistantStream(res, route, canPreview, handle) {
   }
   const stream = {
     route, signal: controller.signal, canPreview, reset,
+    get guided() { return guided; },
+    guide() {
+      guideRequested = true;
+      checkGuide();
+    },
+    async runModel(invoke) {
+      modelCalls++;
+      try {
+        checkGuide();
+        controller.signal.throwIfAborted();
+        const result = await invoke();
+        // 部分模型适配器完成后才响应中止，旧结果不得进入业务保存逻辑。
+        controller.signal.throwIfAborted();
+        return result;
+      } finally {
+        modelCalls--;
+      }
+    },
     ...createMeter(step => enqueue(() => emit('status', step)), step => enqueue(() => {
       if (res.destroyed || res.writableEnded) return;
       return withPreviewPermission(allowed => {
