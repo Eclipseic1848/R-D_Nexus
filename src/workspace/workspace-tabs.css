@@ -35,5 +35,9 @@
 .workspace-tab-bar .tab-scroll:enabled:hover { background: var(--primary-soft); }
 @media (max-width: 700px) {
   .workspace-tab-bar [role="tablist"] { gap: 16px; }
-  .workspace-tab-bar .tab-scroll { width: 32px; }
+  .workspace-tab-bar .tab-scroll { width: 44px; }
+  .workspace-tab-bar .tab-scroll:enabled {
+    background: var(--primary-soft);
+    border-radius: 8px;
+  }
 }

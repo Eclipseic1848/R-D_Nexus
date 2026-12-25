@@ -233,7 +233,7 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   await openSidebarItem(employee, '研发交付', '知识成果');
   await employee.getByRole('tab', { name: /知识与代码/u }).click();
   const knowledgeRow = employee.getByRole('row').filter({ hasText: title });
-  await knowledgeRow.getByRole('button', { name: '删除', exact: true }).click();
+  await knowledgeRow.getByRole('button', { name: '删除 ' + title, exact: true }).click();
   await employee.getByRole('button', { name: '确认删除' }).click();
   await knowledgeRow.waitFor({ state: 'hidden' });
   await openSidebarItem(employee, '数据与治理', '回收站');
@@ -244,7 +244,7 @@ test('员工从知识库起草中心规则，核对并发编辑与恢复，管�
   assert.match(exported, /研发周报检查规则/u);
   assert.doesNotMatch(exported, /周报第一项/u);
   await employee.getByText('已导出 1 条记录', { exact: true }).waitFor();
-  await knowledgeRow.getByRole('button', { name: '恢复', exact: true }).click();
+  await knowledgeRow.getByRole('button', { name: '恢复 ' + title, exact: true }).click();
   await employee.getByRole('button', { name: '确认恢复' }).click();
   await employee.getByRole('dialog').waitFor({ state: 'hidden' });
   await employee.getByRole('heading', { level: 1, name: title, exact: true }).waitFor();
@@ -534,7 +534,7 @@ test('精简工作区下，知识档案从业务列表编辑时读取原文，�
   await page.getByRole('tab', { name: /知识与代码/u }).click();
   await page.getByRole('textbox', { name: '搜索当前记录' }).fill(original);
   const row = page.locator(`tr[data-record-id="${record.id}"]`);
-  const edit = row.getByRole('button', { name: '编辑', exact: true });
+  const edit = row.getByRole('button', { name: '编辑 ' + original, exact: true });
   await page.getByRole('status').filter({ hasText: '匹配 1 条，共 1 条' }).waitFor();
   await page.route('**/api/records/' + record.id, route => route.fulfill({ status: 503, json: { error: '知识档案暂时无法读取' } }), { times: 1 });
   await edit.click();

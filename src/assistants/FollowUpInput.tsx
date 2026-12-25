@@ -33,14 +33,21 @@ export function FollowUpInput({ stream, followUp, onAccept, onKeyDown, ref, ...p
         onChange: event => next.edit(event.target.value), onInput: undefined })}
       aria-describedby={[props['aria-describedby'], (prediction || running) && hintId].filter(Boolean).join(' ') || undefined}
       onKeyDown={event => {
-        if (running) {
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229 && !event.shiftKey && !event.altKey) {
+        if (event.key === 'Enter') {
+          if (event.nativeEvent.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey) return;
+          const send = stream.action.current;
+          if (running || send) {
             event.preventDefault();
             event.stopPropagation();
-            if (!event.repeat) next.submit(event.ctrlKey || event.metaKey);
+            if (event.repeat || (!running && (props.disabled || props.readOnly))) return;
+            if (running) next.submit(event.ctrlKey || event.metaKey);
+            // 对话框可能嵌在报价、申请等表单中。只触发对应的对话按钮，保留其校验和提交意图。
+            else send?.click();
+            return;
           }
-          return;
+          if (event.repeat) return;
         }
+        if (running) return;
         if (prediction && !event.nativeEvent.isComposing && event.keyCode !== 229 && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
           if (event.key === 'Tab') { event.preventDefault(); onAccept(prediction); return; }
           if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setDismissed(followUp!.id); return; }

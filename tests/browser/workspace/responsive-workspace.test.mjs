@@ -36,7 +36,7 @@ async function fits(locator) {
 test('侧栏展开时可直接办理需求，长表单能看到保存，调整窗口后仍可访问各页签', { timeout: 45_000 }, async t => {
   const page = await login(t);
   const row = page.locator('tr[data-record-id="REQ-017"]');
-  const edit = row.getByRole('button', { name: '编辑', exact: true });
+  const edit = row.getByRole('button', { name: '编辑 ' + await row.locator('.object-name').innerText(), exact: true });
   for (const width of [1440, 1024, 768, 375, 320]) {
     await page.setViewportSize({ width, height: 800 });
     await fits(page.locator('.management-panel .table-wrap'));

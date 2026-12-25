@@ -223,7 +223,6 @@ export default function Wence({ open, navigate, threadId, evidenceId, selectConv
           placeholder={profile?.role === 'center' ? '你想了解研发中心的哪件事？' : '你想了解哪件事？'} onChange={event => { setBeforeExample(''); setDraft(event.target.value); }}
           onKeyDown={event => {
             if (event.nativeEvent.isComposing) return;
-            if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(); }
             if (beforeExample && !busy && (event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
               event.preventDefault(); restoreQuestion();
             }

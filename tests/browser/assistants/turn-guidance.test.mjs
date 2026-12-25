@@ -125,7 +125,14 @@ test('需求分析带附件引导保留材料与办理方法，终稿收尾可�
   await page.locator('.rna-composer input[type=file]').setInputFiles({
     name: '会议纪要.txt', mimeType: 'text/plain', buffer: Buffer.from('按季度交付，复核后签字。'),
   });
-  await button('发送').click();
+  for (const key of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }]) {
+    await input.dispatchEvent('keydown', { key: 'Enter', ...key });
+  }
+  await input.press('Shift+Enter');
+  assert.equal(await input.inputValue(), '根据会议纪要列出需求。\n');
+  assert.equal(submitted.length, 0);
+  await input.press('Backspace');
+  await input.press('Enter');
   await input.fill('重点核对验收口径');
   await button('引导').click();
   ready.resolve();

@@ -366,7 +366,7 @@ export function BusinessDetail({ record, records, catalog, status, open, create,
     {focusId && <AcceptanceFocus id={focusId} />}
     <div className={`bd-top ${visibleActions.length ? 'bd-top-with-actions' : ''}`}>
       <section className="bd-section bd-overview" aria-label={title}>
-        <div className="bd-section-heading"><h2>{title}</h2>{model.canEdit && <button type="button" className="bd-subtle-button" onClick={() => edit(record)} aria-label="编辑当前业务信息"><Pencil size={14} />编辑信息</button>}{record.frozen && <span className="bd-readonly"><LockKeyhole size={13} />内容已冻结</span>}</div>
+        <div className="bd-section-heading"><h2>{title}</h2>{record.frozen && <span className="bd-readonly"><LockKeyhole size={13} />内容已冻结</span>}</div>
         <dl className="bd-fields">
           {design ? <>
             {[['验收条件原文', design.quote], ['操作步骤', design.steps], ['预期结果', design.expected]].map(([label, text]) =>

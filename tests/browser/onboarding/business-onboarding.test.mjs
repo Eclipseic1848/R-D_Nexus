@@ -190,7 +190,7 @@ test('手机从已批准修订打开测试设计教程，记录表单可重播�
   const admin = await login('admin', 'record/REQ-017');
   const actionTour = admin.locator('.tour-overlay:modal');
   await actionTour.getByRole('button', { name: '跳过', exact: true }).click();
-  await admin.locator('.bd-action-button[data-action="requirement.change"]').click();
+  await admin.locator('[data-action="requirement.change"]').click();
   await actionTour.getByRole('heading', { name: '申请需求变更' }).waitFor();
   await actionTour.getByRole('button', { name: '下一步' }).click();
   await actionTour.getByRole('heading', { name: '确认提交' }).waitFor();

@@ -14,6 +14,7 @@ import { readWorkspace, workspaceModule } from '../workspace/workspace-refresh.j
 import { SidebarNavigation, SidebarToggle } from '../workspace/SidebarNavigation.tsx';
 import { loadPage } from '../workspace/load-page.tsx';
 import { RecordForm, ActionForm } from '../records/RecordForm';
+import { useInterruptedForm } from '../records/useInterruptedForm';
 import { RecordAttachments } from '../records/RecordAttachments';
 import { WorkspaceErrorBoundary } from '../workspace/WorkspaceErrorBoundary';
 import { RelationGraph, impactOf } from '../ontology/RelationGraph';
@@ -232,6 +233,8 @@ export function App() {
   const [exportError, setExportError] = useState(null);
   const [modal, setModal] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(''), [toast, setToastText] = useState(''), [loadedActions, setLoadedActions] = useState(null), [navOpen, setNavOpen] = useState(false);
   const [actionLoad, setActionLoad] = useState('loading'), [actionRetry, setActionRetry] = useState(0);
+  const allRecords = state?.records || [], records = useMemo(() => allRecords.filter(r => !r.deleted), [state?.records]), byId = useMemo(() => Object.fromEntries(records.map(r => [r.id, r])), [records]);
+  const { trackForm, interrupt } = useInterruptedForm({ state, modal, setModal, byId, loadedActions, actionLoad, markDirty: markRecordDirty });
   const main = useRef(null), drawer = useRef(null), drawerToggle = useRef(null), searchField = useRef(null);
   const [routeRoot, routeRecord, routeAnchor] = route.split('/');
   const requestedModule = workspaceModule(route, state?.workspaceModule);
@@ -241,11 +244,13 @@ export function App() {
   const username = state?.user?.id;
   const pageResults = useRef(null);
   const paging = useRef(false);
+  const pendingCategory = useRef('');
   useLayoutEffect(() => {
     if (!paging.current) return;
     paging.current = false;
-    pageResults.current?.focus({ preventScroll: true });
-    pageResults.current?.scrollIntoView({ block: 'start' });
+    const target = pageResults.current?.querySelector('[data-results-title]') || pageResults.current;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'start' });
   }, [page]);
   useLayoutEffect(() => {
     if (needsRecords || navOpen || !main.current) return;
@@ -253,6 +258,13 @@ export function App() {
     const entered = previousPage.current !== pageKey;
     const returnToGovernance = previousPage.current === 'governance-review' && routeRoot === 'D11';
     previousPage.current = pageKey;
+    // 分类切换会改变地址，浏览器可能先把焦点移到 body。只恢复用户刚选择的页签。
+    if (pendingCategory.current === route) {
+      pendingCategory.current = '';
+      pendingScroll.current = null;
+      pageResults.current?.querySelector('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+      return;
+    }
     // 从“我的记忆”进入已加载的工作台时，输入框已就绪，保留其键盘焦点。
     if (routeRoot === 'workbench' && document.activeElement instanceof HTMLTextAreaElement && main.current.contains(document.activeElement)) {
       pendingScroll.current = pendingReturnFocus.current = null;
@@ -374,6 +386,7 @@ export function App() {
       if (snapshot.current && result.state?.user.id === snapshot.current.user.id
         && result.state.workspaceModule && result.state.workspaceModule !== currentModule()) return;
       cachedCatalog.current = result.catalog;
+      if (!result.state && snapshot.current) interrupt();
       setCatalog(result.catalog); applyWorkspace(result.state); setFatal(''); setSyncError(''); setRefreshError(''); setConnected(true);
       return true;
     } catch (failure) {
@@ -388,7 +401,7 @@ export function App() {
         setRetrying(false);
       }
     }
-  }, [applyWorkspace]);
+  }, [applyWorkspace, interrupt]);
   useEffect(() => { refresh().catch(err => setFatal(err.message)).finally(() => setLoading(false)); }, [refresh]);
   useEffect(() => {
     if (!needsRecords) return;
@@ -513,6 +526,7 @@ export function App() {
       const target = keepSource && !id.includes('?') && (listLabel(route) || route.startsWith('record/'))
         ? workspaceRoute(id, { from: current }) : id;
       const nextRoute = parseWorkspaceRoute(target).route;
+      pendingCategory.current = nextRoute !== route && document.activeElement.matches('.management-tabs [role="tab"]') ? nextRoute : '';
       if (nextRoute !== route) {
         scrollPositions.current.set(workspaceHistory.current.index, window.scrollY);
         const destination = explicitReturn.current;
@@ -558,7 +572,6 @@ export function App() {
     updateParams({ page: value > 1 ? value : null });
   };
   const setTab = label => updateParams({ view: label === detailViews.summary ? null : Object.keys(detailViews).find(key => detailViews[key] === label) });
-  const allRecords = state?.records || [], records = useMemo(() => allRecords.filter(r => !r.deleted), [state?.records]), byId = useMemo(() => Object.fromEntries(records.map(r => [r.id, r])), [records]);
   const status = r => workflowStatus(r, byId[r?.data.currentStatus]);
   const recordPage = !needsRecords && routeRoot === 'record';
   const edges = useMemo(() => recordPage && catalog ? edgesOf(records, catalog) : [], [recordPage, records, catalog]);
@@ -718,7 +731,7 @@ export function App() {
     if (origin) {
       detailParams.from = origin;
       if (listLabel(route) && workspaceHistory.current) listOpeners.current.set(workspaceHistory.current.index, {
-        route: origin, position: window.scrollY, recordId: id, page: currentPage,
+        route: origin, position: window.scrollY, recordId: id, page: Number(pageResults.current?.dataset.page) || currentPage,
         rowIndex: pageResults.current?.querySelector(`tr[data-record-id="${CSS.escape(id)}"]`)?.sectionRowIndex,
       });
     }
@@ -927,6 +940,9 @@ export function App() {
   const related = record ? edges.filter(e => e.source === record.id || e.target === record.id) : [];
   const currentLinks = related.filter(edge => !byId[edge.source].archived && !byId[edge.target].archived);
   const recentlyUpdated = route === 'home' ? state.recentlyUpdated ?? recentlyUpdatedRecords(visible, catalog) : [];
+  const primaryAction = record && !record.archived && actions.find(action =>
+    action.enabled !== false && (!action.roles || action.roles.includes(state.user.role))
+    && !(record.type === 'ValueCalculation' && action.id.startsWith('value.')));
   const tour = !needsRecords && pageTourContext({ route, title, state, catalog, byId, record, tab, modal, focusedCapability });
   return <AssistantReplyFeedbackScope key={state.user.id}><ConversationDraftContext.Provider value={conversationDrafts}><div className="app-shell"><WorkspaceTitle title={title} /><a className="skip-link" href="#workspace-main" onClick={event => { event.preventDefault(); main.current?.focus(); }}>跳到正文</a><aside id="navigation-drawer" ref={drawer} onKeyDown={drawerKeys} className={`sidebar ${navOpen ? 'mobile-open' : ''}`}><div className="sidebar-brand"><a className="brand" href="#D02"><img src="/rd-center-mark.png" alt="" /><div><strong>研发管理</strong><small>HOWSO WORKSPACE</small></div></a><SidebarToggle userId={state.user.id} /></div><SidebarNavigation
     route={route} activeDomain={activeDomain} domainNames={names} domainIcons={icons} state={state}
@@ -949,7 +965,7 @@ export function App() {
       conversationHistory.open = true;
       (conversationHistory.querySelector('ul') || conversationHistory.querySelector('summary'))?.focus({ preventScroll: true });
       conversationHistory.scrollIntoView({ block: 'start' });
-    }}><History size={15} aria-hidden="true" />历史对话</button>}{record && !record.archived ? <>{record.canEdit && !record.frozen && <button onClick={() => edit(record)}><Settings2 size={16} />编辑{businessName(record.type)}</button>}{record.canDelete && <button onClick={() => remove(record)}><Trash2 size={16} />删除</button>}{recordAssistantEntries(record, state, catalog).map(entry => <button {...assistantPurposeProps(entry.purpose)} type="button" className="detail-agent-button" key={entry.route} onClick={() => navigate(entry.route)}><Sparkles size={16} />{entry.label}</button>)}{actions.filter(a => a.enabled !== false && !(record.type === 'ValueCalculation' && a.id.startsWith('value.'))).slice(0, 1).map(a => <button className="primary record-primary-action" key={a.id} data-action={a.id} disabled={busy} onClick={() => runAction(a)}>{a.label}<ArrowRight size={16} /></button>)}</> : route === 'home' ? <button {...assistantPurposeProps('indicator-inquiry')} type="button" onClick={() => navigate('indicator-inquiry/home')}><Sparkles size={16} />经营问数</button> : ['search', 'inbox'].includes(route) ? <button onClick={exportList}><ArrowDownToLine size={16} />导出</button> : null}</div></div>}
+    }}><History size={15} aria-hidden="true" />历史对话</button>}{record && !record.archived ? <>{record.canEdit && !record.frozen && <button className="record-edit" onClick={() => edit(record)}><Settings2 size={16} />编辑{businessName(record.type)}</button>}{record.canDelete && <button onClick={() => remove(record)}><Trash2 size={16} />删除</button>}{recordAssistantEntries(record, state, catalog).map(entry => <button {...assistantPurposeProps(entry.purpose)} type="button" className="detail-agent-button" key={entry.route} onClick={() => navigate(entry.route)}><Sparkles size={16} />{entry.label}</button>)}{primaryAction && <button className="primary record-primary-action" data-action={primaryAction.id} disabled={busy} onClick={() => runAction(primaryAction)}>{primaryAction.label}<ArrowRight size={16} /></button>}</> : route === 'home' ? <button {...assistantPurposeProps('indicator-inquiry')} type="button" onClick={() => navigate('indicator-inquiry/home')}><Sparkles size={16} />经营问数</button> : ['search', 'inbox'].includes(route) ? <button onClick={exportList}><ArrowDownToLine size={16} />导出</button> : null}</div></div>}
 
   {feedbackSource?.type === 'Feedback' && <FeedbackAnalysis key={route} record={feedbackSource} records={records} catalog={catalog} navigate={navigate} refresh={refresh} />}
   {routeRoot === 'workbench' && (deskId && !deskRecord ? <Empty text="当前账号无法查看这条业务记录" /> : <WorkBench fallback={<p role="status">正在打开工作台…</p>} key={JSON.stringify([route, params.get('conversation')])} initialThreadId={params.get('conversation') || ''} focusOnEntry={focusWorkBench} drafts={conversationDrafts}
@@ -983,7 +999,7 @@ export function App() {
           source: 'entry', from: workspaceRoute('knowledge-library', params),
         }) : 'assistant/knowledge/');
       }} />}
-  {route === 'model-settings' && (state.canConfigureModels ? <ModelSettingsPage onDirtyChange={markRecordDirty} fallback={<p role="status">正在读取模型配置…</p>} key={state.user.id} /> : <Empty text="当前账号无法打开此页面" />)}
+  {route === 'model-settings' && (state.canConfigureModels ? <ModelSettingsPage onDirtyChange={markRecordDirty} fallback={<p role="status">正在读取模型配置…</p>} key={state.user.id} /> : <div className="empty"><b>当前账号无法打开此页面</b><button onClick={() => navigate('workbench')}><ArrowLeft size={16} aria-hidden="true" />返回我的工作台</button></div>)}
   {route === 'feedback-admin' && (state.canManageAssistantFeedback ? <AssistantFeedbackAdmin fallback={<p role="status">正在读取反馈…</p>} key={state.user.id} /> : <Empty text="当前账号无法打开此页面" />)}
   {route === 'skill-center' && (state.canUseSkills ? <SkillCenter fallback={<p role="status">正在打开 Skill 中心…</p>} key={JSON.stringify([state.user.id, params.get('source')])} sourceRecordId={params.get('source') || ''} query={params.get('q') || ''}
       search={q => updateParams({ q, page: '' })} page={Math.max(0, Number.parseInt(params.get('page'), 10) || 0)}
@@ -1063,7 +1079,7 @@ export function App() {
   </Suspense>}
   {route === 'home' && <><section className="home-metrics">{[['待办理事项', pending.length, '需要确认与审批', 'inbox'], ['需求档案', visible.filter(r => isA(catalog, r.type, 'Requirement')).length, '从来源追溯到验收', 'D02/requirements'], ['在管项目', visible.filter(r => isA(catalog, r.type, 'Project')).length, '计划、执行与交付', 'D04/projects'], ['产品版本', visible.filter(r => r.type === 'ProductVersion').length, '基线与质量状态', 'D03/versions']].map(([label, num, sub, dest]) => <button key={label} onClick={() => navigate(dest)}><span>{label}<ArrowUpRight size={16} /></span><strong>{num}</strong><small>{sub}</small></button>)}</section><div className="home-columns"><section className="panel"><div className="panel-title"><div><h2>最近更新</h2></div></div>{!recentlyUpdated.length && <Empty text="尚无需求、项目或产品记录" />}{recentlyUpdated.map(r => <button className="focus-row" key={r.id} onClick={() => open(r.id)}><span className="focus-icon"><FileText size={20} /></span><div><strong>{titleOf(r)}</strong><p>{catalog.classes[r.type]?.name} · {titleOf(byId[r.data.ownedBy])}</p></div><Badge>{status(r)}</Badge><ChevronRight size={17} /></button>)}<div className="journey-strip">{['需求确认', '实施任务', '验证与验收', '版本发布'].map((label, i) => <button key={label} onClick={() => navigate(['D02/requirements', 'D04/tasks', 'D05/reviews', 'D05/releases'][i])}><span>{String(i + 1).padStart(2, '0')}</span>{label}{i < 3 && <ChevronRight size={14} />}</button>)}</div></section><section className="panel"><div className="panel-title"><div><h2>待办与关注</h2></div><span className="count-label">{pending.length}</span></div>{pending.slice(0, 5).map(r => <button key={r.id} className="todo-row" onClick={() => open(r.id)}><span className="todo-dot" /><div><strong>{titleOf(r)}</strong><p>{status(r)} · {r.data.plannedEnd || '期限待安排'}</p></div><ChevronRight size={15} /></button>)}{!pending.length && <Empty text="当前没有待确认事项" />}</section></div><section className="panel domain-panel"><div className="panel-title"><div><h2>业务模块</h2></div><button className="text-button" onClick={() => navigate('ontology')}>查看本体模型<Network size={15} /></button></div><div className="domain-grid">{order.map(id => { const Icon = icons[id]; return <button key={id} onClick={() => navigate(id)}><Icon size={21} /><b>{names[id]}</b><span>{visible.filter(r => catalog.groups.find(g => g.id === id)?.members.includes(r.type)).length} 项记录</span><ChevronRight size={14} /></button>; })}</div></section></>}
 
-  {(activeGroup || route === 'work' || route === 'recycle' || route.startsWith('work/')) && <ManagementWorkspace key={routeRoot} route={route} params={params} updateParams={updateParams} catalog={catalog} records={allRecords} state={state} status={status} navigate={navigate} open={open} create={create} edit={edit} remove={remove} restore={restore} notify={setToast} sameSession={sameSession} />}
+  {(activeGroup || route === 'work' || route === 'recycle' || route.startsWith('work/')) && <ManagementWorkspace setPage={setPage} pageResults={pageResults} key={routeRoot} route={route} params={params} updateParams={updateParams} catalog={catalog} records={allRecords} state={state} status={status} navigate={navigate} open={open} create={create} edit={edit} remove={remove} restore={restore} notify={setToast} sameSession={sameSession} />}
   {inInbox && refreshError && <div className="error inbox-refresh" role="status">
     <span>待办未更新，当前显示上次读取的内容。{refreshError}</span>
     <button type="button" onClick={retryWorkspace} disabled={retrying}>{retrying ? '正在更新…' : '重新加载待办'}</button>
@@ -1077,7 +1093,7 @@ export function App() {
 
   {record && <>{actionLoad === 'failed' && <div className="panel content-panel" role="alert">暂时无法读取办理事项。 <button type="button" onClick={() => setActionRetry(value => value + 1)}>重新读取办理事项</button></div>}{error && !modal && <p className="error" role="alert">{error}</p>}<WorkspaceTabs className="detail-tabs" label="记录详情" tabs={detailTabs.filter(id => id !== '统计分析' || showStatistics).map(id => ({ id, label: id, count: id === '关联对象' ? related.length : undefined }))} active={tab} select={setTab}>
   {tab === '业务信息' && <BusinessDetail record={record} records={visible} catalog={catalog} status={status} focusId={recordFocus}
-    open={open} create={create} edit={edit} runAction={runAction} canMeasureValue={canMeasureValue} actions={actions} busy={busy} user={state.user}>
+    open={open} create={create} edit={edit} runAction={runAction} canMeasureValue={canMeasureValue} actions={actions.filter(action => action !== primaryAction)} busy={busy} user={state.user}>
     {isA(catalog, record.type, 'Requirement') && <RequirementAnalysisOrigin key={record.id} recordId={record.id} />}
   </BusinessDetail>}
   {tab === '关系追溯' && <section className="panel"><div className="panel-title"><div><h2>业务关系追溯</h2></div><button onClick={() => openModal({ kind: 'impact' })}><Network size={16} />查看多层关联</button></div><RelationGraph record={record} records={visible} edges={edges} catalog={catalog} open={open} showAll={() => {
@@ -1140,7 +1156,7 @@ export function App() {
     }} />
   </Modal>}
   {draftTitle && !modal && confirmDiscard && <Modal title={draftTitle} close={continueForm}><p>{route === 'model-settings' ? '模型配置还有未保存的修改。' : '这份草稿还有未保存的修改。'}</p><div className="button-row"><button type="button" autoFocus onClick={continueForm}>继续编辑</button><button type="button" onClick={discardForm}>放弃修改</button></div></Modal>}
-  {modal && modal.kind !== 'password' && <Modal title={modal.kind === 'edit' ? modal.record ? `编辑${businessName(modal.record.type)}` : `${modal.initialType === 'WorkLog' ? '填写' : '新建'}${businessName(modal.initialType)}` : modal.kind === 'action' ? modal.action.label : modal.kind === 'impact' ? '多层关联' : modal.kind === 'delete' ? '删除记录' : modal.kind === 'restore' ? '恢复记录' : '确认归档'} close={closeRecordModal} busy={busy} wide={['edit', 'impact'].includes(modal.kind)} onFocusCapture={event => { if (event.target.matches('form input, form select, form textarea')) lastFormField.current = event.target; }}>{confirmDiscard && <section className="form-intro" aria-label="离开已填写的表单"><p>这份表单还有未保存的填写。</p><div className="button-row"><button type="button" autoFocus onClick={continueForm}>继续填写</button><button type="button" onClick={discardForm}>放弃修改</button></div></section>}{error && <div className="error" role="alert">{error}{existingRecordId && <button type="button" className="text-button" onClick={() => { setModal(null); open(existingRecordId); }}>打开已提交的记录</button>}</div>}{modal.kind === 'edit' && <RecordForm catalog={catalog} records={records} record={modal.record} initialType={modal.initialType} initialData={modal.initialData} lockType workDatabase={state.workDatabase} latest={modal.latest} onResolve={() => setError('')} save={saveRecord} busy={busy} cancel={closeRecordModal} onDirtyChange={markRecordDirty} />}{modal.kind === 'action' && <ActionForm action={modal.action} catalog={catalog} record={modal.record} records={records} initialInput={modal.initialInput} onDirtyChange={markRecordDirty} busy={busy} save={(input, requestId) => executeAction(modal.record, modal.action, input, requestId)} />}{modal.kind === 'impact' && <><p className="form-intro">{titleOf(record)}的三层以内关联</p><div className="table-wrap"><table><thead><tr><th>关联对象</th><th>关系路径</th><th>距离</th></tr></thead><tbody>{impactOf(record.id, edges).map(item => <tr key={item.id}><td>{recordLink(item.id)}</td><td>{item.path.join(' / ')}</td><td>{item.depth} 层</td></tr>)}</tbody></table></div></>}{['delete', 'restore'].includes(modal.kind) && <><p>{modal.kind === 'delete' ? '将以下记录移入回收站。' : '将以下记录恢复到原业务列表。'}</p><p className="delete-record-name"><b>{titleOf(modal.record)}</b> · {businessName(modal.record.type)}</p><div className="form-footer"><button onClick={() => setModal(null)} disabled={busy}>取消</button><button className={modal.kind === 'delete' ? 'danger-button' : 'primary'} disabled={busy} onClick={() => perform(async () => { const result = modal.kind === 'delete' ? await api(`/records/${encodeURIComponent(modal.record.id)}`, { version: modal.record.version }, 'DELETE') : await api(`/records/${encodeURIComponent(modal.record.id)}/restore`, { version: modal.record.version }); if (record?.id === modal.record.id) navigate(homeRouteFor(modal.record.type, catalog)); return result; }, modal.kind === 'restore' ? () => open(modal.record.id) : undefined)}>{busy ? '正在处理…' : modal.kind === 'delete' ? '确认删除' : '确认恢复'}</button></div></>}{modal.kind === 'archive' && <><p>将归档“<b>{titleOf(modal.record)}</b>”（{modal.record.id}）。</p><div className="form-footer"><button type="button" onClick={closeRecordModal} disabled={busy}>取消</button><button type="button" className="danger-button" disabled={busy} onClick={archiveRecord}>{busy ? '正在归档…' : '确认归档'}</button></div></>}</Modal>}
+  {modal && modal.kind !== 'password' && <Modal title={modal.kind === 'edit' ? modal.record ? `编辑${businessName(modal.record.type)}` : `${modal.initialType === 'WorkLog' ? '填写' : '新建'}${businessName(modal.initialType)}` : modal.kind === 'action' ? modal.action.label : modal.kind === 'impact' ? '多层关联' : modal.kind === 'delete' ? '删除记录' : modal.kind === 'restore' ? '恢复记录' : '确认归档'} close={closeRecordModal} restoreOpener busy={busy} wide={['edit', 'impact'].includes(modal.kind)} onFocusCapture={event => { if (event.target.matches('form input, form select, form textarea')) lastFormField.current = event.target; }}>{confirmDiscard && <section className="form-intro" aria-label="离开已填写的表单"><p>这份表单还有未保存的填写。</p><div className="button-row"><button type="button" autoFocus onClick={continueForm}>继续填写</button><button type="button" onClick={discardForm}>放弃修改</button></div></section>}{error && <div className="error" role="alert">{error}{existingRecordId && <button type="button" className="text-button" onClick={() => { setModal(null); open(existingRecordId); }}>打开已提交的记录</button>}</div>}{modal.kind === 'edit' && <RecordForm catalog={catalog} records={records} record={modal.record} initialType={modal.initialType} initialData={modal.initialData} lockType workDatabase={state.workDatabase} latest={modal.latest} onResolve={() => setError('')} save={saveRecord} busy={busy} cancel={closeRecordModal} draft={modal.draft} onDirtyChange={trackForm} />}{modal.kind === 'action' && <ActionForm action={modal.action} catalog={catalog} record={modal.record} records={records} initialInput={modal.initialInput} draft={modal.draft} onDirtyChange={trackForm} busy={busy} save={(input, requestId) => executeAction(modal.record, modal.action, input, requestId)} />}{modal.kind === 'impact' && <><p className="form-intro">{titleOf(record)}的三层以内关联</p><div className="table-wrap"><table><thead><tr><th>关联对象</th><th>关系路径</th><th>距离</th></tr></thead><tbody>{impactOf(record.id, edges).map(item => <tr key={item.id}><td>{recordLink(item.id)}</td><td>{item.path.join(' / ')}</td><td>{item.depth} 层</td></tr>)}</tbody></table></div></>}{['delete', 'restore'].includes(modal.kind) && <><p>{modal.kind === 'delete' ? '将以下记录移入回收站。' : '将以下记录恢复到原业务列表。'}</p><p className="delete-record-name"><b>{titleOf(modal.record)}</b> · {businessName(modal.record.type)}</p><div className="form-footer"><button onClick={() => setModal(null)} disabled={busy}>取消</button><button className={modal.kind === 'delete' ? 'danger-button' : 'primary'} disabled={busy} onClick={() => perform(async () => { const result = modal.kind === 'delete' ? await api(`/records/${encodeURIComponent(modal.record.id)}`, { version: modal.record.version }, 'DELETE') : await api(`/records/${encodeURIComponent(modal.record.id)}/restore`, { version: modal.record.version }); if (record?.id === modal.record.id) navigate(homeRouteFor(modal.record.type, catalog)); return result; }, modal.kind === 'restore' ? () => open(modal.record.id) : undefined)}>{busy ? '正在处理…' : modal.kind === 'delete' ? '确认删除' : '确认恢复'}</button></div></>}{modal.kind === 'archive' && <><p>将归档“<b>{titleOf(modal.record)}</b>”（{modal.record.id}）。</p><div className="form-footer"><button type="button" onClick={closeRecordModal} disabled={busy}>取消</button><button type="button" className="danger-button" disabled={busy} onClick={archiveRecord}>{busy ? '正在归档…' : '确认归档'}</button></div></>}</Modal>}
   {toast && <div className="toast" role="status">{toast.failed ? <CircleAlert size={18} /> : <CheckCircle2 size={18} />}{toast.message}<button aria-label="关闭提示" onClick={() => setToast('')}><X size={15} /></button></div>}</div></ConversationDraftContext.Provider></AssistantReplyFeedbackScope>;
 }
 function RecordAuditHistory({ recordId, workflows }) {
