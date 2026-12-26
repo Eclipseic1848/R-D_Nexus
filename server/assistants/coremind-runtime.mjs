@@ -185,7 +185,7 @@ export function parseModelContent(content, markdownField, assistantId) {
  * @param {{assistantId: string, sessionId?: string, systemPrompt: string, input: unknown,
  *   skills?: {id: string, name: string, description: string, body?: string, version: string,
  *     analysisDefault?: boolean, loadBody?: () => Promise<string | null>}[],
- *   preferredSkillId?: string,
+ *   preferredSkillId?: string, temperature?: number,
  *   tools?: import('coremind-ai').CoreMindToolDefinition[],
  *   previewText?: (value: Record<string, any>) => string | undefined}} request
  * @param {{apiKey?: string, baseUrl?: string, dataRoot?: string}} [options]
@@ -215,7 +215,7 @@ export async function runCoreMindJson(request, options = {}) {
 }
 
 async function runCoreMindAttempt({
-  assistantId, sessionId, systemPrompt, input, skills = [], tools = /** @type {import('coremind-ai').CoreMindToolDefinition[]} */ ([]),
+  assistantId, sessionId, systemPrompt, input, temperature = 0.2, skills = [], tools = /** @type {import('coremind-ai').CoreMindToolDefinition[]} */ ([]),
   preferredSkillId, previewText = /** @type {((value: Record<string, any>) => string | undefined) | undefined} */ (undefined),
 }, { apiKey, baseUrl, dataRoot = stateRoot() }, runTimeoutMs, analysisMethods) {
   const stream = currentAssistantStream();
@@ -363,7 +363,7 @@ async function runCoreMindAttempt({
       provider,
       agents: { [assistantId]: { systemPrompt: toModelRefText(instructions), tools: [], skills: [...standard.keys()] } },
       defaultAgent: assistantId,
-      options: { maxTokens: 7000, temperature: 0.2, thinkingLevel: 'off' },
+      options: { maxTokens: 7000, temperature, thinkingLevel: 'off' },
       permissions: { mode: 'ask', workspaceOnly: true, network: 'deny' },
       runtime: { ...(assistantId === 'wence'
         ? { maxTurns: 16, maxSteps: 32, maxToolCalls: 24 }
