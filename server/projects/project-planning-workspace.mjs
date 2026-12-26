@@ -191,8 +191,15 @@ export function createProjectPlanningWorkspace({ store, canRead, canWrite, prepa
           action: '整理任务、里程碑和仍需确认的事项',
           result: `草稿有 ${plan.tasks.length} 项任务、${plan.milestones.length} 个里程碑和 ${plan.openQuestions?.length ?? 0} 项待确认事项。` });
         const updatedAt = time();
+        // 项目其他任务变更时，全量指纹会变化。只为本轮新核对的原件登记指纹，局部改稿不替旧引文换版。
+        const cited = rows => new Set([...(rows?.tasks ?? []), ...(rows?.milestones ?? [])]
+          .flatMap(item => (item.evidence ?? []).map(ref => ref.sourceId)));
+        const used = cited(plan), previousSources = cited(thread.plan);
+        const documentDigests = planningBasis(source, messages).documents
+          .filter(doc => used.has(doc.id) && (!previousSources.has(doc.id) || thread.documentDigests?.includes(digest(doc))))
+          .map(doc => digest(doc));
         const updated = {
-          ...thread, sourceFingerprint: fingerprint, revisionOnly, basisRevisionId: source.revision?.id,
+          ...thread, sourceFingerprint: fingerprint, documentDigests, revisionOnly, basisRevisionId: source.revision?.id,
           ...(source.project && { basisIds: source.records.map(item => item.id) }), plan, runtime, updatedAt,
           messages: [...messages, { id: randomUUID(), role: 'assistant', content: reply,
             copyText: projectPlanReplyText(reply, plan, people), createdAt: updatedAt,

@@ -19,6 +19,22 @@ const badEvidence = valid.replace('记录","fields"', '记录""" , "fields"');
 const both = badReply.replace('记录","fields"', '记录""","fields"');
 const parse = text => parseModelContent(text, undefined, 'requirement-analysis');
 
+test('多条评估之间和下一句建议前允许一个多余闭合符，字段值、嵌套结构和截断不能借此改写', () => {
+  const item = { ...expected.analysis.requirements[0], acceptanceCriteria: ['先登记', '后归档'] };
+  const model = { reply: '已整理凭据', analysis: { requirements: [item, { ...item, title: '查验凭据' }] },
+    composerPrediction: '再列出版本。' };
+  const normal = JSON.stringify(model);
+  for (const bracket of [']', '}']) {
+    const malformed = normal.replace(']},{"title"', ']}},{"title"')
+      .replace(',"composerPrediction"', bracket + ',"composerPrediction"');
+    assert.deepEqual(parse(malformed), model);
+    assert.equal(parse(malformed.slice(0, -2)), null);
+    assert.equal(parseModelContent(malformed, undefined, 'workbench'), null);
+    assert.equal(parse(malformed.replace('"evidence"', '"part"')), null);
+    assert.equal(parse(normal.slice(0, -1) + ',"other":' + malformed + '}'), null);
+  }
+});
+
 test('需求分析终稿严格解析失败后只修复多余分隔符，仍逐条回查原文', async () => {
   for (const broken of [badReply, badEvidence, both]) {
     assert.throws(() => JSON.parse(broken));

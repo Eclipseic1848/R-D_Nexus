@@ -24,6 +24,17 @@ function sample(fixture) {
   }) } };
 }
 
+test('模型超时、拒答、超出执行预算、网络和解析异常分别记账，不泄露错误正文或跳过失败轮', async () => {
+  const codes = ['invalid_model_result', 'model_refusal', 'budget_exceeded', 'provider_transient', 'other', 'other'];
+  const rows = await compareModels({ messages: 6, run: async () => {
+    const code = codes.shift();
+    throw Object.assign(Error('非公开内容'), { code, status: codes.length ? 502 : 504 });
+  } });
+  assert.deepEqual(rows.map(r => r.failureStage), ['parse', 'refusal', 'budget', 'transport', 'response', 'timeout']);
+  assert.equal(rows.filter(r => !r.passed).length, 6);
+  assert.ok(!JSON.stringify(rows).includes('非公开内容'));
+});
+
 test('独立标准检查拆项、原文及数值，不接受串题、错版、额外条目或编造成本', () => {
   for (const fixture of fixtures) {
     const correct = sample(fixture);

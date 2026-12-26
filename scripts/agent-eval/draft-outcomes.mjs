@@ -5,15 +5,22 @@ const list = value => Array.isArray(value) ? value : [];
 const clean = value => typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : '';
 const add = (counts, key, n = 1) => { counts[key] = (counts[key] || 0) + n; };
 const originalStatus = (proof, sources) => {
+  if (sources.get(proof?.sourceId) === null) return 'Ambiguous';
   const original = clean(sources.get(proof?.sourceId)), quote = clean(proof?.quote);
   return !original ? 'WithoutOriginal' : quote.length >= 3 && original.includes(quote) ? 'Verified' : 'NotInOriginal';
 };
 
 export function planSources(turn) {
-  const sources = new Map(list(turn.input.turns).filter(row => row?.role === 'user' && row.id).map(row => [row.id, row.content]));
+  const sources = new Map();
+  const remember = (id, text) => {
+    if (!id || !clean(text)) return;
+    // 同一编号有两个内容时无法证明依据版本，后续重复读取也不能覆盖歧义。
+    sources.set(id, sources.has(id) && clean(sources.get(id)) !== clean(text) ? null : text);
+  };
+  for (const row of list(turn.input.turns)) if (row?.role === 'user') remember(row.id, row.content);
   for (const { name, body } of turn.outputs) {
     if (!['read_requirement_source', 'read_project_source'].includes(name)) continue;
-    for (const row of list(body?.documents)) if (row?.id && clean(row.text)) sources.set(row.id, row.text);
+    for (const row of list(body?.documents)) remember(row?.id, row?.text);
   }
   return sources;
 }
@@ -123,18 +130,30 @@ function planOutcome(turn, stored, counts) {
 
 function designOutcome(input, value, stored, review, counts) {
   const { scenarios, revision } = input;
-  const covered = new Set();
+  const covered = new Set(), original = new Set();
   let invalid = 0;
   for (const item of stored.design.cases) {
     if (!['title', 'quote', 'steps', 'expected'].every(key => clean(item?.[key]))
       || !revision.acceptanceCriteria.includes(item.quote)) { invalid++; continue; }
     const verified = verifiedCaseEvidence(item.coverage, item.steps, item.expected, scenarios);
     for (const claim of verified) covered.add(claim.scenarioId);
+    // 原稿的对应关系是复核线索，不等于留存稿已覆盖。复核回复不含完整原稿，不能按题名猜测。
+    if (!review) {
+      const same = row => ['title', 'quote', 'steps', 'expected'].every(key => row?.[key] === item[key]);
+      const matches = list(value?.cases).filter(same);
+      if (matches.length === 1 && stored.design.cases.filter(same).length === 1) {
+        for (const claim of verifiedCaseEvidence(matches[0].coverage, item.steps, item.expected, scenarios))
+          original.add(claim.scenarioId);
+      }
+    }
     if (!list(item.coverage).length) add(counts, 'testCasesWithoutOptionalCoverage');
     if (verified.length < list(item.coverage).length) add(counts, 'testClaimsWithoutAnchor', item.coverage.length - verified.length);
   }
   const unverified = scenarios.filter(scenario => !covered.has(scenario.id));
   const gaps = unverified.length;
+  const originalOnly = unverified.filter(scenario => original.has(scenario.id)).length;
+  if (originalOnly) add(counts, 'testScenariosAnchoredOnlyInOriginal', originalOnly);
+  if (gaps > originalOnly) add(counts, 'testScenariosWithoutBothAnchors', gaps - originalOnly);
   const declared = new Set(stored.design.cases.flatMap(item => list(item.coverage).map(claim => claim?.scenarioId)));
   for (const { id } of unverified) add(counts, declared.has(id) ? 'testScenariosWithBrokenClaim' : 'testScenariosWithoutClaim');
   add(counts, 'testScenarios', scenarios.length);

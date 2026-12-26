@@ -35,6 +35,12 @@ export function excludedFunding(quote, source) {
   }
 }
 
+// 独立列示的经费额度归入材料预算，不能仅据此推断某项功能缺什么或能否交付。
+export function fundingAmountOnly(quote) {
+  return budget.test(quote) && money.test(quote) && !fee.test(quote) && clauses(quote).length === 1
+    && /(?:预算|上限|最高限价|控制价|建设费|专项资金)\s*(?:为|是|约|[:：])?\s*[￥¥]?\s*[\d.]+\s*(?:万|亿)?\s*(?:元|美元|人民币)\s*[。；;]?$/u.test(quote);
+}
+
 function materialBudgets(sources) {
   const rows = [];
   for (const source of sources.values()) {
