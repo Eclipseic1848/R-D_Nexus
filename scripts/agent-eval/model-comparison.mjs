@@ -101,6 +101,16 @@ function comparisonTargets(models, messages) {
   return targets;
 }
 
+// 保留原评分和失败分母，仅根据运行回执归因，不把异常正文、供应商返回或输入写入报告。
+function failureStage(error) {
+  if (error.status === 504) return 'timeout';
+  if (error.code === 'budget_exceeded') return 'budget';
+  if (error.code === 'model_refusal') return 'refusal';
+  if (error.code === 'provider_transient') return 'transport';
+  if (error.code === 'invalid_model_result') return 'parse';
+  return error.status === 502 ? 'response' : 'request';
+}
+
 export async function compareModels({ messages, models, run, record = () => {} }) {
   const targets = comparisonTargets(models, messages);
   const rows = [];
@@ -115,7 +125,7 @@ export async function compareModels({ messages, models, run, record = () => {} }
           const { result, usage } = await run(provider, fixture, model);
           Object.assign(row, score(fixture, result), { model: result.model, usage });
         } catch (error) {
-          Object.assign(row, { passed: false, reasons: [error.status === 502 ? 'response' : 'request'] });
+          Object.assign(row, { passed: false, reasons: [error.status === 502 ? 'response' : 'request'], failureStage: failureStage(error) });
         }
         row.ms = Math.round(performance.now() - start);
         rows.push(row);

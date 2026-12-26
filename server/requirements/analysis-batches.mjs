@@ -73,7 +73,8 @@ export async function runWithBatches(run, request, options, groups) {
       if (!item) continue;
       // 同名但范围不同的条目分列，防止不同章节互相覆盖。
       const { evidence, ...fields } = item;
-      const key = JSON.stringify(fields);
+      // 各批返回的 JSON 属性顺序不固定，按字段名比较，保留原值、条目编号和数组顺序。
+      const key = JSON.stringify(Object.entries(fields).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
       if (!rows.has(key)) rows.set(key, { ...fields, evidence: [] });
       if (Array.isArray(evidence)) rows.get(key).evidence.push(...evidence);
     }

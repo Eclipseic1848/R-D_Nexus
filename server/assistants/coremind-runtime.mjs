@@ -118,23 +118,37 @@ function recoverAnalysis(source) {
   const mark = randomUUID();
   let repairs = 0;
   const tag = () => { repairs++; return mark + '"'; };
+  const boundary = (_, prefix) => { repairs++; return prefix + ',"' + mark + '":true}'; };
   const corrected = source
     .replace(/"\s*\}\s*(?=\]\s*,\s*"analysis"\s*:)/u, tag)
-    .replace(/("quote"\s*:\s*"(?:[^"\\]|\\.)*)"""(?=\s*,\s*"fields"\s*:\s*\[)/gu, (_, prefix) => prefix + tag());
+    .replace(/("quote"\s*:\s*"(?:[^"\\]|\\.)*)"""(?=\s*,\s*"fields"\s*:\s*\[)/gu, (_, prefix) => prefix + tag())
+    // 只识别条目与条目、评估与输入建议的交界，插入的临时标记必须能从对应对象中逐一取回。
+    .replace(/(\])\s*\}\s*\}(?=\s*,\s*\{)/gu, boundary)
+    .replace(/(\}\s*\])\s*\}\s*[\]}](?=\s*,\s*"composerPrediction"\s*:)/u, boundary);
   if (!repairs) return null;
   const result = JSON.parse(corrected);
   const items = result?.analysis?.requirements;
-  if (!Array.isArray(result?.reply) || !result.reply.every(part => typeof part === 'string')
+  const parts = typeof result?.reply === 'string' ? [result.reply] : result?.reply;
+  if (!Array.isArray(parts) || !parts.every(part => typeof part === 'string')
     || !Array.isArray(items) || !items.length) return null;
   function unmark(value) {
     if (!value.endsWith(mark)) return value;
     repairs--;
     return value.slice(0, -mark.length);
   }
-  result.reply = result.reply.map(unmark);
-  if (!result.reply.join('').trim()) return null;
+  if (typeof result.reply === 'string') result.reply = unmark(result.reply);
+  else result.reply = result.reply.map(unmark);
+  if (!parts.join('').replaceAll(mark, '').trim()) return null;
+  function checkBoundary(object, ...fields) {
+    if (!Object.hasOwn(object, mark)) return;
+    if (!fields.includes(Object.keys(object).at(-2))) return;
+    repairs--;
+    delete object[mark];
+  }
+  checkBoundary(result.analysis, 'requirements');
   for (const item of items) {
     if (typeof item?.title !== 'string' || !item.title.trim() || !Array.isArray(item.evidence)) return null;
+    checkBoundary(item, 'evidence', 'acceptanceCriteria');
     for (const ref of item.evidence) {
       if (typeof ref?.sourceId !== 'string' || !ref.sourceId.trim() || typeof ref.quote !== 'string'
         || !Array.isArray(ref.fields) || !ref.fields.length || !ref.fields.every(f => typeof f === 'string')) return null;

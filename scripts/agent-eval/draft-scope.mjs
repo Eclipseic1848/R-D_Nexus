@@ -57,9 +57,16 @@ export function draftReader(db) {
           return result;
         }
         view = context.thread;
-        // 当时保存的是完整来源指纹时，才可复用当前仍可见的同版原件。版本范围的指纹不代表全部原文。
-        if (view?.plan && !context.source.versionPlan && thread.sourceFingerprint === digest(context.source))
-          verifiedDocuments = planningBasis(context.source, []).documents;
+        // 只使用当前可见且与当轮指纹一致的原件。旧稿的版本范围指纹不代表全部原文。
+        if (view?.plan) {
+          const documents = planningBasis(context.source, view.messages).documents;
+          if (Array.isArray(thread.documentDigests)) {
+            const hashes = new Set(thread.documentDigests);
+            verifiedDocuments = documents.filter(doc => hashes.has(digest(doc)));
+          } else if (!context.source.versionPlan && thread.sourceFingerprint === digest(context.source)) {
+            verifiedDocuments = planningBasis(context.source, []).documents;
+          } else count('planBasisNotMatched');
+        }
       }
       catch (error) { if (![403, 404, 409].includes(error.status)) throw error; }
       if (version) return result;
