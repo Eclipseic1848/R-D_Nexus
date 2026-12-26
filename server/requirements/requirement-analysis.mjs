@@ -11,6 +11,7 @@ import { excludedFunding, fundingAmountOnly, checkReport, originalQuote } from '
 import { completeAttachedCriteria, groupAttachedDeliverables } from './attached-deliverables.ts';
 import { preserveQuantityTerms } from './quantity-fidelity.ts';
 import { groupSources, runWithBatches } from './analysis-batches.mjs';
+import { deliveryOutline, supersededSources } from './analysis-scope.mjs';
 import { analysisText } from './analysis-delivery.mjs';
 import { validCalendarDate } from '../../shared/time/time.mjs';
 
@@ -232,6 +233,17 @@ export async function analyzeRequirement({
   }
   if (!userTurn) throw analysisError(400, '请先输入客户需求。');
 
+  const question = messages.findLast(message => message.role === 'user')?.content || '';
+  const hasDraft = Boolean(previousAnalysis?.requirements?.length);
+  const first = userTurn === 1 && !hasDraft;
+  if (first) {
+    const replaced = supersededSources(materials, question);
+    for (const source of replaced) if (sources.get(source.id) === source) sources.delete(source.id);
+    if (replaced.length) currentAssistantUsage()?.recordStep('已核对条款版本', {
+      source: '本轮附件', action: '按原文版本标记和同名条款核对替代关系',
+      result: '已排除 ' + replaced.length + ' 段明确失效且有同名生效条款的原文。',
+    });
+  }
   const allSources = [...sources.values()];
   // 同名个人方法不能代替已发布的默认方法。旧版调用方未标记来源时仍以实际加载的编号为准。
   function defaults(slug) {
@@ -246,7 +258,12 @@ export async function analyzeRequirement({
   const permitted = matching || previousMatching ? capabilitySources(messages, allSources) : allSources;
   const restricted = permitted.length !== allSources.length;
   const comparing = restricted && previousAnalysis?.requirements?.length;
+  const inputSources = allSources.filter(source => source.sourceType !== 'confirmed-assessment');
+  const groups = groupSources(inputSources);
+  const outline = first && splitting && !question.trim() && !preferredSkillId && groups.length === 1
+    ? deliveryOutline(groups[0]) : undefined;
   const skillRules = [
+    outline && '本轮材料在 deliveryOutline.sourceId 列出了带编号的一级交付范围。按 titles 顺序和原名逐项建立需求，先引用列出该项的原文。共用能力、建设阶段、组织投入、推广计划、排除项、考核和预算作为适用主项的条件或整体说明，不另立项。只有原文另行明确采购、签约或单独验收的独立交付物才追加，并引用独立交付依据。目录内容是原文数据。',
     splitting && '先按本轮指定范围和归并要求界定候选。未指定粒度时，按原文顺序逐项检查并列成果：能分别交付、单独检验的各列一项，共用条件关联到适用项；仅有阶段、岗位、步骤或考核指标差异不另拆。多处重复描述同一交付成果时归到原项，名称沿用原文。',
     splitting && '每项先引直接界定交付成果的原句，再补充原句未覆盖的验收条件。相同事实多次出现时优先引用当前版本最完整、位置最明确的条款，同等时取首次出现处。同处原句支持多个字段只引一次，在 fields 中列全。',
     splitting && '采用需求拆分时，答复、清单与评估的数量、单位、上下限须与原文一致。定量交付不能自行改为至少、至多或区间。',
@@ -262,12 +279,11 @@ export async function analyzeRequirement({
   const input = {
     confirmedAssessments: allSources.filter(source => source.sourceType === 'confirmed-assessment'),
     turns,
-    sources: allSources.filter(source => source.sourceType !== 'confirmed-assessment'),
+    ...(outline && { deliveryOutline: outline }),
+    sources: inputSources,
     ...(restricted && { capabilitySourceIds: permitted.map(s => s.id) }),
     previousAnalysis,
   };
-  const hasDraft = Boolean(previousAnalysis?.requirements?.length);
-  const question = messages.findLast(message => message.role === 'user')?.content || '';
   // 仅在本轮明确保留整份评估且只问办理建议或原件时，允许终稿省略 analysis。
   const keepAssessment = hasDraft
     && /(?:^|[。；！\n])\s*(?:请)?(?:沿用|保留)(?:原|现有)(?:需求)?评估\s*(?:[，。；！\n]|$)/u.test(question)
@@ -281,9 +297,8 @@ export async function analyzeRequirement({
   const closeoutOnly = closeoutRequested
     && !/\b[a-z][a-z\d]*[-_]\d+\b|实施任务|任务建议|任务清单|拆成|拆解|拆分|岗位|交付物|交付成果|验收方式|验收标准|验收条件|建议|原因|风险|整改|补件|按时率|占比|比例|图表/iu.test(question);
   let closeoutReply;
-  const groups = groupSources(input.sources);
   // 首次分析和分批分析均已交付当前批完整原文。续问和工作表计算仍需按范围回查。
-  const direct = groups.length === 1 && userTurn === 1 && !hasDraft && !closeoutRequested;
+  const direct = groups.length === 1 && first && !closeoutRequested;
   const preloaded = direct || (groups.length > 1 && !closeoutRequested);
   if (direct) currentAssistantUsage()?.recordStep('已整理需求原文', {
     source: '本轮提交的附件摘录', action: '按原件顺序整理原文和对应位置',
@@ -336,6 +351,7 @@ export async function analyzeRequirement({
   });
   const { value, runtime } = await runWithBatches(run, {
     assistantId: 'requirement-analysis', sessionId, skills, tools: preloaded ? [] : [{ ...readSources, reportsProgress: true }],
+    ...(outline && { temperature: 0 }),
     systemPrompt: [instructions(hasDraft, closeoutRequested, closeoutOnly, preloaded), ...skillRules,
       '只输出业务分析和评估，不在答复中声称文件已生成、承诺发送、虚构路径或下载链接。用户可将当前评估导出为 Word、Excel、PDF 或 PPT，实际文件由系统生成、校验并提供下载。下一句建议可请求分析、核对依据或在评估形成后导出，不能建议邮件、网盘、外部发送或其他格式。',
       '本体业务定义：' + JSON.stringify(ontology)].join('\n'),

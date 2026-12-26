@@ -5,6 +5,47 @@ import { analyzeRequirement } from '../../server/requirements/requirement-analys
 const messages = [{ role: 'user', id: 'q', content: '分别整理独立交付物。' }];
 const source = (text, i) => ({ id: 'p' + i, materialId: 'guide', sourceName: '交接说明', locator: '第 ' + (i + 1) + ' 页', text });
 const ref = (sourceId, quote, ...fields) => ({ sourceId, quote, fields });
+
+async function firstRequest(texts, question = '') {
+  let request;
+  const materials = texts.map(source);
+  const skills = [{ id: 'catalog', slug: 'requirement-decomposition', analysisDefault: true }];
+  await analyzeRequirement({ messages: [{ ...messages[0], content: question }], materials, skills }, {
+    run: async args => {
+      request = args;
+      return { value: { reply: '收到。', analysis: { requirements: [{ title: '检验' }] } } };
+    },
+  });
+  assert.deepEqual(materials, texts.map(source));
+  assert.equal(request.temperature, request.input.deliveryOutline ? 0 : undefined);
+  return request.input;
+}
+
+test('首轮仅上传附件时按声明数量与连续编号识别交付主项，其余页面仍供核对', async () => {
+  const list = '交付范围\n两项交付物 + 一套配套资料\n1\n监测终端\n按月汇总\n2\n运维看板\n共同条件：可追溯';
+  const input = await firstRequest(['前言', list, '团队与考核\n1.岗位\n2.产能']);
+  assert.deepEqual(input.deliveryOutline, { sourceId: 'p1', titles: ['监测终端', '运维看板'] });
+  assert.equal(input.sources.length, 3);
+  const other = '3个交付成果\n1、现场勘测\n2、物资签收\n3、系统集成';
+  assert.deepEqual((await firstRequest([other])).deliveryOutline.titles, ['现场勘测', '物资签收', '系统集成']);
+  for (const docs of [[list, other], [list.replace('两项', '六项')], [list.replace('\n2\n', '\n9\n')], ['两项考核\n1.出勤\n2.平均分']]) {
+    assert.equal((await firstRequest(docs)).deliveryOutline, undefined);
+  }
+  assert.equal((await firstRequest([list], '只看终端')).deliveryOutline, undefined);
+});
+
+test('只取有效条款时排除明确失效且存在同题替代的原文，保留版本对照、歧义和混排', async () => {
+  const old = '已作废。交班记录：每班移交两次。';
+  const current = '现行版。交班记录：交班时签字。';
+  const mixed = '废止版。盘点：季度末。生效版。盘点：每月底。';
+  const unrelated = '作废版。抽样：每日两次。';
+  const documents = [old, current, unrelated, mixed, '上次作废版已取消限制'];
+  const ids = async question => (await firstRequest(documents, question)).sources.filter(x => x.materialId).map(x => x.id);
+  assert.deepEqual(await ids('只看现行版本'), ['p1', 'p2', 'p3', 'p4']);
+  for (const q of ['请做新旧对照，只看现行版本和历史版本有何不同', '请保留历次原文', '']) {
+    assert.equal((await ids(q)).length, documents.length);
+  }
+});
 const analyze = (materials, requirements) => analyzeRequirement({ messages, materials },
   { run: async () => ({ value: { reply: '已整理。', analysis: { requirements } } }) });
 
