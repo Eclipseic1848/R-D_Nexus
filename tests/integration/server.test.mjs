@@ -47,6 +47,36 @@ async function login(client, username, password = fixturePassword) {
   assert.equal(response.status, 200); assert.match(response.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/); return response.body.user;
 }
 
+test('工作台检索用尽调用次数后只按重新核对过的资料收尾，撤权和无读取时不补答', async t => {
+  let mode = '正常', finalCalls = 0;
+  const run = async ({ tools, input }) => {
+    if (input.本轮查询结果) {
+      finalCalls++;
+      assert.deepEqual(tools, []);
+      assert.deepEqual(input.本轮查询结果[0].result.itemIds, ['TASK-A']);
+      return { value: { message: '请核对验收报告。', reportIntent: 'none', itemIds: ['TASK-A', 'PRIVATE-001'] } };
+    }
+    if (mode !== '未查') await tools.find(tool => tool.name === 'read_my_inbox').execute({ scope: 'all' });
+    if (mode === '撤权') running.app.store.save([row('Task', 'TASK-A', { ownedBy: 'PERSON-ADMIN', securityLevel: 'restricted' })]);
+    throw Object.assign(new Error('本轮处理未完成'), { status: 502, code: 'budget_exceeded',
+      runtime: { budgetExceeded: { dimension: 'toolCalls' } } });
+  };
+  const running = await listen(createApp({ filename: ':memory:', seed: fixture, initialPassword: fixturePassword,
+    workbenchRuntimeOptions: { intentRun: memoryIntentFixture, run } }));
+  t.after(() => running.app.close());
+  const member = running.client();
+  await login(member, 'member');
+  const ask = () => member('/api/workbench/chat', 'POST', { message: '我有哪些待办？' });
+  const response = await ask();
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.deepEqual(response.body.itemIds, ['TASK-A']);
+  mode = '未查';
+  assert.equal((await ask()).status, 502);
+  mode = '撤权';
+  assert.equal((await ask()).status, 409);
+  assert.equal(finalCalls, 1);
+});
+
 test('工作台每轮调用模型，用授权工具查日报、待办和业务记录，核对回复依据', async t => {
   let respond;
   let calls = 0;
@@ -1208,6 +1238,34 @@ test('经营问数沿已发布快照回查原记录，来源撤权后同步收�
     assert.deepEqual(remaining.body.history, []);
     assert.equal(remaining.body.facts?.value, null);
   } finally { await running.app.close(); }
+});
+
+test('报价准备和经营问数在同次读取中只汇总一次需求关联，下一次重新核对权限', async t => {
+  const seed = () => [...fixture(), row('Opportunity', 'SCOPE-OP', { ownedBy: 'PERSON-CHEN' }),
+    ...Array.from({ length: 12 }, (_, i) => row('Requirement', 'SCOPE-REQ-' + i, { ownedBy: 'PERSON-CHEN' }))];
+  const running = await start(':memory:', seed);
+  t.after(() => running.app.close());
+  const member = running.client();
+  await login(member, 'member');
+  const store = running.app.store, load = store.records;
+  let counts = [];
+  t.mock.method(store, 'records', () => {
+    const rows = load();
+    const count = t.mock.fn(Array.prototype.flatMap);
+    Object.defineProperty(rows, 'flatMap', { value: count });
+    counts.push(count);
+    return rows;
+  });
+  const quote = '/api/quote-preparation?opportunityId=SCOPE-OP';
+  for (const path of [quote, '/api/indicator-inquiry']) {
+    counts = [];
+    const result = await member(path);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.ok(counts.length);
+    for (const fn of counts) assert.ok(fn.mock.callCount() <= 1, path + ' 重复扫描 ' + fn.mock.callCount() + ' 次');
+  }
+  store.save([row('Opportunity', 'SCOPE-OP', { ownedBy: 'PERSON-ADMIN', securityLevel: 'restricted' })]);
+  assert.equal((await member(quote)).status, 403);
 });
 
 test('报价经办人保存和调整草稿，主管批准后明细随报价版本保留', async () => {

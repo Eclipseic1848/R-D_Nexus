@@ -306,6 +306,22 @@ test('长步骤与知识正文在同一字段生成期间分两次到达，最�
   });
 });
 
+test('知识流式预览只采用本轮能定位到唯一摘录的原件编号', () => {
+  for (const count of [0, 1, 2]) {
+    const sources = Array.from({ length: count }, (_, i) => ({ id: '片段' + i, originalId: '原件', text: '交付前核对材料。' }));
+    let event;
+    const shown = [];
+    const sub = subscribeModelStream({ onEvent: fn => { event = fn; return () => {}; }, abort() {} },
+      { signal: new AbortController().signal, reset() { shown.length = 0; }, status() {}, delta: text => shown.push(text) },
+      { assistantId: 'analysis-learning', input: { sources } });
+    try {
+      sub.start();
+      event({ type: 'text_delta', delta: '{"knowledge":{"evidence":[{"sourceId":"原件","quote":"核对材料"}],"body":["交付前核对材料。","接着' });
+      assert.equal(shown.join(''), count === 1 ? '交付前核对材料。' : '');
+    } finally { sub.close(); }
+  }
+});
+
 test('知识正文仅展示已闭合分句，跨句拼接的凭据仍被遮盖', () => {
   let event;
   const shown = [];

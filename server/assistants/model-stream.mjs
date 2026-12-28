@@ -2,6 +2,7 @@ import { parse as parsePartial, Allow } from 'partial-json';
 import { redactSensitiveText } from 'coremind-ai/internal';
 import { fromModelRefText, mapJsonRefs } from './coremind-record-refs.mjs';
 import { revisedText } from './business-text-revision.mjs';
+import { learningSource } from '../requirements/learning-evidence.mjs';
 import { modelProgress, toolProgress } from './processing-progress.mjs';
 import { arithmeticConflict } from './arithmetic.ts';
 
@@ -150,8 +151,7 @@ function draftPreview(assistantId, value, input) {
     for (const text of [value.title, value.requirements, value.verification]) append(text, sources);
   } else {
     const verified = list(value.knowledge?.evidence).slice(0, 10).filter(item => typeof item?.quote === 'string'
-      && item.quote.trim().length >= 3 && item.quote.length <= 500
-      && list(input?.sources).some(source => source?.id === item.sourceId && source.text?.includes(item.quote)));
+      && item.quote.length <= 500 && learningSource(list(input?.sources), item.sourceId, item.quote));
     if (verified.length) {
       for (const text of [value.knowledge.title, value.knowledge.body, value.knowledge.scope,
         value.skill?.name, value.skill?.description, value.skill?.body]) append(text, verified.map(item => item.quote));

@@ -82,7 +82,7 @@ import { answerIndicatorInquiry, indicatorInquiryRefs } from './operations/indic
 import { governanceEvidenceName, governanceEvidenceNames, governanceReview } from './governance/governance-review.ts';
 import { governanceFacts, governanceScope } from './governance/governance-discussion.mjs';
 import { createModelSettings } from './assistants/model-settings.ts';
-import { modelParseAudit, runCoreMindJson } from './assistants/coremind-runtime.mjs';
+import { modelParseAudit, reachedReadLimit, runCoreMindJson } from './assistants/coremind-runtime.mjs';
 import { replyConflict } from './assistants/arithmetic.ts';
 import { createWorkReportWorkspace } from './work-reports/work-report.mjs';
 import { applyWeeklyEdits, departmentWeeklyView, personWeeklyView, projectWeeklyEvidence, projectWeeklyReportKind, projectWeeklyView, weeklyFactPath } from './operations/weekly-review.ts';
@@ -432,6 +432,8 @@ function readableRecords(user, records) {
   return readable.filter(r => withinRecordScope(r, id => readableIds.has(id)));
 }
 function visibleRecords(user, records) {
+  // 报价、治理等入口也会逐条核对可读与可编辑范围，索引只归本次读取的数组所有。
+  if (!workspaceRecordIndexes.has(records)) indexWorkspaceRecords(records);
   const visible = readableRecords(user, records);
   const allowed = new Set(visible.map(r => r.id));
   return visible.map(record => projectVisibleRecord(user, record, records, id => allowed.has(id)));
@@ -1008,7 +1010,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
   }
   function inquiryReadable(thread, records, user) {
     return thread?.kind === inquiryKind && thread.referenceIds.every(id => {
-      const target = records.find(item => item.id === id);
+      const target = recordById(records, id);
       return target && !target.deleted && !archivedForBusiness(target) && canRead(user, target, records);
     });
   }
@@ -1047,12 +1049,15 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       if (typeof value === 'string' && visibleIds.has(value)) historySourceIds.add(value);
       else if (value && typeof value === 'object') Object.values(value).forEach(item => collectSources(item, visibleIds));
     }
-    async function toolReadsStillMatch(user, workspace) {
+    async function toolReadsStillMatch(user, workspace, evidence) {
       if (!reads.length) return true;
       const latest = toolScope(user, workspace);
       for (const { name, args, fingerprint } of reads) {
         const tool = latest.tools.find(item => item.name === name);
-        if (!tool || digest(await tool.execute(...args)) !== fingerprint) return false;
+        if (!tool) return false;
+        const result = await tool.execute(...args);
+        if (digest(result) !== fingerprint) return false;
+        if (result && !result.isError) evidence?.push({ name, query: args[0], result });
       }
       return true;
     }
@@ -1103,13 +1108,30 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     const memoryReply = await memoryCommand(actor, input?.message, input?.requestId, false);
     const preferences = personalMemory.list(actor.id).filter(item => !item.pending).map(({ id, text }) => ({ id, text }));
     const saved = preferences.find(item => item.id === savedId);
+    const run = withModelAudit(actor, 'workbench', workbenchRuntimeOptions?.run);
+    async function answerFromTools(request, options) {
+      try {
+        return await run(request, options);
+      } catch (error) {
+        if (!reads.length || !reachedReadLimit(error)) throw error;
+        // 重新执行的是已登记的只读核对。结果发生变化时，不能继续使用旧资料。
+        const stream = currentAssistantStream();
+        stream?.signal.throwIfAborted();
+        const user = currentUser(), evidence = [];
+        if (!await toolReadsStillMatch(user, readWorkbench(user), evidence)) fail(409, '相关业务记录已更新，请重新提问。');
+        if (!evidence.length) throw error;
+        stream?.signal.throwIfAborted();
+        return run({ ...request, tools: [], input: { ...request.input, 本轮查询结果: evidence },
+          systemPrompt: request.systemPrompt + '\n已结束查询。只根据本轮查询结果回答，未核实的部分说明缺少什么依据。保持原有输出格式。' }, options);
+      }
+    }
     const reply = memoryReply ? { ...memoryReply, items: [], itemIds: [], personalCommand: true } : await answerWorkbench(input,
       { ...scope, tools, today: initial.desk.today, visibleIds: modelVisibleIds, offered, saved: saved?.text, savedId: saved?.id, preferences,
         observeMemoryIntent: diagnosis => store.audit(actor.id, 'assistant.memory.intent', 'workbench',
           ['invalid', 'clarify'].includes(diagnosis.action) ? '待核对' : '成功', JSON.stringify(diagnosis)),
         recallDocumentPreferences: query => personalMemory.recalledPreferences(actor.id, query) }, {
       ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...workbenchRuntimeOptions,
-      run: withModelAudit(actor, 'workbench', workbenchRuntimeOptions?.run),
+      run: answerFromTools,
       documentRun: withModelAudit(actor, 'workbench', workbenchRuntimeOptions?.run, false),
       intentRun: withModelAudit(actor, 'workbench.memory-intent', workbenchRuntimeOptions?.intentRun, false),
     });
@@ -1883,7 +1905,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         return send(200, thread.response);
       }
       if (route === '/api/indicator-inquiry' && ['GET', 'POST'].includes(req.method)) {
-        const records = store.records();
+        const records = indexedRecords();
         const input = req.method === 'GET' ? Object.fromEntries(requestUrl.searchParams) : await bodyOf(req);
         if (input.threadId !== undefined && (typeof input.threadId !== 'string' || !/^[a-f0-9-]{36}$/.test(input.threadId)))
           fail(400, '请选择有效的问数会话');
@@ -1911,7 +1933,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         if (previous && input.turnCount !== turns.length) fail(409, '会话已有新回答，请从最近问数重新打开');
         const bound = { ...selection, ...view.selected };
         const readableNow = () => {
-          const actor = store.session(token), all = store.records();
+          const actor = store.session(token), all = indexedRecords();
           if (actor?.id !== user.id) fail(401, '请重新登录后查询');
           if (previous && !inquiryReadable(previous, all, actor)) fail(403, '统计范围已更新，请重新选择指标和统计对象');
           return all.filter(item => canRead(actor, item, all));

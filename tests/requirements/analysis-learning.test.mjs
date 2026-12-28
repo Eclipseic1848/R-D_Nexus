@@ -70,6 +70,23 @@ function result() {
   };
 }
 
+test('提炼知识时原件编号和引文必须唯一对应本轮摘录，保存为本轮引用', async t => {
+  const response = result();
+  const { service, origin } = fixture(t, response);
+  const [first] = origin.assessment.evidence;
+  first.sourceId = '原件片段';
+  origin.assessment.evidence.push({ ...first, locator: '第 3 页', quote: '核对交付清单' });
+  response.knowledge.evidence = [{ sourceId: first.sourceId, quote: first.quote }];
+  const draft = await service.draft(owner, originRef);
+  assert.deepEqual(draft.knowledge.evidence, [{ ...first, sourceId: 'evidence-2', originalId: first.sourceId }]);
+  origin.assessment.evidence.push({ ...first, locator: '第 4 页' });
+  await assert.rejects(service.draft(owner, originRef), { status: 502 });
+  response.knowledge.evidence = [{ sourceId: '其他文件', quote: first.quote }];
+  await assert.rejects(service.draft(owner, originRef), { status: 502 });
+  response.knowledge.evidence = [{ quote: first.quote }];
+  await assert.rejects(service.draft(owner, originRef), { status: 502 });
+});
+
 test('草稿经确认才可复用，经办保留原文和版本记录', async t => {
   const { service, audits } = fixture(t, result());
   const draft = await withAssistantUsage(() => service.draft(owner, originRef));

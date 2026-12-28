@@ -90,6 +90,12 @@ const parseLabels = new Map([
   ['parsed', '对象已解析'], ['unparseable', '终稿不可解析为对象'], ['missing', '未收到终稿'],
   ['refusal', '供应商标记拒答'], ['transport', '供应商连接异常'], ['failed', '运行未完成'],
 ]);
+// 检索达到执行上限时，业务方可用已核实的资料收尾。费用、用量和工具错误仍按原错误处理。
+export function reachedReadLimit(error) {
+  return error?.code === 'budget_exceeded'
+    && ['toolCalls', 'steps', 'turns'].includes(error.runtime?.budgetExceeded?.dimension);
+}
+
 const budgetLabels = {
   turns: '模型轮数', steps: '运行步骤', toolCalls: '工具调用次数', toolFailures: '工具失败次数', tokens: '模型用量', costUsd: '模型费用',
 };

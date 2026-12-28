@@ -98,19 +98,16 @@ test('知识原件在办理中被换下时，请经办人重新查询', async ()
   assert.equal(saved.length, 0);
 });
 
-test('知识助手通过真实 CoreMind 处理格式修正后的虚构引用，再由模型按已读原文校准', async t => {
+async function withKnowledgeProvider(t, respond) {
   const requests = [];
   const provider = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     requests.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-    const i = requests.length;
-    const delta = i <= 2 ? { role: 'assistant', tool_calls: [{ index: 0, id: 'read-' + i, type: 'function',
-      function: { name: 'read_knowledge_source', arguments: JSON.stringify({ recordId: record.id, fileId: file.id, offset: (i - 1) * 8 }) } }] }
-      : { role: 'assistant', content: i === 3 ? '{"status":' : JSON.stringify(i === 4 ? invalid : { ...invalid, sourceIds: ['S13'] }) };
+    const delta = respond(requests.length);
     const frame = (part, reason) => 'data: ' + JSON.stringify({ id: 'kb', model: 'deepseek-flash', choices: [{ index: 0, delta: part, finish_reason: reason }] }) + '\n\n';
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    res.end(frame(delta, null) + frame({}, i <= 2 ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n');
+    res.end(frame(delta, null) + frame({}, delta.tool_calls ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n');
   });
   await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve));
   const root = await mkdtemp(join(tmpdir(), 'rd-knowledge-citations-'));
@@ -120,6 +117,49 @@ test('知识助手通过真实 CoreMind 处理格式修正后的虚构引用，�
     await rm(root, { recursive: true, force: true });
   });
   const { saved, ask } = setup(request => runCoreMindJson(request, { apiKey: '', dataRoot: root, baseUrl: 'http://127.0.0.1:' + provider.address().port + '/v1' }));
+  return { requests, saved, ask };
+}
+
+function readSource(turn, index = 0) {
+  return { index, id: 'read-' + turn + '-' + index, type: 'function', function: { name: 'read_knowledge_source',
+    arguments: JSON.stringify({ recordId: record.id, fileId: file.id, offset: ((turn + index - 1) % 2) * 8 }) } };
+}
+
+test('知识检索连续并行读取达到工具调用上限后只按本轮原文收尾，保留引用和办理记录', async t => {
+  const { requests, saved, ask } = await withKnowledgeProvider(t, i => i <= 5
+    ? { role: 'assistant', tool_calls: [readSource(i), readSource(i, 1)] }
+    : { role: 'assistant', content: JSON.stringify({ ...invalid, sourceIds: ['S13'] }) });
+  const result = await ask();
+  assert.equal(requests.length, 6);
+  assert.ok(!requests.at(-1).tools?.some(tool => ['search_knowledge', 'read_knowledge_source'].includes(tool.function.name)));
+  assert.match(JSON.stringify(requests.at(-1).messages), /availablePassages/u);
+  const answer = result.thread.messages.at(-1);
+  assert.equal(answer.knowledgeCitations[0].excerpt, file.excerpts[12].text);
+  assert.ok(answer.runtime.toolResults.length >= 8);
+  assert.equal(saved.length, 1);
+});
+
+test('未检索、中断或费用超限时不继续生成，收尾前复核原件权限', async () => {
+  for (const reason of ['未查询', '中止', '费用', '撤权', '附件变更']) {
+    const failure = Object.assign(new Error(reason), { code: reason === '中止' ? 'aborted' : 'budget_exceeded',
+      runtime: { budgetExceeded: { dimension: reason === '费用' ? 'costUsd' : 'toolCalls' } } });
+    let readable = true, calls = 0;
+    const { ask, saved, attachments } = setup(async ({ tools }) => {
+      calls++;
+      if (reason !== '未查询') await tools[1].execute({ recordId: record.id, fileId: file.id });
+      if (reason === '撤权') readable = false;
+      if (reason === '附件变更') attachments.delete(file.id);
+      throw failure;
+    }, () => readable);
+    await assert.rejects(ask(), error => ['撤权', '附件变更'].includes(reason) ? error.status === 409 : error === failure);
+    assert.equal(calls, 1);
+    assert.equal(saved.length, 0);
+  }
+});
+
+test('知识助手通过真实 CoreMind 处理格式修正后的虚构引用，再由模型按已读原文校准', async t => {
+  const { requests, saved, ask } = await withKnowledgeProvider(t, i => i <= 2 ? { role: 'assistant', tool_calls: [readSource(i)] }
+    : { role: 'assistant', content: i === 3 ? '{"status":' : JSON.stringify(i === 4 ? invalid : { ...invalid, sourceIds: ['S13'] }) });
   const result = await ask();
   assert.equal(requests.length, 5);
   const content = requests.at(-1).messages.at(-1).content;
