@@ -54,3 +54,33 @@ test('独立验收情形超过常规用例数时保留新增覆盖，不用重�
   const short = await draftFor(cases[0].quote, Array(10).fill(cases[0]));
   assert.equal(short.draft.testDesign.cases.length, 8);
 });
+
+test('多项操作共用同一预期片段时重查各自的结果原文，不认领无关的笼统状态', async () => {
+  const item = { title: '撤销后退款', quote: '撤销成功；退还原额度',
+    steps: '取消未提交订单。\n核对额度变化。', expected: '撤销成功，已退还原额度。',
+    coverage: [{ scenarioId: 1, step: '取消未提交订单。', expected: '撤销成功' },
+      { scenarioId: 2, step: '核对额度变化。', expected: '撤销成功' }] };
+  let repairs = 0;
+  const { draft } = await draftFor(item.quote, [item], input => {
+    repairs++;
+    assert.deepEqual(input.map(r => r.verifiedStep), item.steps.split('\n'));
+    assert.ok(input.every(r => !r.verifiedExpected));
+    return { quotes: [{ index: 0, expected: '撤销成功' }, { index: 1, expected: '已退还原额度' }] };
+  });
+  assert.equal(repairs, 1);
+  assert.deepEqual(draft.testDesign.cases[0].coverage.map(c => c.expected), ['撤销成功', '已退还原额度']);
+  const missing = await draftFor(item.quote, [item], () => ({ quotes: [
+    { index: 0, expected: '撤销成功' }, { index: 1, expected: '退款到账' },
+  ] }));
+  assert.deepEqual(missing.draft.testDesign.cases[0].coverage, [item.coverage[0]]);
+});
+
+test('多个不同输入的完整预期相同时保留各自步骤，不触发额外定位', async () => {
+  const item = { title: '拒绝无效值', quote: '拒绝空值；拒绝负数', steps: '不填数量。\n输入负数。', expected: '无法提交',
+    coverage: [{ scenarioId: 1, step: '不填数量。', expected: '无法提交' },
+      { scenarioId: 2, step: '输入负数。', expected: '无法提交' }] };
+  let calls = 0;
+  const { draft } = await draftFor(item.quote, [item], () => { calls++; return { quotes: [] }; });
+  assert.equal(calls, 0);
+  assert.deepEqual(draft.testDesign.cases[0].coverage, item.coverage);
+});

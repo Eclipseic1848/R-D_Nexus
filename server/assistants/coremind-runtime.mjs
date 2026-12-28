@@ -215,7 +215,7 @@ export async function runCoreMindJson(request, options = {}) {
 }
 
 async function runCoreMindAttempt({
-  assistantId, sessionId, systemPrompt, input, temperature = 0.2, skills = [], tools = /** @type {import('coremind-ai').CoreMindToolDefinition[]} */ ([]),
+  assistantId, sessionId, systemPrompt, input, temperature, skills = [], tools = /** @type {import('coremind-ai').CoreMindToolDefinition[]} */ ([]),
   preferredSkillId, previewText = /** @type {((value: Record<string, any>) => string | undefined) | undefined} */ (undefined),
 }, { apiKey, baseUrl, dataRoot = stateRoot() }, runTimeoutMs, analysisMethods) {
   const stream = currentAssistantStream();
@@ -361,9 +361,13 @@ async function runCoreMindAttempt({
       schemaVersion: 2,
       name: assistantId,
       provider,
-      agents: { [assistantId]: { systemPrompt: toModelRefText(instructions), tools: [], skills: [...standard.keys()] } },
+      agents: { [assistantId]: {
+        systemPrompt: toModelRefText(instructions), tools: [], skills: [...standard.keys()],
+        // 运行库从当前助手读取采样参数。未指定的请求沿用原有服务商设置。
+        ...(temperature !== undefined && { options: { temperature } }),
+      } },
       defaultAgent: assistantId,
-      options: { maxTokens: 7000, temperature, thinkingLevel: 'off' },
+      options: { maxTokens: 7000, thinkingLevel: 'off' },
       permissions: { mode: 'ask', workspaceOnly: true, network: 'deny' },
       runtime: { ...(assistantId === 'wence'
         ? { maxTurns: 16, maxSteps: 32, maxToolCalls: 24 }
