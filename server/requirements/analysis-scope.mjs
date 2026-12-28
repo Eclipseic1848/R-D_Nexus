@@ -25,22 +25,26 @@ export function deliveryOutline(materials) {
   if (materials.some(m => m.materialTruncated) || new Set(materials.map(m => m.materialId)).size !== 1) return;
   const found = [];
   for (const source of materials) {
-    const lines = source.text.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+    const raw = source.text.split(/\r?\n/u);
+    const rows = raw.flatMap((line, index) => line.trim() ? [index] : []);
+    const lines = rows.map(index => raw[index].trim());
     for (let i = 0; i < lines.length; i++) {
       const header = /^(?:(?:交付范围|交付清单|共计|共|合计)[：:\s]*)?(\d{1,2}|[二两三四五六七八九十])\s*[个套条项类种]?\s*(?:交付(?:成果|物|项)|产品线|独立需求|业务模块|服务包)/u.exec(lines[i]);
       if (!header) continue;
       const count = Number(header[1]) || '零一二三四五六七八九十'.indexOf(header[1].replace('两', '二'));
-      const titles = [];
+      const titles = [], positions = [];
       for (let j = i + 1; j < lines.length; j++) {
         const entry = /^(\d{1,2})(?:[、)）]\s*|[.．](?!\d)\s*|\s+|$)(.*)$/u.exec(lines[j]);
         if (!entry) continue;
         if (Number(entry[1]) !== titles.length + 1) { titles.length = 0; break; }
+        const number = rows[j];
         const name = entry[2] || lines[++j];
         if (!name || name.length > 60 || /^\d+$/u.test(name)) break;
         titles.push(name);
+        positions.push({ number, title: rows[j] });
       }
       if (count >= 2 && titles.length === count && new Set(titles).size === count) {
-        found.push({ sourceId: source.id, titles });
+        found.push({ sourceId: source.id, titles, positions });
       }
     }
   }
