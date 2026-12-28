@@ -1,3 +1,4 @@
+import { retiredAssignments } from './retired-assignments.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { createWorkReportWorkspace } from '../../server/work-reports/work-report.mjs';
@@ -94,7 +95,9 @@ export function inspectAnnualDatabase(file, batch) {
     }
     const records = readStoredRecords(db);
     const reports = createWorkReportWorkspace({ store: { db }, canRead, canWrite });
-    return checkAnnualCoverage(records, users, drafts, batch, reports, db);
+    const retired = retiredAssignments(db, records, batch);
+    return { ...checkAnnualCoverage(records, users, drafts, batch, reports, db),
+      retiredOpenTasks: retired.length, retiredAllocations: retired.reduce((sum, r) => sum + r.allocations.length, 0) };
   } finally {
     if (db.isTransaction) db.exec('ROLLBACK');
     db.close();

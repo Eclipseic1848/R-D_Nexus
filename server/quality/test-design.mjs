@@ -14,7 +14,7 @@ const quoteHeading = '验收条件原文\n';
 const stepsDivider = '\n\n操作步骤\n';
 const resultsDivider = '\n\n预期结果\n';
 const caseIdPrefix = 'TestCase-';
-const maxCases = 8;
+const defaultCaseCount = 8;
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const active = record => record && !record.archived && !record.deleted;
 const text = value => typeof value === 'string' ? value.trim() : '';
@@ -61,8 +61,10 @@ async function repairCoverage(cases, scopes, scenarios, execute) {
         || item.coverage.some(known => known.scenarioId === scenario.id)) return [];
       const [anchored] = verifiedCaseEvidence([{ ...claim, expected: item.expected }], item.steps, item.expected, scenarios);
       const expected = item.expected.includes(claim.expected) ? claim.expected : '';
-      if (anchored && expected) return [];
-      return [{ caseIndex, scenario, step: anchored?.step, expected }];
+      // 单看摘录成立、整份用例却没有该情形，说明多个情形认领了同一行。重新定位时不能预先锁定这一行。
+      const conflict = anchored && expected;
+      if (conflict && new Set(caseStepLines(item.steps)).size < 2) return [];
+      return [{ caseIndex, scenario, step: conflict ? undefined : anchored?.step, expected }];
     });
   });
   if (!repairs.length) return;
@@ -72,10 +74,10 @@ async function repairCoverage(cases, scopes, scenarios, execute) {
     ({ value } = await execute({
       assistantId: 'test-design-coverage',
       systemPrompt: '给已有用例定位验收依据。按对应验收情形选择操作整行的行号，并从预期摘录连续原文，保留用词和标点。'
-        + '已经核对的摘录直接沿用。找不到匹配的原文就省略该项。不要生成新的操作或预期。'
+        + '已经核对的摘录直接沿用。同一用例不同情形必须对应不同操作整行，不能选用无关步骤凑数。找不到匹配的原文就省略该项。不要生成新的操作或预期。'
         + '返回 JSON：{"quotes":[{"index":0,"stepLine":1,"expected":"预期连续原文"}]}。stepLine 从 1 开始。',
       input: repairs.map(({ caseIndex, scenario, step, expected }, index) => ({
-        index, scenario: scenario.quote, steps: caseStepLines(cases[caseIndex].steps).map((text, line) => ({ line: line + 1, text })),
+        index, caseIndex, scenario: scenario.quote, steps: caseStepLines(cases[caseIndex].steps).map((text, line) => ({ line: line + 1, text })),
         expected: cases[caseIndex].expected,
         ...(step && { verifiedStep: step }), ...(expected && { verifiedExpected: expected }),
       })),
@@ -86,6 +88,7 @@ async function repairCoverage(cases, scopes, scenarios, execute) {
   } finally {
     if (usage) usage.prediction = prediction;
   }
+  const proposed = cases.map(() => []);
   for (const entry of Array.isArray(value?.quotes) ? value.quotes : []) {
     const source = Number.isInteger(entry?.index) ? repairs[entry.index] : null;
     if (!source) continue;
@@ -94,7 +97,14 @@ async function repairCoverage(cases, scopes, scenarios, execute) {
     const [checked] = verifiedCaseEvidence([{ scenarioId: scenario.id, step,
       expected: source.expected || entry.expected }], item.steps, item.expected, scenarios);
     if (checked && !item.coverage.some(claim => claim.scenarioId === checked.scenarioId || claim.step.trim() === checked.step.trim())) {
-      item.coverage.push(checked);
+      proposed[caseIndex].push(checked);
+    }
+  }
+  // 先一起核对再采纳，返回顺序不能决定冲突步骤归谁。
+  for (const [index, candidates] of proposed.entries()) {
+    const item = cases[index];
+    for (const checked of verifiedCaseEvidence(candidates, item.steps, item.expected, scenarios)) {
+      if (!item.coverage.some(c => c.scenarioId === checked.scenarioId)) item.coverage.push(checked);
     }
   }
 }
@@ -122,6 +132,29 @@ export function testCaseDescriptionForRevision(description, acceptanceCriteria) 
   return acceptanceCriteria?.includes(quote) ? description : description.slice(index + 2);
 }
 
+// 历史评测与新草稿共用原文核对和选取规则。回放时不生成业务编号，也不发起模型调用。
+export function selectTestDesignCases(source, value) {
+  const rows = Array.isArray(value?.cases) ? value.cases : [];
+  const candidates = rows.flatMap(input => {
+    const fields = editableFields(input);
+    const quote = verifiedQuote(input?.quote, source.revision.acceptanceCriteria);
+    if (!fields || !quote) return [];
+    const item = { ...fields, quote,
+      coverage: verifiedCaseEvidence(input.coverage, fields.steps, fields.expected, source.scenarios) };
+    return [{ item, candidates: Array.isArray(input.coverage) ? input.coverage : [] }];
+  });
+  // 常规数量之外只保留确实补足独立情形的用例，重复结果不占用后续情形的位置。
+  const accepted = candidates.slice(0, defaultCaseCount);
+  const covered = new Set(accepted.flatMap(({ item }) => item.coverage.map(row => row.scenarioId)));
+  for (const candidate of candidates.slice(defaultCaseCount)) {
+    if (accepted.length >= source.scenarios.length) break;
+    if (!candidate.item.coverage.some(row => !covered.has(row.scenarioId))) continue;
+    accepted.push(candidate);
+    for (const row of candidate.item.coverage) covered.add(row.scenarioId);
+  }
+  return { accepted, rejected: rows.length - candidates.length, overLimit: candidates.length - accepted.length };
+}
+
 export async function generateTestDesign(args, { run, currentArgs } = {}) {
   const { revision, requirement, relations } = testDesignSource(args);
   const isCurrent = () => {
@@ -139,8 +172,8 @@ export async function generateTestDesign(args, { run, currentArgs } = {}) {
   const execute = run ?? (await import('../assistants/coremind-runtime.mjs')).runCoreMindJson;
   const { value, runtime } = await execute({
     assistantId: 'test-design', sessionId: id,
-    systemPrompt: '你是研发测试设计助手。按需求修订和列出的验收情形拟订 1 至 8 条可执行用例。并列条件分别设计操作和输入，steps 中每行只写一种具体操作和输入。'
-      + '在这 8 条内尽量覆盖每个验收情形。同一用例可以合并情形，每个情形都要有自己的操作和可观察的预期，仅将用例实际验证的情形列入 coverage。'
+    systemPrompt: '你是研发测试设计助手。按需求修订和列出的验收情形拟订可执行用例。通常合并为 1 至 ' + defaultCaseCount + ' 条，需要独立验证更多情形时可按情形各写一条。并列条件分别设计操作和输入，steps 中每行只写一种具体操作和输入。'
+      + '逐项核对所有验收情形，分别观察的状态、时点和字段分行写步骤，不要用同一句操作同时验证多个情形。同一用例可以合并情形，每个情形都要有自己的操作和可观察的预期，仅将用例实际验证的情形列入 coverage。'
       + '状态类用例写清如何建立初始状态、执行操作并观察结果，分别换行。次数、时限和上下限按验收原文的对象实测：步骤说明在哪里计数或计时，预期给出同一对象的数值。'
       + '如果验收限制的是动作次数，请观察该动作的实际发生次数；去重后的记录条数或最终状态无法单独证明次数。'
       + '每条用例先逐字引用 acceptanceCriteria 的连续原文，最长 160 字，再写标题、步骤和预期。coverage 的每条对应 scenarios 中一个情形。'
@@ -153,17 +186,10 @@ export async function generateTestDesign(args, { run, currentArgs } = {}) {
     input: source,
   });
   if (currentArgs && !isCurrent()) fail(409, '测试设计依据已有更新，请重新打开');
-  const accepted = (Array.isArray(value?.cases) ? value.cases : []).flatMap(input => {
-    const fields = editableFields(input);
-    const quote = verifiedQuote(input?.quote, source.revision.acceptanceCriteria);
-    if (!fields || !quote) return [];
-    const item = { id: caseIdPrefix + randomUUID(), ...fields, quote,
-      coverage: verifiedCaseEvidence(input.coverage, fields.steps, fields.expected, source.scenarios) };
-    return [{ item, candidates: Array.isArray(input.coverage) ? input.coverage : [] }];
-  }).slice(0, maxCases);
-  const cases = accepted.map(({ item }) => item);
+  const { accepted } = selectTestDesignCases(source, value);
+  const cases = accepted.map(({ item }) => ({ id: caseIdPrefix + randomUUID(), ...item }));
   if (!cases.length) fail(502, '未整理出可核对验收条件的用例，请重新拟订');
-  await repairCoverage(cases, accepted.map(({ candidates }) => candidates), source.scenarios, execute);
+  await repairCoverage(cases, accepted.map(row => row.candidates), source.scenarios, execute);
   if (currentArgs && !isCurrent()) fail(409, '测试设计依据已有更新，请重新打开');
   return {
     id, role: 'assistant', content: `已拟订 ${cases.length} 条测试用例。`, steps: [], runtime,
@@ -212,7 +238,7 @@ export function testDesignRevision(args, source, fields = {}) {
   return {
     previous: { testDesign: { ...design, cases, included: selected }, operations: caseOperations(cases, relations) },
     facts: { revision: design.revision, requirement: design.requirement, scenarios: design.scenarios, cases },
-    format: '按问题答复。如需修订用例，changes 是数组。新增用例给出 title、quote、steps、expected、coverage，quote 必须是验收条件的连续原文。边界情况只把修订已有的行为写为预期；修订未约定的处理方式如实写待确认。需要核对原句时，在本轮调用 read_review_record 再完成改稿。修改既有用例给出 id 及仅需改动的 title、steps、expected 或 coverage。可用 action 标明 add 或 update。只说明本次具体变动，已保留的用例由清单展示。只改预期时不能重写步骤或新增用例。纯追问返回空数组。',
+    format: '按问题答复。如需修订用例，changes 是数组。新增用例给出 title、quote、steps、expected、coverage，quote 必须是验收条件的连续原文。边界情况只把修订已有的行为写为预期；修订未约定的处理方式如实写待确认。需要核对原句时，在本轮调用 read_review_record 再完成改稿。修改既有用例给出 id 及仅需改动的 title、steps、expected 或 coverage。可用 action 标明 add 或 update。只说明本次具体变动，已保留的用例由清单展示。只改预期时不能重写步骤或新增用例。修订操作或预期时同时核对已有 coverage，保留仍有效的对应关系。每个情形要逐字引用不同的操作整行和预期中的连续原文。纯追问返回空数组。',
     apply(changes) {
       if (!Array.isArray(changes)) fail(502, '用例修改内容不完整，请重试');
       if (!changes.length) return null;

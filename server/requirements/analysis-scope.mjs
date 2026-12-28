@@ -1,3 +1,5 @@
+import { whitespace } from './evidence-location.ts';
+
 // 同份附件里既有旧条款又有替代条款时，只在用户明确要求按有效版本办理时缩小范围。
 // 只认段首独立版本标识和紧随其后的条款名，保留单段混排、同名歧义和跨文件对照。
 const edition = /^(?:【|\[)?(已?(?:作废|废止|失效)|现行|生效|有效)(?:版本?)?(?:】|\])?[。；;：:\s]+([^：:\n。]{1,80})[：:]/u;
@@ -43,4 +45,26 @@ export function deliveryOutline(materials) {
     }
   }
   return found.length === 1 ? found[0] : undefined;
+}
+
+// 目录定义的主项优先，再按原件位置排列。仅删除同处、同字段且完整包含的重复摘录。
+export function orderOutlineEvidence(items, outline, sources) {
+  const pages = new Map([...sources].map(([id, source], index) => [id, { index, text: whitespace(source.text) }]));
+  for (const item of items) {
+    if (!outline.titles.includes(item.title)) continue;
+    const entries = item.evidence.map(ref => {
+      const page = pages.get(ref.sourceId);
+      const quote = whitespace(ref.quote);
+      const start = page.text.indexOf(quote);
+      const primary = ref.sourceId === outline.sourceId && quote.includes(item.title);
+      return { ref, quote, primary, page, start, unique: start >= 0 && start === page.text.lastIndexOf(quote) };
+    });
+    item.evidence = entries.filter(entry => !entry.unique || !entries.some(other =>
+      other.unique && other.page === entry.page && other.ref.locator === entry.ref.locator
+      && other.quote.length > entry.quote.length && other.quote.includes(entry.quote)
+      && entry.ref.fields.every(field => other.ref.fields.includes(field))))
+      .sort((a, b) => Number(b.primary) - Number(a.primary) || a.page.index - b.page.index
+        || a.start - b.start || b.quote.length - a.quote.length)
+      .map(entry => entry.ref);
+  }
 }

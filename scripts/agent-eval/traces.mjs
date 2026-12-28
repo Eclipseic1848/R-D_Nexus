@@ -6,7 +6,7 @@ import { parseModelContent } from '../../server/assistants/coremind-runtime.mjs'
 import { fromModelRefText, mapJsonRefs } from '../../server/assistants/coremind-record-refs.mjs';
 import { changeMarkdownField, restoreModelText, streamedFields } from '../../server/assistants/model-stream.mjs';
 import { analyzeRequirement } from '../../server/requirements/requirement-analysis.mjs';
-import { verifiedCaseEvidence } from '../../shared/quality/test-design-coverage.ts';
+import { selectTestDesignCases } from '../../server/quality/test-design.mjs';
 import { comparePlanDraft, compareTestDraft, compareTurnOutcomes, planSources } from './draft-outcomes.mjs';
 import { draftReader } from './draft-scope.mjs';
 import { parseStoredThread } from './history.mjs';
@@ -69,21 +69,15 @@ function checkKnowledge(turn, value, counts) {
 function checkTestDesign(input, value, counts) {
   const criteria = input.revision?.acceptanceCriteria;
   if (!hasText(criteria) || !Array.isArray(input.scenarios)) { increment(counts, 'testDesignUnsupported'); return; }
-  let accepted = 0;
-  for (const row of Array.isArray(value.cases) ? value.cases : []) {
-    const valid = hasText(row?.quote) && row.quote.trim().length <= 160 && criteria.includes(row.quote.trim())
-      && hasText(row.title) && row.title.trim().length <= 160 && hasText(row.steps) && row.steps.trim().length <= 2000
-      && hasText(row.expected) && row.expected.trim().length <= 2000;
-    if (!valid) { increment(counts, 'testCasesRejected'); continue; }
-    if (accepted >= 8) { increment(counts, 'testCasesOverLimit'); continue; }
-    accepted++;
+  const { accepted, rejected, overLimit } = selectTestDesignCases(input, value);
+  if (rejected) increment(counts, 'testCasesRejected', rejected);
+  if (overLimit) increment(counts, 'testCasesOverLimit', overLimit);
+  for (const { item, candidates } of accepted) {
     increment(counts, 'testCasesWithOriginalQuoteAndSteps');
-    if (Array.isArray(row.coverage)) {
-      increment(counts, 'testCoverageClaimed', row.coverage.length);
-      increment(counts, 'testCoverageVerified', verifiedCaseEvidence(row.coverage, row.steps, row.expected, input.scenarios).length);
-    }
+    increment(counts, 'testCoverageClaimed', candidates.length);
+    increment(counts, 'testCoverageVerified', item.coverage.length);
   }
-  increment(counts, accepted ? 'testDesignContractPassed' : 'testDesignContractFailed');
+  increment(counts, accepted.length ? 'testDesignContractPassed' : 'testDesignContractFailed');
 }
 
 function checkPlanEvidence(turn, value, counts) {

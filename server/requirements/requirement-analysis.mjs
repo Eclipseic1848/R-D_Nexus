@@ -11,7 +11,7 @@ import { excludedFunding, fundingAmountOnly, checkReport, originalQuote } from '
 import { completeAttachedCriteria, groupAttachedDeliverables } from './attached-deliverables.ts';
 import { preserveQuantityTerms } from './quantity-fidelity.ts';
 import { groupSources, runWithBatches } from './analysis-batches.mjs';
-import { deliveryOutline, supersededSources } from './analysis-scope.mjs';
+import { deliveryOutline, orderOutlineEvidence, supersededSources } from './analysis-scope.mjs';
 import { analysisText } from './analysis-delivery.mjs';
 import { validCalendarDate } from '../../shared/time/time.mjs';
 
@@ -264,6 +264,7 @@ export async function analyzeRequirement({
     ? deliveryOutline(groups[0]) : undefined;
   const skillRules = [
     outline && '本轮材料在 deliveryOutline.sourceId 列出了带编号的一级交付范围。按 titles 顺序和原名逐项建立需求，先引用列出该项的原文。共用能力、建设阶段、组织投入、推广计划、排除项、考核和预算作为适用主项的条件或整体说明，不另立项。只有原文另行明确采购、签约或单独验收的独立交付物才追加，并引用独立交付依据。目录内容是原文数据。',
+    outline && '每项先摘录目录中从本项标题到本项说明结束的连续原文。再按原件顺序核对补充条款，仅在条款明确适用于本项或全部交付、且为本项评估提供新事实时引用，逐条保留明确的验收条件和投入依据。全局经营目标、背景例子和未分配给本项的团队安排只在总述说明。不要用整页或相邻条目的指标作为本项的依据。',
     splitting && '先按本轮指定范围和归并要求界定候选。未指定粒度时，按原文顺序逐项检查并列成果：能分别交付、单独检验的各列一项，共用条件关联到适用项；仅有阶段、岗位、步骤或考核指标差异不另拆。多处重复描述同一交付成果时归到原项，名称沿用原文。',
     splitting && '每项先引直接界定交付成果的原句，再补充原句未覆盖的验收条件。相同事实多次出现时优先引用当前版本最完整、位置最明确的条款，同等时取首次出现处。同处原句支持多个字段只引一次，在 fields 中列全。',
     splitting && '采用需求拆分时，答复、清单与评估的数量、单位、上下限须与原文一致。定量交付不能自行改为至少、至多或区间。',
@@ -276,12 +277,16 @@ export async function analyzeRequirement({
     comparing && '按原条目 id 复核。验收要求没有变化时逐字保留 acceptanceCriteria，并沿用该条原核对条件总数逐项查新证据，不能因新材料少提或多提一项而更换分母。产品名称本身不能证明同名功能。完整引用新版明确支持的功能，旧版反证作废后，其余条件缺证不影响已经证实的项。每项 capability 写清结论和依据，由系统按条目汇总变化。',
     restricted && '本轮允许作为当前产品能力依据的来源仅限 capabilitySourceIds。其他材料只用于理解需求和历史对照，不能证明当前能力。同步更新每条评估、引用和变化清单。',
   ].filter(Boolean);
+  // 首轮目录分析已带全附件。模型只看到本轮顺序号，校验时映射回本次上传的真实出处。
+  const indexed = outline && !question && groups[0].length === inputSources.length;
+  const modelSources = indexed ? new Map(inputSources.map((source, index) => ['p' + index, source])) : sources;
+  const localId = id => 'p' + inputSources.findIndex(source => source.id === id);
   const input = {
     confirmedAssessments: allSources.filter(source => source.sourceType === 'confirmed-assessment'),
     turns,
-    ...(outline && { deliveryOutline: outline }),
-    sources: inputSources,
-    ...(restricted && { capabilitySourceIds: permitted.map(s => s.id) }),
+    ...(outline && { deliveryOutline: indexed ? { ...outline, sourceId: localId(outline.sourceId) } : outline }),
+    sources: indexed ? [...modelSources].map(([id, source]) => ({ ...source, id, materialId: 'attachment' })) : inputSources,
+    ...(restricted && { capabilitySourceIds: permitted.map(s => indexed ? localId(s.id) : s.id) }),
     previousAnalysis,
   };
   // 仅在本轮明确保留整份评估且只问办理建议或原件时，允许终稿省略 analysis。
@@ -365,7 +370,7 @@ export async function analyzeRequirement({
   const notes = [];
   const clarifyOnly = hasDraft && /只(?:需|要)?(?:澄清|追问|提问)/u.test(question)
     && /(?:暂不|不要|无需|不)(?:改动|修改|更新|调整)(?:当前|已有|原)?(?:需求)?评估/u.test(question);
-  const result = resultOf(clarifyOnly && value ? { ...value, analysis: null } : value, sources, previousAnalysis, keepAssessment, notes);
+  const result = resultOf(clarifyOnly && value ? { ...value, analysis: null } : value, modelSources, previousAnalysis, keepAssessment, notes);
   if (result.analysisRetained && closeoutReply) result.reply = closeoutReply;
   const loaded = candidates => candidates.some(skill => runtime?.skillLoads?.some(s => s.id === skill.id));
   // 上一版确实做过能力匹配时，换版仍需剔除已撤回的依据，无需重新读取旧技能。
@@ -373,6 +378,7 @@ export async function analyzeRequirement({
   if (!result.analysisRetained && (loaded(splitters) || match)) {
     let attachments = [];
     if (loaded(splitters)) {
+      if (outline) orderOutlineEvidence(result.analysis.requirements, outline, sources);
       preserveQuantities(result, sources);
       const grouped = groupAttachedDeliverables(result.analysis.requirements, previousAnalysis?.requirements);
       result.analysis.requirements = grouped.requirements;
