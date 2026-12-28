@@ -432,6 +432,8 @@ function readableRecords(user, records) {
   return readable.filter(r => withinRecordScope(r, id => readableIds.has(id)));
 }
 function visibleRecords(user, records) {
+  // 报价、治理等入口也会逐条核对可读与可编辑范围，索引只归本次读取的数组所有。
+  if (!workspaceRecordIndexes.has(records)) indexWorkspaceRecords(records);
   const visible = readableRecords(user, records);
   const allowed = new Set(visible.map(r => r.id));
   return visible.map(record => projectVisibleRecord(user, record, records, id => allowed.has(id)));
@@ -1008,7 +1010,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
   }
   function inquiryReadable(thread, records, user) {
     return thread?.kind === inquiryKind && thread.referenceIds.every(id => {
-      const target = records.find(item => item.id === id);
+      const target = recordById(records, id);
       return target && !target.deleted && !archivedForBusiness(target) && canRead(user, target, records);
     });
   }
@@ -1883,7 +1885,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         return send(200, thread.response);
       }
       if (route === '/api/indicator-inquiry' && ['GET', 'POST'].includes(req.method)) {
-        const records = store.records();
+        const records = indexedRecords();
         const input = req.method === 'GET' ? Object.fromEntries(requestUrl.searchParams) : await bodyOf(req);
         if (input.threadId !== undefined && (typeof input.threadId !== 'string' || !/^[a-f0-9-]{36}$/.test(input.threadId)))
           fail(400, '请选择有效的问数会话');
@@ -1911,7 +1913,7 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
         if (previous && input.turnCount !== turns.length) fail(409, '会话已有新回答，请从最近问数重新打开');
         const bound = { ...selection, ...view.selected };
         const readableNow = () => {
-          const actor = store.session(token), all = store.records();
+          const actor = store.session(token), all = indexedRecords();
           if (actor?.id !== user.id) fail(401, '请重新登录后查询');
           if (previous && !inquiryReadable(previous, all, actor)) fail(403, '统计范围已更新，请重新选择指标和统计对象');
           return all.filter(item => canRead(actor, item, all));

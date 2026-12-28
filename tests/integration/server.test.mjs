@@ -1210,6 +1210,34 @@ test('经营问数沿已发布快照回查原记录，来源撤权后同步收�
   } finally { await running.app.close(); }
 });
 
+test('报价准备和经营问数在同次读取中只汇总一次需求关联，下一次重新核对权限', async t => {
+  const seed = () => [...fixture(), row('Opportunity', 'SCOPE-OP', { ownedBy: 'PERSON-CHEN' }),
+    ...Array.from({ length: 12 }, (_, i) => row('Requirement', 'SCOPE-REQ-' + i, { ownedBy: 'PERSON-CHEN' }))];
+  const running = await start(':memory:', seed);
+  t.after(() => running.app.close());
+  const member = running.client();
+  await login(member, 'member');
+  const store = running.app.store, load = store.records;
+  let counts = [];
+  t.mock.method(store, 'records', () => {
+    const rows = load();
+    const count = t.mock.fn(Array.prototype.flatMap);
+    Object.defineProperty(rows, 'flatMap', { value: count });
+    counts.push(count);
+    return rows;
+  });
+  const quote = '/api/quote-preparation?opportunityId=SCOPE-OP';
+  for (const path of [quote, '/api/indicator-inquiry']) {
+    counts = [];
+    const result = await member(path);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.ok(counts.length);
+    for (const fn of counts) assert.ok(fn.mock.callCount() <= 1, path + ' 重复扫描 ' + fn.mock.callCount() + ' 次');
+  }
+  store.save([row('Opportunity', 'SCOPE-OP', { ownedBy: 'PERSON-ADMIN', securityLevel: 'restricted' })]);
+  assert.equal((await member(quote)).status, 403);
+});
+
 test('报价经办人保存和调整草稿，主管批准后明细随报价版本保留', async () => {
   const endpoint = '/api/quote-preparation';
   const seed = () => [
