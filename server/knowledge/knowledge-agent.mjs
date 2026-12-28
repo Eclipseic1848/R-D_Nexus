@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { defineTool } from 'coremind-ai';
-import { modelReplyExample } from '../assistants/coremind-runtime.mjs';
+import { modelReplyExample, reachedReadLimit } from '../assistants/coremind-runtime.mjs';
 import { currentAssistantStream, currentAssistantUsage } from '../assistants/assistant-stream.mjs';
 import { visibleThread } from '../assistants/assistant.mjs';
 import { distinctKnowledgeHits, recordPassages, searchKnowledgePassages } from './knowledge-search.mjs';
@@ -258,8 +258,7 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
     ({ value, runtime } = await run(request, { dataRoot }));
   } catch (error) {
     // 并行检索可能在已读到原文后触及调用上限。只用本轮材料收尾，不再开放检索工具。
-    if (!queried || error?.code !== 'budget_exceeded'
-      || !['toolCalls', 'steps', 'turns'].includes(error.runtime?.budgetExceeded?.dimension)) throw error;
+    if (!queried || !reachedReadLimit(error)) throw error;
     currentAssistantStream()?.signal.throwIfAborted();
     runtime = error.runtime;
     finishFromPassages = true;

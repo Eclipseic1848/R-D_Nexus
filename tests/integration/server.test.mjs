@@ -47,6 +47,36 @@ async function login(client, username, password = fixturePassword) {
   assert.equal(response.status, 200); assert.match(response.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/); return response.body.user;
 }
 
+test('工作台检索用尽调用次数后只按重新核对过的资料收尾，撤权和无读取时不补答', async t => {
+  let mode = '正常', finalCalls = 0;
+  const run = async ({ tools, input }) => {
+    if (input.本轮查询结果) {
+      finalCalls++;
+      assert.deepEqual(tools, []);
+      assert.deepEqual(input.本轮查询结果[0].result.itemIds, ['TASK-A']);
+      return { value: { message: '请核对验收报告。', reportIntent: 'none', itemIds: ['TASK-A', 'PRIVATE-001'] } };
+    }
+    if (mode !== '未查') await tools.find(tool => tool.name === 'read_my_inbox').execute({ scope: 'all' });
+    if (mode === '撤权') running.app.store.save([row('Task', 'TASK-A', { ownedBy: 'PERSON-ADMIN', securityLevel: 'restricted' })]);
+    throw Object.assign(new Error('本轮处理未完成'), { status: 502, code: 'budget_exceeded',
+      runtime: { budgetExceeded: { dimension: 'toolCalls' } } });
+  };
+  const running = await listen(createApp({ filename: ':memory:', seed: fixture, initialPassword: fixturePassword,
+    workbenchRuntimeOptions: { intentRun: memoryIntentFixture, run } }));
+  t.after(() => running.app.close());
+  const member = running.client();
+  await login(member, 'member');
+  const ask = () => member('/api/workbench/chat', 'POST', { message: '我有哪些待办？' });
+  const response = await ask();
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.deepEqual(response.body.itemIds, ['TASK-A']);
+  mode = '未查';
+  assert.equal((await ask()).status, 502);
+  mode = '撤权';
+  assert.equal((await ask()).status, 409);
+  assert.equal(finalCalls, 1);
+});
+
 test('工作台每轮调用模型，用授权工具查日报、待办和业务记录，核对回复依据', async t => {
   let respond;
   let calls = 0;

@@ -82,7 +82,7 @@ import { answerIndicatorInquiry, indicatorInquiryRefs } from './operations/indic
 import { governanceEvidenceName, governanceEvidenceNames, governanceReview } from './governance/governance-review.ts';
 import { governanceFacts, governanceScope } from './governance/governance-discussion.mjs';
 import { createModelSettings } from './assistants/model-settings.ts';
-import { modelParseAudit, runCoreMindJson } from './assistants/coremind-runtime.mjs';
+import { modelParseAudit, reachedReadLimit, runCoreMindJson } from './assistants/coremind-runtime.mjs';
 import { replyConflict } from './assistants/arithmetic.ts';
 import { createWorkReportWorkspace } from './work-reports/work-report.mjs';
 import { applyWeeklyEdits, departmentWeeklyView, personWeeklyView, projectWeeklyEvidence, projectWeeklyReportKind, projectWeeklyView, weeklyFactPath } from './operations/weekly-review.ts';
@@ -1049,12 +1049,15 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
       if (typeof value === 'string' && visibleIds.has(value)) historySourceIds.add(value);
       else if (value && typeof value === 'object') Object.values(value).forEach(item => collectSources(item, visibleIds));
     }
-    async function toolReadsStillMatch(user, workspace) {
+    async function toolReadsStillMatch(user, workspace, evidence) {
       if (!reads.length) return true;
       const latest = toolScope(user, workspace);
       for (const { name, args, fingerprint } of reads) {
         const tool = latest.tools.find(item => item.name === name);
-        if (!tool || digest(await tool.execute(...args)) !== fingerprint) return false;
+        if (!tool) return false;
+        const result = await tool.execute(...args);
+        if (digest(result) !== fingerprint) return false;
+        if (result && !result.isError) evidence?.push({ name, query: args[0], result });
       }
       return true;
     }
@@ -1105,13 +1108,30 @@ export function createApp({ seed, memoryBackend = createHindsightMemory(), wekno
     const memoryReply = await memoryCommand(actor, input?.message, input?.requestId, false);
     const preferences = personalMemory.list(actor.id).filter(item => !item.pending).map(({ id, text }) => ({ id, text }));
     const saved = preferences.find(item => item.id === savedId);
+    const run = withModelAudit(actor, 'workbench', workbenchRuntimeOptions?.run);
+    async function answerFromTools(request, options) {
+      try {
+        return await run(request, options);
+      } catch (error) {
+        if (!reads.length || !reachedReadLimit(error)) throw error;
+        // 重新执行的是已登记的只读核对。结果发生变化时，不能继续使用旧资料。
+        const stream = currentAssistantStream();
+        stream?.signal.throwIfAborted();
+        const user = currentUser(), evidence = [];
+        if (!await toolReadsStillMatch(user, readWorkbench(user), evidence)) fail(409, '相关业务记录已更新，请重新提问。');
+        if (!evidence.length) throw error;
+        stream?.signal.throwIfAborted();
+        return run({ ...request, tools: [], input: { ...request.input, 本轮查询结果: evidence },
+          systemPrompt: request.systemPrompt + '\n已结束查询。只根据本轮查询结果回答，未核实的部分说明缺少什么依据。保持原有输出格式。' }, options);
+      }
+    }
     const reply = memoryReply ? { ...memoryReply, items: [], itemIds: [], personalCommand: true } : await answerWorkbench(input,
       { ...scope, tools, today: initial.desk.today, visibleIds: modelVisibleIds, offered, saved: saved?.text, savedId: saved?.id, preferences,
         observeMemoryIntent: diagnosis => store.audit(actor.id, 'assistant.memory.intent', 'workbench',
           ['invalid', 'clarify'].includes(diagnosis.action) ? '待核对' : '成功', JSON.stringify(diagnosis)),
         recallDocumentPreferences: query => personalMemory.recalledPreferences(actor.id, query) }, {
       ...(workDatabase && { dataRoot: resolve(dirname(filename), 'coremind') }), ...workbenchRuntimeOptions,
-      run: withModelAudit(actor, 'workbench', workbenchRuntimeOptions?.run),
+      run: answerFromTools,
       documentRun: withModelAudit(actor, 'workbench', workbenchRuntimeOptions?.run, false),
       intentRun: withModelAudit(actor, 'workbench.memory-intent', workbenchRuntimeOptions?.intentRun, false),
     });
