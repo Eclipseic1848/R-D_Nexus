@@ -1024,7 +1024,10 @@ export function App() {
     browseSkills={() => browseSkills('analysis')} skillReturned={params.get('skillBack') === '1'} clearSkillLink={() => updateParams({ skill: '', skillBack: '' })}
     canMaintainSkills={Boolean(state.canMaintainSkills)}
     entryId={params.get('draft') || route} analysisDrafts={analysisDrafts}
-    onThreadDeleted={() => navigate('analysis')}
+    onThreadDeleted={() => {
+      // 删除回执可能晚于页面切换，只在原对话内打开空白分析。
+      if (readWorkspaceHash(window.location.hash).route === route) navigate('analysis');
+    }}
     refreshWorkspace={() => refresh().catch(failure => setToast(failure.message, true))} openRecord={open} />}
 
   {versionRequirementId && !invalidRouteReturn && <ProductVersionPlanning key={versionRequirementId} requirementId={versionRequirementId} openRecord={open}

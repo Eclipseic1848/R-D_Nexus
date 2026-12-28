@@ -273,10 +273,15 @@ test('需求可打开本人原会话并下载原件，删除对话后正式采�
   await resume.click();
   await page.getByRole('log', { name: '对话消息' }).getByText('请核对巡检需求定稿', { exact: true }).waitFor();
   page.once('dialog', native => native.accept());
+  // 删除已生效，但回执到达浏览器之前，经办人已返回需求详情。
+  await page.route('**/api/assistant/history/' + threadId, async route => {
+    const response = await route.fetch();
+    await page.goto(requirementUrl);
+    await route.fulfill({ response });
+  }, { times: 1 });
   const deletion = page.waitForResponse(response => response.request().method() === 'DELETE' && response.url().endsWith('/assistant/history/' + threadId));
   await page.getByRole('button', { name: '删除对话 · 巡检设备需求原文', exact: true }).click();
   assert.equal((await deletion).status(), 200);
-  await page.goto(requirementUrl);
   await basis.getByText('请核对巡检需求定稿', { exact: true }).waitFor();
   assert.equal(await resume.count(), 0);
   await basis.getByText('查看预计工时依据', { exact: true }).click();
