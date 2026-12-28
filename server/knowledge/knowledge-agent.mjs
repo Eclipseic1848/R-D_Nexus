@@ -252,12 +252,26 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
     previewText: value => supported(value) ? answerFromEvidence(value).answer : undefined,
     input: { question, history, ...(context && { context: { recordId: context.id, title: title(context) } }) } };
   currentAssistantStream()?.setPreviewCheck(() => { currentScope(); checkConversation(); return true; });
-  let { value, runtime } = await run(request, { dataRoot });
+  let value, runtime;
+  let finishFromPassages = false;
+  try {
+    ({ value, runtime } = await run(request, { dataRoot }));
+  } catch (error) {
+    // 并行检索可能在已读到原文后触及调用上限。只用本轮材料收尾，不再开放检索工具。
+    if (!queried || error?.code !== 'budget_exceeded'
+      || !['toolCalls', 'steps', 'turns'].includes(error.runtime?.budgetExceeded?.dimension)) throw error;
+    currentAssistantStream()?.signal.throwIfAborted();
+    runtime = error.runtime;
+    finishFromPassages = true;
+  }
   if (!supported(value)) {
-    currentScope();
+    const scope = currentScope();
     checkConversation();
+    if (finishFromPassages && runtime.skillLoads?.length
+      && !canReadSkillHistory(scope.actor, { reuse: { skills: runtime.skillLoads } }, scope.records))
+      fail(403, '办理方法的来源权限已变化，请重新办理');
     const needsSearch = !queried;
-    const previousSources = history.findLast(message => message.role === 'assistant')?.sources ?? [];
+    const previousSources = finishFromPassages ? [] : history.findLast(message => message.role === 'assistant')?.sources ?? [];
     for (const source of previousSources.slice(0, 2)) {
       if (![...citations.values()].some(hit => hit.recordId === source.recordId && hit.fileId === source.fileId && hit.location === source.location))
         await tools[1].execute(source);
@@ -268,9 +282,11 @@ export async function chatWithKnowledge(input, { store, currentUser, canRead, re
     }
     currentScope();
     checkConversation();
-    const availablePassages = [...citations].map(([id, { recordName, revision, fileName, location, excerpt }]) => ({ id, recordName, revision, fileName, location, excerpt }));
-    const corrected = await run({ ...request, sessionId: randomUUID(), systemPrompt: request.systemPrompt +
-      '\n重新核对本轮检索结果。availablePassages 列出当前账号在本轮实际查到的原文；可按名称或同义词继续查找。逐字复制支持结论的段落 id。没有可用依据或原件时，直接说明本轮未找到，返回 not_found 和空 sourceIds。',
+    const availablePassages = [...citations].map(([key, { recordName, revision, fileName, location, excerpt }]) => ({ id: key, recordName, revision, fileName, location, excerpt }));
+    const instruction = finishFromPassages ? '检索已结束，只按这些原文回答，不再查找。' : '可按名称或同义词继续查找。';
+    const corrected = await run({ ...request, tools: finishFromPassages ? [] : tools, sessionId: randomUUID(), systemPrompt: request.systemPrompt +
+      '\n重新核对本轮检索结果。availablePassages 列出当前账号在本轮实际查到的原文。' + instruction +
+      '逐字复制支持结论的段落 id。没有可用依据或原件时，直接说明本轮未找到，返回 not_found 和空 sourceIds。',
       input: { ...request.input, previousAnswer: text(value?.answer), previousSourceIds: value?.sourceIds, availablePassages } }, { dataRoot });
     value = corrected.value;
     if (corrected.runtime) runtime = { ...corrected.runtime, sourceRunId: runtime?.runId,
