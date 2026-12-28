@@ -129,7 +129,8 @@ export function useAssistantStream(scopeKey = '', finishOnLeave = false) {
       if (current.current === turn) {
         const done = output.complete(finalText(result));
         if (done) {
-          update(view => ({ ...view, finishing: true }));
+          // 服务端已经返回终稿，剩下的只有本机逐字展示。
+          update(view => ({ ...view, finishing: true, status: '答复已生成' }));
           await done;
         }
       }
@@ -179,7 +180,7 @@ export function AssistantStreamFeedback({ stream, inComposer = false }) {
   if (!stream.status) return null;
   return <div ref={panel} className="assistant-stream-feedback">
     <div className="assistant-stream-line">
-      <AssistantProcessTrace trace={stream.trace} status={stream.status} running={stream.running} />
+      <AssistantProcessTrace trace={stream.trace} status={stream.status} running={stream.running && !stream.finishing} />
       {stream.running && !inComposer && <ComposerAction stream={stream} />}
     </div>
     {stream.guides?.map((text, index) => <p className="assistant-guide" key={index}>补充要求 · {text}</p>)}
