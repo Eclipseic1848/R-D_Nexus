@@ -105,3 +105,34 @@ test('多批相同业务字段顺序变化不额外拆项，同名不同范围�
   });
   assert.deepEqual(analysis.requirements.map(x => [x.scope, x.evidence.length]), [['原件', 2], ['复印件', 1]]);
 });
+
+test('同一目录独立上传两次，模型看到稳定位置，保存时各指向本次原件，保留异页、共用条件与独立条款', async () => {
+  const inputs = [];
+  const shared = '每月出具月报。';
+  const texts = [shared, '两项服务包\n1、回执归档\n2、统计复核', '归档失败要提示原因。留存两年。' + shared];
+  for (const session of ['first', 'second']) {
+    const materials = texts.map((text, i) => ({ ...source(text, i), id: session + i, materialId: session }));
+    const { analysis, review } = await analyzeRequirement({
+      messages: [{ role: 'user', content: '', id: session }], materials,
+      skills: [{ id: 'catalog', slug: 'requirement-decomposition', analysisDefault: true }],
+    }, { run: async ({ input }) => {
+      inputs.push(input);
+      const [first, list, last] = input.sources;
+      assert.equal(input.deliveryOutline.sourceId, list.id);
+      const evidence = [ref(last.id, '提示原因', 'acceptanceCriteria'), ref(list.id, '回执归档', 'scope'),
+        ref(first.id, shared, 'acceptanceCriteria'), ref(last.id, '归档失败要提示原因。', 'acceptanceCriteria'),
+        ref(last.id, shared, 'scope'), ref(last.id, '留存两年。', 'acceptanceCriteria')];
+      if (session === 'second') evidence.reverse();
+      return { runtime: { skillLoads: [{ id: 'catalog' }] }, value: { reply: '已核对。', analysis: { requirements: [
+        { title: '回执归档', scope: '回执归档', evidence },
+        { title: '统计复核', evidence: [ref(list.id, '统计复核', 'scope'), ref(first.id, shared, 'acceptanceCriteria')] },
+      ] } } };
+    } });
+    assert.deepEqual(analysis.requirements[0].evidence.map(e => [e.sourceId, e.quote]),
+      [[session + 1, '回执归档'], [session + 0, shared], [session + 2, '归档失败要提示原因。'],
+        [session + 2, '留存两年。'], [session + 2, shared]]);
+    assert.deepEqual([review.evidence, review.unique], [7, 6]);
+    assert.equal(materials[0].id, session + 0);
+  }
+  assert.deepEqual(inputs[0], inputs[1]);
+});
