@@ -16,14 +16,71 @@ function player(t) {
   Object.assign(globalThis, browser);
   t.after(() => { for (const key of Object.keys(browser)) delete globalThis[key]; });
   t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  function withoutPaint(ms) {
+    now += ms;
+    t.mock.timers.tick(ms);
+  }
   function tick(ms = 24) {
     now += ms;
     const callbacks = [...frames.values()];
     frames.clear();
     for (const callback of callbacks) callback(now);
   }
-  return { output: createReplyPacer(), tick, frames, page, motion };
+  return { output: createReplyPacer(), tick, withoutPaint, frames, page, motion };
 }
+
+test('终稿已到但可见窗口不再绘制，第一帧前或输出中途停止都能结束', async t => {
+  const { output, tick, withoutPaint, frames } = player(t);
+  const answer = '本轮已核对完整资料。'.repeat(60);
+  for (const painted of [false, true]) {
+    output.push(answer);
+    if (painted) tick();
+    const pending = output.complete(answer);
+    assert.ok(output.finishing);
+    withoutPaint(500);
+    assert.equal(output.read(), answer);
+    assert.equal(output.finishing, false);
+    assert.equal(frames.size, 0);
+    await pending;
+    output.reset();
+  }
+});
+
+test('正常播放不被计时器截断，终稿前停帧不能提前完成，离开后旧计时器不影响新一轮', async t => {
+  const { output, tick, withoutPaint } = player(t);
+  const answer = '还有一段需要逐步阅读的答复。'.repeat(40);
+  output.push('初稿');
+  withoutPaint(900);
+  assert.equal(output.finishing, false);
+  const pending = output.complete(answer);
+  for (let i = 0; i < 30; i++) {
+    tick(16);
+    withoutPaint(16);
+  }
+  assert.ok(output.finishing && output.read().length > 0 && output.read().length < answer.length);
+  output.reset();
+  await pending;
+  output.push('新一轮还在接收'.repeat(50));
+  tick();
+  withoutPaint(2000);
+  assert.equal(output.read(), '新');
+  const abandoned = output.complete();
+  output.dispose();
+  await abandoned;
+  withoutPaint(2000);
+  assert.equal(output.read(), '新');
+});
+
+test('终稿与预览相同且标签已被隐藏时，不等延后的可见性事件', async t => {
+  const { output, page, frames } = player(t);
+  output.push('材料核对完成');
+  page.hidden = true;
+  const done = output.complete('材料核对完成');
+  assert.equal(output.read(), '材料核对完成');
+  assert.equal(frames.size, 0);
+  await done;
+});
 
 test('同包终稿从首字开始，表情和组合字符不拆开，长答复按时收尾', async t => {
   const { output, tick, frames } = player(t);

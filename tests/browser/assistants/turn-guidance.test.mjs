@@ -89,6 +89,20 @@ test('问策在当前轮引导、排队追问，旧结果不写入，下一份�
   assert.ok(await log.getByText(/处理记录/u).count() >= 1);
 });
 
+test('问策收到终稿后绘制帧暂停，仍显示完整答复并恢复输入操作', { timeout: 30000 }, async t => {
+  const answer = '本轮已核对研发计划。'.repeat(50);
+  const { page } = await workspace(t, async () => ({ value: { message: answer, referenceIds: [] } }));
+  await openSidebarItem(page, '平台能力', '问策Agent');
+  const input = page.getByLabel('向问策Agent 提问', { exact: true });
+  await input.fill('核对研发计划');
+  // 保持文档可见，仅让页面的绘制回调停下来。定时核对 DOM，避免检查本身依赖下一帧。
+  await page.evaluate(() => { window.requestAnimationFrame = () => 1; });
+  await input.press('Enter');
+  await page.waitForFunction(() => document.querySelector('.wence-turn.assistant')
+    && document.querySelector('.wence-form button[aria-label="发送"]'), null, { polling: 50, timeout: 5000 });
+  assert.ok((await page.getByRole('log', { name: '对话消息' }).textContent()).includes(answer));
+});
+
 test('需求分析带附件引导保留材料与办理方法，终稿收尾可立即追问，不重传附件', { timeout: 45000 }, async t => {
   const { page } = await workspace(t);
   const button = name => page.getByRole('button', { name, exact: true });
@@ -138,6 +152,7 @@ test('需求分析带附件引导保留材料与办理方法，终稿收尾可�
   ready.resolve();
   await first.promise;
   await button('立即显示全文').waitFor();
+  assert.equal(await page.locator('.assistant-process-status').textContent(), '答复已生成');
   await page.locator('.assistant-stream-text').waitFor();
   const visible = await page.locator('.assistant-stream-text').innerText();
   assert.ok(visible.length > 0 && visible.length < answer.length);

@@ -1,10 +1,12 @@
 // 只调节已收到的正文。处理步骤、引用和最终业务数据始终由原请求负责。
 const graphemes = new Intl.Segmenter('zh', { granularity: 'grapheme' });
+const maxPaintGap = 250;
 
 export function createReplyPacer() {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   let received = '', shown = '';
   let frame = 0, last = 0, deadline = 0;
+  let finishTimer: ReturnType<typeof setTimeout> | undefined;
   let finish: (() => void) | undefined;
   let listener: (() => void) | undefined;
 
@@ -16,6 +18,8 @@ export function createReplyPacer() {
 
   function clearFrame() {
     cancelAnimationFrame(frame);
+    clearTimeout(finishTimer);
+    finishTimer = undefined;
     frame = last = deadline = 0;
     document.removeEventListener('visibilitychange', checkMotion);
     reduced.removeEventListener('change', checkMotion);
@@ -30,6 +34,22 @@ export function createReplyPacer() {
 
   function checkMotion() {
     if (document.hidden || reduced.matches) flush();
+  }
+
+  // 窗口被遮挡时浏览器可能暂停绘制，却没有及时通知页面隐藏。
+  // 只在收到终稿后检查进度，正常绘制仍按原节奏继续，停帧时直接交付全文。
+  function finishPreview() {
+    const ready = performance.now();
+    function checkProgress() {
+      const next = Math.min(deadline, Math.max(ready, last) + maxPaintGap);
+      const wait = next - performance.now();
+      if (wait <= 0 || document.hidden || reduced.matches) flush();
+      else finishTimer = setTimeout(checkProgress, wait);
+    }
+    return new Promise<void>(resolve => {
+      finish = resolve;
+      checkProgress();
+    });
   }
 
   function paint(now: number) {
@@ -88,8 +108,7 @@ export function createReplyPacer() {
         display(received);
       }
       if (text !== undefined) push(text.slice(received.length));
-      if (!frame) return;
-      return new Promise<void>(resolve => { finish = resolve; });
+      if (frame) return finishPreview();
     },
   };
 }
