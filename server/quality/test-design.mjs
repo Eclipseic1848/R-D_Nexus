@@ -132,6 +132,29 @@ export function testCaseDescriptionForRevision(description, acceptanceCriteria) 
   return acceptanceCriteria?.includes(quote) ? description : description.slice(index + 2);
 }
 
+// 历史评测与新草稿共用原文核对和选取规则。回放时不生成业务编号，也不发起模型调用。
+export function selectTestDesignCases(source, value) {
+  const rows = Array.isArray(value?.cases) ? value.cases : [];
+  const candidates = rows.flatMap(input => {
+    const fields = editableFields(input);
+    const quote = verifiedQuote(input?.quote, source.revision.acceptanceCriteria);
+    if (!fields || !quote) return [];
+    const item = { ...fields, quote,
+      coverage: verifiedCaseEvidence(input.coverage, fields.steps, fields.expected, source.scenarios) };
+    return [{ item, candidates: Array.isArray(input.coverage) ? input.coverage : [] }];
+  });
+  // 常规数量之外只保留确实补足独立情形的用例，重复结果不占用后续情形的位置。
+  const accepted = candidates.slice(0, defaultCaseCount);
+  const covered = new Set(accepted.flatMap(({ item }) => item.coverage.map(row => row.scenarioId)));
+  for (const candidate of candidates.slice(defaultCaseCount)) {
+    if (accepted.length >= source.scenarios.length) break;
+    if (!candidate.item.coverage.some(row => !covered.has(row.scenarioId))) continue;
+    accepted.push(candidate);
+    for (const row of candidate.item.coverage) covered.add(row.scenarioId);
+  }
+  return { accepted, rejected: rows.length - candidates.length, overLimit: candidates.length - accepted.length };
+}
+
 export async function generateTestDesign(args, { run, currentArgs } = {}) {
   const { revision, requirement, relations } = testDesignSource(args);
   const isCurrent = () => {
@@ -163,24 +186,8 @@ export async function generateTestDesign(args, { run, currentArgs } = {}) {
     input: source,
   });
   if (currentArgs && !isCurrent()) fail(409, '测试设计依据已有更新，请重新打开');
-  const candidates = (Array.isArray(value?.cases) ? value.cases : []).flatMap(input => {
-    const fields = editableFields(input);
-    const quote = verifiedQuote(input?.quote, source.revision.acceptanceCriteria);
-    if (!fields || !quote) return [];
-    const item = { id: caseIdPrefix + randomUUID(), ...fields, quote,
-      coverage: verifiedCaseEvidence(input.coverage, fields.steps, fields.expected, source.scenarios) };
-    return [{ item, candidates: Array.isArray(input.coverage) ? input.coverage : [] }];
-  });
-  // 常规数量之外只保留确实补足独立情形的用例，重复结果不占用后续情形的位置。
-  const accepted = candidates.slice(0, defaultCaseCount);
-  const covered = new Set(accepted.flatMap(({ item }) => item.coverage.map(row => row.scenarioId)));
-  for (const candidate of candidates.slice(defaultCaseCount)) {
-    if (accepted.length >= source.scenarios.length) break;
-    if (!candidate.item.coverage.some(row => !covered.has(row.scenarioId))) continue;
-    accepted.push(candidate);
-    for (const row of candidate.item.coverage) covered.add(row.scenarioId);
-  }
-  const cases = accepted.map(({ item }) => item);
+  const { accepted } = selectTestDesignCases(source, value);
+  const cases = accepted.map(({ item }) => ({ id: caseIdPrefix + randomUUID(), ...item }));
   if (!cases.length) fail(502, '未整理出可核对验收条件的用例，请重新拟订');
   await repairCoverage(cases, accepted.map(row => row.candidates), source.scenarios, execute);
   if (currentArgs && !isCurrent()) fail(409, '测试设计依据已有更新，请重新打开');

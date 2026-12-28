@@ -245,3 +245,17 @@ test('换用校准记录独立验收：后台去重只留一条仍可能实际�
     assert.equal(coverageMatches(saved.coverage[0], saved), meetsTask);
   }
 });
+
+test('测试设计回放按独立情形保留额外用例，超出常规数量的重复项不占名额', async () => {
+  const scenarios = Array.from({ length: 10 }, (_, i) => ({ id: i + 1, quote: '核对字段' + (i + 1) }));
+  const cases = scenarios.map(({ id, quote }) => ({
+    title: quote, quote, steps: '查看字段' + id, expected: '显示值' + id,
+    coverage: [{ scenarioId: id, step: '查看字段' + id, expected: '显示值' + id }],
+  }));
+  cases.splice(8, 0, cases[0]);
+  const counts = await replayTrace([input({ revision: { acceptanceCriteria: scenarios.map(s => s.quote).join('；') },
+    scenarios }), final({ cases })], 'test-design');
+  assert.equal(counts.testCasesWithOriginalQuoteAndSteps, 10);
+  assert.equal(counts.testCoverageVerified, 10);
+  assert.equal(counts.testCasesOverLimit, 1);
+});
